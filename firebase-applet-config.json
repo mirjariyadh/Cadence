@@ -1,12 +1,11 @@
 {
-  "projectId": "omega-melody-j1b2m",
-  "appId": "1:358010861073:web:3d0180b38bee4a01fe23b0",
-  "apiKey": "AIzaSyADoPGWkXS9CcEzQC-rx5rAIRN-UX8USzc",
-  "authDomain": "omega-melody-j1b2m.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-e4f7acb7-772c-451e-b5b9-12c825783180",
-  "storageBucket": "omega-melody-j1b2m.firebasestorage.app",
-  "messagingSenderId": "358010861073",
+  "projectId": "gen-lang-client-0759407215",
+  "appId": "1:882293956920:web:2777b0f3f789c064c421cd",
+  "apiKey": "AIzaSyApzIwAMeq7e4ByqRzQc-de1NLPpUvXKwk",
+  "authDomain": "gen-lang-client-0759407215.firebaseapp.com",
+  "storageBucket": "gen-lang-client-0759407215.firebasestorage.app",
+  "messagingSenderId": "882293956920",
   "measurementId": "",
-  "oAuthClientId": "358010861073-ug6gugqmath2eejidkdo5tg3q14ktft8.apps.googleusercontent.com",
+  "oAuthClientId": "882293956920-ubk9kddb036c1h39k953g055o2pdjonp.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

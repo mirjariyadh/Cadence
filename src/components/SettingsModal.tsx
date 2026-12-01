@@ -1,11 +1,46 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Upload, X } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import {
+  CloudDownload,
+  CloudUpload,
+  Download,
+  LogOut,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  BACKUP_FILENAME,
+  connectGoogleDrive,
+  deleteDriveBackupFile,
+  disconnectGoogleDrive,
+  downloadDriveBackup,
+  findDriveBackupFile,
+  initDriveAuth,
+  saveBackupToDrive,
+  type DriveBackupFile,
+} from '../lib/googleDriveService';
 import { FIELD_LIMITS, type WorkweekStart } from '../types/models';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+}
+
+type PendingDriveConfirm = 'overwrite' | 'restore' | 'delete' | null;
+
+function formatModifiedTime(iso?: string): string {
+  if (!iso) return 'Unknown time';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
@@ -17,10 +52,37 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [defaultHourlyRate, setDefaultHourlyRate] = useState('95');
   const [workweekStart, setWorkweekStart] = useState<WorkweekStart>('monday');
   const [saving, setSaving] = useState(false);
+
+  // Local JSON backup notice
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Optional Google Drive Backup state
+  const [driveUser, setDriveUser] = useState<User | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveFile, setDriveFile] = useState<DriveBackupFile | null>(null);
+  const [driveNotice, setDriveNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [pendingConfirm, setPendingConfirm] = useState<PendingDriveConfirm>(null);
+
+  useEffect(() => {
+    const unsubscribe = initDriveAuth(
+      (user) => {
+        setDriveUser(user);
+        setDriveConnected(true);
+      },
+      () => {
+        setDriveUser(null);
+        setDriveConnected(false);
+        setDriveFile(null);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -30,7 +92,26 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setDefaultHourlyRate(String(settings.defaultHourlyRate));
     setWorkweekStart(settings.workweekStart);
     setBackupNotice(null);
-  }, [open, settings]);
+    setDriveNotice(null);
+    setPendingConfirm(null);
+
+    if (driveConnected) {
+      void (async () => {
+        setDriveBusy(true);
+        try {
+          const found = await findDriveBackupFile();
+          setDriveFile(found);
+        } catch (err) {
+          setDriveNotice({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Unable to check Google Drive backup.',
+          });
+        } finally {
+          setDriveBusy(false);
+        }
+      })();
+    }
+  }, [open, settings, driveConnected]);
 
   if (!open) return null;
 
@@ -71,7 +152,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     try {
       const text = await file.text();
       importWorkspaceJson(text);
-      setBackupNotice({ type: 'ok', text: 'Workspace restored from backup.' });
+      setBackupNotice({ type: 'ok', text: 'Workspace restored from local JSON backup.' });
     } catch {
       setBackupNotice({
         type: 'err',
@@ -82,14 +163,137 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     }
   };
 
+  const handleConnectDrive = async () => {
+    setDriveNotice(null);
+    setPendingConfirm(null);
+    setDriveBusy(true);
+    try {
+      const { user } = await connectGoogleDrive();
+      setDriveUser(user);
+      setDriveConnected(true);
+      const existing = await findDriveBackupFile();
+      setDriveFile(existing);
+      setDriveNotice({
+        type: 'ok',
+        text: existing
+          ? `Connected as ${user.email || user.displayName || 'Google user'}. Existing backup found.`
+          : `Connected as ${user.email || user.displayName || 'Google user'}. Ready to save your first backup.`,
+      });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to connect Google Drive.';
+      if (rawMsg.includes('popup-closed-by-user')) {
+        setDriveNotice(null);
+      } else if (rawMsg.includes('unauthorized-domain')) {
+        setDriveNotice({
+          type: 'err',
+          text: `Add "${window.location.hostname}" under Authorized domains in Firebase Console (gen-lang-client-0759407215) to use Google Drive from this URL.`,
+        });
+      } else {
+        setDriveNotice({ type: 'err', text: rawMsg });
+      }
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDisconnectDrive = async () => {
+    setPendingConfirm(null);
+    setDriveBusy(true);
+    try {
+      await disconnectGoogleDrive();
+      setDriveUser(null);
+      setDriveConnected(false);
+      setDriveFile(null);
+      setDriveNotice({ type: 'ok', text: 'Disconnected from Google Drive.' });
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleRequestSaveToDrive = async () => {
+    setDriveNotice(null);
+    if (driveFile) {
+      // Mandatory explicit confirmation before overwriting existing Drive file
+      setPendingConfirm('overwrite');
+      return;
+    }
+    await executeSaveToDrive();
+  };
+
+  const executeSaveToDrive = async () => {
+    setPendingConfirm(null);
+    setDriveBusy(true);
+    setDriveNotice(null);
+    try {
+      const json = exportWorkspaceJson();
+      const saved = await saveBackupToDrive(json, driveFile?.id);
+      setDriveFile(saved);
+      setDriveNotice({
+        type: 'ok',
+        text: `Saved "${saved.name}" to Google Drive (${formatModifiedTime(saved.modifiedTime)}).`,
+      });
+    } catch (err) {
+      setDriveNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save backup to Google Drive.',
+      });
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const executeRestoreFromDrive = async () => {
+    if (!driveFile) return;
+    setPendingConfirm(null);
+    setDriveBusy(true);
+    setDriveNotice(null);
+    try {
+      const jsonText = await downloadDriveBackup(driveFile.id);
+      importWorkspaceJson(jsonText);
+      setDriveNotice({
+        type: 'ok',
+        text: `Workspace restored from "${driveFile.name}" on Google Drive.`,
+      });
+    } catch (err) {
+      setDriveNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to restore backup from Google Drive.',
+      });
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const executeDeleteFromDrive = async () => {
+    if (!driveFile) return;
+    setPendingConfirm(null);
+    setDriveBusy(true);
+    setDriveNotice(null);
+    try {
+      await deleteDriveBackupFile(driveFile.id);
+      setDriveFile(null);
+      setDriveNotice({
+        type: 'ok',
+        text: `Deleted "${BACKUP_FILENAME}" from Google Drive.`,
+      });
+    } catch (err) {
+      setDriveNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to delete backup from Google Drive.',
+      });
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden my-auto">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 id="settings-modal-title" className="text-base font-semibold text-slate-900">
             Targets &amp; Backup Settings
@@ -104,7 +308,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           <div>
             <label htmlFor="settings-name" className="block text-xs font-medium text-slate-700 mb-1.5">
               Report Author Name
@@ -190,10 +394,166 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           </div>
 
-          {/* Local Workspace Backup & Restore */}
-          <div className="pt-4 border-t border-slate-100 space-y-2.5">
-            <p className="text-xs font-medium text-slate-700">
-              Data Backup (Saved in this browser)
+          {/* Optional Google Drive Cloud Backup */}
+          <div className="pt-4 border-t border-slate-200 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  Google Drive Backup (Optional)
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Save or restore <span className="font-mono">{BACKUP_FILENAME}</span> in your Google Drive.
+                </p>
+              </div>
+              {driveConnected && (
+                <button
+                  type="button"
+                  disabled={driveBusy}
+                  onClick={() => void handleDisconnectDrive()}
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Disconnect
+                </button>
+              )}
+            </div>
+
+            {!driveConnected ? (
+              <button
+                type="button"
+                disabled={driveBusy}
+                onClick={() => void handleConnectDrive()}
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-3 px-4 py-2 text-sm font-medium text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
+                <span>{driveBusy ? 'Connecting...' : 'Sign in with Google'}</span>
+              </button>
+            ) : (
+              <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-slate-800 truncate">
+                    {driveUser?.email || driveUser?.displayName || 'Connected to Google Drive'}
+                  </span>
+                  <span className="text-slate-500 whitespace-nowrap shrink-0">
+                    {driveFile
+                      ? `Updated ${formatModifiedTime(driveFile.modifiedTime)}`
+                      : 'No backup yet'}
+                  </span>
+                </div>
+
+                {/* Inline explicit confirmation dialog for overwriting, restoring, or deleting */}
+                {pendingConfirm && (
+                  <div className="p-3 bg-white border border-amber-300 rounded-lg space-y-2.5">
+                    <p className="text-xs text-slate-800 leading-relaxed">
+                      {pendingConfirm === 'overwrite' &&
+                        `Overwrite "${BACKUP_FILENAME}" in Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with your current workspace data?`}
+                      {pendingConfirm === 'restore' &&
+                        `Replace your current browser workspace with "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)})?`}
+                      {pendingConfirm === 'delete' &&
+                        `Permanently delete "${BACKUP_FILENAME}" from your Google Drive? This action cannot be undone.`}
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPendingConfirm(null)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-md"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={driveBusy}
+                        onClick={() => {
+                          if (pendingConfirm === 'overwrite') void executeSaveToDrive();
+                          if (pendingConfirm === 'restore') void executeRestoreFromDrive();
+                          if (pendingConfirm === 'delete') void executeDeleteFromDrive();
+                        }}
+                        className={`px-3 py-1.5 text-xs font-medium text-white rounded-md whitespace-nowrap ${
+                          pendingConfirm === 'delete'
+                            ? 'bg-red-600 hover:bg-red-700'
+                            : 'bg-blue-600 hover:bg-blue-700'
+                        }`}
+                      >
+                        {pendingConfirm === 'overwrite'
+                          ? 'Confirm Overwrite'
+                          : pendingConfirm === 'restore'
+                            ? 'Confirm Restore'
+                            : 'Confirm Delete'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={driveBusy}
+                    onClick={() => void handleRequestSaveToDrive()}
+                    className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <CloudUpload className="w-3.5 h-3.5" />
+                    {driveFile ? 'Update Drive Backup' : 'Save to Drive'}
+                  </button>
+
+                  {driveFile && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={driveBusy}
+                        onClick={() => setPendingConfirm('restore')}
+                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <CloudDownload className="w-3.5 h-3.5" />
+                        Restore
+                      </button>
+                      <button
+                        type="button"
+                        disabled={driveBusy}
+                        onClick={() => setPendingConfirm('delete')}
+                        aria-label="Delete Google Drive backup"
+                        title="Delete backup file from Google Drive"
+                        className="min-h-[36px] px-2.5 py-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 border border-slate-200 bg-white rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {driveNotice && (
+              <p
+                className={`text-xs leading-relaxed ${
+                  driveNotice.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                }`}
+              >
+                {driveNotice.text}
+              </p>
+            )}
+          </div>
+
+          {/* Local JSON File Backup & Restore */}
+          <div className="pt-4 border-t border-slate-200 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-900">
+              Local File Backup (No Sign-In Needed)
             </p>
             <div className="flex items-center gap-2.5">
               <button

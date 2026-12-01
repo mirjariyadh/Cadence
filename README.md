@@ -9,13 +9,13 @@ Cadence is a sign-in-free personal working hours tracker, project task workspace
 - **Live Focus Timer & Time Ledger**: Synchronized stopwatch and countdown focus intervals (`25m Focus` and `50m Deep Focus`) with pause/resume/discard controls, manual hour logging, and a searchable, filterable timesheet grouped by day.
 - **Projects & Tasks**: Organize work by client, hourly rate, color swatch, and hour budget with live budget-burn indicators; manage tasks with status, priority, estimates, due dates, quick-add, and per-task tracked time.
 - **Automated Weekly Productivity Reports**: Week-by-week navigation with automatic KPIs (total hours, week-over-week delta, deep-work ratio, completed tasks, and billable value), stacked daily charts by category or project, deterministic pacing and focus insights, CSV export, print/PDF formatting, and saved weekly snapshots.
-- **Customizable Targets & Backup**: Configure personal weekly and daily working hour goals, default hourly rate, workweek start day (`Monday` or `Sunday`), and export/import full JSON workspace backups.
+- **Customizable Targets & Backup**: Configure personal weekly and daily working hour goals, default hourly rate, workweek start day (`Monday` or `Sunday`), download/import local JSON backups, or optionally connect **Google Drive** to save and restore `cadence-workspace-backup.json` across devices.
 
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4
 - **Charts & Utilities**: Recharts, date-fns, Lucide React
-- **Persistence**: Browser `localStorage` with cross-tab sync and JSON export/import
+- **Persistence**: Browser `localStorage` with cross-tab sync, local JSON export/import, and optional Google Drive backup (`drive.file` scope)
 
 ## Getting Started
 
