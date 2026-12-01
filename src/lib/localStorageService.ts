@@ -1,0 +1,646 @@
+import { format, subDays } from 'date-fns';
+import {
+  FIELD_LIMITS,
+  PROJECT_PALETTE,
+  type ActiveTimer,
+  type Project,
+  type Task,
+  type TaskPriority,
+  type TaskStatus,
+  type TimeEntry,
+  type TimerMode,
+  type UserSettings,
+  type WeeklyReportSnapshot,
+  type WorkType,
+  type WorkweekStart,
+  type WorkspaceStoreData,
+} from '../types/models';
+
+export const STORAGE_KEY = 'cadence_workspace_v1';
+export const LOCAL_USER_ID = 'local_workspace';
+
+export interface ProjectInput {
+  name: string;
+  client: string;
+  color: string;
+  hourlyRate: number;
+  budgetHours: number;
+}
+
+export interface TaskInput {
+  projectId: string;
+  title: string;
+  notes: string;
+  priority: TaskPriority;
+  status: TaskStatus;
+  estimatedMinutes: number;
+  dueDate: string;
+}
+
+export interface TimeEntryInput {
+  projectId: string;
+  taskId: string;
+  description: string;
+  workType: WorkType;
+  billable: boolean;
+  dateKey: string;
+  startTime: string;
+  endTime: string;
+  durationSeconds: number;
+}
+
+export interface StartTimerInput {
+  projectId: string;
+  taskId: string;
+  description: string;
+  workType: WorkType;
+  billable: boolean;
+  mode: TimerMode;
+}
+
+export interface WeeklySnapshotInput {
+  weekStart: string;
+  weekEnd: string;
+  totalSeconds: number;
+  deepWorkSeconds: number;
+  billableSeconds: number;
+  billableAmount: number;
+  tasksCompleted: number;
+  targetHours: number;
+  summaryNote: string;
+}
+
+export function createValidId(prefix: string): string {
+  const random =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '')
+      : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}_${random}`.slice(0, 64);
+}
+
+export function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function cleanText(value: string, maxLength: number): string {
+  return value.trim().slice(0, maxLength);
+}
+
+export function cleanHexColor(value: string): string {
+  return /^#[0-9A-Fa-f]{6}$/.test(value) ? value : PROJECT_PALETTE[0];
+}
+
+export function cleanDateKey(value: string, fallback: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : fallback;
+}
+
+export function cleanOptionalDateKey(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+}
+
+export function createDefaultSettings(): UserSettings {
+  const now = new Date().toISOString();
+  return {
+    id: LOCAL_USER_ID,
+    userId: LOCAL_USER_ID,
+    displayName: 'Personal Workspace',
+    weeklyTargetHours: 40,
+    dailyTargetHours: 8,
+    workweekStart: 'monday' as WorkweekStart,
+    defaultHourlyRate: 95,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export function createEmptyWorkspace(): WorkspaceStoreData {
+  return {
+    version: 1,
+    settings: createDefaultSettings(),
+    projects: [],
+    tasks: [],
+    timeEntries: [],
+    activeTimer: null,
+    weeklySnapshots: [],
+  };
+}
+
+export function loadWorkspaceFromStorage(): WorkspaceStoreData {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return createEmptyWorkspace();
+    const parsed = JSON.parse(raw) as Partial<WorkspaceStoreData>;
+    return normalizeWorkspaceData(parsed);
+  } catch {
+    return createEmptyWorkspace();
+  }
+}
+
+export function saveWorkspaceToStorage(data: WorkspaceStoreData): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch (err) {
+    console.error('Failed to persist workspace to localStorage:', err);
+  }
+}
+
+export function normalizeWorkspaceData(
+  parsed: Partial<WorkspaceStoreData>
+): WorkspaceStoreData {
+  const defaults = createDefaultSettings();
+  const settings: UserSettings = {
+    id: LOCAL_USER_ID,
+    userId: LOCAL_USER_ID,
+    displayName: cleanText(
+      parsed.settings?.displayName || defaults.displayName,
+      FIELD_LIMITS.DISPLAY_NAME_MAX
+    ),
+    weeklyTargetHours: clampNumber(
+      Number(parsed.settings?.weeklyTargetHours ?? defaults.weeklyTargetHours),
+      FIELD_LIMITS.MIN_WEEKLY_HOURS,
+      FIELD_LIMITS.MAX_WEEKLY_HOURS
+    ),
+    dailyTargetHours: clampNumber(
+      Number(parsed.settings?.dailyTargetHours ?? defaults.dailyTargetHours),
+      FIELD_LIMITS.MIN_DAILY_HOURS,
+      FIELD_LIMITS.MAX_DAILY_HOURS
+    ),
+    workweekStart: parsed.settings?.workweekStart === 'sunday' ? 'sunday' : 'monday',
+    defaultHourlyRate: clampNumber(
+      Number(parsed.settings?.defaultHourlyRate ?? defaults.defaultHourlyRate),
+      0,
+      FIELD_LIMITS.MAX_HOURLY_RATE
+    ),
+    createdAt: parsed.settings?.createdAt || defaults.createdAt,
+    updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
+  };
+
+  const projects: Project[] = Array.isArray(parsed.projects)
+    ? parsed.projects.filter((p): p is Project => Boolean(p && p.id && p.name))
+    : [];
+
+  const tasks: Task[] = Array.isArray(parsed.tasks)
+    ? parsed.tasks.filter((t): t is Task => Boolean(t && t.id && t.title))
+    : [];
+
+  const timeEntries: TimeEntry[] = Array.isArray(parsed.timeEntries)
+    ? parsed.timeEntries.filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
+    : [];
+
+  const activeTimer: ActiveTimer | null =
+    parsed.activeTimer && typeof parsed.activeTimer === 'object'
+      ? parsed.activeTimer
+      : null;
+
+  const weeklySnapshots: WeeklyReportSnapshot[] = Array.isArray(parsed.weeklySnapshots)
+    ? parsed.weeklySnapshots.filter((s): s is WeeklyReportSnapshot => Boolean(s && s.id))
+    : [];
+
+  return {
+    version: 1,
+    settings,
+    projects: projects.sort((a, b) => a.name.localeCompare(b.name)),
+    tasks,
+    timeEntries: timeEntries.sort((a, b) => b.startTime.localeCompare(a.startTime)),
+    activeTimer,
+    weeklySnapshots: weeklySnapshots.sort((a, b) => b.weekStart.localeCompare(a.weekStart)),
+  };
+}
+
+export function buildSampleWorkspaceData(existingSettings: UserSettings): WorkspaceStoreData {
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const pCore = createValidId('proj');
+  const pClient = createValidId('proj');
+  const pDesign = createValidId('proj');
+  const pOps = createValidId('proj');
+
+  const projects: Project[] = [
+    {
+      id: pCore,
+      userId: LOCAL_USER_ID,
+      name: 'Core Platform v3',
+      client: 'Internal Product',
+      color: '#2563EB',
+      hourlyRate: 120,
+      budgetHours: 60,
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: pClient,
+      userId: LOCAL_USER_ID,
+      name: 'Northstar Analytics Portal',
+      client: 'Northstar Logistics',
+      color: '#0D9488',
+      hourlyRate: 145,
+      budgetHours: 45,
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: pDesign,
+      userId: LOCAL_USER_ID,
+      name: 'Design System Audit',
+      client: 'Meridian Health',
+      color: '#7C3AED',
+      hourlyRate: 130,
+      budgetHours: 24,
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: pOps,
+      userId: LOCAL_USER_ID,
+      name: 'Operations & Planning',
+      client: 'Personal Studio',
+      color: '#64748B',
+      hourlyRate: 0,
+      budgetHours: 16,
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+
+  const t1 = createValidId('task');
+  const t2 = createValidId('task');
+  const t3 = createValidId('task');
+  const t4 = createValidId('task');
+  const t5 = createValidId('task');
+  const t6 = createValidId('task');
+  const t7 = createValidId('task');
+  const t8 = createValidId('task');
+
+  const dateOffsetKey = (daysAgo: number) => format(subDays(now, daysAgo), 'yyyy-MM-dd');
+  const isoOffset = (daysAgo: number, hour: number, minute = 0) => {
+    const d = subDays(now, daysAgo);
+    d.setHours(hour, minute, 0, 0);
+    return d.toISOString();
+  };
+
+  const tasks: Task[] = [
+    {
+      id: t1,
+      userId: LOCAL_USER_ID,
+      projectId: pCore,
+      title: 'Refactor streaming aggregation pipeline',
+      notes: 'Reduce memory footprint on large date-range queries and add unit benchmarks.',
+      priority: 'high',
+      status: 'in_progress',
+      estimatedMinutes: 300,
+      dueDate: format(subDays(now, -2), 'yyyy-MM-dd'),
+      completedAt: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t2,
+      userId: LOCAL_USER_ID,
+      projectId: pCore,
+      title: 'Implement role-based export permissions',
+      notes: 'Verify CSV and PDF export endpoints respect workspace scope.',
+      priority: 'high',
+      status: 'done',
+      estimatedMinutes: 180,
+      dueDate: dateOffsetKey(1),
+      completedAt: isoOffset(1, 15, 30),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t3,
+      userId: LOCAL_USER_ID,
+      projectId: pClient,
+      title: 'Build weekly shipment latency chart module',
+      notes: 'Interactive stacked bar breakdown by warehouse hub.',
+      priority: 'high',
+      status: 'done',
+      estimatedMinutes: 240,
+      dueDate: dateOffsetKey(2),
+      completedAt: isoOffset(2, 16, 45),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t4,
+      userId: LOCAL_USER_ID,
+      projectId: pClient,
+      title: 'Client architecture review & sprint sign-off',
+      notes: 'Walk through Q4 milestone checklist with Northstar engineering lead.',
+      priority: 'medium',
+      status: 'todo',
+      estimatedMinutes: 90,
+      dueDate: format(subDays(now, -1), 'yyyy-MM-dd'),
+      completedAt: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t5,
+      userId: LOCAL_USER_ID,
+      projectId: pDesign,
+      title: 'Audit WCAG AA contrast across data tables',
+      notes: 'Standardize tabular numerals and border tokens.',
+      priority: 'medium',
+      status: 'in_progress',
+      estimatedMinutes: 150,
+      dueDate: format(subDays(now, -3), 'yyyy-MM-dd'),
+      completedAt: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t6,
+      userId: LOCAL_USER_ID,
+      projectId: pDesign,
+      title: 'Publish component spacing spec v2.1',
+      notes: 'Document 4px grid rhythm and modal hierarchy.',
+      priority: 'low',
+      status: 'done',
+      estimatedMinutes: 120,
+      dueDate: dateOffsetKey(4),
+      completedAt: isoOffset(4, 14, 15),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t7,
+      userId: LOCAL_USER_ID,
+      projectId: pOps,
+      title: 'Monthly invoicing & time reconciliation',
+      notes: 'Review billable hours and generate client summaries.',
+      priority: 'medium',
+      status: 'todo',
+      estimatedMinutes: 60,
+      dueDate: format(subDays(now, -4), 'yyyy-MM-dd'),
+      completedAt: '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: t8,
+      userId: LOCAL_USER_ID,
+      projectId: pClient,
+      title: 'Optimize API pagination cache invalidation',
+      notes: 'Fix stale cursor edge case on filter reset.',
+      priority: 'high',
+      status: 'done',
+      estimatedMinutes: 210,
+      dueDate: dateOffsetKey(8),
+      completedAt: isoOffset(8, 17, 0),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+
+  const entriesSpec: Array<{
+    daysAgo: number;
+    startHour: number;
+    durationMinutes: number;
+    projectId: string;
+    taskId: string;
+    workType: WorkType;
+    billable: boolean;
+    description: string;
+  }> = [
+    {
+      daysAgo: 0,
+      startHour: 9,
+      durationMinutes: 135,
+      projectId: pCore,
+      taskId: t1,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Streaming aggregation memory profiling and query refactor',
+    },
+    {
+      daysAgo: 0,
+      startHour: 13,
+      durationMinutes: 45,
+      projectId: pClient,
+      taskId: t4,
+      workType: 'meetings',
+      billable: true,
+      description: 'Mid-week architecture sync with Northstar stakeholders',
+    },
+    {
+      daysAgo: 0,
+      startHour: 14,
+      durationMinutes: 95,
+      projectId: pDesign,
+      taskId: t5,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Table typography and contrast verification across views',
+    },
+    {
+      daysAgo: 1,
+      startHour: 9,
+      durationMinutes: 165,
+      projectId: pCore,
+      taskId: t2,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Export permission guards and regression test coverage',
+    },
+    {
+      daysAgo: 1,
+      startHour: 13,
+      durationMinutes: 120,
+      projectId: pClient,
+      taskId: t3,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Warehouse latency tooltip formatting and edge cases',
+    },
+    {
+      daysAgo: 1,
+      startHour: 16,
+      durationMinutes: 60,
+      projectId: pOps,
+      taskId: t7,
+      workType: 'admin',
+      billable: false,
+      description: 'Weekly backlog triage and milestone schedule update',
+    },
+    {
+      daysAgo: 2,
+      startHour: 8,
+      durationMinutes: 180,
+      projectId: pClient,
+      taskId: t3,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Stacked shipment latency chart implementation and state wiring',
+    },
+    {
+      daysAgo: 2,
+      startHour: 13,
+      durationMinutes: 90,
+      projectId: pCore,
+      taskId: t1,
+      workType: 'planning',
+      billable: true,
+      description: 'Draft pipeline streaming benchmark plan and schema specs',
+    },
+    {
+      daysAgo: 2,
+      startHour: 15,
+      durationMinutes: 75,
+      projectId: pDesign,
+      taskId: t5,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Audit badge replacement and tabular metric alignment',
+    },
+    {
+      daysAgo: 3,
+      startHour: 9,
+      durationMinutes: 150,
+      projectId: pCore,
+      taskId: t2,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Implement CSV export serialization and auth middleware',
+    },
+    {
+      daysAgo: 3,
+      startHour: 13,
+      durationMinutes: 60,
+      projectId: pClient,
+      taskId: '',
+      workType: 'meetings',
+      billable: true,
+      description: 'Sprint review and roadmap alignment call',
+    },
+    {
+      daysAgo: 4,
+      startHour: 9,
+      durationMinutes: 140,
+      projectId: pDesign,
+      taskId: t6,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Finalize spacing documentation and token table v2.1',
+    },
+    {
+      daysAgo: 4,
+      startHour: 14,
+      durationMinutes: 110,
+      projectId: pClient,
+      taskId: t3,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Integrate real-time filter controls for hub metrics',
+    },
+    {
+      daysAgo: 7,
+      startHour: 9,
+      durationMinutes: 195,
+      projectId: pClient,
+      taskId: t8,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Pagination cursor invalidation fix and cache tests',
+    },
+    {
+      daysAgo: 7,
+      startHour: 14,
+      durationMinutes: 90,
+      projectId: pOps,
+      taskId: '',
+      workType: 'planning',
+      billable: false,
+      description: 'Weekly sprint planning and capacity forecasting',
+    },
+    {
+      daysAgo: 8,
+      startHour: 9,
+      durationMinutes: 180,
+      projectId: pCore,
+      taskId: t1,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Core architecture benchmarking on 100k synthetic rows',
+    },
+    {
+      daysAgo: 8,
+      startHour: 14,
+      durationMinutes: 120,
+      projectId: pClient,
+      taskId: t8,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Deploy pagination fix to staging and verify telemetry',
+    },
+    {
+      daysAgo: 9,
+      startHour: 10,
+      durationMinutes: 150,
+      projectId: pDesign,
+      taskId: t6,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Draft component elevation rules and divider scale',
+    },
+    {
+      daysAgo: 9,
+      startHour: 14,
+      durationMinutes: 75,
+      projectId: pClient,
+      taskId: '',
+      workType: 'meetings',
+      billable: true,
+      description: 'Weekly client status checkpoint and demo',
+    },
+    {
+      daysAgo: 10,
+      startHour: 9,
+      durationMinutes: 210,
+      projectId: pCore,
+      taskId: t2,
+      workType: 'deep_work',
+      billable: true,
+      description: 'Design permission matrix and audit log structure',
+    },
+  ];
+
+  const timeEntries: TimeEntry[] = entriesSpec
+    .map((item) => {
+      const start = subDays(now, item.daysAgo);
+      start.setHours(item.startHour, 0, 0, 0);
+      const end = new Date(start.getTime() + item.durationMinutes * 60 * 1000);
+      return {
+        id: createValidId('entry'),
+        userId: LOCAL_USER_ID,
+        projectId: item.projectId,
+        taskId: item.taskId,
+        description: item.description,
+        workType: item.workType,
+        billable: item.billable,
+        dateKey: format(start, 'yyyy-MM-dd'),
+        startTime: start.toISOString(),
+        endTime: end.toISOString(),
+        durationSeconds: item.durationMinutes * 60,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    })
+    .sort((a, b) => b.startTime.localeCompare(a.startTime));
+
+  return {
+    version: 1,
+    settings: existingSettings,
+    projects: projects.sort((a, b) => a.name.localeCompare(b.name)),
+    tasks,
+    timeEntries,
+    activeTimer: null,
+    weeklySnapshots: [],
+  };
+}

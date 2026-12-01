@@ -1,78 +1,46 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { toDateKey } from '../lib/formatters';
 import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  doc,
-  onSnapshot,
-  query,
-  where,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-} from '../lib/firebase';
-import {
-  createProjectDoc,
-  createTaskDoc,
-  createTimeEntryDoc,
-  createWeeklySnapshotDoc,
-  deleteProjectDoc,
-  deleteTaskDoc,
-  deleteTimeEntryDoc,
-  deleteWeeklySnapshotDoc,
-  discardActiveTimerDoc,
-  ensureUserSettings,
-  pauseOrResumeTimerDoc,
-  seedSampleWorkspaceDocs,
-  setProjectStatusDoc,
-  setTaskStatusDoc,
-  startActiveTimerDoc,
-  stopAndSaveActiveTimerDoc,
-  updateActiveTimerMetaDoc,
-  updateProjectDetailsDoc,
-  updateTaskDetailsDoc,
-  updateTimeEntryDoc,
-  updateUserSettingsDoc,
+  buildSampleWorkspaceData,
+  clampNumber,
+  cleanDateKey,
+  cleanHexColor,
+  cleanOptionalDateKey,
+  cleanText,
+  createValidId,
+  loadWorkspaceFromStorage,
+  LOCAL_USER_ID,
+  normalizeWorkspaceData,
+  saveWorkspaceToStorage,
+  STORAGE_KEY,
   type ProjectInput,
   type StartTimerInput,
   type TaskInput,
   type TimeEntryInput,
   type WeeklySnapshotInput,
-} from '../lib/firestoreService';
-import { toDateKey } from '../lib/formatters';
-import type {
-  ActiveTimer,
-  Project,
-  ProjectStatus,
-  Task,
-  TaskStatus,
-  TimeEntry,
-  UserSettings,
-  WeeklyReportSnapshot,
+} from '../lib/localStorageService';
+import {
+  FIELD_LIMITS,
+  type ActiveTimer,
+  type Project,
+  type ProjectStatus,
+  type Task,
+  type TaskStatus,
+  type TimeEntry,
+  type UserSettings,
+  type WeeklyReportSnapshot,
+  type WorkspaceStoreData,
 } from '../types/models';
 
 interface WorkspaceContextValue {
-  user: User | null;
-  authReady: boolean;
   dataLoading: boolean;
-  authError: string | null;
-  settings: UserSettings | null;
+  settings: UserSettings;
   projects: Project[];
   tasks: Task[];
   timeEntries: TimeEntry[];
   activeTimer: ActiveTimer | null;
   weeklySnapshots: WeeklyReportSnapshot[];
   elapsedSeconds: number;
-  signInWithGoogle: () => Promise<void>;
-  signOutUser: () => Promise<void>;
   startTimer: (input: StartTimerInput) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
@@ -101,6 +69,8 @@ interface WorkspaceContextValue {
     >
   ) => Promise<void>;
   loadSampleWorkspace: () => Promise<void>;
+  exportWorkspaceJson: () => string;
+  importWorkspaceJson: (jsonText: string) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefined);
@@ -113,378 +83,515 @@ function computeElapsedSeconds(timer: ActiveTimer | null): number {
 }
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [dataLoading, setDataLoading] = useState(false);
+  const [store, setStore] = useState<WorkspaceStoreData>(() => loadWorkspaceFromStorage());
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(() =>
+    computeElapsedSeconds(loadWorkspaceFromStorage().activeTimer)
+  );
 
-  const [settings, setSettings] = useState<UserSettings | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([]);
-  const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
-  const [weeklySnapshots, setWeeklySnapshots] = useState<WeeklyReportSnapshot[]>([]);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-
-  // 1. Auth listener
+  // Persist changes to localStorage
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-      if (!firebaseUser) {
-        setSettings(null);
-        setProjects([]);
-        setTasks([]);
-        setTimeEntries([]);
-        setActiveTimer(null);
-        setWeeklySnapshots([]);
-        setDataLoading(false);
+    saveWorkspaceToStorage(store);
+  }, [store]);
+
+  // Cross-tab synchronization via storage events
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue) as Partial<WorkspaceStoreData>;
+          setStore(normalizeWorkspaceData(parsed));
+        } catch {
+          // Ignore malformed storage events
+        }
       }
-    });
-    return () => unsubscribe();
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  // 2. Real-time Firestore subscriptions (attached strictly after authReady && user)
+  // Live 1-second timer ticker
   useEffect(() => {
-    if (!authReady || !user) return;
-
-    setDataLoading(true);
-    let loadedMask = 0;
-    const markLoaded = (bit: number) => {
-      loadedMask |= bit;
-      if (loadedMask === 63) {
-        setDataLoading(false);
-      }
-    };
-
-    const userId = user.uid;
-
-    // Settings doc
-    const unsubSettings = onSnapshot(
-      doc(db, 'users', userId),
-      (snap) => {
-        if (snap.exists()) {
-          setSettings({ id: snap.id, ...(snap.data() as Omit<UserSettings, 'id'>) });
-        } else {
-          void ensureUserSettings(userId, user.displayName || 'Workspace Member');
-        }
-        markLoaded(1);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, `users/${userId}`);
-      }
-    );
-
-    // Projects
-    const unsubProjects = onSnapshot(
-      query(collection(db, 'projects'), where('userId', '==', userId)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<Project, 'id'>) }))
-          .sort((a, b) => a.name.localeCompare(b.name));
-        setProjects(list);
-        markLoaded(2);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'projects');
-      }
-    );
-
-    // Tasks
-    const unsubTasks = onSnapshot(
-      query(collection(db, 'tasks'), where('userId', '==', userId)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<Task, 'id'>) }))
-          .sort((a, b) => {
-            const aTime = a.createdAt?.toMillis?.() ?? 0;
-            const bTime = b.createdAt?.toMillis?.() ?? 0;
-            return bTime - aTime;
-          });
-        setTasks(list);
-        markLoaded(4);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'tasks');
-      }
-    );
-
-    // Time Entries
-    const unsubEntries = onSnapshot(
-      query(collection(db, 'timeEntries'), where('userId', '==', userId)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<TimeEntry, 'id'>) }))
-          .sort((a, b) => b.startTime.localeCompare(a.startTime));
-        setTimeEntries(list);
-        markLoaded(8);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'timeEntries');
-      }
-    );
-
-    // Active Timer
-    const unsubTimer = onSnapshot(
-      doc(db, 'activeTimers', userId),
-      (snap) => {
-        if (snap.exists()) {
-          const timerData = { id: snap.id, ...(snap.data() as Omit<ActiveTimer, 'id'>) };
-          setActiveTimer(timerData);
-          setElapsedSeconds(computeElapsedSeconds(timerData));
-        } else {
-          setActiveTimer(null);
-          setElapsedSeconds(0);
-        }
-        markLoaded(16);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.GET, `activeTimers/${userId}`);
-      }
-    );
-
-    // Weekly Snapshots
-    const unsubReports = onSnapshot(
-      query(collection(db, 'weeklyReports'), where('userId', '==', userId)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<WeeklyReportSnapshot, 'id'>) }))
-          .sort((a, b) => b.weekStart.localeCompare(a.weekStart));
-        setWeeklySnapshots(list);
-        markLoaded(32);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'weeklyReports');
-      }
-    );
-
-    return () => {
-      unsubSettings();
-      unsubProjects();
-      unsubTasks();
-      unsubEntries();
-      unsubTimer();
-      unsubReports();
-    };
-  }, [authReady, user]);
-
-  // 3. Live 1-second timer ticker
-  useEffect(() => {
-    if (!activeTimer) {
+    if (!store.activeTimer) {
       setElapsedSeconds(0);
       return;
     }
-    setElapsedSeconds(computeElapsedSeconds(activeTimer));
-    if (activeTimer.isPaused) return;
+    setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
+    if (store.activeTimer.isPaused) return;
 
     const interval = window.setInterval(() => {
-      setElapsedSeconds(computeElapsedSeconds(activeTimer));
+      setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [activeTimer]);
-
-  // Auth actions
-  const signInWithGoogle = useCallback(async () => {
-    setAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
-      }
-    }
-  }, []);
-
-  const signOutUser = useCallback(async () => {
-    await signOut(auth);
-  }, []);
+  }, [store.activeTimer]);
 
   // Timer actions
-  const startTimer = useCallback(
-    async (input: StartTimerInput) => {
-      if (!user) return;
-      if (activeTimer) {
-        const currentSecs = computeElapsedSeconds(activeTimer);
-        if (currentSecs >= 30 && (activeTimer.projectId || projects.length > 0)) {
+  const startTimer = useCallback(async (input: StartTimerInput) => {
+    setStore((prev) => {
+      const nowIso = new Date().toISOString();
+      let nextEntries = prev.timeEntries;
+
+      if (prev.activeTimer) {
+        const currentSecs = computeElapsedSeconds(prev.activeTimer);
+        if (currentSecs >= 30) {
           const targetProjectId =
-            activeTimer.projectId ||
-            projects.find((p) => p.status === 'active')?.id ||
-            projects[0]?.id ||
+            prev.activeTimer.projectId ||
+            prev.projects.find((p) => p.status === 'active')?.id ||
+            prev.projects[0]?.id ||
             '';
           if (targetProjectId) {
             const endDate = new Date();
             const startDate = new Date(endDate.getTime() - currentSecs * 1000);
-            await stopAndSaveActiveTimerDoc(user.uid, {
+            const savedEntry: TimeEntry = {
+              id: createValidId('entry'),
+              userId: LOCAL_USER_ID,
               projectId: targetProjectId,
-              taskId: activeTimer.taskId || '',
-              description: activeTimer.description || 'Focused work session',
-              workType: activeTimer.workType,
-              billable: activeTimer.billable,
+              taskId: prev.activeTimer.taskId || '',
+              description: prev.activeTimer.description || 'Focused work session',
+              workType: prev.activeTimer.workType,
+              billable: prev.activeTimer.billable,
               dateKey: toDateKey(endDate),
               startTime: startDate.toISOString(),
               endTime: endDate.toISOString(),
-              durationSeconds: currentSecs,
-            });
-          } else {
-            await discardActiveTimerDoc(user.uid);
+              durationSeconds: clampNumber(
+                Math.round(currentSecs),
+                FIELD_LIMITS.MIN_DURATION_SECONDS,
+                FIELD_LIMITS.MAX_DURATION_SECONDS
+              ),
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            nextEntries = [savedEntry, ...prev.timeEntries].sort((a, b) =>
+              b.startTime.localeCompare(a.startTime)
+            );
           }
-        } else {
-          await discardActiveTimerDoc(user.uid);
         }
       }
-      await startActiveTimerDoc(user.uid, input);
-    },
-    [user, activeTimer, projects]
-  );
+
+      const nextTimer: ActiveTimer = {
+        id: LOCAL_USER_ID,
+        userId: LOCAL_USER_ID,
+        projectId: input.projectId || '',
+        taskId: input.taskId || '',
+        description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+        workType: input.workType,
+        billable: Boolean(input.billable),
+        mode: input.mode,
+        isPaused: false,
+        startedAtMs: Date.now(),
+        accumulatedSeconds: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      return {
+        ...prev,
+        timeEntries: nextEntries,
+        activeTimer: nextTimer,
+      };
+    });
+  }, []);
 
   const pauseTimer = useCallback(async () => {
-    if (!user || !activeTimer || activeTimer.isPaused) return;
-    const total = computeElapsedSeconds(activeTimer);
-    await pauseOrResumeTimerDoc(user.uid, {
-      isPaused: true,
-      startedAtMs: activeTimer.startedAtMs,
-      accumulatedSeconds: total,
+    setStore((prev) => {
+      if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
+      const total = computeElapsedSeconds(prev.activeTimer);
+      return {
+        ...prev,
+        activeTimer: {
+          ...prev.activeTimer,
+          isPaused: true,
+          accumulatedSeconds: clampNumber(total, 0, FIELD_LIMITS.MAX_DURATION_SECONDS),
+          updatedAt: new Date().toISOString(),
+        },
+      };
     });
-  }, [user, activeTimer]);
+  }, []);
 
   const resumeTimer = useCallback(async () => {
-    if (!user || !activeTimer || !activeTimer.isPaused) return;
-    await pauseOrResumeTimerDoc(user.uid, {
-      isPaused: false,
-      startedAtMs: Date.now(),
-      accumulatedSeconds: activeTimer.accumulatedSeconds,
+    setStore((prev) => {
+      if (!prev.activeTimer || !prev.activeTimer.isPaused) return prev;
+      return {
+        ...prev,
+        activeTimer: {
+          ...prev.activeTimer,
+          isPaused: false,
+          startedAtMs: Date.now(),
+          updatedAt: new Date().toISOString(),
+        },
+      };
     });
-  }, [user, activeTimer]);
+  }, []);
 
   const updateLiveTimer = useCallback(
     async (
       meta: Pick<ActiveTimer, 'projectId' | 'taskId' | 'description' | 'workType' | 'billable' | 'mode'>
     ) => {
-      if (!user || !activeTimer) return;
-      await updateActiveTimerMetaDoc(user.uid, meta);
+      setStore((prev) => {
+        if (!prev.activeTimer) return prev;
+        return {
+          ...prev,
+          activeTimer: {
+            ...prev.activeTimer,
+            projectId: meta.projectId || '',
+            taskId: meta.taskId || '',
+            description: cleanText(meta.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+            workType: meta.workType,
+            billable: Boolean(meta.billable),
+            mode: meta.mode,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
     },
-    [user, activeTimer]
+    []
   );
 
-  const stopAndSaveTimer = useCallback(
-    async (overrideProjectId?: string) => {
-      if (!user || !activeTimer) return;
-      const totalSecs = Math.max(1, computeElapsedSeconds(activeTimer));
-      const targetProjectId =
+  const stopAndSaveTimer = useCallback(async (overrideProjectId?: string) => {
+    setStore((prev) => {
+      if (!prev.activeTimer) return prev;
+      const nowIso = new Date().toISOString();
+      const totalSecs = Math.max(1, computeElapsedSeconds(prev.activeTimer));
+
+      let nextProjects = prev.projects;
+      let resolvedProjectId =
         overrideProjectId ||
-        activeTimer.projectId ||
-        projects.find((p) => p.status === 'active')?.id ||
-        projects[0]?.id ||
+        prev.activeTimer.projectId ||
+        prev.projects.find((p) => p.status === 'active')?.id ||
+        prev.projects[0]?.id ||
         '';
 
-      let resolvedProjectId = targetProjectId;
       if (!resolvedProjectId) {
-        resolvedProjectId = await createProjectDoc(user.uid, {
+        resolvedProjectId = createValidId('proj');
+        const defaultProj: Project = {
+          id: resolvedProjectId,
+          userId: LOCAL_USER_ID,
           name: 'General Work',
           client: 'Personal',
           color: '#2563EB',
-          hourlyRate: settings?.defaultHourlyRate ?? 95,
+          hourlyRate: prev.settings.defaultHourlyRate,
           budgetHours: 40,
-        });
+          status: 'active',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        nextProjects = [...prev.projects, defaultProj].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
       }
 
       const endDate = new Date();
       const startDate = new Date(endDate.getTime() - totalSecs * 1000);
 
-      await stopAndSaveActiveTimerDoc(user.uid, {
+      const newEntry: TimeEntry = {
+        id: createValidId('entry'),
+        userId: LOCAL_USER_ID,
         projectId: resolvedProjectId,
-        taskId: activeTimer.taskId || '',
-        description: activeTimer.description || 'Focused work session',
-        workType: activeTimer.workType,
-        billable: activeTimer.billable,
+        taskId: prev.activeTimer.taskId || '',
+        description: prev.activeTimer.description || 'Focused work session',
+        workType: prev.activeTimer.workType,
+        billable: prev.activeTimer.billable,
         dateKey: toDateKey(endDate),
         startTime: startDate.toISOString(),
         endTime: endDate.toISOString(),
-        durationSeconds: totalSecs,
-      });
-    },
-    [user, activeTimer, projects, settings]
-  );
+        durationSeconds: clampNumber(
+          Math.round(totalSecs),
+          FIELD_LIMITS.MIN_DURATION_SECONDS,
+          FIELD_LIMITS.MAX_DURATION_SECONDS
+        ),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      return {
+        ...prev,
+        projects: nextProjects,
+        timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
+          b.startTime.localeCompare(a.startTime)
+        ),
+        activeTimer: null,
+      };
+    });
+  }, []);
 
   const discardTimer = useCallback(async () => {
-    if (!user) return;
-    await discardActiveTimerDoc(user.uid);
-  }, [user]);
+    setStore((prev) => ({ ...prev, activeTimer: null }));
+  }, []);
 
   // Project actions
-  const createProject = useCallback(
-    async (input: ProjectInput) => {
-      if (!user) throw new Error('Not signed in');
-      return createProjectDoc(user.uid, input);
-    },
-    [user]
-  );
+  const createProject = useCallback(async (input: ProjectInput) => {
+    const id = createValidId('proj');
+    const name = cleanText(input.name, FIELD_LIMITS.PROJECT_NAME_MAX);
+    if (!name) throw new Error('Project name is required.');
+    const nowIso = new Date().toISOString();
+
+    const newProj: Project = {
+      id,
+      userId: LOCAL_USER_ID,
+      name,
+      client: cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX),
+      color: cleanHexColor(input.color),
+      hourlyRate: clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE),
+      budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
+      status: 'active',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      projects: [...prev.projects, newProj].sort((a, b) => a.name.localeCompare(b.name)),
+    }));
+    return id;
+  }, []);
 
   const updateProject = useCallback(async (projectId: string, input: ProjectInput) => {
-    await updateProjectDetailsDoc(projectId, input);
+    const name = cleanText(input.name, FIELD_LIMITS.PROJECT_NAME_MAX);
+    if (!name) throw new Error('Project name is required.');
+    const nowIso = new Date().toISOString();
+
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects
+        .map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                name,
+                client: cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX),
+                color: cleanHexColor(input.color),
+                hourlyRate: clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE),
+                budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
+                updatedAt: nowIso,
+              }
+            : p
+        )
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }));
   }, []);
 
   const toggleProjectStatus = useCallback(async (projectId: string, status: ProjectStatus) => {
-    await setProjectStatusDoc(projectId, status);
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId ? { ...p, status, updatedAt: nowIso } : p
+      ),
+    }));
   }, []);
 
   const deleteProject = useCallback(async (projectId: string) => {
-    await deleteProjectDoc(projectId);
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== projectId),
+    }));
   }, []);
 
   // Task actions
-  const createTask = useCallback(
-    async (input: TaskInput) => {
-      if (!user) throw new Error('Not signed in');
-      return createTaskDoc(user.uid, input);
-    },
-    [user]
-  );
+  const createTask = useCallback(async (input: TaskInput) => {
+    const id = createValidId('task');
+    const title = cleanText(input.title, FIELD_LIMITS.TASK_TITLE_MAX);
+    if (!title) throw new Error('Task title is required.');
+    const nowIso = new Date().toISOString();
+
+    const newTask: Task = {
+      id,
+      userId: LOCAL_USER_ID,
+      projectId: input.projectId,
+      title,
+      notes: cleanText(input.notes, FIELD_LIMITS.TASK_NOTES_MAX),
+      priority: input.priority,
+      status: input.status,
+      estimatedMinutes: clampNumber(
+        Math.round(Number(input.estimatedMinutes) || 0),
+        0,
+        FIELD_LIMITS.MAX_ESTIMATED_MINUTES
+      ),
+      dueDate: cleanOptionalDateKey(input.dueDate),
+      completedAt: input.status === 'done' ? nowIso : '',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      tasks: [newTask, ...prev.tasks],
+    }));
+    return id;
+  }, []);
 
   const updateTask = useCallback(
     async (taskId: string, input: TaskInput, existingCompletedAt: string) => {
-      await updateTaskDetailsDoc(taskId, input, existingCompletedAt);
+      const title = cleanText(input.title, FIELD_LIMITS.TASK_TITLE_MAX);
+      if (!title) throw new Error('Task title is required.');
+      const nowIso = new Date().toISOString();
+      const completedAt =
+        input.status === 'done' ? existingCompletedAt || nowIso : '';
+
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                projectId: input.projectId,
+                title,
+                notes: cleanText(input.notes, FIELD_LIMITS.TASK_NOTES_MAX),
+                priority: input.priority,
+                status: input.status,
+                estimatedMinutes: clampNumber(
+                  Math.round(Number(input.estimatedMinutes) || 0),
+                  0,
+                  FIELD_LIMITS.MAX_ESTIMATED_MINUTES
+                ),
+                dueDate: cleanOptionalDateKey(input.dueDate),
+                completedAt,
+                updatedAt: nowIso,
+              }
+            : t
+        ),
+      }));
     },
     []
   );
 
   const setTaskStatus = useCallback(async (taskId: string, status: TaskStatus) => {
-    await setTaskStatusDoc(taskId, status);
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status,
+              completedAt: status === 'done' ? nowIso : '',
+              updatedAt: nowIso,
+            }
+          : t
+      ),
+    }));
   }, []);
 
   const deleteTask = useCallback(async (taskId: string) => {
-    await deleteTaskDoc(taskId);
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.filter((t) => t.id !== taskId),
+    }));
   }, []);
 
   // Time entry actions
-  const createManualEntry = useCallback(
-    async (input: TimeEntryInput) => {
-      if (!user) throw new Error('Not signed in');
-      return createTimeEntryDoc(user.uid, input);
-    },
-    [user]
-  );
+  const createManualEntry = useCallback(async (input: TimeEntryInput) => {
+    const id = createValidId('entry');
+    const nowIso = new Date().toISOString();
+    const todayKey = toDateKey(new Date());
+
+    const newEntry: TimeEntry = {
+      id,
+      userId: LOCAL_USER_ID,
+      projectId: input.projectId,
+      taskId: input.taskId || '',
+      description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+      workType: input.workType,
+      billable: Boolean(input.billable),
+      dateKey: cleanDateKey(input.dateKey, todayKey),
+      startTime: input.startTime.slice(0, 40),
+      endTime: input.endTime.slice(0, 40),
+      durationSeconds: clampNumber(
+        Math.round(input.durationSeconds),
+        FIELD_LIMITS.MIN_DURATION_SECONDS,
+        FIELD_LIMITS.MAX_DURATION_SECONDS
+      ),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
+        b.startTime.localeCompare(a.startTime)
+      ),
+    }));
+    return id;
+  }, []);
 
   const updateEntry = useCallback(async (entryId: string, input: TimeEntryInput) => {
-    await updateTimeEntryDoc(entryId, input);
+    const nowIso = new Date().toISOString();
+    const todayKey = toDateKey(new Date());
+
+    setStore((prev) => ({
+      ...prev,
+      timeEntries: prev.timeEntries
+        .map((e) =>
+          e.id === entryId
+            ? {
+                ...e,
+                projectId: input.projectId,
+                taskId: input.taskId || '',
+                description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+                workType: input.workType,
+                billable: Boolean(input.billable),
+                dateKey: cleanDateKey(input.dateKey, todayKey),
+                startTime: input.startTime.slice(0, 40),
+                endTime: input.endTime.slice(0, 40),
+                durationSeconds: clampNumber(
+                  Math.round(input.durationSeconds),
+                  FIELD_LIMITS.MIN_DURATION_SECONDS,
+                  FIELD_LIMITS.MAX_DURATION_SECONDS
+                ),
+                updatedAt: nowIso,
+              }
+            : e
+        )
+        .sort((a, b) => b.startTime.localeCompare(a.startTime)),
+    }));
   }, []);
 
   const deleteEntry = useCallback(async (entryId: string) => {
-    await deleteTimeEntryDoc(entryId);
+    setStore((prev) => ({
+      ...prev,
+      timeEntries: prev.timeEntries.filter((e) => e.id !== entryId),
+    }));
   }, []);
 
   // Weekly Report Snapshots
-  const saveWeeklySnapshot = useCallback(
-    async (input: WeeklySnapshotInput) => {
-      if (!user) throw new Error('Not signed in');
-      return createWeeklySnapshotDoc(user.uid, input);
-    },
-    [user]
-  );
+  const saveWeeklySnapshot = useCallback(async (input: WeeklySnapshotInput) => {
+    const id = createValidId('report');
+    const nowIso = new Date().toISOString();
+    const todayKey = toDateKey(new Date());
+
+    const snap: WeeklyReportSnapshot = {
+      id,
+      userId: LOCAL_USER_ID,
+      weekStart: cleanDateKey(input.weekStart, todayKey),
+      weekEnd: cleanDateKey(input.weekEnd, todayKey),
+      totalSeconds: clampNumber(Math.round(input.totalSeconds), 0, 604800),
+      deepWorkSeconds: clampNumber(Math.round(input.deepWorkSeconds), 0, 604800),
+      billableSeconds: clampNumber(Math.round(input.billableSeconds), 0, 604800),
+      billableAmount: clampNumber(Math.round(input.billableAmount * 100) / 100, 0, 10000000),
+      tasksCompleted: clampNumber(Math.round(input.tasksCompleted), 0, 10000),
+      targetHours: clampNumber(
+        Number(input.targetHours),
+        FIELD_LIMITS.MIN_WEEKLY_HOURS,
+        FIELD_LIMITS.MAX_WEEKLY_HOURS
+      ),
+      summaryNote: cleanText(input.summaryNote, FIELD_LIMITS.REPORT_SUMMARY_MAX),
+      status: 'finalized',
+      createdAt: nowIso,
+    };
+
+    setStore((prev) => ({
+      ...prev,
+      weeklySnapshots: [snap, ...prev.weeklySnapshots].sort((a, b) =>
+        b.weekStart.localeCompare(a.weekStart)
+      ),
+    }));
+    return id;
+  }, []);
 
   const deleteWeeklySnapshot = useCallback(async (reportId: string) => {
-    await deleteWeeklySnapshotDoc(reportId);
+    setStore((prev) => ({
+      ...prev,
+      weeklySnapshots: prev.weeklySnapshots.filter((s) => s.id !== reportId),
+    }));
   }, []);
 
   // Settings
@@ -495,32 +602,61 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         'displayName' | 'weeklyTargetHours' | 'dailyTargetHours' | 'workweekStart' | 'defaultHourlyRate'
       >
     ) => {
-      if (!user) return;
-      await updateUserSettingsDoc(user.uid, updates);
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          displayName: cleanText(
+            updates.displayName || 'Personal Workspace',
+            FIELD_LIMITS.DISPLAY_NAME_MAX
+          ),
+          weeklyTargetHours: clampNumber(
+            Number(updates.weeklyTargetHours),
+            FIELD_LIMITS.MIN_WEEKLY_HOURS,
+            FIELD_LIMITS.MAX_WEEKLY_HOURS
+          ),
+          dailyTargetHours: clampNumber(
+            Number(updates.dailyTargetHours),
+            FIELD_LIMITS.MIN_DAILY_HOURS,
+            FIELD_LIMITS.MAX_DAILY_HOURS
+          ),
+          workweekStart: updates.workweekStart === 'sunday' ? 'sunday' : 'monday',
+          defaultHourlyRate: clampNumber(
+            Number(updates.defaultHourlyRate),
+            0,
+            FIELD_LIMITS.MAX_HOURLY_RATE
+          ),
+          updatedAt: nowIso,
+        },
+      }));
     },
-    [user]
+    []
   );
 
   const loadSampleWorkspace = useCallback(async () => {
-    if (!user) return;
-    await seedSampleWorkspaceDocs(user.uid);
-  }, [user]);
+    setStore((prev) => buildSampleWorkspaceData(prev.settings));
+  }, []);
+
+  const exportWorkspaceJson = useCallback(() => {
+    return JSON.stringify(store, null, 2);
+  }, [store]);
+
+  const importWorkspaceJson = useCallback((jsonText: string) => {
+    const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData>;
+    setStore(normalizeWorkspaceData(parsed));
+  }, []);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
-      user,
-      authReady,
-      dataLoading,
-      authError,
-      settings,
-      projects,
-      tasks,
-      timeEntries,
-      activeTimer,
-      weeklySnapshots,
+      dataLoading: false,
+      settings: store.settings,
+      projects: store.projects,
+      tasks: store.tasks,
+      timeEntries: store.timeEntries,
+      activeTimer: store.activeTimer,
+      weeklySnapshots: store.weeklySnapshots,
       elapsedSeconds,
-      signInWithGoogle,
-      signOutUser,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -542,21 +678,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteWeeklySnapshot,
       updateSettings,
       loadSampleWorkspace,
+      exportWorkspaceJson,
+      importWorkspaceJson,
     }),
     [
-      user,
-      authReady,
-      dataLoading,
-      authError,
-      settings,
-      projects,
-      tasks,
-      timeEntries,
-      activeTimer,
-      weeklySnapshots,
+      store,
       elapsedSeconds,
-      signInWithGoogle,
-      signOutUser,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -578,6 +705,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteWeeklySnapshot,
       updateSettings,
       loadSampleWorkspace,
+      exportWorkspaceJson,
+      importWorkspaceJson,
     ]
   );
 

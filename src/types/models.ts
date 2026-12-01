@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type WorkType = 'deep_work' | 'meetings' | 'planning' | 'admin';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
@@ -9,7 +7,6 @@ export type WorkweekStart = 'monday' | 'sunday';
 
 export type WorkspaceTab = 'overview' | 'timer' | 'projects' | 'reports';
 
-// Synchronized verbatim with firebase-blueprint.json & firestore.rules
 export const FIELD_LIMITS = {
   DISPLAY_NAME_MAX: 80,
   PROJECT_NAME_MAX: 80,
@@ -58,8 +55,8 @@ export interface UserSettings {
   dailyTargetHours: number;
   workweekStart: WorkweekStart;
   defaultHourlyRate: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Project {
@@ -71,8 +68,8 @@ export interface Project {
   hourlyRate: number;
   budgetHours: number;
   status: ProjectStatus;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Task {
@@ -86,8 +83,8 @@ export interface Task {
   estimatedMinutes: number;
   dueDate: string; // YYYY-MM-DD or ''
   completedAt: string; // ISO string or ''
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface TimeEntry {
@@ -102,8 +99,8 @@ export interface TimeEntry {
   startTime: string; // ISO string
   endTime: string; // ISO string
   durationSeconds: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ActiveTimer {
@@ -118,8 +115,8 @@ export interface ActiveTimer {
   isPaused: boolean;
   startedAtMs: number;
   accumulatedSeconds: number;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface WeeklyReportSnapshot {
@@ -135,5 +132,15 @@ export interface WeeklyReportSnapshot {
   targetHours: number;
   summaryNote: string;
   status: 'finalized';
-  createdAt?: Timestamp;
+  createdAt?: string;
+}
+
+export interface WorkspaceStoreData {
+  version: number;
+  settings: UserSettings;
+  projects: Project[];
+  tasks: Task[];
+  timeEntries: TimeEntry[];
+  activeTimer: ActiveTimer | null;
+  weeklySnapshots: WeeklyReportSnapshot[];
 }

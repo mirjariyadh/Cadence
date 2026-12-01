@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Upload, X } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { FIELD_LIMITS, type WorkweekStart } from '../types/models';
 
@@ -9,7 +9,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
-  const { settings, user, updateSettings } = useWorkspace();
+  const { settings, updateSettings, exportWorkspaceJson, importWorkspaceJson } = useWorkspace();
 
   const [displayName, setDisplayName] = useState('');
   const [weeklyTargetHours, setWeeklyTargetHours] = useState('40');
@@ -17,15 +17,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [defaultHourlyRate, setDefaultHourlyRate] = useState('95');
   const [workweekStart, setWorkweekStart] = useState<WorkweekStart>('monday');
   const [saving, setSaving] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setDisplayName(settings?.displayName || user?.displayName || '');
-    setWeeklyTargetHours(String(settings?.weeklyTargetHours ?? 40));
-    setDailyTargetHours(String(settings?.dailyTargetHours ?? 8));
-    setDefaultHourlyRate(String(settings?.defaultHourlyRate ?? 95));
-    setWorkweekStart(settings?.workweekStart ?? 'monday');
-  }, [open, settings, user]);
+    setDisplayName(settings.displayName);
+    setWeeklyTargetHours(String(settings.weeklyTargetHours));
+    setDailyTargetHours(String(settings.dailyTargetHours));
+    setDefaultHourlyRate(String(settings.defaultHourlyRate));
+    setWorkweekStart(settings.workweekStart);
+    setBackupNotice(null);
+  }, [open, settings]);
 
   if (!open) return null;
 
@@ -34,7 +39,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setSaving(true);
     try {
       await updateSettings({
-        displayName: displayName.trim() || 'Workspace Member',
+        displayName: displayName.trim() || 'Personal Workspace',
         weeklyTargetHours: Number(weeklyTargetHours) || 40,
         dailyTargetHours: Number(dailyTargetHours) || 8,
         defaultHourlyRate: Number(defaultHourlyRate) || 0,
@@ -43,6 +48,37 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       onClose();
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportBackup = () => {
+    const json = exportWorkspaceJson();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cadence-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setBackupNotice({ type: 'ok', text: 'Backup downloaded as JSON.' });
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      importWorkspaceJson(text);
+      setBackupNotice({ type: 'ok', text: 'Workspace restored from backup.' });
+    } catch {
+      setBackupNotice({
+        type: 'err',
+        text: 'Could not import file. Select a valid Cadence JSON backup.',
+      });
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -56,7 +92,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <h2 id="settings-modal-title" className="text-base font-semibold text-slate-900">
-            Targets &amp; Report Settings
+            Targets &amp; Backup Settings
           </h2>
           <button
             type="button"
@@ -152,6 +188,47 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <option value="sunday">Sunday</option>
               </select>
             </div>
+          </div>
+
+          {/* Local Workspace Backup & Restore */}
+          <div className="pt-4 border-t border-slate-100 space-y-2.5">
+            <p className="text-xs font-medium text-slate-700">
+              Data Backup (Saved in this browser)
+            </p>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportBackup}
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Import JSON
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={(e) => void handleImportFile(e)}
+                className="hidden"
+              />
+            </div>
+            {backupNotice && (
+              <p
+                className={`text-xs ${
+                  backupNotice.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                }`}
+              >
+                {backupNotice.text}
+              </p>
+            )}
           </div>
 
           <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">

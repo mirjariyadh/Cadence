@@ -3,7 +3,6 @@ import {
   Clock,
   FolderKanban,
   LayoutDashboard,
-  LogOut,
   Pause,
   Play,
   Settings,
@@ -37,7 +36,6 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const {
-    user,
     settings,
     projects,
     activeTimer,
@@ -45,7 +43,6 @@ export function Sidebar({
     pauseTimer,
     resumeTimer,
     stopAndSaveTimer,
-    signOutUser,
   } = useWorkspace();
 
   const activeProject = activeTimer
@@ -144,7 +141,7 @@ export function Sidebar({
         </div>
       )}
 
-      {/* Footer account & targets */}
+      {/* Footer targets & workspace info */}
       <div className="p-3 border-t border-slate-200 space-y-1 shrink-0">
         <button
           type="button"
@@ -155,27 +152,16 @@ export function Sidebar({
           className="w-full min-h-[40px] flex items-center gap-3 px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 rounded-lg transition-colors whitespace-nowrap"
         >
           <Settings className="w-4 h-4 text-slate-400 shrink-0" />
-          <span>Targets &amp; Settings</span>
+          <span>Targets &amp; Backup</span>
         </button>
 
-        <div className="px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900 truncate">
-              {settings?.displayName || user?.displayName || 'Workspace Member'}
-            </p>
-            <p className="text-xs text-slate-500 truncate">
-              {settings ? `${settings.weeklyTargetHours}h / week goal` : '40h / week goal'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void signOutUser()}
-            title="Sign out"
-            aria-label="Sign out"
-            className="p-2 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+        <div className="px-3 py-2">
+          <p className="text-xs font-semibold text-slate-900 truncate">
+            {settings.displayName}
+          </p>
+          <p className="text-xs text-slate-500 truncate">
+            {settings.weeklyTargetHours}h / week goal · Saved locally
+          </p>
         </div>
       </div>
     </div>

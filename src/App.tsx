@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Menu, Play, Plus, Square } from 'lucide-react';
-import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { OverviewView } from './components/OverviewView';
@@ -22,8 +21,6 @@ const TAB_TITLES: Record<WorkspaceTab, string> = {
 
 function WorkspaceShell() {
   const {
-    user,
-    authReady,
     projects,
     activeTimer,
     elapsedSeconds,
@@ -36,18 +33,6 @@ function WorkspaceShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
-
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-sm text-slate-500">Loading workspace...</div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <AuthScreen />;
-  }
 
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
     setEditingEntry(entry);
