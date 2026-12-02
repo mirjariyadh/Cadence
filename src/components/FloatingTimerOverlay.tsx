@@ -151,22 +151,32 @@ export function FloatingTimerOverlay({
     const pipWin = docPipWindowRef.current;
     if (!pipWin || pipWin.closed) return;
 
-    const { activeTimer: timer, elapsedSeconds: secs, projectName: pName, taskTitle: tTitle, projectColor: pColor } =
-      latestRef.current;
+    const {
+      activeTimer: timer,
+      elapsedSeconds: secs,
+      projectName: pName,
+      taskTitle: tTitle,
+      projectColor: pColor,
+    } = latestRef.current;
 
     const clockEl = pipWin.document.getElementById('pip-clock');
-    const projEl = pipWin.document.getElementById('pip-project');
-    const taskEl = pipWin.document.getElementById('pip-task');
-    const statusEl = pipWin.document.getElementById('pip-status');
-    const dotEl = pipWin.document.getElementById('pip-dot');
+    const ringEl = pipWin.document.getElementById('pip-ring');
     const handEl = pipWin.document.getElementById('pip-hand');
+    const dotEl = pipWin.document.getElementById('pip-dot');
     const toggleBtn = pipWin.document.getElementById('pip-toggle');
+    const barEl = pipWin.document.getElementById('pip-bar');
 
     if (clockEl) clockEl.textContent = formatTimerClock(secs);
-    if (projEl) projEl.textContent = pName;
-    if (taskEl) taskEl.textContent = tTitle;
-    if (statusEl) {
-      statusEl.textContent = !timer ? 'Saved' : timer.isPaused ? 'Paused' : 'Recording';
+    if (barEl) {
+      barEl.title = `${pName} · ${tTitle}`;
+    }
+    if (ringEl) {
+      ringEl.setAttribute('stroke', timer?.isPaused ? '#F59E0B' : pColor);
+    }
+    if (handEl) {
+      const angle = (secs % 60) * 6;
+      handEl.setAttribute('transform', `rotate(${angle} 12 12)`);
+      handEl.setAttribute('stroke', timer?.isPaused ? '#F59E0B' : '#EF4444');
     }
     if (dotEl) {
       dotEl.style.backgroundColor = !timer
@@ -175,77 +185,72 @@ export function FloatingTimerOverlay({
         ? '#F59E0B'
         : '#EF4444';
     }
-    if (handEl) {
-      const angle = (secs % 60) * 6;
-      handEl.setAttribute('transform', `rotate(${angle} 16 16)`);
-      handEl.setAttribute('stroke', timer?.isPaused ? '#F59E0B' : pColor);
-    }
     if (toggleBtn) {
-      toggleBtn.textContent = timer?.isPaused ? 'Resume' : 'Pause';
+      const isPaused = Boolean(timer?.isPaused);
+      toggleBtn.setAttribute('aria-label', isPaused ? 'Resume' : 'Pause');
+      toggleBtn.title = isPaused ? 'Resume' : 'Pause';
+      toggleBtn.innerHTML = isPaused
+        ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>'
+        : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>';
     }
+    pipWin.document.title = `${formatTimerClock(secs)} · ${pName}`;
   }, []);
 
-  // Draw fallback Canvas Video PiP frame
+  // Draw ultra-tiny compact Canvas Video PiP frame
   const drawCanvasPipFrame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const { activeTimer: timer, elapsedSeconds: secs, projectName: pName, taskTitle: tTitle, projectColor: pColor } =
-      latestRef.current;
+    const {
+      activeTimer: timer,
+      elapsedSeconds: secs,
+      projectColor: pColor,
+    } = latestRef.current;
 
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = '#0F172A';
+    ctx.fillStyle = '#090F1C';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle border
+    // Subtle hairline border
     ctx.strokeStyle = '#1E293B';
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, w - 2, h - 2);
 
-    // Live mini watch dial on left
-    const cx = 56;
+    // Live micro-watch dial on left
+    const cx = 38;
     const cy = h / 2;
     ctx.beginPath();
-    ctx.arc(cx, cy, 28, 0, Math.PI * 2);
-    ctx.fillStyle = '#1E293B';
+    ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+    ctx.fillStyle = '#111827';
     ctx.fill();
     ctx.strokeStyle = timer?.isPaused ? '#F59E0B' : pColor;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
     // Sweeping second hand
     const angle = (((secs % 60) * 6 - 90) * Math.PI) / 180;
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + 20 * Math.cos(angle), cy + 20 * Math.sin(angle));
+    ctx.lineTo(cx + 14 * Math.cos(angle), cy + 14 * Math.sin(angle));
     ctx.strokeStyle = timer?.isPaused ? '#F59E0B' : '#EF4444';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.stroke();
 
-    // Recording dot + status
+    // Live recording beacon dot
     ctx.beginPath();
-    ctx.arc(106, 36, 5, 0, Math.PI * 2);
+    ctx.arc(cx + 15, cy - 15, 4.5, 0, Math.PI * 2);
     ctx.fillStyle = timer?.isPaused ? '#F59E0B' : '#EF4444';
     ctx.fill();
 
-    ctx.fillStyle = '#94A3B8';
-    ctx.font = '600 14px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillText(timer?.isPaused ? 'PAUSED' : 'RECORDING', 118, 41);
-
-    // Main digital time
+    // Crisp tabular digital readout on single compact row
     ctx.fillStyle = '#F8FAFC';
-    ctx.font = '700 42px ui-monospace, SFMono-Regular, Menlo, monospace';
-    ctx.fillText(formatTimerClock(secs), 102, 88);
-
-    // Project + task line
-    ctx.fillStyle = '#CBD5E1';
-    ctx.font = '500 15px -apple-system, BlinkMacSystemFont, sans-serif';
-    const caption = `${pName} · ${tTitle}`.slice(0, 34);
-    ctx.fillText(caption, 102, 118);
+    ctx.font = '700 34px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(formatTimerClock(secs), 74, cy + 1);
   }, []);
 
   // Sync open PiP window whenever timer state ticks
@@ -296,47 +301,88 @@ export function FloatingTimerOverlay({
       return;
     }
 
-    // 1. Prefer interactive Document Picture-in-Picture (Chrome / Edge desktop)
+    // 1. Prefer ultra-tiny interactive Document Picture-in-Picture (Chrome / Edge desktop)
     if (window.documentPictureInPicture?.requestWindow) {
       try {
         const pipWin = await window.documentPictureInPicture.requestWindow({
-          width: 330,
-          height: 122,
+          width: 224,
+          height: 50,
         });
         docPipWindowRef.current = pipWin;
-        pipWin.document.title = 'Cadence Timer';
+        pipWin.document.title = 'Cadence';
 
         const style = pipWin.document.createElement('style');
         style.textContent = `
           * { box-sizing: border-box; margin: 0; padding: 0; }
-          body {
-            background: #0B1220;
+          html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #090F1C;
             color: #F8FAFC;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            display: flex;
-            flex-direction: column;
-            justify-content: space-between;
-            height: 100vh;
-            padding: 12px 14px;
             user-select: none;
           }
-          .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-          .left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-          .meta { min-width: 0; }
-          .status-row { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #94A3B8; font-weight: 600; }
-          .dot { width: 7px; height: 7px; border-radius: 999px; background: #EF4444; }
-          .clock { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
-          .sub { font-size: 11px; color: #CBD5E1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 195px; margin-top: 2px; }
-          .actions { display: flex; gap: 8px; }
+          #pip-bar {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 0 10px;
+          }
+          .left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+          }
+          .dial-wrap {
+            position: relative;
+            width: 24px;
+            height: 24px;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+          .dot {
+            position: absolute;
+            top: -1px;
+            right: -1px;
+            width: 6px;
+            height: 6px;
+            border-radius: 999px;
+            background: #EF4444;
+          }
+          .clock {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 15px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.02em;
+            white-space: nowrap;
+            color: #F8FAFC;
+          }
+          .actions {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            padding-left: 6px;
+            border-left: 1px solid #1E293B;
+            flex-shrink: 0;
+          }
           button {
-            flex: 1;
+            width: 28px;
+            height: 28px;
             border: 0;
-            border-radius: 8px;
-            padding: 7px 10px;
-            font-size: 12px;
-            font-weight: 600;
+            border-radius: 7px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             cursor: pointer;
-            transition: opacity 150ms ease;
+            transition: opacity 150ms ease, background 150ms ease;
           }
           button:hover { opacity: 0.9; }
           #pip-toggle { background: #1E293B; color: #F8FAFC; }
@@ -344,34 +390,28 @@ export function FloatingTimerOverlay({
         `;
         pipWin.document.head.appendChild(style);
 
-        const root = pipWin.document.createElement('div');
-        root.style.display = 'contents';
-        root.innerHTML = `
-          <div class="top">
-            <div class="left">
-              <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-                <circle cx="16" cy="16" r="14" fill="#111827" stroke="#334155" stroke-width="1.5" />
-                <line id="pip-hand" x1="16" y1="16" x2="16" y2="6" stroke="#EF4444" stroke-width="2" stroke-linecap="round" />
-                <circle cx="16" cy="16" r="2.2" fill="#F8FAFC" />
+        const bar = pipWin.document.createElement('div');
+        bar.id = 'pip-bar';
+        bar.innerHTML = `
+          <div class="left">
+            <div class="dial-wrap">
+              <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+                <circle id="pip-ring" cx="12" cy="12" r="10.2" fill="#0F172A" stroke="#2563EB" stroke-width="1.6" />
+                <line id="pip-hand" x1="12" y1="12" x2="12" y2="4.5" stroke="#EF4444" stroke-width="1.6" stroke-linecap="round" />
+                <circle cx="12" cy="12" r="1.6" fill="#F8FAFC" />
               </svg>
-              <div class="meta">
-                <div class="status-row">
-                  <span id="pip-dot" class="dot"></span>
-                  <span id="pip-status">Recording</span>
-                  <span>·</span>
-                  <span id="pip-project">Project</span>
-                </div>
-                <div id="pip-clock" class="clock">00:00:00</div>
-                <div id="pip-task" class="sub">Focused session</div>
-              </div>
+              <span id="pip-dot" class="dot"></span>
             </div>
+            <span id="pip-clock" class="clock">00:00:00</span>
           </div>
           <div class="actions">
-            <button id="pip-toggle" type="button">Pause</button>
-            <button id="pip-stop" type="button">Stop & Save</button>
+            <button id="pip-toggle" type="button" aria-label="Pause" title="Pause"></button>
+            <button id="pip-stop" type="button" aria-label="Stop and save" title="Stop & Save">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+            </button>
           </div>
         `;
-        pipWin.document.body.appendChild(root);
+        pipWin.document.body.appendChild(bar);
 
         pipWin.document.getElementById('pip-toggle')?.addEventListener('click', () => {
           const current = latestRef.current;
@@ -400,12 +440,12 @@ export function FloatingTimerOverlay({
       }
     }
 
-    // 2. Fallback: Canvas stream + Video Picture-in-Picture
+    // 2. Fallback: Ultra-compact Canvas stream + Video Picture-in-Picture
     try {
       if (!canvasRef.current) {
         const canvas = document.createElement('canvas');
-        canvas.width = 400;
-        canvas.height = 150;
+        canvas.width = 260;
+        canvas.height = 72;
         canvasRef.current = canvas;
       }
       drawCanvasPipFrame();
