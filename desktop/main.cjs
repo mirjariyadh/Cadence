@@ -116,12 +116,14 @@ function startLocalRendererServer() {
 }
 
 function isAllowedAuthPopup(url) {
+  if (!url || url === 'about:blank') return true;
   try {
     const parsed = new URL(url);
     return (
       parsed.hostname.endsWith('.google.com') ||
       parsed.hostname === 'accounts.google.com' ||
       parsed.hostname.endsWith('.firebaseapp.com') ||
+      parsed.hostname.endsWith('.web.app') ||
       parsed.hostname === 'localhost' ||
       parsed.hostname === '127.0.0.1'
     );
@@ -407,6 +409,11 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
+    // Use standard Chromium UA so Google OAuth popups work cleanly inside Electron
+    app.userAgentFallback = app.userAgentFallback
+      .replace(/\s*Electron\/[^\s]+/i, '')
+      .replace(/\s*cadence-desktop\/[^\s]+/i, '');
+
     if (!process.env.CADENCE_DEV_URL) {
       appUrl = await startLocalRendererServer();
     }
