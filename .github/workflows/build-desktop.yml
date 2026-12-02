@@ -55,6 +55,28 @@ jobs:
         working-directory: desktop
         run: npm install
 
+      - name: Sync desktop app version from Release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            let v = (process.env.TAG_NAME || "").replace(/^v/i, "").trim();
+            if (/^\d+$/.test(v)) v = `${v}.0.0`;
+            else if (/^\d+\.\d+$/.test(v)) v = `${v}.0`;
+            if (!/^\d+\.\d+\.\d+([-.+][0-9A-Za-z.-]+)?$/.test(v)) {
+              console.log("Skipping version sync for non-semver tag:", process.env.TAG_NAME);
+              process.exit(0);
+            }
+            const pkgPath = "desktop/package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = v;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+            console.log("Synced desktop/package.json version to:", v);
+          '
+
       - name: Package standalone desktop app
         working-directory: desktop
         env:
