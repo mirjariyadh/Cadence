@@ -2,6 +2,7 @@ export type WorkType = 'deep_work' | 'meetings' | 'planning' | 'admin';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskStatus = 'todo' | 'in_progress' | 'done';
 export type ProjectStatus = 'active' | 'archived';
+export type BillingType = 'hourly' | 'fixed';
 export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';
 export type WorkweekStart = 'monday' | 'sunday';
 
@@ -20,6 +21,7 @@ export const FIELD_LIMITS = {
   MIN_DAILY_HOURS: 1,
   MAX_DAILY_HOURS: 24,
   MAX_HOURLY_RATE: 10000,
+  MAX_FIXED_AMOUNT: 10000000,
   MAX_BUDGET_HOURS: 10000,
   MAX_ESTIMATED_MINUTES: 100000,
   MIN_DURATION_SECONDS: 1,
@@ -59,13 +61,24 @@ export interface UserSettings {
   updatedAt?: string;
 }
 
+export interface Client {
+  id: string;
+  userId: string;
+  name: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Project {
   id: string;
   userId: string;
   name: string;
   client: string;
+  clientId?: string;
   color: string;
+  billingType: BillingType;
   hourlyRate: number;
+  fixedAmount: number;
   budgetHours: number;
   status: ProjectStatus;
   createdAt?: string;
@@ -138,6 +151,7 @@ export interface WeeklyReportSnapshot {
 export interface WorkspaceStoreData {
   version: number;
   settings: UserSettings;
+  clients: Client[];
   projects: Project[];
   tasks: Task[];
   timeEntries: TimeEntry[];

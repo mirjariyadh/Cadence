@@ -3,6 +3,8 @@ import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
   type ActiveTimer,
+  type BillingType,
+  type Client,
   type Project,
   type Task,
   type TaskPriority,
@@ -22,8 +24,11 @@ export const LOCAL_USER_ID = 'local_workspace';
 export interface ProjectInput {
   name: string;
   client: string;
+  clientId?: string;
   color: string;
+  billingType?: BillingType;
   hourlyRate: number;
+  fixedAmount?: number;
   budgetHours: number;
 }
 
@@ -116,8 +121,9 @@ export function createDefaultSettings(): UserSettings {
 
 export function createEmptyWorkspace(): WorkspaceStoreData {
   return {
-    version: 1,
+    version: 2,
     settings: createDefaultSettings(),
+    clients: [],
     projects: [],
     tasks: [],
     timeEntries: [],
@@ -176,9 +182,82 @@ export function normalizeWorkspaceData(
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
   };
 
+  const nowIso = new Date().toISOString();
+  const clientsById = new Map<string, Client>();
+  const clientsByNameLower = new Map<string, Client>();
+
+  if (Array.isArray(parsed.clients)) {
+    for (const rawClient of parsed.clients) {
+      if (!rawClient || !rawClient.id || !rawClient.name) continue;
+      const cleanedName = cleanText(rawClient.name, FIELD_LIMITS.PROJECT_CLIENT_MAX);
+      if (!cleanedName) continue;
+      const c: Client = {
+        id: rawClient.id,
+        userId: LOCAL_USER_ID,
+        name: cleanedName,
+        createdAt: rawClient.createdAt || nowIso,
+        updatedAt: rawClient.updatedAt || nowIso,
+      };
+      clientsById.set(c.id, c);
+      clientsByNameLower.set(c.name.toLowerCase(), c);
+    }
+  }
+
+  const ensureClient = (preferredId: string | undefined, preferredName: string): Client => {
+    if (preferredId && clientsById.has(preferredId)) {
+      return clientsById.get(preferredId)!;
+    }
+    const cleanName =
+      cleanText(preferredName, FIELD_LIMITS.PROJECT_CLIENT_MAX) || 'Personal';
+    const existingByName = clientsByNameLower.get(cleanName.toLowerCase());
+    if (existingByName) return existingByName;
+
+    const created: Client = {
+      id: createValidId('client'),
+      userId: LOCAL_USER_ID,
+      name: cleanName,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    clientsById.set(created.id, created);
+    clientsByNameLower.set(created.name.toLowerCase(), created);
+    return created;
+  };
+
   const projects: Project[] = Array.isArray(parsed.projects)
-    ? parsed.projects.filter((p): p is Project => Boolean(p && p.id && p.name))
+    ? parsed.projects
+        .filter((p): p is Project => Boolean(p && p.id && p.name))
+        .map((p) => {
+          const linkedClient = ensureClient(p.clientId, p.client || 'Personal');
+          const billingType: BillingType =
+            p.billingType === 'fixed' ? 'fixed' : 'hourly';
+          return {
+            ...p,
+            clientId: linkedClient.id,
+            client: linkedClient.name,
+            billingType,
+            hourlyRate: clampNumber(
+              Number(p.hourlyRate ?? 0),
+              0,
+              FIELD_LIMITS.MAX_HOURLY_RATE
+            ),
+            fixedAmount: clampNumber(
+              Number(p.fixedAmount ?? 0),
+              0,
+              FIELD_LIMITS.MAX_FIXED_AMOUNT
+            ),
+            budgetHours: clampNumber(
+              Number(p.budgetHours ?? 0),
+              0,
+              FIELD_LIMITS.MAX_BUDGET_HOURS
+            ),
+          };
+        })
     : [];
+
+  const clients: Client[] = Array.from(clientsById.values()).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  );
 
   const tasks: Task[] = Array.isArray(parsed.tasks)
     ? parsed.tasks.filter((t): t is Task => Boolean(t && t.id && t.title))
@@ -198,8 +277,9 @@ export function normalizeWorkspaceData(
     : [];
 
   return {
-    version: 1,
+    version: 2,
     settings,
+    clients,
     projects: projects.sort((a, b) => a.name.localeCompare(b.name)),
     tasks,
     timeEntries: timeEntries.sort((a, b) => b.startTime.localeCompare(a.startTime)),
@@ -212,6 +292,34 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
   const now = new Date();
   const nowIso = now.toISOString();
 
+  const cNorthstar = createValidId('client');
+  const cMeridian = createValidId('client');
+  const cStudio = createValidId('client');
+
+  const clients: Client[] = [
+    {
+      id: cNorthstar,
+      userId: LOCAL_USER_ID,
+      name: 'Northstar Logistics',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: cMeridian,
+      userId: LOCAL_USER_ID,
+      name: 'Meridian Health',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: cStudio,
+      userId: LOCAL_USER_ID,
+      name: 'Internal Studio',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+
   const pCore = createValidId('proj');
   const pClient = createValidId('proj');
   const pDesign = createValidId('proj');
@@ -222,9 +330,12 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       id: pCore,
       userId: LOCAL_USER_ID,
       name: 'Core Platform v3',
-      client: 'Internal Product',
+      client: 'Internal Studio',
+      clientId: cStudio,
       color: '#2563EB',
+      billingType: 'hourly',
       hourlyRate: 120,
+      fixedAmount: 0,
       budgetHours: 60,
       status: 'active',
       createdAt: nowIso,
@@ -235,8 +346,11 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       userId: LOCAL_USER_ID,
       name: 'Northstar Analytics Portal',
       client: 'Northstar Logistics',
+      clientId: cNorthstar,
       color: '#0D9488',
-      hourlyRate: 145,
+      billingType: 'fixed',
+      hourlyRate: 0,
+      fixedAmount: 4800,
       budgetHours: 45,
       status: 'active',
       createdAt: nowIso,
@@ -247,8 +361,11 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       userId: LOCAL_USER_ID,
       name: 'Design System Audit',
       client: 'Meridian Health',
+      clientId: cMeridian,
       color: '#7C3AED',
-      hourlyRate: 130,
+      billingType: 'fixed',
+      hourlyRate: 0,
+      fixedAmount: 2400,
       budgetHours: 24,
       status: 'active',
       createdAt: nowIso,
@@ -257,10 +374,13 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
     {
       id: pOps,
       userId: LOCAL_USER_ID,
-      name: 'Operations & Planning',
-      client: 'Personal Studio',
-      color: '#64748B',
-      hourlyRate: 0,
+      name: 'Advisory & Retainer Support',
+      client: 'Northstar Logistics',
+      clientId: cNorthstar,
+      color: '#D97706',
+      billingType: 'hourly',
+      hourlyRate: 135,
+      fixedAmount: 0,
       budgetHours: 16,
       status: 'active',
       createdAt: nowIso,
@@ -635,8 +755,9 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
     .sort((a, b) => b.startTime.localeCompare(a.startTime));
 
   return {
-    version: 1,
+    version: 2,
     settings: existingSettings,
+    clients: clients.sort((a, b) => a.name.localeCompare(b.name)),
     projects: projects.sort((a, b) => a.name.localeCompare(b.name)),
     tasks,
     timeEntries,

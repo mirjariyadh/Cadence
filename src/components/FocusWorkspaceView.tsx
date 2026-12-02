@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { addDays, format, parseISO } from 'date-fns';
 import {
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -10,12 +11,16 @@ import {
   Circle,
   Minus,
   Pause,
+  Pencil,
   Play,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  formatCurrency,
+  formatDecimalHours,
   formatHoursMinutes,
   formatMinutesAsDuration,
   formatTimeRange,
@@ -24,6 +29,7 @@ import {
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
+  type BillingType,
   type Task,
   type TimerMode,
 } from '../types/models';
@@ -66,6 +72,7 @@ export function FocusWorkspaceView({
     stopAndSaveTimer,
     discardTimer,
     createProject,
+    updateProject,
     createTask,
     updateTaskEstimate,
     updateTaskDueDate,
@@ -84,12 +91,20 @@ export function FocusWorkspaceView({
   const [composerProjectId, setComposerProjectId] = useState('');
   const [showBacklog, setShowBacklog] = useState(false);
 
-  // First-run inline project creator state
+  // Inline billing editor for selected project
+  const [editingBilling, setEditingBilling] = useState(false);
+  const [editBillingType, setEditBillingType] = useState<BillingType>('hourly');
+  const [editAmountValue, setEditAmountValue] = useState('');
+
+  // First-run inline client + project creator state
+  const [firstClientName, setFirstClientName] = useState('');
   const [firstProjName, setFirstProjName] = useState('');
+  const [firstProjBillingType, setFirstProjBillingType] = useState<BillingType>('fixed');
+  const [firstProjAmount, setFirstProjAmount] = useState('2500');
   const [firstProjColor, setFirstProjColor] = useState<string>(PROJECT_PALETTE[0]);
   const [creatingFirstProj, setCreatingFirstProj] = useState(false);
 
-  // Inline hour editing state
+  // Inline task hour editing state
   const [editingHoursTaskId, setEditingHoursTaskId] = useState<string | null>(null);
   const [editingHoursValue, setEditingHoursValue] = useState('');
 
@@ -108,6 +123,10 @@ export function FocusWorkspaceView({
     return projects.find((p) => p.id === selectedProjectId) || null;
   }, [projects, selectedProjectId]);
 
+  useEffect(() => {
+    setEditingBilling(false);
+  }, [selectedProject?.id]);
+
   const targetComposerProjectId =
     selectedProject?.id || composerProjectId || activeProjects[0]?.id || '';
 
@@ -125,12 +144,45 @@ export function FocusWorkspaceView({
     setSelectedDateKey(toDateKey(next));
   };
 
+  // Lifetime tracked seconds for selected project (including live session!)
+  const selectedProjectLifetimeSeconds = useMemo(() => {
+    if (!selectedProject) return 0;
+    const saved = timeEntries
+      .filter((e) => e.projectId === selectedProject.id)
+      .reduce((sum, e) => sum + e.durationSeconds, 0);
+    const live =
+      activeTimer?.projectId === selectedProject.id ? elapsedSeconds : 0;
+    return saved + live;
+  }, [selectedProject, timeEntries, activeTimer, elapsedSeconds]);
+
+  // Project financial calculation (Project Basis -> Effective Hourly Rate; Hourly Basis -> Total Value)
+  const selectedProjectEconomics = useMemo(() => {
+    if (!selectedProject) return null;
+    const totalHours = selectedProjectLifetimeSeconds / 3600;
+    if (selectedProject.billingType === 'fixed') {
+      const effectiveRate =
+        totalHours > 0 ? selectedProject.fixedAmount / totalHours : null;
+      return {
+        billingType: 'fixed' as const,
+        projectValue: selectedProject.fixedAmount,
+        totalHours,
+        effectiveHourlyRate: effectiveRate,
+      };
+    }
+    const totalEarned = totalHours * selectedProject.hourlyRate;
+    return {
+      billingType: 'hourly' as const,
+      hourlyRate: selectedProject.hourlyRate,
+      totalHours,
+      totalEarnedValue: totalEarned,
+    };
+  }, [selectedProject, selectedProjectLifetimeSeconds]);
+
   // Tasks scheduled for the selected day (filtered by selected project when one is chosen)
   const dayTasks = useMemo(() => {
     return tasks
       .filter((t) => {
         if (selectedProject && t.projectId !== selectedProject.id) return false;
-        // Include tasks scheduled for this date, or tasks completed on this date
         const matchesDue = t.dueDate === selectedDateKey;
         const completedOnDay =
           t.status === 'done' &&
@@ -140,7 +192,6 @@ export function FocusWorkspaceView({
         return matchesDue || completedOnDay;
       })
       .sort((a, b) => {
-        // Active timer task first, then open tasks, then done tasks
         const aRunning = activeTimer?.taskId === a.id ? 0 : 1;
         const bRunning = activeTimer?.taskId === b.id ? 0 : 1;
         if (aRunning !== bRunning) return aRunning - bRunning;
@@ -327,19 +378,53 @@ export function FocusWorkspaceView({
     }
   };
 
+  const openInlineBillingEditor = () => {
+    if (!selectedProject) return;
+    setEditBillingType(selectedProject.billingType);
+    setEditAmountValue(
+      String(
+        selectedProject.billingType === 'fixed'
+          ? selectedProject.fixedAmount
+          : selectedProject.hourlyRate
+      )
+    );
+    setEditingBilling(true);
+  };
+
+  const handleSaveInlineBilling = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    const numericVal = Math.max(0, parseFloat(editAmountValue) || 0);
+    await updateProject(selectedProject.id, {
+      name: selectedProject.name,
+      client: selectedProject.client,
+      clientId: selectedProject.clientId,
+      color: selectedProject.color,
+      billingType: editBillingType,
+      hourlyRate: editBillingType === 'hourly' ? numericVal : 0,
+      fixedAmount: editBillingType === 'fixed' ? numericVal : 0,
+      budgetHours: selectedProject.budgetHours,
+    });
+    setEditingBilling(false);
+  };
+
   const handleCreateFirstProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstProjName.trim()) return;
     setCreatingFirstProj(true);
     try {
+      const amount = Math.max(0, parseFloat(firstProjAmount) || 0);
       const id = await createProject({
         name: firstProjName.trim(),
-        client: 'Personal',
+        client: firstClientName.trim() || 'Personal',
         color: firstProjColor,
-        hourlyRate: settings.defaultHourlyRate,
-        budgetHours: 40,
+        billingType: firstProjBillingType,
+        hourlyRate: firstProjBillingType === 'hourly' ? amount : 0,
+        fixedAmount: firstProjBillingType === 'fixed' ? amount : 0,
+        budgetHours: 0,
       });
       setFirstProjName('');
+      setFirstClientName('');
       onSelectProject(id);
     } finally {
       setCreatingFirstProj(false);
@@ -360,14 +445,31 @@ export function FocusWorkspaceView({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
         <div className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8">
           <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-            Create your first project
+            Create your first client &amp; project
           </h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg">
-            Add a project to organize your daily task-wise hours, build a quick to-do list, and
-            track live working sessions with the focus watch.
+            Organize projects under clients, choose either Project Basis (fixed total value) or
+            Hourly Basis (rate per hour), and track your tasks and effective earnings automatically.
           </p>
 
-          <form onSubmit={(e) => void handleCreateFirstProject(e)} className="mt-6 space-y-4 max-w-md">
+          <form
+            onSubmit={(e) => void handleCreateFirstProject(e)}
+            className="mt-6 space-y-4 max-w-md"
+          >
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                Client Name
+              </label>
+              <input
+                type="text"
+                maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                value={firstClientName}
+                onChange={(e) => setFirstClientName(e.target.value)}
+                placeholder="e.g., Northstar Logistics, Acme Corp"
+                className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+              />
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
                 Project Name
@@ -378,9 +480,63 @@ export function FocusWorkspaceView({
                 maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
                 value={firstProjName}
                 onChange={(e) => setFirstProjName(e.target.value)}
-                placeholder="e.g., Product Design, Client App, Deep Research"
+                placeholder="e.g., Website Redesign, Analytics Dashboard"
                 className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
               />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  Job Type
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFirstProjBillingType('fixed');
+                      setFirstProjAmount('2500');
+                    }}
+                    className={`py-2 text-xs font-medium rounded-lg transition-colors ${
+                      firstProjBillingType === 'fixed'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Project Basis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFirstProjBillingType('hourly');
+                      setFirstProjAmount(String(settings.defaultHourlyRate));
+                    }}
+                    className={`py-2 text-xs font-medium rounded-lg transition-colors ${
+                      firstProjBillingType === 'hourly'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Hourly Basis
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  {firstProjBillingType === 'fixed'
+                    ? 'Total Project Value (USD)'
+                    : 'Hourly Rate (USD/hr)'}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={firstProjAmount}
+                  onChange={(e) => setFirstProjAmount(e.target.value)}
+                  className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                />
+              </div>
             </div>
 
             <div>
@@ -419,7 +575,7 @@ export function FocusWorkspaceView({
                 onClick={() => void loadSampleWorkspace()}
                 className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-xl transition-colors"
               >
-                Load Sample Projects
+                Load Sample Clients &amp; Projects
               </button>
             </div>
           </form>
@@ -452,7 +608,7 @@ export function FocusWorkspaceView({
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-      {/* Left Primary Column: Daily Task-Wise Hours & Minimalist To-Do List */}
+      {/* Left Primary Column: Project Financial Tracking + Daily Task-Wise To-Do List */}
       <div className="xl:col-span-7 space-y-6 min-w-0">
         {/* Clean Date Switcher & Daily Summary */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -503,10 +659,23 @@ export function FocusWorkspaceView({
 
         {/* Selected Project Workspace Surface */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-          {/* Project Header */}
+          {/* Project Header + Live Value / Effective Rate Strip */}
           <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
+                {selectedProject ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    {selectedProject.client || 'Personal'} ·{' '}
+                    {selectedProject.billingType === 'fixed'
+                      ? 'Project Basis'
+                      : 'Hourly Basis'}
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
+                    All Clients
+                  </p>
+                )}
+
                 <div className="flex items-center gap-2.5">
                   {selectedProject && (
                     <span
@@ -519,30 +688,189 @@ export function FocusWorkspaceView({
                     {selectedProject ? selectedProject.name : 'All Active Projects'}
                   </h2>
                 </div>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  {dayTasks.length === 0
-                    ? 'No tasks scheduled for this day yet'
-                    : `${completedDayCount} of ${dayTasks.length} completed · ${formatMinutesAsDuration(
-                        plannedDayMinutes
-                      )} planned`}
-                </p>
               </div>
 
-              {selectedProject &&
-                (!activeTimer || activeTimer.projectId !== selectedProject.id) && (
+              <div className="flex items-center gap-2 shrink-0">
+                {selectedProject && !editingBilling && (
                   <button
                     type="button"
-                    onClick={() => void handleStartSelectedProject()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    onClick={openInlineBillingEditor}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Start Project</span>
+                    <Pencil className="w-3 h-3" />
+                    <span>Pricing</span>
                   </button>
                 )}
+
+                {selectedProject &&
+                  (!activeTimer || activeTimer.projectId !== selectedProject.id) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleStartSelectedProject()}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Start Project</span>
+                    </button>
+                  )}
+              </div>
             </div>
+
+            {/* Inline Quick Billing Switcher (Project Basis vs Hourly Basis) */}
+            {selectedProject && editingBilling && (
+              <form
+                onSubmit={(e) => void handleSaveInlineBilling(e)}
+                className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2.5"
+              >
+                <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditBillingType('fixed');
+                      if (editBillingType !== 'fixed' && !selectedProject.fixedAmount) {
+                        setEditAmountValue('2000');
+                      }
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      editBillingType === 'fixed'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Project Basis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditBillingType('hourly');
+                      if (editBillingType !== 'hourly' && !selectedProject.hourlyRate) {
+                        setEditAmountValue(String(settings.defaultHourlyRate));
+                      }
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      editBillingType === 'hourly'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Hourly Basis
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
+                  <span className="text-xs text-slate-400 dark:text-slate-500 mr-1.5">
+                    {editBillingType === 'fixed' ? 'Project Value $' : 'Hourly Rate $'}
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={editAmountValue}
+                    onChange={(e) => setEditAmountValue(e.target.value)}
+                    className="w-24 font-mono tabular-nums text-xs font-semibold bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                  />
+                  {editBillingType === 'hourly' && (
+                    <span className="text-xs text-slate-400 dark:text-slate-500 ml-1">/hr</span>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingBilling(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                  aria-label="Cancel pricing edit"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            )}
+
+            {/* Live Project Economics Summary (Project Basis vs Hourly Basis) */}
+            {selectedProject && selectedProjectEconomics && !editingBilling && (
+              <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-4">
+                {selectedProjectEconomics.billingType === 'fixed' ? (
+                  <>
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Project Value
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
+                        {formatCurrency(selectedProjectEconomics.projectValue)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Hours Tracked
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
+                        {formatDecimalHours(selectedProjectLifetimeSeconds, 2)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Effective Hourly Rate
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-emerald-600 dark:text-emerald-400">
+                        {selectedProjectEconomics.effectiveHourlyRate !== null
+                          ? `${formatCurrency(selectedProjectEconomics.effectiveHourlyRate, 2)}/h`
+                          : '—'}
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Hourly Rate
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
+                        {formatCurrency(selectedProjectEconomics.hourlyRate)}/h
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Hours Tracked
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
+                        {formatDecimalHours(selectedProjectLifetimeSeconds, 2)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Total Project Value
+                      </p>
+                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-emerald-600 dark:text-emerald-400">
+                        {formatCurrency(selectedProjectEconomics.totalEarnedValue, 2)}
+                      </p>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Clean Daily Progress Hairline Bar */}
             <div className="mt-4">
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
+                <span>
+                  {dayTasks.length === 0
+                    ? 'No tasks scheduled for this day yet'
+                    : `${completedDayCount} of ${dayTasks.length} tasks done`}
+                </span>
+                <span className="font-mono tabular-nums">
+                  {dayProgressPercent}% of today&apos;s plan
+                </span>
+              </div>
               <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                 <div
                   className="h-full rounded-full transition-all duration-500"
@@ -569,11 +897,11 @@ export function FocusWorkspaceView({
                   value={targetComposerProjectId}
                   onChange={(e) => setComposerProjectId(e.target.value)}
                   aria-label="Project for new task"
-                  className="min-h-[40px] sm:w-40 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="min-h-[40px] sm:w-44 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 >
                   {activeProjects.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}
+                      {p.client ? `${p.client} · ${p.name}` : p.name}
                     </option>
                   ))}
                 </select>
@@ -584,7 +912,7 @@ export function FocusWorkspaceView({
                 maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
                 value={newTaskTitle}
                 onChange={(e) => setNewTaskTitle(e.target.value)}
-                placeholder="Add a task for this day..."
+                placeholder="Add a task to this project's to-do list..."
                 className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               />
 
@@ -658,7 +986,7 @@ export function FocusWorkspaceView({
                 Your plan for {isSelectedToday ? 'today' : formattedSelectedDate} is clear
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                Type a task above, pick how many hours you want to spend on it, and click Add or
+                Add a task above, set how many hours you want to spend on it, and click Add or
                 Start.
               </p>
             </div>
@@ -689,7 +1017,6 @@ export function FocusWorkspaceView({
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      {/* Done Toggle */}
                       <button
                         type="button"
                         onClick={() =>
@@ -705,7 +1032,6 @@ export function FocusWorkspaceView({
                         )}
                       </button>
 
-                      {/* Task Title + Project + Progress */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
@@ -738,7 +1064,9 @@ export function FocusWorkspaceView({
                                   style={{ backgroundColor: proj.color }}
                                   aria-hidden="true"
                                 />
-                                <span className="truncate">{proj.name}</span>
+                                <span className="truncate">
+                                  {proj.client ? `${proj.client} · ${proj.name}` : proj.name}
+                                </span>
                               </span>
                               <span aria-hidden="true">·</span>
                             </>
@@ -826,7 +1154,6 @@ export function FocusWorkspaceView({
                         )}
                       </div>
 
-                      {/* Start / Pause Task Button */}
                       <button
                         type="button"
                         onClick={() => void handleToggleTaskTimer(task)}
@@ -851,7 +1178,6 @@ export function FocusWorkspaceView({
                         )}
                       </button>
 
-                      {/* Delete Task */}
                       <button
                         type="button"
                         onClick={() => void deleteTask(task.id)}
@@ -915,7 +1241,8 @@ export function FocusWorkspaceView({
                           onClick={() => void updateTaskDueDate(task.id, selectedDateKey)}
                           className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium whitespace-nowrap shrink-0"
                         >
-                          Schedule for {isSelectedToday ? 'today' : format(parseISO(selectedDateKey), 'MMM d')}
+                          Schedule for{' '}
+                          {isSelectedToday ? 'today' : format(parseISO(selectedDateKey), 'MMM d')}
                         </button>
                       </li>
                     );

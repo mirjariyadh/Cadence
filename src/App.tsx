@@ -19,7 +19,7 @@ const TAB_TITLES: Record<WorkspaceTab, string> = {
   focus: 'Focus Watch',
   overview: 'Overview',
   timer: 'Time Logs',
-  projects: 'All Projects',
+  projects: 'Clients & Projects',
   reports: 'Weekly Report',
 };
 
@@ -155,7 +155,7 @@ function WorkspaceShell() {
               {activeTab === 'focus' && selectedProject ? (
                 <>
                   <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
-                    {TAB_TITLES[activeTab]}
+                    {selectedProject.client || 'Personal'}
                   </span>
                   <span
                     className="text-slate-300 dark:text-slate-700 hidden sm:inline"

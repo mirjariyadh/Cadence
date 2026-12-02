@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  formatCurrency,
   formatDecimalHours,
   formatHoursMinutes,
   formatMinutesAsDuration,
@@ -22,6 +23,7 @@ import {
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
+  type BillingType,
   type Project,
   type Task,
   type TaskPriority,
@@ -47,6 +49,7 @@ const PRIORITY_LABELS: Record<TaskPriority, string> = {
 export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) {
   const {
     settings,
+    clients,
     projects,
     tasks,
     timeEntries,
@@ -83,7 +86,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const [pName, setPName] = useState('');
   const [pClient, setPClient] = useState('');
   const [pColor, setPColor] = useState<string>(PROJECT_PALETTE[0]);
+  const [pBillingType, setPBillingType] = useState<BillingType>('fixed');
   const [pRate, setPRate] = useState('95');
+  const [pFixedAmount, setPFixedAmount] = useState('2000');
   const [pBudget, setPBudget] = useState('40');
   const [savingProject, setSavingProject] = useState(false);
 
@@ -134,9 +139,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const openNewProjectModal = () => {
     setEditingProject(null);
     setPName('');
-    setPClient('');
+    setPClient(clients[0]?.name || '');
     setPColor(PROJECT_PALETTE[projects.length % PROJECT_PALETTE.length]);
+    setPBillingType('fixed');
     setPRate(String(settings?.defaultHourlyRate ?? 95));
+    setPFixedAmount('2000');
     setPBudget('40');
     setProjectModalOpen(true);
   };
@@ -146,7 +153,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     setPName(proj.name);
     setPClient(proj.client);
     setPColor(proj.color);
+    setPBillingType(proj.billingType || 'hourly');
     setPRate(String(proj.hourlyRate));
+    setPFixedAmount(String(proj.fixedAmount || 0));
     setPBudget(String(proj.budgetHours));
     setProjectModalOpen(true);
   };
@@ -158,9 +167,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     try {
       const payload = {
         name: pName.trim(),
-        client: pClient.trim(),
+        client: pClient.trim() || 'Personal',
         color: pColor,
-        hourlyRate: Number(pRate) || 0,
+        billingType: pBillingType,
+        hourlyRate: pBillingType === 'hourly' ? Number(pRate) || 0 : 0,
+        fixedAmount: pBillingType === 'fixed' ? Number(pFixedAmount) || 0 : 0,
         budgetHours: Number(pBudget) || 0,
       };
       if (editingProject) {
@@ -368,10 +379,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         </h3>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
-                        {project.client || 'Internal'} ·{' '}
-                        <span className="font-mono tabular-nums">
-                          {project.hourlyRate > 0 ? `$${project.hourlyRate}/h` : 'Non-billable'}
-                        </span>
+                        {project.client || 'Personal'} ·{' '}
+                        {project.billingType === 'fixed' ? 'Project Basis' : 'Hourly Basis'}
                         {project.status === 'archived' && ' · Archived'}
                       </p>
                     </div>
@@ -436,10 +445,57 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                    <div className="flex items-baseline justify-between text-xs">
+                  {/* Financial & Hour Economics */}
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      {project.billingType === 'fixed' ? (
+                        <>
+                          <div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Project Value
+                            </p>
+                            <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                              {formatCurrency(project.fixedAmount)}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Effective Rate
+                            </p>
+                            <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                              {loggedHours > 0
+                                ? `${formatCurrency(project.fixedAmount / loggedHours, 2)}/h`
+                                : '—'}
+                            </p>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Hourly Rate
+                            </p>
+                            <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                              {project.hourlyRate > 0
+                                ? `${formatCurrency(project.hourlyRate)}/h`
+                                : 'Non-billable'}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Total Value
+                            </p>
+                            <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                              {formatCurrency(loggedHours * project.hourlyRate, 2)}
+                            </p>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-baseline justify-between text-xs pt-1 border-t border-slate-100 dark:border-slate-800/70">
                       <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                        {formatDecimalHours(loggedSeconds)} logged
+                        {formatDecimalHours(loggedSeconds)} tracked
                       </span>
                       <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                         {project.budgetHours > 0
@@ -458,14 +514,16 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         />
                       </div>
                     )}
-                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-0.5">
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                       <span>
                         {openCount} open {openCount === 1 ? 'task' : 'tasks'}
                       </span>
                       {project.budgetHours > 0 && (
                         <span
                           className={`font-mono tabular-nums ${
-                            isOverBudget ? 'text-red-600 dark:text-red-400 font-medium' : 'text-slate-500 dark:text-slate-400'
+                            isOverBudget
+                              ? 'text-red-600 dark:text-red-400 font-medium'
+                              : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           {Math.round((loggedHours / project.budgetHours) * 100)}% used
@@ -796,37 +854,93 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
               <div>
                 <label htmlFor="proj-client" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Client or Team (Optional)
+                  Client
                 </label>
                 <input
                   id="proj-client"
                   type="text"
+                  list="client-name-suggestions"
                   maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
                   value={pClient}
                   onChange={(e) => setPClient(e.target.value)}
-                  placeholder="e.g. Northstar Logistics or Internal"
+                  placeholder="e.g. Northstar Logistics or Personal"
                   className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
+                <datalist id="client-name-suggestions">
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.name} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Job Billing Type
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setPBillingType('fixed')}
+                    className={`py-2 text-xs font-medium rounded-md transition-colors ${
+                      pBillingType === 'fixed'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Project Basis (Fixed Value)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPBillingType('hourly')}
+                    className={`py-2 text-xs font-medium rounded-md transition-colors ${
+                      pBillingType === 'hourly'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Hourly Basis
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="proj-rate" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Hourly Rate (USD)
-                  </label>
-                  <input
-                    id="proj-rate"
-                    type="number"
-                    min={0}
-                    max={FIELD_LIMITS.MAX_HOURLY_RATE}
-                    value={pRate}
-                    onChange={(e) => setPRate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  />
-                </div>
+                {pBillingType === 'fixed' ? (
+                  <div>
+                    <label htmlFor="proj-fixed" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Total Project Value (USD)
+                    </label>
+                    <input
+                      id="proj-fixed"
+                      type="number"
+                      min={0}
+                      max={FIELD_LIMITS.MAX_FIXED_AMOUNT}
+                      step="any"
+                      value={pFixedAmount}
+                      onChange={(e) => setPFixedAmount(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label htmlFor="proj-rate" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Hourly Rate (USD/hr)
+                    </label>
+                    <input
+                      id="proj-rate"
+                      type="number"
+                      min={0}
+                      max={FIELD_LIMITS.MAX_HOURLY_RATE}
+                      step="any"
+                      value={pRate}
+                      onChange={(e) => setPRate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                    />
+                  </div>
+                )}
+
                 <div>
                   <label htmlFor="proj-budget" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Hour Budget
+                    Hour Budget (Optional)
                   </label>
                   <input
                     id="proj-budget"

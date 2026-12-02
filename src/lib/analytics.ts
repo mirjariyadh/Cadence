@@ -161,13 +161,24 @@ export function buildWeeklyReport(
   const prevDeepWorkPercent =
     prevTotalSeconds > 0 ? Math.round((prevDeepWorkSeconds / prevTotalSeconds) * 100) : 0;
 
+  const getEffectiveProjectRate = (projectId: string): number => {
+    const proj = projectMap.get(projectId);
+    if (!proj) return settings?.defaultHourlyRate ?? 0;
+    if (proj.billingType === 'fixed') {
+      const lifetimeSecs = lifetimeSecondsByProject.get(projectId) ?? 0;
+      const lifetimeHrs = lifetimeSecs / 3600;
+      return lifetimeHrs > 0 ? proj.fixedAmount / lifetimeHrs : 0;
+    }
+    return proj.hourlyRate ?? 0;
+  };
+
   let billableSeconds = 0;
   let billableAmount = 0;
 
   for (const e of weekEntries) {
     if (e.billable) {
       billableSeconds += e.durationSeconds;
-      const rate = projectMap.get(e.projectId)?.hourlyRate ?? settings?.defaultHourlyRate ?? 0;
+      const rate = getEffectiveProjectRate(e.projectId);
       billableAmount += (e.durationSeconds / 3600) * rate;
     }
   }
@@ -260,7 +271,7 @@ export function buildWeeklyReport(
     existing.seconds += e.durationSeconds;
     if (e.billable) {
       existing.billableSeconds += e.durationSeconds;
-      const rate = projectMap.get(e.projectId)?.hourlyRate ?? 0;
+      const rate = getEffectiveProjectRate(e.projectId);
       existing.billableAmount += (e.durationSeconds / 3600) * rate;
     }
     projectWeekMap.set(e.projectId, existing);
@@ -278,17 +289,18 @@ export function buildWeeklyReport(
       const tasksCompletedThisWeek = completedTasks.filter(
         (t) => t.projectId === projectId
       ).length;
+      const effectiveRate = Math.round(getEffectiveProjectRate(projectId) * 100) / 100;
 
       return {
         projectId,
         name: proj?.name ?? 'Deleted Project',
-        client: proj?.client || 'Internal',
+        client: proj?.client || 'Personal',
         color: proj?.color ?? '#64748B',
         seconds: agg.seconds,
         sharePercent: totalSeconds > 0 ? Math.round((agg.seconds / totalSeconds) * 100) : 0,
         billableSeconds: agg.billableSeconds,
         billableAmount: Math.round(agg.billableAmount * 100) / 100,
-        hourlyRate: proj?.hourlyRate ?? 0,
+        hourlyRate: effectiveRate,
         budgetHours,
         lifetimeHours,
         budgetUsedPercent,
@@ -462,11 +474,15 @@ export function buildWeeklyCsv(
     'Billable Value (USD)',
   ];
 
+  const allocationRateMap = new Map(
+    report.projectAllocations.map((a) => [a.projectId, a.hourlyRate])
+  );
+
   const rows = report.weekEntries.map((entry) => {
     const project = projectMap.get(entry.projectId);
     const task = entry.taskId ? taskMap.get(entry.taskId) : undefined;
     const hours = entry.durationSeconds / 3600;
-    const rate = project?.hourlyRate ?? 0;
+    const rate = allocationRateMap.get(entry.projectId) ?? project?.hourlyRate ?? 0;
     const value = entry.billable ? hours * rate : 0;
 
     return [

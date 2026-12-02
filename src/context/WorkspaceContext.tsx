@@ -22,6 +22,8 @@ import {
 import {
   FIELD_LIMITS,
   type ActiveTimer,
+  type BillingType,
+  type Client,
   type Project,
   type ProjectStatus,
   type Task,
@@ -35,6 +37,7 @@ import {
 interface WorkspaceContextValue {
   dataLoading: boolean;
   settings: UserSettings;
+  clients: Client[];
   projects: Project[];
   tasks: Task[];
   timeEntries: TimeEntry[];
@@ -49,6 +52,9 @@ interface WorkspaceContextValue {
   ) => Promise<void>;
   stopAndSaveTimer: (overrideProjectId?: string) => Promise<void>;
   discardTimer: () => Promise<void>;
+  createClient: (name: string) => Promise<string>;
+  renameClient: (clientId: string, name: string) => Promise<void>;
+  deleteClient: (clientId: string) => Promise<void>;
   createProject: (input: ProjectInput) => Promise<string>;
   updateProject: (projectId: string, input: ProjectInput) => Promise<void>;
   toggleProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
@@ -289,15 +295,34 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         prev.projects[0]?.id ||
         '';
 
+      let nextClients = prev.clients;
       if (!resolvedProjectId) {
         resolvedProjectId = createValidId('proj');
+        let personalClient = prev.clients.find(
+          (c) => c.name.toLowerCase() === 'personal'
+        );
+        if (!personalClient) {
+          personalClient = {
+            id: createValidId('client'),
+            userId: LOCAL_USER_ID,
+            name: 'Personal',
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          nextClients = [...prev.clients, personalClient].sort((a, b) =>
+            a.name.localeCompare(b.name)
+          );
+        }
         const defaultProj: Project = {
           id: resolvedProjectId,
           userId: LOCAL_USER_ID,
           name: 'General Work',
-          client: 'Personal',
+          client: personalClient.name,
+          clientId: personalClient.id,
           color: '#2563EB',
+          billingType: 'hourly',
           hourlyRate: prev.settings.defaultHourlyRate,
+          fixedAmount: 0,
           budgetHours: 40,
           status: 'active',
           createdAt: nowIso,
@@ -333,6 +358,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       return {
         ...prev,
+        clients: nextClients,
         projects: nextProjects,
         timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
           b.startTime.localeCompare(a.startTime)
@@ -346,30 +372,130 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setStore((prev) => ({ ...prev, activeTimer: null }));
   }, []);
 
+  // Client actions
+  const createClient = useCallback(async (rawName: string) => {
+    const name = cleanText(rawName, FIELD_LIMITS.PROJECT_CLIENT_MAX);
+    if (!name) throw new Error('Client name is required.');
+    const id = createValidId('client');
+    const nowIso = new Date().toISOString();
+
+    let resolvedId = id;
+    setStore((prev) => {
+      const existing = prev.clients.find(
+        (c) => c.name.toLowerCase() === name.toLowerCase()
+      );
+      if (existing) {
+        resolvedId = existing.id;
+        return prev;
+      }
+      const nextClient: Client = {
+        id,
+        userId: LOCAL_USER_ID,
+        name,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      return {
+        ...prev,
+        clients: [...prev.clients, nextClient].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        ),
+      };
+    });
+    return resolvedId;
+  }, []);
+
+  const renameClient = useCallback(async (clientId: string, rawName: string) => {
+    const name = cleanText(rawName, FIELD_LIMITS.PROJECT_CLIENT_MAX);
+    if (!name) return;
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      clients: prev.clients
+        .map((c) => (c.id === clientId ? { ...c, name, updatedAt: nowIso } : c))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      projects: prev.projects.map((p) =>
+        p.clientId === clientId ? { ...p, client: name, updatedAt: nowIso } : p
+      ),
+    }));
+  }, []);
+
+  const deleteClient = useCallback(async (clientId: string) => {
+    setStore((prev) => ({
+      ...prev,
+      clients: prev.clients.filter((c) => c.id !== clientId),
+      projects: prev.projects.map((p) =>
+        p.clientId === clientId ? { ...p, clientId: undefined, client: 'Unassigned' } : p
+      ),
+    }));
+  }, []);
+
   // Project actions
   const createProject = useCallback(async (input: ProjectInput) => {
     const id = createValidId('proj');
     const name = cleanText(input.name, FIELD_LIMITS.PROJECT_NAME_MAX);
     if (!name) throw new Error('Project name is required.');
     const nowIso = new Date().toISOString();
+    const billingType: BillingType = input.billingType === 'fixed' ? 'fixed' : 'hourly';
 
-    const newProj: Project = {
-      id,
-      userId: LOCAL_USER_ID,
-      name,
-      client: cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX),
-      color: cleanHexColor(input.color),
-      hourlyRate: clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE),
-      budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
-      status: 'active',
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
+    setStore((prev) => {
+      let nextClients = prev.clients;
+      let resolvedClient = input.clientId
+        ? prev.clients.find((c) => c.id === input.clientId)
+        : undefined;
 
-    setStore((prev) => ({
-      ...prev,
-      projects: [...prev.projects, newProj].sort((a, b) => a.name.localeCompare(b.name)),
-    }));
+      const requestedClientName =
+        cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX) ||
+        resolvedClient?.name ||
+        'Personal';
+
+      if (!resolvedClient) {
+        resolvedClient = prev.clients.find(
+          (c) => c.name.toLowerCase() === requestedClientName.toLowerCase()
+        );
+      }
+
+      if (!resolvedClient) {
+        resolvedClient = {
+          id: createValidId('client'),
+          userId: LOCAL_USER_ID,
+          name: requestedClientName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        nextClients = [...prev.clients, resolvedClient].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
+      }
+
+      const newProj: Project = {
+        id,
+        userId: LOCAL_USER_ID,
+        name,
+        client: resolvedClient.name,
+        clientId: resolvedClient.id,
+        color: cleanHexColor(input.color),
+        billingType,
+        hourlyRate:
+          billingType === 'hourly'
+            ? clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE)
+            : 0,
+        fixedAmount:
+          billingType === 'fixed'
+            ? clampNumber(Number(input.fixedAmount ?? 0), 0, FIELD_LIMITS.MAX_FIXED_AMOUNT)
+            : 0,
+        budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
+        status: 'active',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      return {
+        ...prev,
+        clients: nextClients,
+        projects: [...prev.projects, newProj].sort((a, b) => a.name.localeCompare(b.name)),
+      };
+    });
     return id;
   }, []);
 
@@ -377,25 +503,75 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const name = cleanText(input.name, FIELD_LIMITS.PROJECT_NAME_MAX);
     if (!name) throw new Error('Project name is required.');
     const nowIso = new Date().toISOString();
+    const billingType: BillingType = input.billingType === 'fixed' ? 'fixed' : 'hourly';
 
-    setStore((prev) => ({
-      ...prev,
-      projects: prev.projects
-        .map((p) =>
-          p.id === projectId
-            ? {
-                ...p,
-                name,
-                client: cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX),
-                color: cleanHexColor(input.color),
-                hourlyRate: clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE),
-                budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
-                updatedAt: nowIso,
-              }
-            : p
-        )
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    }));
+    setStore((prev) => {
+      let nextClients = prev.clients;
+      let resolvedClient = input.clientId
+        ? prev.clients.find((c) => c.id === input.clientId)
+        : undefined;
+
+      const requestedClientName =
+        cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX) ||
+        resolvedClient?.name ||
+        'Personal';
+
+      if (!resolvedClient) {
+        resolvedClient = prev.clients.find(
+          (c) => c.name.toLowerCase() === requestedClientName.toLowerCase()
+        );
+      }
+
+      if (!resolvedClient) {
+        resolvedClient = {
+          id: createValidId('client'),
+          userId: LOCAL_USER_ID,
+          name: requestedClientName,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        nextClients = [...prev.clients, resolvedClient].sort((a, b) =>
+          a.name.localeCompare(b.name)
+        );
+      }
+
+      return {
+        ...prev,
+        clients: nextClients,
+        projects: prev.projects
+          .map((p) =>
+            p.id === projectId
+              ? {
+                  ...p,
+                  name,
+                  client: resolvedClient!.name,
+                  clientId: resolvedClient!.id,
+                  color: cleanHexColor(input.color),
+                  billingType,
+                  hourlyRate:
+                    billingType === 'hourly'
+                      ? clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE)
+                      : 0,
+                  fixedAmount:
+                    billingType === 'fixed'
+                      ? clampNumber(
+                          Number(input.fixedAmount ?? 0),
+                          0,
+                          FIELD_LIMITS.MAX_FIXED_AMOUNT
+                        )
+                      : 0,
+                  budgetHours: clampNumber(
+                    Number(input.budgetHours),
+                    0,
+                    FIELD_LIMITS.MAX_BUDGET_HOURS
+                  ),
+                  updatedAt: nowIso,
+                }
+              : p
+          )
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      };
+    });
   }, []);
 
   const toggleProjectStatus = useCallback(async (projectId: string, status: ProjectStatus) => {
@@ -718,6 +894,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     () => ({
       dataLoading: false,
       settings: store.settings,
+      clients: store.clients,
       projects: store.projects,
       tasks: store.tasks,
       timeEntries: store.timeEntries,
@@ -730,6 +907,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
+      createClient,
+      renameClient,
+      deleteClient,
       createProject,
       updateProject,
       toggleProjectStatus,
@@ -760,6 +940,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
+      createClient,
+      renameClient,
+      deleteClient,
       createProject,
       updateProject,
       toggleProjectStatus,

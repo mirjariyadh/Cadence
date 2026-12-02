@@ -35,11 +35,12 @@ export function formatMinutesAsDuration(minutes: number): string {
   return `${h}h ${m}m`;
 }
 
-export function formatCurrency(amount: number): string {
+export function formatCurrency(amount: number, decimals = 0): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   }).format(Number.isFinite(amount) ? amount : 0);
 }
 
