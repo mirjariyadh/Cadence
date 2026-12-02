@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toDateKey } from '../lib/formatters';
 import {
   buildSampleWorkspaceData,
@@ -19,11 +19,13 @@ import {
   type TimeEntryInput,
   type WeeklySnapshotInput,
 } from '../lib/localStorageService';
+import { playNotificationSound } from '../lib/soundService';
 import {
   FIELD_LIMITS,
   type ActiveTimer,
   type BillingType,
   type Client,
+  type NotificationSoundPreset,
   type Project,
   type ProjectStatus,
   type Task,
@@ -33,6 +35,12 @@ import {
   type WeeklyReportSnapshot,
   type WorkspaceStoreData,
 } from '../types/models';
+
+export interface ActiveReminder {
+  id: string;
+  title: string;
+  subtitle: string;
+}
 
 interface WorkspaceContextValue {
   dataLoading: boolean;
@@ -44,6 +52,8 @@ interface WorkspaceContextValue {
   activeTimer: ActiveTimer | null;
   weeklySnapshots: WeeklyReportSnapshot[];
   elapsedSeconds: number;
+  activeReminder: ActiveReminder | null;
+  dismissReminder: () => void;
   startTimer: (input: StartTimerInput) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
@@ -74,7 +84,15 @@ interface WorkspaceContextValue {
   updateSettings: (
     updates: Pick<
       UserSettings,
-      'displayName' | 'weeklyTargetHours' | 'dailyTargetHours' | 'workweekStart' | 'defaultHourlyRate'
+      | 'displayName'
+      | 'weeklyTargetHours'
+      | 'dailyTargetHours'
+      | 'workweekStart'
+      | 'defaultHourlyRate'
+      | 'notificationSoundEnabled'
+      | 'notificationSoundPreset'
+      | 'notificationVolume'
+      | 'reminderIntervalMinutes'
     >
   ) => Promise<void>;
   loadSampleWorkspace: () => Promise<void>;
@@ -96,6 +114,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() =>
     computeElapsedSeconds(loadWorkspaceFromStorage().activeTimer)
   );
+  const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
+  const focusNotifiedSessionRef = useRef<string | null>(null);
+  const lastIntervalMarkerRef = useRef<{ sessionId: string; step: number }>({
+    sessionId: '',
+    step: 0,
+  });
+
+  const dismissReminder = useCallback(() => {
+    setActiveReminder(null);
+  }, []);
 
   // Persist changes to localStorage
   useEffect(() => {
@@ -149,6 +177,68 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       ? `Paused ${clock} · ${label} — Cadence`
       : `● ${clock} · ${label} — Cadence`;
   }, [store.activeTimer, store.projects, elapsedSeconds]);
+
+  // Reminder sound & subtle alert watcher (25m Focus end + periodic interval)
+  useEffect(() => {
+    const timer = store.activeTimer;
+    if (!timer || timer.isPaused) return;
+
+    const sessionId = timer.createdAt || String(timer.startedAtMs);
+    const proj = store.projects.find((p) => p.id === timer.projectId);
+    const subtitle = timer.description || proj?.name || 'Focus session';
+
+    const fireReminder = (title: string) => {
+      if (store.settings.notificationSoundEnabled) {
+        playNotificationSound(
+          store.settings.notificationSoundPreset,
+          store.settings.notificationVolume
+        );
+      }
+      setActiveReminder({
+        id: `${sessionId}_${Date.now()}`,
+        title,
+        subtitle,
+      });
+    };
+
+    // 1) 25-minute Focus countdown completion
+    if (
+      timer.mode === 'focus_25' &&
+      elapsedSeconds >= 25 * 60 &&
+      focusNotifiedSessionRef.current !== sessionId
+    ) {
+      focusNotifiedSessionRef.current = sessionId;
+      fireReminder('25m Focus session complete');
+      return;
+    }
+
+    // 2) Optional periodic reminder interval while tracking
+    const intervalMinutes = store.settings.reminderIntervalMinutes;
+    if (intervalMinutes > 0 && elapsedSeconds >= intervalMinutes * 60) {
+      const step = Math.floor(elapsedSeconds / (intervalMinutes * 60));
+      const prev = lastIntervalMarkerRef.current;
+      if (prev.sessionId !== sessionId || step > prev.step) {
+        lastIntervalMarkerRef.current = { sessionId, step };
+        const totalMins = step * intervalMinutes;
+        fireReminder(`${totalMins}m reminder`);
+      }
+    }
+  }, [
+    store.activeTimer,
+    store.projects,
+    store.settings.notificationSoundEnabled,
+    store.settings.notificationSoundPreset,
+    store.settings.notificationVolume,
+    store.settings.reminderIntervalMinutes,
+    elapsedSeconds,
+  ]);
+
+  // Auto-dismiss reminder toast after 12 seconds
+  useEffect(() => {
+    if (!activeReminder) return;
+    const timeout = window.setTimeout(() => setActiveReminder(null), 12000);
+    return () => window.clearTimeout(timeout);
+  }, [activeReminder]);
 
   // Timer actions
   const startTimer = useCallback(async (input: StartTimerInput) => {
@@ -842,10 +932,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     async (
       updates: Pick<
         UserSettings,
-        'displayName' | 'weeklyTargetHours' | 'dailyTargetHours' | 'workweekStart' | 'defaultHourlyRate'
+        | 'displayName'
+        | 'weeklyTargetHours'
+        | 'dailyTargetHours'
+        | 'workweekStart'
+        | 'defaultHourlyRate'
+        | 'notificationSoundEnabled'
+        | 'notificationSoundPreset'
+        | 'notificationVolume'
+        | 'reminderIntervalMinutes'
       >
     ) => {
       const nowIso = new Date().toISOString();
+      const validPresets: NotificationSoundPreset[] = ['chime', 'bell', 'pulse', 'soft', 'none'];
       setStore((prev) => ({
         ...prev,
         settings: {
@@ -869,6 +968,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             Number(updates.defaultHourlyRate),
             0,
             FIELD_LIMITS.MAX_HOURLY_RATE
+          ),
+          notificationSoundEnabled: Boolean(updates.notificationSoundEnabled),
+          notificationSoundPreset: validPresets.includes(updates.notificationSoundPreset)
+            ? updates.notificationSoundPreset
+            : 'chime',
+          notificationVolume: clampNumber(Math.round(Number(updates.notificationVolume)), 0, 100),
+          reminderIntervalMinutes: clampNumber(
+            Math.round(Number(updates.reminderIntervalMinutes)),
+            0,
+            240
           ),
           updatedAt: nowIso,
         },
@@ -901,6 +1010,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       activeTimer: store.activeTimer,
       weeklySnapshots: store.weeklySnapshots,
       elapsedSeconds,
+      activeReminder,
+      dismissReminder,
       startTimer,
       pauseTimer,
       resumeTimer,
@@ -934,6 +1045,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [
       store,
       elapsedSeconds,
+      activeReminder,
+      dismissReminder,
       startTimer,
       pauseTimer,
       resumeTimer,

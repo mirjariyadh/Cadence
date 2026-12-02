@@ -70,6 +70,7 @@ export function FocusWorkspaceView({
     discardTimer,
     createProject,
     updateProject,
+    deleteProject,
     createTask,
     setTaskStatus,
     deleteTask,
@@ -83,10 +84,11 @@ export function FocusWorkspaceView({
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskMinutes, setNewTaskMinutes] = useState<number>(60);
 
-  // Inline pricing editor state
+  // Inline pricing editor & delete project confirmation state
   const [editingBilling, setEditingBilling] = useState(false);
   const [editBillingType, setEditBillingType] = useState<BillingType>('fixed');
   const [editAmountValue, setEditAmountValue] = useState('');
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
 
   // First-run onboarding form state
   const [firstClientName, setFirstClientName] = useState('');
@@ -117,6 +119,7 @@ export function FocusWorkspaceView({
 
   useEffect(() => {
     setEditingBilling(false);
+    setConfirmDeleteProject(false);
   }, [selectedProject?.id]);
 
   // Keep local mode toggle synced with active timer
@@ -725,15 +728,52 @@ export function FocusWorkspaceView({
               </span>
             </div>
 
-            <div className="flex items-center gap-3">
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: selectedProject.color }}
-                aria-hidden="true"
-              />
-              <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                {selectedProject.name}
-              </h1>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: selectedProject.color }}
+                  aria-hidden="true"
+                />
+                <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                  {selectedProject.name}
+                </h1>
+              </div>
+
+              {!confirmDeleteProject ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteProject(true)}
+                  className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors shrink-0"
+                  aria-label={`Delete project ${selectedProject.name}`}
+                  title="Delete project"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Delete project?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteProject(false)}
+                    className="px-2 py-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 rounded"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void deleteProject(selectedProject.id);
+                      setConfirmDeleteProject(false);
+                    }}
+                    className="px-2.5 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-500 rounded-md transition-colors"
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Quiet inline project metrics (no cards, no pills, no duplicate buttons) */}

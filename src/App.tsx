@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { Bell, Menu, X } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
@@ -21,6 +21,8 @@ function WorkspaceShell() {
     projects,
     activeTimer,
     elapsedSeconds,
+    activeReminder,
+    dismissReminder,
     startTimer,
   } = useWorkspace();
 
@@ -162,6 +164,32 @@ function WorkspaceShell() {
         popoutTriggerNonce={popoutTriggerNonce}
         onPopoutStateChange={setIsPopoutOpen}
       />
+
+      {activeReminder && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 right-4 z-50 w-72 bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 no-print"
+        >
+          <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+              {activeReminder.title}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+              {activeReminder.subtitle}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={dismissReminder}
+            aria-label="Dismiss reminder"
+            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <OfflineIndicator />
 

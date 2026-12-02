@@ -5,6 +5,7 @@ export type ProjectStatus = 'active' | 'archived';
 export type BillingType = 'hourly' | 'fixed';
 export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';
 export type WorkweekStart = 'monday' | 'sunday';
+export type NotificationSoundPreset = 'chime' | 'bell' | 'pulse' | 'soft' | 'none';
 
 export type WorkspaceTab = 'focus' | 'overview' | 'timer' | 'projects' | 'reports';
 
@@ -57,6 +58,10 @@ export interface UserSettings {
   dailyTargetHours: number;
   workweekStart: WorkweekStart;
   defaultHourlyRate: number;
+  notificationSoundEnabled: boolean;
+  notificationSoundPreset: NotificationSoundPreset;
+  notificationVolume: number; // 0-100
+  reminderIntervalMinutes: number; // 0 = 25m Focus end only
   createdAt?: string;
   updatedAt?: string;
 }

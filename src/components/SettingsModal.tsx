@@ -10,6 +10,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import { useTheme, type ThemePreference } from '../context/ThemeContext';
@@ -26,7 +27,16 @@ import {
   saveBackupToDrive,
   type DriveBackupFile,
 } from '../lib/googleDriveService';
-import { FIELD_LIMITS, type WorkweekStart } from '../types/models';
+import {
+  NOTIFICATION_SOUND_OPTIONS,
+  playNotificationSound,
+  REMINDER_INTERVAL_OPTIONS,
+} from '../lib/soundService';
+import {
+  FIELD_LIMITS,
+  type NotificationSoundPreset,
+  type WorkweekStart,
+} from '../types/models';
 
 interface SettingsModalProps {
   open: boolean;
@@ -57,6 +67,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [dailyTargetHours, setDailyTargetHours] = useState('8');
   const [defaultHourlyRate, setDefaultHourlyRate] = useState('95');
   const [workweekStart, setWorkweekStart] = useState<WorkweekStart>('monday');
+  const [notificationSoundEnabled, setNotificationSoundEnabled] = useState(true);
+  const [notificationSoundPreset, setNotificationSoundPreset] =
+    useState<NotificationSoundPreset>('chime');
+  const [notificationVolume, setNotificationVolume] = useState(70);
+  const [reminderIntervalMinutes, setReminderIntervalMinutes] = useState(0);
   const [saving, setSaving] = useState(false);
 
   // Local JSON backup notice
@@ -97,6 +112,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setDailyTargetHours(String(settings.dailyTargetHours));
     setDefaultHourlyRate(String(settings.defaultHourlyRate));
     setWorkweekStart(settings.workweekStart);
+    setNotificationSoundEnabled(settings.notificationSoundEnabled);
+    setNotificationSoundPreset(settings.notificationSoundPreset);
+    setNotificationVolume(settings.notificationVolume);
+    setReminderIntervalMinutes(settings.reminderIntervalMinutes);
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -135,6 +154,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         dailyTargetHours: Number(dailyTargetHours) || 8,
         defaultHourlyRate: Number(defaultHourlyRate) || 0,
         workweekStart,
+        notificationSoundEnabled,
+        notificationSoundPreset,
+        notificationVolume,
+        reminderIntervalMinutes,
       });
       onClose();
     } finally {
@@ -447,6 +470,128 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Reminder & Notification Sound Settings */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Reminder &amp; Notification Sound
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Play a sound when 25m Focus finishes or a reminder interval elapses.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={notificationSoundEnabled}
+                aria-label="Toggle reminder notification sound"
+                onClick={() => setNotificationSoundEnabled((v) => !v)}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  notificationSoundEnabled
+                    ? 'bg-blue-600'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                    notificationSoundEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="settings-sound-preset"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Notification Sound
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    id="settings-sound-preset"
+                    value={notificationSoundPreset}
+                    disabled={!notificationSoundEnabled}
+                    onChange={(e) => {
+                      const next = e.target.value as NotificationSoundPreset;
+                      setNotificationSoundPreset(next);
+                      playNotificationSound(next, notificationVolume);
+                    }}
+                    className="flex-1 min-w-0 px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:opacity-50"
+                  >
+                    {NOTIFICATION_SOUND_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    disabled={!notificationSoundEnabled || notificationSoundPreset === 'none'}
+                    onClick={() =>
+                      playNotificationSound(notificationSoundPreset, notificationVolume)
+                    }
+                    title="Test notification sound"
+                    aria-label="Test notification sound"
+                    className="h-[38px] px-2.5 inline-flex items-center justify-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Test</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-reminder-interval"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Reminder Schedule
+                </label>
+                <select
+                  id="settings-reminder-interval"
+                  value={reminderIntervalMinutes}
+                  onChange={(e) => setReminderIntervalMinutes(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                >
+                  {REMINDER_INTERVAL_OPTIONS.map((opt) => (
+                    <option key={opt.minutes} value={opt.minutes}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <label
+                  htmlFor="settings-sound-volume"
+                  className="font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Sound Volume
+                </label>
+                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  {notificationVolume}%
+                </span>
+              </div>
+              <input
+                id="settings-sound-volume"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={!notificationSoundEnabled || notificationSoundPreset === 'none'}
+                value={notificationVolume}
+                onChange={(e) => setNotificationVolume(Number(e.target.value))}
+                className="w-full accent-blue-600 disabled:opacity-40 cursor-pointer"
+              />
             </div>
           </div>
 

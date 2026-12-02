@@ -9,6 +9,7 @@ import {
   Plus,
   Settings,
   Sun,
+  Trash2,
   Watch,
   X,
 } from 'lucide-react';
@@ -62,11 +63,17 @@ export function Sidebar({
     activeTimer,
     elapsedSeconds,
     createClient,
+    deleteClient,
     createProject,
+    deleteProject,
   } = useWorkspace();
 
   // Drill-down navigation state: null = Clients list, string = Active Client's Projects view
   const [activeClientId, setActiveClientId] = useState<string | null>(null);
+
+  // Inline delete confirmation state (no browser confirm popups)
+  const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
 
   // Inline client creation state
   const [addingClient, setAddingClient] = useState(false);
@@ -329,40 +336,93 @@ export function Sidebar({
                   const hasActiveTimer = group.projects.some(
                     (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
                   );
+                  const isConfirmingDelete = confirmDeleteClientId === group.id;
+                  const canDeleteClient = group.id !== '__unassigned__';
+
                   return (
                     <li key={group.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveClientId(group.id);
-                          setAddingProject(false);
-                        }}
-                        className={`group w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-left transition-colors ${
+                      <div
+                        className={`group flex items-center gap-1 rounded-md transition-colors ${
                           hasSelectedProject
                             ? 'text-slate-900 dark:text-slate-100 bg-slate-200/50 dark:bg-white/[0.05]'
                             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
                         }`}
                       >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                              hasActiveTimer
-                                ? 'bg-blue-500'
-                                : hasSelectedProject
-                                ? 'bg-slate-400 dark:bg-slate-400'
-                                : 'bg-slate-300 dark:bg-slate-700'
-                            }`}
-                            aria-hidden="true"
-                          />
-                          <span className="text-[13px] font-medium truncate">
-                            {group.name}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveClientId(group.id);
+                            setAddingProject(false);
+                            setConfirmDeleteClientId(null);
+                            setConfirmDeleteProjectId(null);
+                          }}
+                          className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                hasActiveTimer
+                                  ? 'bg-blue-500'
+                                  : hasSelectedProject
+                                  ? 'bg-slate-400 dark:bg-slate-400'
+                                  : 'bg-slate-300 dark:bg-slate-700'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span className="text-[13px] font-medium truncate">
+                              {group.name}
+                            </span>
                           </span>
-                        </span>
-                        <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
-                          <span>{group.projects.length}</span>
-                          <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
-                        </span>
-                      </button>
+                          <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                            <span>{group.projects.length}</span>
+                            <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                          </span>
+                        </button>
+
+                        {canDeleteClient && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteClientId(
+                                isConfirmingDelete ? null : group.id
+                              );
+                            }}
+                            aria-label={`Delete client ${group.name}`}
+                            title={`Delete ${group.name}`}
+                            className="mr-1 w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {isConfirmingDelete && (
+                        <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                            Delete client?
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteClientId(null)}
+                              className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void deleteClient(group.id);
+                                setConfirmDeleteClientId(null);
+                              }}
+                              className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </li>
                   );
                 })}
@@ -377,6 +437,8 @@ export function Sidebar({
               onClick={() => {
                 setActiveClientId(null);
                 setAddingProject(false);
+                setConfirmDeleteClientId(null);
+                setConfirmDeleteProjectId(null);
               }}
               className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
             >
@@ -384,24 +446,71 @@ export function Sidebar({
               <span>Back to Clients</span>
             </button>
 
-            <div className="px-2.5 mb-2.5 flex items-center justify-between gap-2">
+            <div className="px-2.5 mb-2.5 flex items-center justify-between gap-1.5">
               <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {activeClientGroup.name}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAddingProject((v) => !v);
-                  setNewProjName('');
-                  setNewProjBillingType('fixed');
-                  setNewProjAmount('1500');
-                }}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3 h-3" />
-                <span>Add Project</span>
-              </button>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingProject((v) => !v);
+                    setNewProjName('');
+                    setNewProjBillingType('fixed');
+                    setNewProjAmount('1500');
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add Project</span>
+                </button>
+                {activeClientGroup.id !== '__unassigned__' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmDeleteClientId(
+                        confirmDeleteClientId === activeClientGroup.id
+                          ? null
+                          : activeClientGroup.id
+                      )
+                    }
+                    aria-label={`Delete client ${activeClientGroup.name}`}
+                    title={`Delete ${activeClientGroup.name}`}
+                    className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
+
+            {confirmDeleteClientId === activeClientGroup.id && (
+              <div className="mb-3 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                  Delete {activeClientGroup.name}?
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteClientId(null)}
+                    className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void deleteClient(activeClientGroup.id);
+                      setConfirmDeleteClientId(null);
+                      setActiveClientId(null);
+                    }}
+                    className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            )}
 
             {addingProject && (
               <form
@@ -516,42 +625,89 @@ export function Sidebar({
                   const totalSecs = projectSecondsMap.get(project.id) || 0;
                   const isTrackingThis =
                     activeTimer?.projectId === project.id && !activeTimer.isPaused;
+                  const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
 
                   return (
                     <li key={project.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectProject(project.id);
-                          onSelectTab('focus');
-                          onCloseMobile();
-                        }}
-                        className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-left transition-colors ${
+                      <div
+                        className={`group flex items-center gap-1 rounded-md transition-colors ${
                           isSelected
                             ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
                             : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200'
                         }`}
                       >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: project.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="text-[13px] font-medium truncate">
-                            {project.name}
-                          </span>
-                        </span>
-                        <span
-                          className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                            isTrackingThis
-                              ? 'text-blue-600 dark:text-blue-400 font-medium'
-                              : 'text-slate-400 dark:text-slate-500'
-                          }`}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectProject(project.id);
+                            onSelectTab('focus');
+                            onCloseMobile();
+                          }}
+                          className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
                         >
-                          {formatDecimalHours(totalSecs, 1)}
-                        </span>
-                      </button>
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: project.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="text-[13px] font-medium truncate">
+                              {project.name}
+                            </span>
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                              isTrackingThis
+                                ? 'text-blue-600 dark:text-blue-400 font-medium'
+                                : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {formatDecimalHours(totalSecs, 1)}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteProjectId(
+                              isConfirmingProjDelete ? null : project.id
+                            );
+                          }}
+                          aria-label={`Delete project ${project.name}`}
+                          title={`Delete ${project.name}`}
+                          className="mr-1 w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {isConfirmingProjDelete && (
+                        <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                            Delete project?
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteProjectId(null)}
+                              className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void deleteProject(project.id);
+                                setConfirmDeleteProjectId(null);
+                              }}
+                              className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </li>
                   );
                 })}

@@ -5,6 +5,7 @@ import {
   type ActiveTimer,
   type BillingType,
   type Client,
+  type NotificationSoundPreset,
   type Project,
   type Task,
   type TaskPriority,
@@ -114,6 +115,10 @@ export function createDefaultSettings(): UserSettings {
     dailyTargetHours: 8,
     workweekStart: 'monday' as WorkweekStart,
     defaultHourlyRate: 95,
+    notificationSoundEnabled: true,
+    notificationSoundPreset: 'chime',
+    notificationVolume: 70,
+    reminderIntervalMinutes: 0,
     createdAt: now,
     updatedAt: now,
   };
@@ -177,6 +182,27 @@ export function normalizeWorkspaceData(
       Number(parsed.settings?.defaultHourlyRate ?? defaults.defaultHourlyRate),
       0,
       FIELD_LIMITS.MAX_HOURLY_RATE
+    ),
+    notificationSoundEnabled:
+      typeof parsed.settings?.notificationSoundEnabled === 'boolean'
+        ? parsed.settings.notificationSoundEnabled
+        : defaults.notificationSoundEnabled,
+    notificationSoundPreset: (
+      ['chime', 'bell', 'pulse', 'soft', 'none'] as NotificationSoundPreset[]
+    ).includes(parsed.settings?.notificationSoundPreset as NotificationSoundPreset)
+      ? (parsed.settings!.notificationSoundPreset as NotificationSoundPreset)
+      : defaults.notificationSoundPreset,
+    notificationVolume: clampNumber(
+      Number(parsed.settings?.notificationVolume ?? defaults.notificationVolume),
+      0,
+      100
+    ),
+    reminderIntervalMinutes: clampNumber(
+      Math.round(
+        Number(parsed.settings?.reminderIntervalMinutes ?? defaults.reminderIntervalMinutes)
+      ),
+      0,
+      240
     ),
     createdAt: parsed.settings?.createdAt || defaults.createdAt,
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
