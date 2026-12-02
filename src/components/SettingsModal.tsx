@@ -5,10 +5,14 @@ import {
   CloudUpload,
   Download,
   LogOut,
+  Monitor,
+  Moon,
+  Sun,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { useTheme, type ThemePreference } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
   BACKUP_FILENAME,
@@ -44,6 +48,7 @@ function formatModifiedTime(iso?: string): string {
 }
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
+  const { theme, setTheme } = useTheme();
   const { settings, updateSettings, exportWorkspaceJson, importWorkspaceJson } = useWorkspace();
 
   const [displayName, setDisplayName] = useState('');
@@ -288,20 +293,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/60 p-4 no-print overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
     >
-      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden my-auto">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 id="settings-modal-title" className="text-base font-semibold text-slate-900">
+      <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden my-auto">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h2 id="settings-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Targets &amp; Backup Settings
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+            className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
             aria-label="Close settings"
           >
             <X className="w-4 h-4" />
@@ -310,7 +315,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           <div>
-            <label htmlFor="settings-name" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="settings-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Report Author Name
             </label>
             <input
@@ -319,14 +324,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               maxLength={FIELD_LIMITS.DISPLAY_NAME_MAX}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               required
             />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="settings-weekly" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="settings-weekly" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Weekly Goal (Hours)
               </label>
               <input
@@ -337,13 +342,13 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 step="0.5"
                 value={weeklyTargetHours}
                 onChange={(e) => setWeeklyTargetHours(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               />
             </div>
 
             <div>
-              <label htmlFor="settings-daily" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="settings-daily" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Daily Goal (Hours)
               </label>
               <input
@@ -354,7 +359,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 step="0.5"
                 value={dailyTargetHours}
                 onChange={(e) => setDailyTargetHours(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               />
             </div>
@@ -362,7 +367,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="settings-rate" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="settings-rate" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Default Rate (USD/h)
               </label>
               <input
@@ -373,20 +378,20 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 step="1"
                 value={defaultHourlyRate}
                 onChange={(e) => setDefaultHourlyRate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               />
             </div>
 
             <div>
-              <label htmlFor="settings-weekstart" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="settings-weekstart" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Workweek Starts On
               </label>
               <select
                 id="settings-weekstart"
                 value={workweekStart}
                 onChange={(e) => setWorkweekStart(e.target.value as WorkweekStart)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 <option value="monday">Monday</option>
                 <option value="sunday">Sunday</option>
@@ -394,14 +399,48 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
           </div>
 
+          {/* Appearance Theme Selector */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+            <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
+              Appearance
+            </span>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {(
+                [
+                  { id: 'light', label: 'Light', icon: Sun },
+                  { id: 'dark', label: 'Dark', icon: Moon },
+                  { id: 'system', label: 'System', icon: Monitor },
+                ] as Array<{ id: ThemePreference; label: string; icon: typeof Sun }>
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = theme === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTheme(opt.id)}
+                    className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Optional Google Drive Cloud Backup */}
-          <div className="pt-4 border-t border-slate-200 space-y-3">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-semibold text-slate-900">
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                   Google Drive Backup (Optional)
                 </p>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Save or restore <span className="font-mono">{BACKUP_FILENAME}</span> in your Google Drive.
                 </p>
               </div>
@@ -410,7 +449,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   type="button"
                   disabled={driveBusy}
                   onClick={() => void handleDisconnectDrive()}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Disconnect
@@ -423,7 +462,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 type="button"
                 disabled={driveBusy}
                 onClick={() => void handleConnectDrive()}
-                className="w-full min-h-[42px] inline-flex items-center justify-center gap-3 px-4 py-2 text-sm font-medium text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-3 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
                 <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
                   <path
@@ -446,12 +485,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <span>{driveBusy ? 'Connecting...' : 'Sign in with Google'}</span>
               </button>
             ) : (
-              <div className="space-y-3 bg-slate-50 border border-slate-200 rounded-lg p-3.5">
+              <div className="space-y-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-slate-800 truncate">
+                  <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
                     {driveUser?.email || driveUser?.displayName || 'Connected to Google Drive'}
                   </span>
-                  <span className="text-slate-500 whitespace-nowrap shrink-0">
+                  <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
                     {driveFile
                       ? `Updated ${formatModifiedTime(driveFile.modifiedTime)}`
                       : 'No backup yet'}
@@ -460,8 +499,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
                 {/* Inline explicit confirmation dialog for overwriting, restoring, or deleting */}
                 {pendingConfirm && (
-                  <div className="p-3 bg-white border border-amber-300 rounded-lg space-y-2.5">
-                    <p className="text-xs text-slate-800 leading-relaxed">
+                  <div className="p-3 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg space-y-2.5">
+                    <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
                       {pendingConfirm === 'overwrite' &&
                         `Overwrite "${BACKUP_FILENAME}" in Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with your current workspace data?`}
                       {pendingConfirm === 'restore' &&
@@ -473,7 +512,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                       <button
                         type="button"
                         onClick={() => setPendingConfirm(null)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-md"
+                        className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md"
                       >
                         Cancel
                       </button>
@@ -506,7 +545,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     type="button"
                     disabled={driveBusy}
                     onClick={() => void handleRequestSaveToDrive()}
-                    className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                    className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <CloudUpload className="w-3.5 h-3.5" />
                     {driveFile ? 'Update Drive Backup' : 'Save to Drive'}
@@ -518,7 +557,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         type="button"
                         disabled={driveBusy}
                         onClick={() => setPendingConfirm('restore')}
-                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                       >
                         <CloudDownload className="w-3.5 h-3.5" />
                         Restore
@@ -529,7 +568,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         onClick={() => setPendingConfirm('delete')}
                         aria-label="Delete Google Drive backup"
                         title="Delete backup file from Google Drive"
-                        className="min-h-[36px] px-2.5 py-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 border border-slate-200 bg-white rounded-lg transition-colors"
+                        className="min-h-[36px] px-2.5 py-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -542,7 +581,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             {driveNotice && (
               <p
                 className={`text-xs leading-relaxed ${
-                  driveNotice.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                  driveNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
                 }`}
               >
                 {driveNotice.text}
@@ -551,15 +590,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
 
           {/* Local JSON File Backup & Restore */}
-          <div className="pt-4 border-t border-slate-200 space-y-2.5">
-            <p className="text-xs font-semibold text-slate-900">
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
               Local File Backup (No Sign-In Needed)
             </p>
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={handleExportBackup}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export JSON
@@ -567,7 +606,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Import JSON
@@ -583,7 +622,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             {backupNotice && (
               <p
                 className={`text-xs ${
-                  backupNotice.type === 'ok' ? 'text-emerald-700' : 'text-red-600'
+                  backupNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
                 }`}
               >
                 {backupNotice.text}
@@ -591,11 +630,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             )}
           </div>
 
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
             >
               Cancel
             </button>

@@ -18,6 +18,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { buildWeeklyReport } from '../lib/analytics';
 import {
@@ -46,6 +47,7 @@ export function OverviewView({
   onOpenManualEntry,
   onStartTaskTimer,
 }: OverviewViewProps) {
+  const { isDark } = useTheme();
   const {
     dataLoading,
     settings,
@@ -138,15 +140,15 @@ export function OverviewView({
   if (dataLoading) {
     return (
       <div className="space-y-6 animate-pulse">
-        <div className="h-20 bg-white border border-slate-200 rounded-xl" />
+        <div className="h-20 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="h-28 bg-white border border-slate-200 rounded-xl" />
+            <div key={n} className="h-28 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
           ))}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 h-80 bg-white border border-slate-200 rounded-xl" />
-          <div className="lg:col-span-5 h-80 bg-white border border-slate-200 rounded-xl" />
+          <div className="lg:col-span-7 h-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
+          <div className="lg:col-span-5 h-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
         </div>
       </div>
     );
@@ -155,11 +157,11 @@ export function OverviewView({
   // Empty workspace onboarding state
   if (projects.length === 0 && timeEntries.length === 0) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-10 max-w-2xl mx-auto mt-8 text-center">
-        <h2 className="text-xl font-semibold text-slate-900 mb-2">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 max-w-2xl mx-auto mt-8 text-center">
+        <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 mb-2">
           Your workspace is ready
         </h2>
-        <p className="text-sm text-slate-600 leading-relaxed max-w-md mx-auto mb-8">
+        <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-md mx-auto mb-8">
           Create your first project to organize tasks and start logging hours, or load a sample 2-week workspace to preview live timers and automated weekly productivity reports.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -175,7 +177,7 @@ export function OverviewView({
             type="button"
             disabled={seeding}
             onClick={() => void handleSeed()}
-            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
           >
             {seeding ? 'Populating Workspace...' : 'Load Sample Workspace'}
           </button>
@@ -187,12 +189,12 @@ export function OverviewView({
   return (
     <div className="space-y-6">
       {/* Quick Focus Timer Strip */}
-      <section className="bg-white border border-slate-200 rounded-xl p-5">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
         {activeTimer ? (
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
-                <span className="font-medium text-blue-700">
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
+                <span className="font-medium text-blue-700 dark:text-blue-400">
                   {activeTimer.isPaused ? 'Paused Session' : 'Tracking Live'}
                 </span>
                 <span aria-hidden="true">·</span>
@@ -200,19 +202,19 @@ export function OverviewView({
                 <span aria-hidden="true">·</span>
                 <span>{WORK_TYPE_META[activeTimer.workType].shortLabel}</span>
               </div>
-              <p className="text-sm font-medium text-slate-900 truncate">
+              <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                 {activeTimer.description || 'Focused working session'}
               </p>
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
-              <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 tracking-tight pr-2">
+              <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight pr-2">
                 {formatTimerClock(elapsedSeconds)}
               </span>
               <button
                 type="button"
                 onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
               >
                 {activeTimer.isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
                 {activeTimer.isPaused ? 'Resume' : 'Pause'}
@@ -235,14 +237,14 @@ export function OverviewView({
               value={quickDesc}
               onChange={(e) => setQuickDesc(e.target.value)}
               placeholder="What are you working on right now?"
-              className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
               <select
                 aria-label="Select project for quick timer"
                 value={resolvedQuickProjectId}
                 onChange={(e) => setQuickProjectId(e.target.value)}
-                className="min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 max-w-[190px]"
+                className="min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 max-w-[190px]"
               >
                 {activeProjects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -254,7 +256,7 @@ export function OverviewView({
                 aria-label="Select work category"
                 value={quickWorkType}
                 onChange={(e) => setQuickWorkType(e.target.value as WorkType)}
-                className="min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 {(Object.keys(WORK_TYPE_META) as WorkType[]).map((wt) => (
                   <option key={wt} value={wt}>
@@ -277,68 +279,68 @@ export function OverviewView({
 
       {/* 4-column Tabular KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-2">Logged Today</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Logged Today</p>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {formatHoursMinutes(todaySeconds)}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500">
+            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
               / {dailyGoalHours}h goal
             </span>
           </div>
-          <div className="mt-3 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+          <div className="mt-3 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-blue-600 rounded-full transition-all"
+              className="h-full bg-blue-600 dark:bg-blue-500 rounded-full transition-all"
               style={{ width: `${todayPercent}%` }}
             />
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-2">This Week</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">This Week</p>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {formatDecimalHours(weekReport.totalSeconds)}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500">
+            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
               {weekReport.targetAttainmentPercent}% of {weekReport.targetHours}h
             </span>
           </div>
-          <div className="mt-3 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+          <div className="mt-3 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-slate-900 rounded-full transition-all"
+              className="h-full bg-slate-900 dark:bg-slate-200 rounded-full transition-all"
               style={{ width: `${Math.min(100, weekReport.targetAttainmentPercent)}%` }}
             />
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-2">Deep Work Share</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Deep Work Share</p>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {weekReport.deepWorkPercent}%
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500">
+            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
               {formatHoursMinutes(weekReport.deepWorkSeconds)}
             </span>
           </div>
-          <p className="mt-2.5 text-xs text-slate-500">
+          <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
             Avg block {formatHoursMinutes(weekReport.avgSessionSeconds)}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 mb-2">Tasks Completed (Week)</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Tasks Completed (Week)</p>
           <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {weekReport.completedTasks.length}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500">
+            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
               {openTasks.length} open
             </span>
           </div>
-          <p className="mt-2.5 text-xs text-slate-500">
+          <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
             Across {activeProjects.length} active {activeProjects.length === 1 ? 'project' : 'projects'}
           </p>
         </div>
@@ -348,18 +350,18 @@ export function OverviewView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Weekly Pace Chart + Recent Logs */}
         <div className="lg:col-span-7 space-y-6">
-          <section className="bg-white border border-slate-200 rounded-xl p-6">
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
             <div className="flex items-center justify-between gap-4 mb-5">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   Weekly Working Hours
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">{weekReport.weekLabel}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{weekReport.weekLabel}</p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('reports')}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
                 Full Weekly Report
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -372,27 +374,34 @@ export function OverviewView({
                   data={weekReport.dailySeries}
                   margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke={isDark ? '#1e293b' : '#e2e8f0'}
+                  />
                   <XAxis
                     dataKey="dayLabel"
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#64748b', fontSize: 12 }}
+                    tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
                   />
                   <YAxis
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#64748b', fontSize: 12 }}
+                    tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
                     tickFormatter={(v: number) => `${v}h`}
                   />
                   <Tooltip
-                    cursor={{ fill: '#f1f5f9' }}
+                    cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.12)' : '#f1f5f9' }}
                     contentStyle={{
-                      backgroundColor: '#ffffff',
-                      borderColor: '#e2e8f0',
+                      backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                      borderColor: isDark ? '#334155' : '#e2e8f0',
+                      color: isDark ? '#f1f5f9' : '#0f172a',
                       borderRadius: '8px',
                       fontSize: '12px',
                     }}
+                    labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a', fontWeight: 600 }}
+                    itemStyle={{ color: isDark ? '#cbd5e1' : '#334155' }}
                     formatter={(value, name) => [
                       `${Number(value ?? 0).toFixed(2)}h`,
                       WORK_TYPE_META[String(name) as WorkType]?.shortLabel ?? String(name ?? ''),
@@ -400,12 +409,12 @@ export function OverviewView({
                   />
                   <ReferenceLine
                     y={dailyGoalHours}
-                    stroke="#94a3b8"
+                    stroke={isDark ? '#64748b' : '#94a3b8'}
                     strokeDasharray="4 4"
                     label={{
                       value: `${dailyGoalHours}h target`,
                       position: 'insideTopRight',
-                      fill: '#64748b',
+                      fill: isDark ? '#94a3b8' : '#64748b',
                       fontSize: 11,
                     }}
                   />
@@ -417,7 +426,7 @@ export function OverviewView({
               </ResponsiveContainer>
             </div>
 
-            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600">
+            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
               {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
                 <span key={key} className="inline-flex items-center gap-2">
                   <span
@@ -431,21 +440,21 @@ export function OverviewView({
             </div>
           </section>
 
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-              <h2 className="text-base font-semibold text-slate-900">Recent Sessions</h2>
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Recent Sessions</h2>
               <div className="flex items-center gap-4">
                 <button
                   type="button"
                   onClick={onOpenManualEntry}
-                  className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
                 >
                   Log Manual Hours
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('timer')}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
                 >
                   View All
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -454,23 +463,23 @@ export function OverviewView({
             </div>
 
             {recentEntries.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                 No sessions recorded yet. Start the timer above or log manual hours.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {recentEntries.map((entry) => {
                   const project = projectMap.get(entry.projectId);
                   return (
                     <div
                       key={entry.id}
-                      className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                      className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 truncate">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                           {entry.description || 'Working session'}
                         </p>
-                        <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           <span className="inline-flex items-center gap-1.5 truncate">
                             <span
                               className="w-2 h-2 rounded-[2px] shrink-0"
@@ -485,7 +494,7 @@ export function OverviewView({
                           <span>{formatShortDate(entry.dateKey)}</span>
                         </div>
                       </div>
-                      <span className="font-mono tabular-nums text-sm font-medium text-slate-900 shrink-0">
+                      <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-slate-100 shrink-0">
                         {formatHoursMinutes(entry.durationSeconds)}
                       </span>
                     </div>
@@ -498,18 +507,18 @@ export function OverviewView({
 
         {/* Right: Priority Project Tasks Queue */}
         <div className="lg:col-span-5">
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">Priority Tasks</h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Priority Tasks</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Start a live timer directly from any task
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('projects')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
                 Manage Tasks
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -518,46 +527,46 @@ export function OverviewView({
 
             {openTasks.length === 0 ? (
               <div className="p-8 text-center">
-                <p className="text-sm text-slate-500 mb-4">
+                <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
                   All caught up. Add a new task in Projects &amp; Tasks.
                 </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('projects')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add Task
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {openTasks.map((task) => {
                   const project = projectMap.get(task.projectId);
                   const isRunningThisTask = activeTimer?.taskId === task.id;
                   return (
                     <div
                       key={task.id}
-                      className="px-5 py-3.5 flex items-start justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                      className="px-5 py-3.5 flex items-start justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
                     >
                       <div className="flex items-start gap-3 min-w-0">
                         <button
                           type="button"
                           onClick={() => void setTaskStatus(task.id, 'done')}
                           aria-label={`Mark ${task.title} complete`}
-                          className="mt-0.5 text-slate-400 hover:text-emerald-600 transition-colors shrink-0"
+                          className="mt-0.5 text-slate-400 dark:text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                         >
                           {task.status === 'done' ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                           ) : (
                             <Circle className="w-4 h-4" />
                           )}
                         </button>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 leading-snug">
+                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
                             {task.title}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-1">
                             <span className="inline-flex items-center gap-1.5">
                               <span
                                 className="w-2 h-2 rounded-[2px] shrink-0"
@@ -570,10 +579,10 @@ export function OverviewView({
                             <span
                               className={
                                 task.priority === 'high'
-                                  ? 'text-red-600 font-medium'
+                                  ? 'text-red-600 dark:text-red-400 font-medium'
                                   : task.priority === 'medium'
-                                    ? 'text-amber-700'
-                                    : 'text-slate-500'
+                                    ? 'text-amber-700 dark:text-amber-400'
+                                    : 'text-slate-500 dark:text-slate-400'
                               }
                             >
                               {task.priority === 'high'
@@ -599,8 +608,8 @@ export function OverviewView({
                         title={isRunningThisTask ? 'Timer running on this task' : 'Start timer for this task'}
                         className={`p-2 rounded-lg transition-colors shrink-0 ${
                           isRunningThisTask
-                            ? 'text-blue-600 bg-blue-50'
-                            : 'text-slate-400 hover:text-blue-600 hover:bg-blue-50'
+                            ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60'
+                            : 'text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60'
                         }`}
                         aria-label={`Start timer for ${task.title}`}
                       >

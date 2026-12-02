@@ -178,10 +178,10 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
   return (
     <div className="space-y-6">
       {/* Live Timer Instrument Panel */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-100">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 pb-6 border-b border-slate-100 dark:border-slate-800">
           <div>
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit mb-4">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit mb-4">
               {TIMER_MODES.map((m) => (
                 <button
                   key={m.id}
@@ -189,8 +189,8 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                   onClick={() => handleMetaUpdate({ mode: m.id })}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     currentMode === m.id
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   {m.label}
@@ -199,11 +199,11 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
             </div>
 
             <div className="flex items-baseline gap-4">
-              <span className="font-mono tabular-nums text-5xl sm:text-6xl font-semibold tracking-tight text-slate-900">
+              <span className="font-mono tabular-nums text-5xl sm:text-6xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
                 {formatTimerClock(elapsedSeconds)}
               </span>
               {focusTargetSeconds && (
-                <span className="font-mono tabular-nums text-sm text-slate-500">
+                <span className="font-mono tabular-nums text-sm text-slate-500 dark:text-slate-400">
                   {activeTimer
                     ? remainingFocusSeconds === 0
                       ? 'Interval complete'
@@ -214,10 +214,10 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
             </div>
 
             {focusTargetSeconds && activeTimer && (
-              <div className="mt-3 max-w-sm h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div className="mt-3 max-w-sm h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all ${
-                    remainingFocusSeconds === 0 ? 'bg-emerald-600' : 'bg-blue-600'
+                    remainingFocusSeconds === 0 ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-blue-600 dark:bg-blue-500'
                   }`}
                   style={{ width: `${focusProgressPercent}%` }}
                 />
@@ -240,7 +240,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                 <button
                   type="button"
                   onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
                 >
                   {activeTimer.isPaused ? (
                     <>
@@ -265,7 +265,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                 <button
                   type="button"
                   onClick={() => void discardTimer()}
-                  className="min-h-[44px] px-3.5 py-2.5 text-xs font-medium text-slate-500 hover:text-red-600 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[44px] px-3.5 py-2.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-colors whitespace-nowrap"
                 >
                   Discard
                 </button>
@@ -277,7 +277,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
         {/* Session Details Controls */}
         <div className="pt-5 grid grid-cols-1 md:grid-cols-12 gap-4">
           <div className="md:col-span-5">
-            <label htmlFor="timer-desc" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label htmlFor="timer-desc" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
               Session Note
             </label>
             <input
@@ -306,12 +306,12 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                   (e.target as HTMLInputElement).blur();
                 }
               }}
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
           </div>
 
           <div className="md:col-span-3">
-            <label htmlFor="timer-project" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label htmlFor="timer-project" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
               Project
             </label>
             <select
@@ -320,7 +320,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
               onChange={(e) =>
                 handleMetaUpdate({ projectId: e.target.value, taskId: '' })
               }
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             >
               {activeProjects.length === 0 && <option value="">Default General Work</option>}
               {activeProjects.map((p) => (
@@ -332,7 +332,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
           </div>
 
           <div className="md:col-span-2">
-            <label htmlFor="timer-task" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label htmlFor="timer-task" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
               Task
             </label>
             <select
@@ -340,7 +340,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
               value={currentTaskId}
               onChange={(e) => handleMetaUpdate({ taskId: e.target.value })}
               disabled={!currentProjectId}
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50"
+              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500"
             >
               <option value="">None</option>
               {projectTasks.map((t) => (
@@ -352,14 +352,14 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
           </div>
 
           <div className="md:col-span-2">
-            <label htmlFor="timer-category" className="block text-xs font-medium text-slate-600 mb-1.5">
+            <label htmlFor="timer-category" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
               Category
             </label>
             <select
               id="timer-category"
               value={currentWorkType}
               onChange={(e) => handleMetaUpdate({ workType: e.target.value as WorkType })}
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             >
               {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
                 <option key={key} value={key}>
@@ -371,19 +371,19 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-4">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={currentBillable}
               onChange={(e) => handleMetaUpdate({ billable: e.target.checked })}
-              className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
             />
             <span>Billable session</span>
           </label>
           <button
             type="button"
             onClick={() => onOpenManualEntry(null)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
             Log Past Hours Manually
@@ -392,13 +392,13 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
       </section>
 
       {/* Filterable Time Logs Table */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Time Log Ledger</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Time Log Ledger</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {filteredEntries.length} {filteredEntries.length === 1 ? 'session' : 'sessions'} · Total{' '}
-              <span className="font-mono tabular-nums font-medium text-slate-700">
+              <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
                 {formatHoursMinutes(
                   filteredEntries.reduce((s, e) => s + e.durationSeconds, 0)
                 )}
@@ -408,13 +408,13 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
 
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search notes or projects..."
-                className="min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 w-48"
+                className="min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 w-48"
               />
             </div>
 
@@ -422,7 +422,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
               aria-label="Filter logs by project"
               value={filterProject}
               onChange={(e) => setFilterProject(e.target.value)}
-              className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             >
               <option value="all">All Projects</option>
               {projects.map((p) => (
@@ -436,7 +436,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
               aria-label="Filter logs by category"
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value as 'all' | WorkType)}
-              className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             >
               <option value="all">All Categories</option>
               {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
@@ -450,7 +450,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
 
         {groupedByDay.length === 0 ? (
           <div className="p-12 text-center">
-            <p className="text-sm text-slate-500 mb-4">
+            <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
               {timeEntries.length === 0
                 ? 'No working hours logged yet.'
                 : 'No entries match your active filters.'}
@@ -467,31 +467,31 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
         ) : (
           <div>
             {groupedByDay.map((group) => (
-              <div key={group.dateKey} className="border-b border-slate-200 last:border-b-0">
-                <div className="px-6 py-2.5 bg-slate-50 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700">
+              <div key={group.dateKey} className="border-b border-slate-200 dark:border-slate-800 last:border-b-0">
+                <div className="px-6 py-2.5 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-700 dark:text-slate-300">
                     {formatDayHeading(group.dateKey)}
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                  <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                     {formatHoursMinutes(group.totalSeconds)}
                   </span>
                 </div>
 
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {group.entries.map((entry) => {
                     const project = projectMap.get(entry.projectId);
                     const task = entry.taskId ? taskMap.get(entry.taskId) : undefined;
                     return (
                       <div
                         key={entry.id}
-                        className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                        className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-slate-900 truncate">
+                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                             {entry.description || 'Working session'}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5">
-                            <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-medium">
                               <span
                                 className="w-2 h-2 rounded-[2px] shrink-0"
                                 style={{ backgroundColor: project?.color ?? '#64748B' }}
@@ -508,17 +508,17 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                             <span aria-hidden="true">·</span>
                             <span>{WORK_TYPE_META[entry.workType].shortLabel}</span>
                             <span aria-hidden="true">·</span>
-                            <span className={entry.billable ? 'text-emerald-700' : 'text-slate-400'}>
+                            <span className={entry.billable ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}>
                               {entry.billable ? 'Billable' : 'Non-billable'}
                             </span>
                           </div>
                         </div>
 
                         <div className="flex items-center justify-between sm:justify-end gap-5 shrink-0">
-                          <span className="font-mono tabular-nums text-xs text-slate-500">
+                          <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
                             {formatTimeRange(entry.startTime, entry.endTime)}
                           </span>
-                          <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 w-16 text-right">
+                          <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100 w-16 text-right">
                             {formatHoursMinutes(entry.durationSeconds)}
                           </span>
                           <div className="flex items-center gap-1">
@@ -526,7 +526,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                               type="button"
                               onClick={() => onOpenManualEntry(entry)}
                               aria-label="Edit entry"
-                              className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors"
+                              className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -546,7 +546,7 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
                                 type="button"
                                 onClick={() => setConfirmDeleteId(entry.id)}
                                 aria-label="Delete entry"
-                                className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                                className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md transition-colors"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>

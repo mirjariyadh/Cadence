@@ -283,19 +283,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Projects</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Projects</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               Select a project to filter tasks, or track logged hours against budget
             </p>
           </div>
           <div className="flex items-center gap-3">
             {projects.some((p) => p.status === 'archived') && (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={showArchivedProjects}
                   onChange={(e) => setShowArchivedProjects(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600"
+                  className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-blue-600"
                 />
                 Show archived
               </label>
@@ -312,8 +312,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         </div>
 
         {visibleProjects.length === 0 ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-            <p className="text-sm text-slate-600 mb-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
+            <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
               Create your first project to organize work tasks, hourly rates, and time budgets.
             </p>
             <button
@@ -349,10 +349,10 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       prev === project.id ? 'all' : project.id
                     )
                   }
-                  className={`bg-white rounded-xl p-5 border transition-colors cursor-pointer ${
+                  className={`bg-white dark:bg-slate-900 rounded-xl p-5 border transition-colors cursor-pointer ${
                     isSelected
-                      ? 'border-blue-600 ring-1 ring-blue-600/20'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'border-blue-600 dark:border-blue-500 ring-1 ring-blue-600/20 dark:ring-blue-500/30'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                   } ${project.status === 'archived' ? 'opacity-70' : ''}`}
                 >
                   <div className="flex items-start justify-between gap-3 mb-3">
@@ -363,11 +363,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                           style={{ backgroundColor: project.color }}
                           aria-hidden="true"
                         />
-                        <h3 className="text-sm font-semibold text-slate-900 truncate">
+                        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {project.name}
                         </h3>
                       </div>
-                      <p className="text-xs text-slate-500 mt-1 truncate">
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
                         {project.client || 'Internal'} ·{' '}
                         <span className="font-mono tabular-nums">
                           {project.hourlyRate > 0 ? `$${project.hourlyRate}/h` : 'Non-billable'}
@@ -384,7 +384,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         type="button"
                         onClick={() => openEditProjectModal(project)}
                         aria-label={`Edit ${project.name}`}
-                        className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md"
+                        className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -401,7 +401,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                             ? `Archive ${project.name}`
                             : `Restore ${project.name}`
                         }
-                        className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md"
+                        className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
                       >
                         {project.status === 'active' ? (
                           <Archive className="w-3.5 h-3.5" />
@@ -428,7 +428,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                           type="button"
                           onClick={() => setConfirmDeleteProjectId(project.id)}
                           aria-label={`Delete ${project.name}`}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md"
+                          className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -436,19 +436,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
                     <div className="flex items-baseline justify-between text-xs">
-                      <span className="font-mono tabular-nums font-semibold text-slate-900">
+                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                         {formatDecimalHours(loggedSeconds)} logged
                       </span>
-                      <span className="font-mono tabular-nums text-slate-500">
+                      <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                         {project.budgetHours > 0
                           ? `of ${project.budgetHours}h budget`
                           : `${openCount} open tasks`}
                       </span>
                     </div>
                     {project.budgetHours > 0 && (
-                      <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                         <div
                           className="h-full rounded-full transition-all"
                           style={{
@@ -458,14 +458,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         />
                       </div>
                     )}
-                    <div className="flex items-center justify-between text-xs text-slate-500 pt-0.5">
+                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-0.5">
                       <span>
                         {openCount} open {openCount === 1 ? 'task' : 'tasks'}
                       </span>
                       {project.budgetHours > 0 && (
                         <span
                           className={`font-mono tabular-nums ${
-                            isOverBudget ? 'text-red-600 font-medium' : 'text-slate-500'
+                            isOverBudget ? 'text-red-600 dark:text-red-400 font-medium' : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           {Math.round((loggedHours / project.budgetHours) * 100)}% used
@@ -481,13 +481,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
       </section>
 
       {/* Tasks Workspace Section */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Work Tasks
               {selectedProjectFilter !== 'all' && projectMap.get(selectedProjectFilter) && (
-                <span className="text-slate-400 font-normal">
+                <span className="text-slate-400 dark:text-slate-500 font-normal">
                   {' '}
                   / {projectMap.get(selectedProjectFilter)?.name}
                 </span>
@@ -497,7 +497,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               <button
                 type="button"
                 onClick={() => setSelectedProjectFilter('all')}
-                className="text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
               >
                 Show All Projects
               </button>
@@ -505,7 +505,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
               {(['all', 'todo', 'in_progress', 'done'] as const).map((st) => (
                 <button
                   key={st}
@@ -513,8 +513,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   onClick={() => setStatusFilter(st)}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     statusFilter === st
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   {st === 'all' ? 'All' : STATUS_LABELS[st]}
@@ -526,7 +526,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               aria-label="Filter tasks by priority"
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value as 'all' | TaskPriority)}
-              className="min-h-[34px] px-2.5 py-1 text-xs bg-white border border-slate-300 rounded-lg"
+              className="min-h-[34px] px-2.5 py-1 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
             >
               <option value="all">All Priorities</option>
               <option value="high">High Priority</option>
@@ -535,13 +535,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
             </select>
 
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={taskSearch}
                 onChange={(e) => setTaskSearch(e.target.value)}
                 placeholder="Search tasks..."
-                className="min-h-[34px] pl-8 pr-3 py-1 text-xs bg-white border border-slate-300 rounded-lg w-40"
+                className="min-h-[34px] pl-8 pr-3 py-1 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg w-40"
               />
             </div>
 
@@ -549,7 +549,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               type="button"
               disabled={activeProjects.length === 0}
               onClick={openNewTaskModal}
-              className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Task
@@ -561,7 +561,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         {activeProjects.length > 0 && (
           <form
             onSubmit={(e) => void handleQuickAddTask(e)}
-            className="px-6 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+            className="px-6 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
           >
             <input
               type="text"
@@ -569,14 +569,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               value={quickTaskTitle}
               onChange={(e) => setQuickTaskTitle(e.target.value)}
               placeholder="Quick add a task title and press Enter..."
-              className="flex-1 min-h-[36px] px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="flex-1 min-h-[36px] px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
             {selectedProjectFilter === 'all' && (
               <select
                 aria-label="Project for quick task"
                 value={quickTaskProjectId || activeProjects[0]?.id || ''}
                 onChange={(e) => setQuickTaskProjectId(e.target.value)}
-                className="min-h-[36px] px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg max-w-[180px]"
+                className="min-h-[36px] px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg max-w-[180px]"
               >
                 {activeProjects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -587,7 +587,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
             )}
             <button
               type="submit"
-              className="min-h-[36px] px-4 py-1.5 text-xs font-medium text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition-colors whitespace-nowrap"
+              className="min-h-[36px] px-4 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
             >
               Quick Add
             </button>
@@ -596,13 +596,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
         {/* Task rows */}
         {filteredTasks.length === 0 ? (
-          <div className="p-12 text-center text-sm text-slate-500">
+          <div className="p-12 text-center text-sm text-slate-500 dark:text-slate-400">
             {activeProjects.length === 0
               ? 'Create a project above before adding tasks.'
               : 'No tasks match your current filters.'}
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
             {filteredTasks.map((task) => {
               const project = projectMap.get(task.projectId);
               const trackedSeconds = secondsByTask.get(task.id) ?? 0;
@@ -611,7 +611,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               return (
                 <div
                   key={task.id}
-                  className="px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                  className="px-6 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">
                     <button
@@ -620,10 +620,10 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         void setTaskStatus(task.id, task.status === 'done' ? 'todo' : 'done')
                       }
                       aria-label={`Toggle completion for ${task.title}`}
-                      className="mt-0.5 text-slate-400 hover:text-emerald-600 transition-colors shrink-0"
+                      className="mt-0.5 text-slate-400 dark:text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                     >
                       {task.status === 'done' ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Circle className="w-4 h-4" />
                       )}
@@ -633,14 +633,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       <p
                         className={`text-sm font-medium leading-snug ${
                           task.status === 'done'
-                            ? 'line-through text-slate-400'
-                            : 'text-slate-900'
+                            ? 'line-through text-slate-400 dark:text-slate-500'
+                            : 'text-slate-900 dark:text-slate-100'
                         }`}
                       >
                         {task.title}
                       </p>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-1">
-                        <span className="inline-flex items-center gap-1.5 text-slate-700 font-medium">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-1">
+                        <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-medium">
                           <span
                             className="w-2 h-2 rounded-[2px] shrink-0"
                             style={{ backgroundColor: project?.color ?? '#64748B' }}
@@ -652,10 +652,10 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         <span
                           className={
                             task.priority === 'high'
-                              ? 'text-red-600 font-medium'
+                              ? 'text-red-600 dark:text-red-400 font-medium'
                               : task.priority === 'medium'
-                                ? 'text-amber-700'
-                                : 'text-slate-500'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-500 dark:text-slate-400'
                           }
                         >
                           {PRIORITY_LABELS[task.priority]} priority
@@ -669,7 +669,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         {task.notes && (
                           <>
                             <span aria-hidden="true">·</span>
-                            <span className="truncate max-w-[260px] text-slate-400">
+                            <span className="truncate max-w-[260px] text-slate-400 dark:text-slate-500">
                               {task.notes}
                             </span>
                           </>
@@ -679,11 +679,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   </div>
 
                   <div className="flex flex-wrap sm:flex-nowrap items-center justify-between md:justify-end gap-3 shrink-0 pl-7 md:pl-0">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-600">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    <div className="inline-flex items-center gap-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                      <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
                       <span>{formatHoursMinutes(trackedSeconds)}</span>
                       {task.estimatedMinutes > 0 && (
-                        <span className="text-slate-400">
+                        <span className="text-slate-400 dark:text-slate-500">
                           / {formatMinutesAsDuration(task.estimatedMinutes)}
                         </span>
                       )}
@@ -695,7 +695,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       onChange={(e) =>
                         void setTaskStatus(task.id, e.target.value as TaskStatus)
                       }
-                      className="min-h-[32px] px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-md text-slate-700"
+                      className="min-h-[32px] px-2.5 py-1 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200"
                     >
                       <option value="todo">To Do</option>
                       <option value="in_progress">In Progress</option>
@@ -708,8 +708,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       disabled={isRunning}
                       className={`min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                         isRunning
-                          ? 'bg-blue-50 text-blue-700'
-                          : 'text-slate-700 hover:text-blue-700 hover:bg-blue-50 border border-slate-200'
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-400'
+                          : 'text-slate-700 dark:text-slate-200 hover:text-blue-700 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 border border-slate-200 dark:border-slate-700'
                       }`}
                     >
                       <Play className="w-3 h-3 fill-current" />
@@ -720,7 +720,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       type="button"
                       onClick={() => openEditTaskModal(task)}
                       aria-label={`Edit ${task.title}`}
-                      className="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md"
+                      className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
                     >
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
@@ -741,7 +741,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         type="button"
                         onClick={() => setConfirmDeleteTaskId(task.id)}
                         aria-label={`Delete ${task.title}`}
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md"
+                        className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -757,20 +757,20 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
       {/* Project Create / Edit Modal */}
       {projectModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="project-modal-title"
         >
-          <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 id="project-modal-title" className="text-base font-semibold text-slate-900">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h2 id="project-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 {editingProject ? 'Edit Project' : 'New Project'}
               </h2>
               <button
                 type="button"
                 onClick={() => setProjectModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
                 aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
@@ -779,7 +779,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
             <form onSubmit={(e) => void handleSaveProject(e)} className="p-6 space-y-4">
               <div>
-                <label htmlFor="proj-name" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="proj-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Project Name
                 </label>
                 <input
@@ -789,13 +789,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   value={pName}
                   onChange={(e) => setPName(e.target.value)}
                   placeholder="e.g. Core Platform v3"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   required
                 />
               </div>
 
               <div>
-                <label htmlFor="proj-client" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="proj-client" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Client or Team (Optional)
                 </label>
                 <input
@@ -805,13 +805,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   value={pClient}
                   onChange={(e) => setPClient(e.target.value)}
                   placeholder="e.g. Northstar Logistics or Internal"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="proj-rate" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="proj-rate" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Hourly Rate (USD)
                   </label>
                   <input
@@ -821,11 +821,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     max={FIELD_LIMITS.MAX_HOURLY_RATE}
                     value={pRate}
                     onChange={(e) => setPRate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   />
                 </div>
                 <div>
-                  <label htmlFor="proj-budget" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="proj-budget" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Hour Budget
                   </label>
                   <input
@@ -835,13 +835,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     max={FIELD_LIMITS.MAX_BUDGET_HOURS}
                     value={pBudget}
                     onChange={(e) => setPBudget(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   />
                 </div>
               </div>
 
               <div>
-                <span className="block text-xs font-medium text-slate-700 mb-2">
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
                   Project Swatch Color
                 </span>
                 <div className="flex items-center gap-2.5">
@@ -852,7 +852,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       onClick={() => setPColor(hex)}
                       aria-label={`Select color ${hex}`}
                       className={`w-7 h-7 rounded-md transition-transform ${
-                        pColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 scale-105' : ''
+                        pColor === hex
+                          ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-slate-100 dark:ring-offset-slate-900 scale-105'
+                          : ''
                       }`}
                       style={{ backgroundColor: hex }}
                     />
@@ -860,11 +862,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => setProjectModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg"
+                  className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
                 >
                   Cancel
                 </button>
@@ -884,20 +886,20 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
       {/* Task Create / Edit Modal */}
       {taskModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="task-modal-title"
         >
-          <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 id="task-modal-title" className="text-base font-semibold text-slate-900">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <h2 id="task-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 {editingTask ? 'Edit Task' : 'New Work Task'}
               </h2>
               <button
                 type="button"
                 onClick={() => setTaskModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
                 aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
@@ -906,7 +908,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
             <form onSubmit={(e) => void handleSaveTask(e)} className="p-6 space-y-4">
               <div>
-                <label htmlFor="task-title" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="task-title" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Task Title
                 </label>
                 <input
@@ -916,21 +918,21 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   value={tTitle}
                   onChange={(e) => setTTitle(e.target.value)}
                   placeholder="e.g. Finalize Q4 metrics query optimization"
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label htmlFor="task-project" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="task-project" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Project
                   </label>
                   <select
                     id="task-project"
                     value={tProjectId}
                     onChange={(e) => setTProjectId(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                     required
                   >
                     {projects.map((p) => (
@@ -942,14 +944,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                 </div>
 
                 <div>
-                  <label htmlFor="task-status" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="task-status" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Status
                   </label>
                   <select
                     id="task-status"
                     value={tStatus}
                     onChange={(e) => setTStatus(e.target.value as TaskStatus)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   >
                     <option value="todo">To Do</option>
                     <option value="in_progress">In Progress</option>
@@ -960,14 +962,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label htmlFor="task-priority" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="task-priority" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Priority
                   </label>
                   <select
                     id="task-priority"
                     value={tPriority}
                     onChange={(e) => setTPriority(e.target.value as TaskPriority)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   >
                     <option value="high">High</option>
                     <option value="medium">Medium</option>
@@ -976,7 +978,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                 </div>
 
                 <div>
-                  <label htmlFor="task-est" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="task-est" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Estimate (Mins)
                   </label>
                   <input
@@ -987,12 +989,12 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     step={15}
                     value={tEstimate}
                     onChange={(e) => setTEstimate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="task-due" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label htmlFor="task-due" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Due Date
                   </label>
                   <input
@@ -1000,13 +1002,13 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     type="date"
                     value={tDueDate}
                     onChange={(e) => setTDueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="task-notes" className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label htmlFor="task-notes" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Notes (Optional)
                 </label>
                 <textarea
@@ -1016,15 +1018,15 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   value={tNotes}
                   onChange={(e) => setTNotes(e.target.value)}
                   placeholder="Scope details, acceptance criteria, or links..."
-                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg resize-none"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg resize-none"
                 />
               </div>
 
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
                 <button
                   type="button"
                   onClick={() => setTaskModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg"
+                  className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
                 >
                   Cancel
                 </button>

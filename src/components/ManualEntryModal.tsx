@@ -126,20 +126,20 @@ export function ManualEntryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 no-print"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/60 p-4 no-print"
       role="dialog"
       aria-modal="true"
       aria-labelledby="manual-entry-title"
     >
-      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 id="manual-entry-title" className="text-base font-semibold text-slate-900">
+      <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <h2 id="manual-entry-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
             {editingEntry ? 'Edit Time Entry' : 'Log Working Hours'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+            className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
@@ -148,14 +148,14 @@ export function ManualEntryModal({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
           {error && (
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
               {error}
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="entry-project" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="entry-project" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Project
               </label>
               <select
@@ -165,7 +165,7 @@ export function ManualEntryModal({
                   setProjectId(e.target.value);
                   setTaskId('');
                 }}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               >
                 <option value="">Select project...</option>
@@ -178,7 +178,7 @@ export function ManualEntryModal({
             </div>
 
             <div>
-              <label htmlFor="entry-task" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="entry-task" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Linked Task (Optional)
               </label>
               <select
@@ -186,7 +186,7 @@ export function ManualEntryModal({
                 value={taskId}
                 onChange={(e) => setTaskId(e.target.value)}
                 disabled={!projectId}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-400"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50 dark:disabled:bg-slate-800/50 disabled:text-slate-400 dark:disabled:text-slate-500"
               >
                 <option value="">No specific task</option>
                 {projectTasks.map((t) => (
@@ -199,7 +199,7 @@ export function ManualEntryModal({
           </div>
 
           <div>
-            <label htmlFor="entry-desc" className="block text-xs font-medium text-slate-700 mb-1.5">
+            <label htmlFor="entry-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Work Description
             </label>
             <input
@@ -209,13 +209,13 @@ export function ManualEntryModal({
               placeholder="What did you work on?"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="col-span-2 sm:col-span-2">
-              <label htmlFor="entry-date" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="entry-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Date
               </label>
               <input
@@ -223,13 +223,13 @@ export function ManualEntryModal({
                 type="date"
                 value={dateKey}
                 onChange={(e) => setDateKey(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               />
             </div>
 
             <div>
-              <label htmlFor="entry-start" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="entry-start" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Start
               </label>
               <input
@@ -237,13 +237,13 @@ export function ManualEntryModal({
                 type="time"
                 value={startTimeStr}
                 onChange={(e) => setStartTimeStr(e.target.value)}
-                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Duration
               </label>
               <div className="flex items-center gap-1">
@@ -254,9 +254,9 @@ export function ManualEntryModal({
                   aria-label="Duration hours"
                   value={hours}
                   onChange={(e) => setHours(e.target.value)}
-                  className="w-full px-2 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-2 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
-                <span className="text-xs text-slate-400">h</span>
+                <span className="text-xs text-slate-400 dark:text-slate-500">h</span>
                 <input
                   type="number"
                   min={0}
@@ -264,23 +264,23 @@ export function ManualEntryModal({
                   aria-label="Duration minutes"
                   value={minutes}
                   onChange={(e) => setMinutes(e.target.value)}
-                  className="w-full px-2 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-2 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
-                <span className="text-xs text-slate-400">m</span>
+                <span className="text-xs text-slate-400 dark:text-slate-500">m</span>
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
-              <label htmlFor="entry-worktype" className="block text-xs font-medium text-slate-700 mb-1.5">
+              <label htmlFor="entry-worktype" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Work Category
               </label>
               <select
                 id="entry-worktype"
                 value={workType}
                 onChange={(e) => setWorkType(e.target.value as WorkType)}
-                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
                   <option key={key} value={key}>
@@ -290,22 +290,22 @@ export function ManualEntryModal({
               </select>
             </div>
 
-            <label className="flex items-center gap-2.5 h-[38px] px-3 border border-slate-200 rounded-lg cursor-pointer select-none">
+            <label className="flex items-center gap-2.5 h-[38px] px-3 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/50 rounded-lg cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={billable}
                 onChange={(e) => setBillable(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
               />
-              <span className="text-sm text-slate-700">Billable working hours</span>
+              <span className="text-sm text-slate-700 dark:text-slate-300">Billable working hours</span>
             </label>
           </div>
 
-          <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
             >
               Cancel
             </button>
