@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
+  Check,
   ChevronRight,
   Clock,
   LayoutDashboard,
   Moon,
+  Pencil,
   Plus,
   Settings,
   Sun,
@@ -63,8 +65,10 @@ export function Sidebar({
     activeTimer,
     elapsedSeconds,
     createClient,
+    renameClient,
     deleteClient,
     createProject,
+    updateProject,
     deleteProject,
   } = useWorkspace();
 
@@ -74,6 +78,12 @@ export function Sidebar({
   // Inline delete confirmation state (no browser confirm popups)
   const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
+
+  // Inline rename state for clients & projects
+  const [editingClientId, setEditingClientId] = useState<string | null>(null);
+  const [editingClientName, setEditingClientName] = useState('');
+  const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
+  const [editingProjectName, setEditingProjectName] = useState('');
 
   // Inline client creation state
   const [addingClient, setAddingClient] = useState(false);
@@ -200,6 +210,36 @@ export function Sidebar({
     onSelectProject(id);
     onSelectTab('focus');
     onCloseMobile();
+  };
+
+  const handleSaveClientRename = async (e: React.FormEvent, clientId: string) => {
+    e.preventDefault();
+    const cleaned = editingClientName.trim();
+    if (!cleaned) return;
+    await renameClient(clientId, cleaned);
+    setEditingClientId(null);
+    setEditingClientName('');
+  };
+
+  const handleSaveProjectRename = async (
+    e: React.FormEvent,
+    project: (typeof activeProjects)[number]
+  ) => {
+    e.preventDefault();
+    const cleaned = editingProjectName.trim();
+    if (!cleaned) return;
+    await updateProject(project.id, {
+      name: cleaned,
+      client: project.client,
+      clientId: project.clientId,
+      color: project.color,
+      billingType: project.billingType,
+      hourlyRate: project.hourlyRate,
+      fixedAmount: project.fixedAmount,
+      budgetHours: project.budgetHours,
+    });
+    setEditingProjectId(null);
+    setEditingProjectName('');
   };
 
   const content = (
@@ -337,65 +377,127 @@ export function Sidebar({
                     (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
                   );
                   const isConfirmingDelete = confirmDeleteClientId === group.id;
-                  const canDeleteClient = group.id !== '__unassigned__';
+                  const isEditingThisClient = editingClientId === group.id;
+                  const canManageClient = group.id !== '__unassigned__';
 
                   return (
                     <li key={group.id}>
-                      <div
-                        className={`group flex items-center gap-1 rounded-md transition-colors ${
-                          hasSelectedProject
-                            ? 'text-slate-900 dark:text-slate-100 bg-slate-200/50 dark:bg-white/[0.05]'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveClientId(group.id);
-                            setAddingProject(false);
-                            setConfirmDeleteClientId(null);
-                            setConfirmDeleteProjectId(null);
-                          }}
-                          className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                      {isEditingThisClient ? (
+                        <form
+                          onSubmit={(e) => void handleSaveClientRename(e, group.id)}
+                          className="p-1.5 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] flex items-center gap-1"
                         >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                hasActiveTimer
-                                  ? 'bg-blue-500'
-                                  : hasSelectedProject
-                                  ? 'bg-slate-400 dark:bg-slate-400'
-                                  : 'bg-slate-300 dark:bg-slate-700'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="text-[13px] font-medium truncate">
-                              {group.name}
-                            </span>
-                          </span>
-                          <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
-                            <span>{group.projects.length}</span>
-                            <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
-                          </span>
-                        </button>
-
-                        {canDeleteClient && (
+                          <input
+                            type="text"
+                            autoFocus
+                            maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                            value={editingClientName}
+                            onChange={(e) => setEditingClientName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                setEditingClientId(null);
+                                setEditingClientName('');
+                              }
+                            }}
+                            aria-label="Edit client name"
+                            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!editingClientName.trim()}
+                            aria-label="Save client name"
+                            className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setConfirmDeleteClientId(
-                                isConfirmingDelete ? null : group.id
-                              );
+                            onClick={() => {
+                              setEditingClientId(null);
+                              setEditingClientName('');
                             }}
-                            aria-label={`Delete client ${group.name}`}
-                            title={`Delete ${group.name}`}
-                            className="mr-1 w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                            aria-label="Cancel client rename"
+                            className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
-                        )}
-                      </div>
+                        </form>
+                      ) : (
+                        <div
+                          className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                            hasSelectedProject
+                              ? 'text-slate-900 dark:text-slate-100 bg-slate-200/50 dark:bg-white/[0.05]'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveClientId(group.id);
+                              setAddingProject(false);
+                              setConfirmDeleteClientId(null);
+                              setConfirmDeleteProjectId(null);
+                              setEditingClientId(null);
+                              setEditingProjectId(null);
+                            }}
+                            className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  hasActiveTimer
+                                    ? 'bg-blue-500'
+                                    : hasSelectedProject
+                                    ? 'bg-slate-400 dark:bg-slate-400'
+                                    : 'bg-slate-300 dark:bg-slate-700'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span className="text-[13px] font-medium truncate">
+                                {group.name}
+                              </span>
+                            </span>
+                            <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                              <span>{group.projects.length}</span>
+                              <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                            </span>
+                          </button>
+
+                          {canManageClient && (
+                            <div className="mr-1 flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteClientId(null);
+                                  setEditingClientId(group.id);
+                                  setEditingClientName(group.name);
+                                }}
+                                aria-label={`Rename client ${group.name}`}
+                                title={`Rename ${group.name}`}
+                                className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingClientId(null);
+                                  setConfirmDeleteClientId(
+                                    isConfirmingDelete ? null : group.id
+                                  );
+                                }}
+                                aria-label={`Delete client ${group.name}`}
+                                title={`Delete ${group.name}`}
+                                className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {isConfirmingDelete && (
                         <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
@@ -439,6 +541,8 @@ export function Sidebar({
                 setAddingProject(false);
                 setConfirmDeleteClientId(null);
                 setConfirmDeleteProjectId(null);
+                setEditingClientId(null);
+                setEditingProjectId(null);
               }}
               className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
             >
@@ -446,43 +550,101 @@ export function Sidebar({
               <span>Back to Clients</span>
             </button>
 
-            <div className="px-2.5 mb-2.5 flex items-center justify-between gap-1.5">
-              <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {activeClientGroup.name}
-              </span>
-              <div className="flex items-center gap-0.5 shrink-0">
+            {editingClientId === activeClientGroup.id ? (
+              <form
+                onSubmit={(e) => void handleSaveClientRename(e, activeClientGroup.id)}
+                className="mb-3 p-1.5 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                  value={editingClientName}
+                  onChange={(e) => setEditingClientName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setEditingClientId(null);
+                      setEditingClientName('');
+                    }
+                  }}
+                  aria-label="Edit client name"
+                  className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!editingClientName.trim()}
+                  aria-label="Save client name"
+                  className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setAddingProject((v) => !v);
-                    setNewProjName('');
-                    setNewProjBillingType('fixed');
-                    setNewProjAmount('1500');
+                    setEditingClientId(null);
+                    setEditingClientName('');
                   }}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
+                  aria-label="Cancel client rename"
+                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>Add Project</span>
+                  <X className="w-3.5 h-3.5" />
                 </button>
-                {activeClientGroup.id !== '__unassigned__' && (
+              </form>
+            ) : (
+              <div className="px-2.5 mb-2.5 flex items-center justify-between gap-1">
+                <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {activeClientGroup.name}
+                </span>
+                <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() =>
-                      setConfirmDeleteClientId(
-                        confirmDeleteClientId === activeClientGroup.id
-                          ? null
-                          : activeClientGroup.id
-                      )
-                    }
-                    aria-label={`Delete client ${activeClientGroup.name}`}
-                    title={`Delete ${activeClientGroup.name}`}
-                    className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                    onClick={() => {
+                      setAddingProject((v) => !v);
+                      setNewProjName('');
+                      setNewProjBillingType('fixed');
+                      setNewProjAmount('1500');
+                    }}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Plus className="w-3 h-3" />
+                    <span>Add Project</span>
                   </button>
-                )}
+                  {activeClientGroup.id !== '__unassigned__' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmDeleteClientId(null);
+                          setEditingClientId(activeClientGroup.id);
+                          setEditingClientName(activeClientGroup.name);
+                        }}
+                        aria-label={`Rename client ${activeClientGroup.name}`}
+                        title={`Rename ${activeClientGroup.name}`}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingClientId(null);
+                          setConfirmDeleteClientId(
+                            confirmDeleteClientId === activeClientGroup.id
+                              ? null
+                              : activeClientGroup.id
+                          );
+                        }}
+                        aria-label={`Delete client ${activeClientGroup.name}`}
+                        title={`Delete ${activeClientGroup.name}`}
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
 
             {confirmDeleteClientId === activeClientGroup.id && (
               <div className="mb-3 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
@@ -626,61 +788,121 @@ export function Sidebar({
                   const isTrackingThis =
                     activeTimer?.projectId === project.id && !activeTimer.isPaused;
                   const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
+                  const isEditingThisProject = editingProjectId === project.id;
 
                   return (
                     <li key={project.id}>
-                      <div
-                        className={`group flex items-center gap-1 rounded-md transition-colors ${
-                          isSelected
-                            ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectProject(project.id);
-                            onSelectTab('focus');
-                            onCloseMobile();
-                          }}
-                          className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                      {isEditingThisProject ? (
+                        <form
+                          onSubmit={(e) => void handleSaveProjectRename(e, project)}
+                          className="p-1.5 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] flex items-center gap-1"
                         >
-                          <span className="flex items-center gap-2 min-w-0">
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: project.color }}
-                              aria-hidden="true"
-                            />
-                            <span className="text-[13px] font-medium truncate">
-                              {project.name}
-                            </span>
-                          </span>
-                          <span
-                            className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                              isTrackingThis
-                                ? 'text-blue-600 dark:text-blue-400 font-medium'
-                                : 'text-slate-400 dark:text-slate-500'
-                            }`}
+                          <input
+                            type="text"
+                            autoFocus
+                            maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
+                            value={editingProjectName}
+                            onChange={(e) => setEditingProjectName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                setEditingProjectId(null);
+                                setEditingProjectName('');
+                              }
+                            }}
+                            aria-label="Edit project name"
+                            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!editingProjectName.trim()}
+                            aria-label="Save project name"
+                            className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
                           >
-                            {formatDecimalHours(totalSecs, 1)}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDeleteProjectId(
-                              isConfirmingProjDelete ? null : project.id
-                            );
-                          }}
-                          aria-label={`Delete project ${project.name}`}
-                          title={`Delete ${project.name}`}
-                          className="mr-1 w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingProjectId(null);
+                              setEditingProjectName('');
+                            }}
+                            aria-label="Cancel project rename"
+                            className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
+                      ) : (
+                        <div
+                          className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                            isSelected
+                              ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectProject(project.id);
+                              onSelectTab('focus');
+                              onCloseMobile();
+                            }}
+                            className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: project.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="text-[13px] font-medium truncate">
+                                {project.name}
+                              </span>
+                            </span>
+                            <span
+                              className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                                isTrackingThis
+                                  ? 'text-blue-600 dark:text-blue-400 font-medium'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {formatDecimalHours(totalSecs, 1)}
+                            </span>
+                          </button>
+
+                          <div className="mr-1 flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteProjectId(null);
+                                setEditingProjectId(project.id);
+                                setEditingProjectName(project.name);
+                              }}
+                              aria-label={`Rename project ${project.name}`}
+                              title={`Rename ${project.name}`}
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingProjectId(null);
+                                setConfirmDeleteProjectId(
+                                  isConfirmingProjDelete ? null : project.id
+                                );
+                              }}
+                              aria-label={`Delete project ${project.name}`}
+                              title={`Delete ${project.name}`}
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {isConfirmingProjDelete && (
                         <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">

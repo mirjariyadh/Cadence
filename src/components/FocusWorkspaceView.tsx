@@ -68,10 +68,13 @@ export function FocusWorkspaceView({
     updateLiveTimer,
     stopAndSaveTimer,
     discardTimer,
+    renameClient,
     createProject,
     updateProject,
     deleteProject,
     createTask,
+    updateTaskTitle,
+    updateTaskEstimate,
     setTaskStatus,
     deleteTask,
     loadSampleWorkspace,
@@ -80,14 +83,23 @@ export function FocusWorkspaceView({
   const todayKey = toDateKey(new Date());
   const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
 
-  // Task composer state
+  // Task composer state (presets + custom hours)
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskMinutes, setNewTaskMinutes] = useState<number>(60);
+  const [newTaskHours, setNewTaskHours] = useState('1');
 
-  // Inline pricing editor & delete project confirmation state
+  // Inline task edit state (title + estimated hours)
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitleValue, setEditTaskTitleValue] = useState('');
+  const [editTaskHoursValue, setEditTaskHoursValue] = useState('');
+
+  // Inline pricing, rename & delete project state
   const [editingBilling, setEditingBilling] = useState(false);
   const [editBillingType, setEditBillingType] = useState<BillingType>('fixed');
   const [editAmountValue, setEditAmountValue] = useState('');
+  const [editingProjectTitle, setEditingProjectTitle] = useState(false);
+  const [editProjectTitleValue, setEditProjectTitleValue] = useState('');
+  const [editingClientTitle, setEditingClientTitle] = useState(false);
+  const [editClientTitleValue, setEditClientTitleValue] = useState('');
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
 
   // First-run onboarding form state
@@ -119,6 +131,9 @@ export function FocusWorkspaceView({
 
   useEffect(() => {
     setEditingBilling(false);
+    setEditingProjectTitle(false);
+    setEditingClientTitle(false);
+    setEditingTaskId(null);
     setConfirmDeleteProject(false);
   }, [selectedProject?.id]);
 
@@ -251,16 +266,44 @@ export function FocusWorkspaceView({
     const title = newTaskTitle.trim();
     if (!title || !selectedProject) return;
 
+    const parsedHours = parseFloat(newTaskHours);
+    const estimatedMinutes =
+      Number.isFinite(parsedHours) && parsedHours > 0
+        ? Math.round(Math.min(1000, parsedHours) * 60)
+        : 0;
+
     await createTask({
       projectId: selectedProject.id,
       title,
       notes: '',
       priority: 'medium',
       status: 'todo',
-      estimatedMinutes: newTaskMinutes,
+      estimatedMinutes,
       dueDate: todayKey,
     });
     setNewTaskTitle('');
+  };
+
+  const startEditingTask = (task: Task) => {
+    setEditingTaskId(task.id);
+    setEditTaskTitleValue(task.title);
+    const hrs = task.estimatedMinutes > 0 ? Math.round((task.estimatedMinutes / 60) * 100) / 100 : 0;
+    setEditTaskHoursValue(hrs > 0 ? String(hrs) : '');
+  };
+
+  const handleSaveTaskEdit = async (e: React.FormEvent, taskId: string) => {
+    e.preventDefault();
+    const cleanedTitle = editTaskTitleValue.trim();
+    if (!cleanedTitle) return;
+    await updateTaskTitle(taskId, cleanedTitle);
+
+    const parsedHours = parseFloat(editTaskHoursValue);
+    const nextMinutes =
+      Number.isFinite(parsedHours) && parsedHours >= 0
+        ? Math.round(Math.min(1000, parsedHours) * 60)
+        : 0;
+    await updateTaskEstimate(taskId, nextMinutes);
+    setEditingTaskId(null);
   };
 
   const handleToggleTaskTimer = async (task: Task) => {
@@ -338,6 +381,46 @@ export function FocusWorkspaceView({
       budgetHours: selectedProject.budgetHours,
     });
     setEditingBilling(false);
+  };
+
+  const handleSaveProjectTitle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    const cleaned = editProjectTitleValue.trim();
+    if (!cleaned) return;
+    await updateProject(selectedProject.id, {
+      name: cleaned,
+      client: selectedProject.client,
+      clientId: selectedProject.clientId,
+      color: selectedProject.color,
+      billingType: selectedProject.billingType,
+      hourlyRate: selectedProject.hourlyRate,
+      fixedAmount: selectedProject.fixedAmount,
+      budgetHours: selectedProject.budgetHours,
+    });
+    setEditingProjectTitle(false);
+  };
+
+  const handleSaveClientTitle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    const cleaned = editClientTitleValue.trim();
+    if (!cleaned) return;
+    if (selectedProject.clientId) {
+      await renameClient(selectedProject.clientId, cleaned);
+    } else {
+      await updateProject(selectedProject.id, {
+        name: selectedProject.name,
+        client: cleaned,
+        clientId: undefined,
+        color: selectedProject.color,
+        billingType: selectedProject.billingType,
+        hourlyRate: selectedProject.hourlyRate,
+        fixedAmount: selectedProject.fixedAmount,
+        budgetHours: selectedProject.budgetHours,
+      });
+    }
+    setEditingClientTitle(false);
   };
 
   const handleCreateFirstProject = async (e: React.FormEvent) => {
@@ -721,59 +804,162 @@ export function FocusWorkspaceView({
           {/* Clean Project Header: Client > Project, Type/Value, Total Hours */}
           <header className="pb-7 border-b border-slate-200/80 dark:border-white/[0.07]">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-              <span>{selectedProject.client || 'Personal'}</span>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" />
-              <span className="text-slate-700 dark:text-slate-300">
+              {editingClientTitle ? (
+                <form
+                  onSubmit={(e) => void handleSaveClientTitle(e)}
+                  className="inline-flex items-center gap-1"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                    value={editClientTitleValue}
+                    onChange={(e) => setEditClientTitleValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setEditingClientTitle(false);
+                    }}
+                    aria-label="Edit client name"
+                    className="h-6 px-2 text-xs bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.15] rounded focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!editClientTitleValue.trim()}
+                    aria-label="Save client name"
+                    className="p-1 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 rounded disabled:opacity-40"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingClientTitle(false)}
+                    aria-label="Cancel client edit"
+                    className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditClientTitleValue(selectedProject.client || 'Personal');
+                    setEditingClientTitle(true);
+                  }}
+                  title="Edit client name"
+                  className="group/client inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                >
+                  <span>{selectedProject.client || 'Personal'}</span>
+                  <Pencil className="w-2.5 h-2.5 opacity-0 group-hover/client:opacity-100 transition-opacity" />
+                </button>
+              )}
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
+              <span className="text-slate-700 dark:text-slate-300 truncate">
                 {selectedProject.name}
               </span>
             </div>
 
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: selectedProject.color }}
-                  aria-hidden="true"
-                />
-                <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                  {selectedProject.name}
-                </h1>
-              </div>
-
-              {!confirmDeleteProject ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteProject(true)}
-                  className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors shrink-0"
-                  aria-label={`Delete project ${selectedProject.name}`}
-                  title="Delete project"
+              {editingProjectTitle ? (
+                <form
+                  onSubmit={(e) => void handleSaveProjectTitle(e)}
+                  className="flex-1 flex items-center gap-2 min-w-0"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              ) : (
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Delete project?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteProject(false)}
-                    className="px-2 py-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 rounded"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void deleteProject(selectedProject.id);
-                      setConfirmDeleteProject(false);
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: selectedProject.color }}
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
+                    value={editProjectTitleValue}
+                    onChange={(e) => setEditProjectTitleValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setEditingProjectTitle(false);
                     }}
-                    className="px-2.5 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-500 rounded-md transition-colors"
+                    aria-label="Edit project name"
+                    className="flex-1 min-w-0 h-9 px-2.5 text-lg font-semibold bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.15] rounded-lg focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!editProjectTitleValue.trim()}
+                    className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md transition-colors shrink-0"
                   >
-                    Delete
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingProjectTitle(false)}
+                    aria-label="Cancel project rename"
+                    className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: selectedProject.color }}
+                    aria-hidden="true"
+                  />
+                  <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                    {selectedProject.name}
+                  </h1>
                 </div>
               )}
+
+              {!editingProjectTitle &&
+                (!confirmDeleteProject ? (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditProjectTitleValue(selectedProject.name);
+                        setEditingProjectTitle(true);
+                      }}
+                      className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-md transition-colors"
+                      aria-label={`Edit project name ${selectedProject.name}`}
+                      title="Rename project"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteProject(true)}
+                      className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors"
+                      aria-label={`Delete project ${selectedProject.name}`}
+                      title="Delete project"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      Delete project?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteProject(false)}
+                      className="px-2 py-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 rounded"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void deleteProject(selectedProject.id);
+                        setConfirmDeleteProject(false);
+                      }}
+                      className="px-2.5 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-500 rounded-md transition-colors"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
             </div>
 
             {/* Quiet inline project metrics (no cards, no pills, no duplicate buttons) */}
@@ -895,7 +1081,7 @@ export function FocusWorkspaceView({
 
           {/* Simple To-Do List Section */}
           <section className="pt-7">
-            {/* Clean Task Input Bar + Quick Time-Estimate Selector */}
+            {/* Clean Task Input Bar + Quick & Custom Hour Selector */}
             <form
               onSubmit={(e) => void handleAddTask(e)}
               className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-1.5 rounded-xl bg-slate-50/90 dark:bg-[#12151D] border border-slate-200/80 dark:border-white/[0.08] focus-within:border-slate-300 dark:focus-within:border-white/20 transition-colors"
@@ -916,12 +1102,13 @@ export function FocusWorkspaceView({
                   aria-label="Task time estimate"
                 >
                   {ESTIMATE_OPTIONS.map((opt) => {
-                    const isSelected = newTaskMinutes === opt.minutes;
+                    const presetHours = String(opt.minutes / 60);
+                    const isSelected = parseFloat(newTaskHours) === opt.minutes / 60;
                     return (
                       <button
                         key={opt.label}
                         type="button"
-                        onClick={() => setNewTaskMinutes(opt.minutes)}
+                        onClick={() => setNewTaskHours(presetHours)}
                         className={`px-2 py-1 text-[11px] font-mono tabular-nums rounded-md transition-colors ${
                           isSelected
                             ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white font-medium'
@@ -932,6 +1119,31 @@ export function FocusWorkspaceView({
                       </button>
                     );
                   })}
+
+                  <span
+                    className="mx-0.5 h-4 w-px bg-slate-300/80 dark:bg-white/[0.1]"
+                    aria-hidden="true"
+                  />
+
+                  <div
+                    className="inline-flex items-center bg-white dark:bg-[#0D1016] rounded-md px-1.5 h-6 border border-slate-200/80 dark:border-white/[0.08]"
+                    title="Custom estimated hours"
+                  >
+                    <input
+                      type="number"
+                      min="0"
+                      max="1000"
+                      step="0.25"
+                      value={newTaskHours}
+                      onChange={(e) => setNewTaskHours(e.target.value)}
+                      placeholder="0"
+                      aria-label="Custom estimated hours"
+                      className="w-10 text-right font-mono tabular-nums text-[11px] font-medium bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="ml-0.5 text-[11px] font-mono text-slate-400 dark:text-slate-500">
+                      h
+                    </span>
+                  </div>
                 </div>
 
                 <button
@@ -967,11 +1179,70 @@ export function FocusWorkspaceView({
                         const isPausedThis =
                           activeTimer?.taskId === task.id && activeTimer.isPaused;
                         const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                        const isEditingThis = editingTaskId === task.id;
+
+                        if (isEditingThis) {
+                          return (
+                            <li key={task.id} className="py-2.5">
+                              <form
+                                onSubmit={(e) => void handleSaveTaskEdit(e, task.id)}
+                                className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-[#12151D] border border-slate-200 dark:border-white/[0.1]"
+                              >
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
+                                  value={editTaskTitleValue}
+                                  onChange={(e) => setEditTaskTitleValue(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') setEditingTaskId(null);
+                                  }}
+                                  aria-label="Edit task title"
+                                  className="flex-1 min-w-0 h-8 px-2 text-sm bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+                                />
+                                <div className="inline-flex items-center bg-white dark:bg-[#0D1016] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 h-8 shrink-0">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="1000"
+                                    step="0.25"
+                                    value={editTaskHoursValue}
+                                    onChange={(e) => setEditTaskHoursValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') setEditingTaskId(null);
+                                    }}
+                                    placeholder="0"
+                                    aria-label="Edit estimated hours"
+                                    className="w-12 text-right font-mono tabular-nums text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                  />
+                                  <span className="ml-1 text-xs font-mono text-slate-400">h</span>
+                                </div>
+                                <button
+                                  type="submit"
+                                  disabled={!editTaskTitleValue.trim()}
+                                  aria-label="Save task"
+                                  className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md transition-colors shrink-0"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Save</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingTaskId(null)}
+                                  aria-label="Cancel task edit"
+                                  className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md shrink-0"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </form>
+                            </li>
+                          );
+                        }
 
                         return (
                           <li
                             key={task.id}
-                            className={`group flex items-center gap-3 py-3 px-2 -mx-2 rounded-lg transition-colors ${
+                            className={`group flex items-center gap-2.5 py-3 px-2 -mx-2 rounded-lg transition-colors ${
                               isRunningThis
                                 ? 'bg-blue-50/60 dark:bg-blue-500/[0.07]'
                                 : 'hover:bg-slate-50 dark:hover:bg-white/[0.025]'
@@ -1065,11 +1336,22 @@ export function FocusWorkspaceView({
                               )}
                             </button>
 
-                            {/* Subtle Hover Delete */}
+                            {/* Subtle Hover Edit & Delete */}
+                            <button
+                              type="button"
+                              onClick={() => startEditingTask(task)}
+                              aria-label={`Edit "${task.title}"`}
+                              title="Edit task"
+                              className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-600 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+
                             <button
                               type="button"
                               onClick={() => void deleteTask(task.id)}
                               aria-label={`Delete "${task.title}"`}
+                              title="Delete task"
                               className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-600 hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1089,10 +1371,70 @@ export function FocusWorkspaceView({
                       <ul className="divide-y divide-slate-100 dark:divide-white/[0.04]">
                         {completedTasks.map((task) => {
                           const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                          const isEditingThis = editingTaskId === task.id;
+
+                          if (isEditingThis) {
+                            return (
+                              <li key={task.id} className="py-2">
+                                <form
+                                  onSubmit={(e) => void handleSaveTaskEdit(e, task.id)}
+                                  className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-[#12151D] border border-slate-200 dark:border-white/[0.1]"
+                                >
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
+                                    value={editTaskTitleValue}
+                                    onChange={(e) => setEditTaskTitleValue(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') setEditingTaskId(null);
+                                    }}
+                                    aria-label="Edit task title"
+                                    className="flex-1 min-w-0 h-8 px-2 text-sm bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+                                  />
+                                  <div className="inline-flex items-center bg-white dark:bg-[#0D1016] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 h-8 shrink-0">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      max="1000"
+                                      step="0.25"
+                                      value={editTaskHoursValue}
+                                      onChange={(e) => setEditTaskHoursValue(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') setEditingTaskId(null);
+                                      }}
+                                      placeholder="0"
+                                      aria-label="Edit estimated hours"
+                                      className="w-12 text-right font-mono tabular-nums text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                    />
+                                    <span className="ml-1 text-xs font-mono text-slate-400">h</span>
+                                  </div>
+                                  <button
+                                    type="submit"
+                                    disabled={!editTaskTitleValue.trim()}
+                                    aria-label="Save task"
+                                    className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md transition-colors shrink-0"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Save</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingTaskId(null)}
+                                    aria-label="Cancel task edit"
+                                    className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md shrink-0"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </form>
+                              </li>
+                            );
+                          }
+
                           return (
                             <li
                               key={task.id}
-                              className="group flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors"
+                              className="group flex items-center gap-2.5 py-2.5 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors"
                             >
                               <button
                                 type="button"
@@ -1112,8 +1454,18 @@ export function FocusWorkspaceView({
                               )}
                               <button
                                 type="button"
+                                onClick={() => startEditingTask(task)}
+                                aria-label={`Edit "${task.title}"`}
+                                title="Edit task"
+                                className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-600 hover:text-slate-700 dark:hover:text-slate-200 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => void deleteTask(task.id)}
                                 aria-label={`Delete "${task.title}"`}
+                                title="Delete task"
                                 className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-600 hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
