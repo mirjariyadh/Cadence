@@ -55,6 +55,9 @@ interface WorkspaceContextValue {
   deleteProject: (projectId: string) => Promise<void>;
   createTask: (input: TaskInput) => Promise<string>;
   updateTask: (taskId: string, input: TaskInput, existingCompletedAt: string) => Promise<void>;
+  updateTaskEstimate: (taskId: string, estimatedMinutes: number) => Promise<void>;
+  updateTaskTitle: (taskId: string, title: string) => Promise<void>;
+  updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
   setTaskStatus: (taskId: string, status: TaskStatus) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   createManualEntry: (input: TimeEntryInput) => Promise<string>;
@@ -124,6 +127,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(interval);
   }, [store.activeTimer]);
 
+  // Reflect live recording time in browser tab title
+  useEffect(() => {
+    if (!store.activeTimer) {
+      document.title = 'Cadence — Working Hours & Weekly Reports';
+      return;
+    }
+    const hrs = Math.floor(elapsedSeconds / 3600);
+    const mins = Math.floor((elapsedSeconds % 3600) / 60);
+    const secs = elapsedSeconds % 60;
+    const clock = [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
+    const proj = store.projects.find((p) => p.id === store.activeTimer?.projectId);
+    const label = store.activeTimer.description || proj?.name || 'Focus Session';
+    document.title = store.activeTimer.isPaused
+      ? `Paused ${clock} · ${label} — Cadence`
+      : `● ${clock} · ${label} — Cadence`;
+  }, [store.activeTimer, store.projects, elapsedSeconds]);
+
   // Timer actions
   const startTimer = useCallback(async (input: StartTimerInput) => {
     setStore((prev) => {
@@ -183,8 +203,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         updatedAt: nowIso,
       };
 
+      const nextTasks = input.taskId
+        ? prev.tasks.map((t) =>
+            t.id === input.taskId && t.status === 'todo'
+              ? { ...t, status: 'in_progress' as TaskStatus, updatedAt: nowIso }
+              : t
+          )
+        : prev.tasks;
+
       return {
         ...prev,
+        tasks: nextTasks,
         timeEntries: nextEntries,
         activeTimer: nextTimer,
       };
@@ -454,6 +483,44 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const updateTaskEstimate = useCallback(async (taskId: string, estimatedMinutes: number) => {
+    const nowIso = new Date().toISOString();
+    const clamped = clampNumber(
+      Math.round(Number(estimatedMinutes) || 0),
+      0,
+      FIELD_LIMITS.MAX_ESTIMATED_MINUTES
+    );
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, estimatedMinutes: clamped, updatedAt: nowIso } : t
+      ),
+    }));
+  }, []);
+
+  const updateTaskTitle = useCallback(async (taskId: string, title: string) => {
+    const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
+    if (!cleaned) return;
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, title: cleaned, updatedAt: nowIso } : t
+      ),
+    }));
+  }, []);
+
+  const updateTaskDueDate = useCallback(async (taskId: string, dueDate: string) => {
+    const cleaned = cleanOptionalDateKey(dueDate);
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, dueDate: cleaned, updatedAt: nowIso } : t
+      ),
+    }));
+  }, []);
+
   const setTaskStatus = useCallback(async (taskId: string, status: TaskStatus) => {
     const nowIso = new Date().toISOString();
     setStore((prev) => ({
@@ -669,6 +736,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteProject,
       createTask,
       updateTask,
+      updateTaskEstimate,
+      updateTaskTitle,
+      updateTaskDueDate,
       setTaskStatus,
       deleteTask,
       createManualEntry,
@@ -696,6 +766,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteProject,
       createTask,
       updateTask,
+      updateTaskEstimate,
+      updateTaskTitle,
+      updateTaskDueDate,
       setTaskStatus,
       deleteTask,
       createManualEntry,

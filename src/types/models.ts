@@ -5,7 +5,7 @@ export type ProjectStatus = 'active' | 'archived';
 export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';
 export type WorkweekStart = 'monday' | 'sunday';
 
-export type WorkspaceTab = 'overview' | 'timer' | 'projects' | 'reports';
+export type WorkspaceTab = 'focus' | 'overview' | 'timer' | 'projects' | 'reports';
 
 export const FIELD_LIMITS = {
   DISPLAY_NAME_MAX: 80,
