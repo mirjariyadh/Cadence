@@ -10,8 +10,8 @@ export function PWAInstallButton({ onActionComplete }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
-  // Suppress button when already running as an installed standalone app
-  if (isInstalled) {
+  // Suppress button when already running as an installed standalone PWA or desktop app
+  if (isInstalled || window.cadenceDesktop?.isDesktop) {
     return null;
   }
 

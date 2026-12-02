@@ -1,0 +1,36 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('cadenceDesktop', {
+  isDesktop: true,
+  platform: process.platform,
+
+  syncTimerState(payload) {
+    ipcRenderer.send('cadence:timer-state', payload);
+  },
+
+  toggleMiniTimer(open) {
+    ipcRenderer.send('cadence:mini-timer-toggle', typeof open === 'boolean' ? open : null);
+  },
+
+  sendMiniTimerAction(action) {
+    ipcRenderer.send('cadence:mini-timer-action', action);
+  },
+
+  onTimerState(callback) {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('cadence:timer-state-update', listener);
+    return () => ipcRenderer.removeListener('cadence:timer-state-update', listener);
+  },
+
+  onMiniTimerVisibility(callback) {
+    const listener = (_event, isOpen) => callback(Boolean(isOpen));
+    ipcRenderer.on('cadence:mini-timer-visibility', listener);
+    return () => ipcRenderer.removeListener('cadence:mini-timer-visibility', listener);
+  },
+
+  onTimerCommand(callback) {
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on('cadence:timer-command', listener);
+    return () => ipcRenderer.removeListener('cadence:timer-command', listener);
+  },
+});

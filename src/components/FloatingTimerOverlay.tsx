@@ -285,8 +285,56 @@ export function FloatingTimerOverlay({
     };
   }, []);
 
+  // Desktop (Electron): Sync live timer state to System Tray & Native Floating Mini-Timer
+  useEffect(() => {
+    const desktop = window.cadenceDesktop;
+    if (!desktop?.isDesktop) return;
+
+    desktop.syncTimerState({
+      active: Boolean(activeTimer),
+      isPaused: Boolean(activeTimer?.isPaused),
+      elapsedSeconds,
+      projectName,
+      taskTitle,
+      projectColor,
+    });
+  }, [activeTimer, elapsedSeconds, projectName, taskTitle, projectColor]);
+
+  // Desktop (Electron): Listen for Pause/Resume/Stop commands from native mini-timer & System Tray
+  useEffect(() => {
+    const desktop = window.cadenceDesktop;
+    if (!desktop?.isDesktop) return;
+
+    const unsubCommand = desktop.onTimerCommand((command) => {
+      const current = latestRef.current;
+      if (!current.activeTimer) return;
+      if (command === 'pause') {
+        void current.pauseTimer();
+      } else if (command === 'resume') {
+        void current.resumeTimer();
+      } else if (command === 'stop') {
+        void current.stopAndSaveTimer();
+      }
+    });
+
+    const unsubVisibility = desktop.onMiniTimerVisibility((isOpen) => {
+      setPipActive(isOpen);
+    });
+
+    return () => {
+      unsubCommand();
+      unsubVisibility();
+    };
+  }, []);
+
   const openAlwaysOnTopPip = useCallback(async () => {
     if (!latestRef.current.activeTimer) return;
+
+    // 0. Native Electron OS-level always-on-top mini-timer when running as Desktop App
+    if (window.cadenceDesktop?.isDesktop) {
+      window.cadenceDesktop.toggleMiniTimer();
+      return;
+    }
 
     // Toggle off if already open
     if (docPipWindowRef.current && !docPipWindowRef.current.closed) {

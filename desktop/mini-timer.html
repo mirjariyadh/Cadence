@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cadence Timer</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      .capsule {
+        width: 100%;
+        height: 100%;
+        background: rgba(9, 15, 28, 0.96);
+        border: 1px solid rgba(51, 65, 85, 0.9);
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 10px;
+        color: #f8fafc;
+        -webkit-app-region: drag;
+      }
+      .left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .dial-wrap {
+        position: relative;
+        width: 24px;
+        height: 24px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .dot {
+        position: absolute;
+        top: -1px;
+        right: -1px;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: #ef4444;
+      }
+      .clock {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 15px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+        color: #f8fafc;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding-left: 6px;
+        border-left: 1px solid #1e293b;
+        flex-shrink: 0;
+        -webkit-app-region: no-drag;
+      }
+      button {
+        width: 26px;
+        height: 26px;
+        border: 0;
+        border-radius: 7px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: opacity 140ms ease, background 140ms ease;
+      }
+      button:hover {
+        opacity: 0.88;
+      }
+      #btn-focus {
+        background: transparent;
+        color: #94a3b8;
+      }
+      #btn-focus:hover {
+        background: #1e293b;
+        color: #f8fafc;
+      }
+      #btn-toggle {
+        background: #1e293b;
+        color: #f8fafc;
+      }
+      #btn-stop {
+        background: #dc2626;
+        color: #ffffff;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="capsule" class="capsule" title="Drag to move · Cadence">
+      <div class="left">
+        <div class="dial-wrap">
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+            <circle
+              id="ring"
+              cx="12"
+              cy="12"
+              r="10.2"
+              fill="#0F172A"
+              stroke="#2563EB"
+              stroke-width="1.6"
+            />
+            <line
+              id="hand"
+              x1="12"
+              y1="12"
+              x2="12"
+              y2="4.5"
+              stroke="#EF4444"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+            <circle cx="12" cy="12" r="1.6" fill="#F8FAFC" />
+          </svg>
+          <span id="dot" class="dot"></span>
+        </div>
+        <span id="clock" class="clock">00:00:00</span>
+      </div>
+
+      <div class="actions">
+        <button id="btn-toggle" type="button" aria-label="Pause" title="Pause">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="9" y1="5" x2="9" y2="19" />
+            <line x1="15" y1="5" x2="15" y2="19" />
+          </svg>
+        </button>
+        <button id="btn-stop" type="button" aria-label="Stop and save" title="Stop & Save">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="4" y="4" width="16" height="16" rx="2" />
+          </svg>
+        </button>
+        <button id="btn-focus" type="button" aria-label="Open Cadence" title="Open Cadence">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <script>
+      const capsuleEl = document.getElementById('capsule');
+      const clockEl = document.getElementById('clock');
+      const ringEl = document.getElementById('ring');
+      const handEl = document.getElementById('hand');
+      const dotEl = document.getElementById('dot');
+      const toggleBtn = document.getElementById('btn-toggle');
+      const stopBtn = document.getElementById('btn-stop');
+      const focusBtn = document.getElementById('btn-focus');
+
+      let currentState = { active: false, isPaused: false };
+
+      function formatClock(totalSeconds) {
+        const safe = Math.max(0, Math.floor(totalSeconds || 0));
+        const hrs = Math.floor(safe / 3600);
+        const mins = Math.floor((safe % 3600) / 60);
+        const secs = safe % 60;
+        return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
+      }
+
+      function render(state) {
+        currentState = state || { active: false, isPaused: false };
+        const secs = Number(currentState.elapsedSeconds || 0);
+        const paused = Boolean(currentState.isPaused);
+        const color = currentState.projectColor || '#2563EB';
+        const projectName = currentState.projectName || 'Cadence';
+        const taskTitle = currentState.taskTitle || '';
+
+        clockEl.textContent = formatClock(secs);
+        capsuleEl.title = taskTitle ? `${projectName} · ${taskTitle}` : projectName;
+        ringEl.setAttribute('stroke', paused ? '#F59E0B' : color);
+
+        const angle = (secs % 60) * 6;
+        handEl.setAttribute('transform', `rotate(${angle} 12 12)`);
+        handEl.setAttribute('stroke', paused ? '#F59E0B' : '#EF4444');
+        dotEl.style.backgroundColor = !currentState.active
+          ? '#64748B'
+          : paused
+          ? '#F59E0B'
+          : '#EF4444';
+
+        toggleBtn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+        toggleBtn.title = paused ? 'Resume' : 'Pause';
+        toggleBtn.innerHTML = paused
+          ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>'
+          : '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/></svg>';
+      }
+
+      toggleBtn.addEventListener('click', () => {
+        if (!window.cadenceDesktop) return;
+        window.cadenceDesktop.sendMiniTimerAction(currentState.isPaused ? 'resume' : 'pause');
+      });
+
+      stopBtn.addEventListener('click', () => {
+        if (!window.cadenceDesktop) return;
+        window.cadenceDesktop.sendMiniTimerAction('stop');
+      });
+
+      focusBtn.addEventListener('click', () => {
+        if (!window.cadenceDesktop) return;
+        window.cadenceDesktop.sendMiniTimerAction('focus');
+      });
+
+      if (window.cadenceDesktop?.onTimerState) {
+        window.cadenceDesktop.onTimerState(render);
+      }
+    </script>
+  </body>
+</html>

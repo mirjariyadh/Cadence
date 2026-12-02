@@ -1,0 +1,51 @@
+appId: com.cadence.desktop
+productName: Cadence
+copyright: Copyright © 2026 Cadence
+directories:
+  buildResources: build
+  output: release
+files:
+  - main.cjs
+  - preload.cjs
+  - mini-timer.html
+  - build/**/*
+  - renderer/**/*
+asar: true
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Cadence
+  artifactName: Cadence-Setup-${version}-win-${arch}.${ext}
+portable:
+  artifactName: Cadence-Portable-${version}-win-${arch}.${ext}
+mac:
+  icon: build/icon.png
+  category: public.app-category.productivity
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+dmg:
+  artifactName: Cadence-${version}-mac-${arch}.${ext}
+linux:
+  icon: build/icon.png
+  category: Office
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  artifactName: Cadence-${version}-linux-${arch}.${ext}
