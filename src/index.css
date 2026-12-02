@@ -18,12 +18,14 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
+    background-color: #ffffff;
     color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   .dark body {
-    background-color: #020617;
+    background-color: #0b0d12;
     color: #f1f5f9;
     letter-spacing: 0.005em;
   }

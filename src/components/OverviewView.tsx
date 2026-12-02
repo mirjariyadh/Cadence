@@ -167,7 +167,7 @@ export function OverviewView({
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
-            onClick={() => onNavigate('projects')}
+            onClick={() => onNavigate('focus')}
             className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
@@ -517,10 +517,10 @@ export function OverviewView({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate('projects')}
+                onClick={() => onNavigate('focus')}
                 className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
-                Manage Tasks
+                Open Workspace
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -528,11 +528,11 @@ export function OverviewView({
             {openTasks.length === 0 ? (
               <div className="p-8 text-center">
                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
-                  All caught up. Add a new task in Projects &amp; Tasks.
+                  All caught up. Add a new task in Focus Watch.
                 </p>
                 <button
                   type="button"
-                  onClick={() => onNavigate('projects')}
+                  onClick={() => onNavigate('focus')}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Menu, Play, Plus, Square } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
@@ -13,25 +13,15 @@ import { TimerLogsView } from './components/TimerLogsView';
 import { WeeklyReportView } from './components/WeeklyReportView';
 import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
-import { formatTimerClock, toDateKey } from './lib/formatters';
+import { formatTimerClock } from './lib/formatters';
 import type { Task, TimeEntry, WorkspaceTab } from './types/models';
-
-const TAB_TITLES: Record<WorkspaceTab, string> = {
-  focus: 'Focus Watch',
-  overview: 'Overview',
-  timer: 'Time Logs',
-  projects: 'Clients & Projects',
-  reports: 'Reports',
-};
 
 function WorkspaceShell() {
   const {
     projects,
-    tasks,
     activeTimer,
     elapsedSeconds,
     startTimer,
-    stopAndSaveTimer,
   } = useWorkspace();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
@@ -53,19 +43,22 @@ function WorkspaceShell() {
 
   // Keep selectedProjectId valid if a project is created, archived, or deleted
   useEffect(() => {
-    if (selectedProjectId === 'all') return;
+    if (activeProjects.length === 0) {
+      if (selectedProjectId !== 'all') setSelectedProjectId('all');
+      return;
+    }
     const exists = activeProjects.some((p) => p.id === selectedProjectId);
     if (!exists) {
-      setSelectedProjectId(activeProjects[0]?.id || 'all');
+      setSelectedProjectId(activeProjects[0].id);
     }
   }, [activeProjects, selectedProjectId]);
 
   const selectedProject = useMemo(
     () =>
       selectedProjectId === 'all'
-        ? null
+        ? activeProjects[0] || null
         : projects.find((p) => p.id === selectedProjectId) || null,
-    [projects, selectedProjectId]
+    [projects, activeProjects, selectedProjectId]
   );
 
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
@@ -86,137 +79,50 @@ function WorkspaceShell() {
     setActiveTab('focus');
   };
 
-  const handleQuickStartProject = async (projectId: string) => {
-    const project = projects.find((p) => p.id === projectId);
-    const todayKey = toDateKey(new Date());
-    const nextTask =
-      tasks.find(
-        (t) => t.projectId === projectId && t.dueDate === todayKey && t.status !== 'done'
-      ) || tasks.find((t) => t.projectId === projectId && t.status !== 'done');
-
-    await startTimer({
-      projectId,
-      taskId: nextTask?.id || '',
-      description: nextTask?.title || `${project?.name || 'Project'} focus session`,
-      workType: 'deep_work',
-      billable: true,
-      mode: 'stopwatch',
-    });
-  };
-
-  const handleHeaderPrimaryTimer = async () => {
-    if (activeTimer) {
-      await stopAndSaveTimer();
-    } else {
-      const targetProjectId =
-        (selectedProjectId !== 'all' ? selectedProjectId : '') ||
-        activeProjects[0]?.id ||
-        '';
-      if (targetProjectId) {
-        await handleQuickStartProject(targetProjectId);
-      } else {
-        await startTimer({
-          projectId: '',
-          taskId: '',
-          description: 'Focused working session',
-          workType: 'deep_work',
-          billable: true,
-          mode: 'stopwatch',
-        });
-      }
-    }
-  };
-
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-slate-100 transition-colors">
       <Sidebar
         activeTab={activeTab}
         selectedProjectId={selectedProjectId}
         onSelectTab={setActiveTab}
         onSelectProject={setSelectedProjectId}
-        onQuickStartProject={(projectId) => void handleQuickStartProject(projectId)}
         onOpenSettings={() => setSettingsOpen(true)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Clean Minimalist Top Contextual Header */}
-        <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Minimal Mobile-Only Top Bar (Desktop stays completely distraction-free) */}
+        <header className="lg:hidden h-14 px-4 border-b border-slate-200/80 dark:border-white/[0.07] bg-white dark:bg-[#0B0D12] flex items-center justify-between gap-3 shrink-0 no-print">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
+              className="p-1.5 -ml-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              {activeTab === 'focus' && selectedProject ? (
-                <>
-                  <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
-                    {selectedProject.client || 'Personal'}
-                  </span>
-                  <span
-                    className="text-slate-300 dark:text-slate-700 hidden sm:inline"
-                    aria-hidden="true"
-                  >
-                    /
-                  </span>
-                  <h1 className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {selectedProject.name}
-                  </h1>
-                </>
-              ) : (
-                <h1 className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {TAB_TITLES[activeTab]}
-                </h1>
-              )}
-            </div>
+            <span className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+              {activeTab === 'focus' && selectedProject
+                ? selectedProject.name
+                : 'Cadence'}
+            </span>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {projects.length > 0 && (
-              <button
-                type="button"
-                onClick={() => handleOpenManualEntry(null)}
-                className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Log Hours
-              </button>
-            )}
-
+          {activeTimer && (
             <button
               type="button"
-              onClick={() => void handleHeaderPrimaryTimer()}
-              className={`min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                activeTimer
-                  ? 'bg-red-600 hover:bg-red-700'
-                  : 'bg-blue-600 hover:bg-blue-700'
-              }`}
+              onClick={() => setActiveTab('focus')}
+              className="font-mono tabular-nums text-xs font-medium text-blue-600 dark:text-blue-400"
             >
-              {activeTimer ? (
-                <>
-                  <Square className="w-3 h-3 fill-current" />
-                  <span className="font-mono tabular-nums">
-                    {formatTimerClock(elapsedSeconds)}
-                  </span>
-                  <span>Stop</span>
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Start Project</span>
-                </>
-              )}
+              {formatTimerClock(elapsedSeconds)}
             </button>
-          </div>
+          )}
         </header>
 
-        {/* Main Scrollable Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1280px] w-full mx-auto pb-24">
+        {/* Main Viewport */}
+        <main className="flex-1 min-w-0">
           {activeTab === 'focus' && (
             <FocusWorkspaceView
               selectedProjectId={selectedProjectId}
@@ -226,22 +132,27 @@ function WorkspaceShell() {
               isPopoutOpen={isPopoutOpen}
             />
           )}
-          {activeTab === 'overview' && (
-            <OverviewView
-              onNavigate={setActiveTab}
-              onOpenManualEntry={() => handleOpenManualEntry(null)}
-              onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
-            />
+
+          {activeTab !== 'focus' && (
+            <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-10 pb-24">
+              {activeTab === 'overview' && (
+                <OverviewView
+                  onNavigate={setActiveTab}
+                  onOpenManualEntry={() => handleOpenManualEntry(null)}
+                  onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                />
+              )}
+              {activeTab === 'timer' && (
+                <TimerLogsView onOpenManualEntry={handleOpenManualEntry} />
+              )}
+              {activeTab === 'projects' && (
+                <ProjectsTasksView
+                  onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                />
+              )}
+              {activeTab === 'reports' && <WeeklyReportView />}
+            </div>
           )}
-          {activeTab === 'timer' && (
-            <TimerLogsView onOpenManualEntry={handleOpenManualEntry} />
-          )}
-          {activeTab === 'projects' && (
-            <ProjectsTasksView
-              onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
-            />
-          )}
-          {activeTab === 'reports' && <WeeklyReportView />}
         </main>
       </div>
 
@@ -257,6 +168,7 @@ function WorkspaceShell() {
       <ManualEntryModal
         open={manualModalOpen}
         editingEntry={editingEntry}
+        defaultProjectId={selectedProject?.id}
         onClose={() => {
           setManualModalOpen(false);
           setEditingEntry(null);

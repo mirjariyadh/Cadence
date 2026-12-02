@@ -1,19 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { addDays, format, parseISO } from 'date-fns';
 import {
-  Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Circle,
-  Minus,
   Pause,
   Pencil,
+  PictureInPicture2,
   Play,
   Plus,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +20,7 @@ import {
   formatHoursMinutes,
   formatMinutesAsDuration,
   formatTimeRange,
+  formatTimerClock,
   toDateKey,
 } from '../lib/formatters';
 import {
@@ -33,7 +30,6 @@ import {
   type Task,
   type TimerMode,
 } from '../types/models';
-import { WatchFace } from './WatchFace';
 
 interface FocusWorkspaceViewProps {
   selectedProjectId: string | 'all';
@@ -43,13 +39,14 @@ interface FocusWorkspaceViewProps {
   isPopoutOpen: boolean;
 }
 
-const HOUR_PRESETS = [
+const ESTIMATE_OPTIONS = [
   { label: '0.5h', minutes: 30 },
   { label: '1h', minutes: 60 },
-  { label: '1.5h', minutes: 90 },
   { label: '2h', minutes: 120 },
-  { label: '3h', minutes: 180 },
-];
+  { label: '4h', minutes: 240 },
+] as const;
+
+const FOCUS_25_SECONDS = 25 * 60;
 
 export function FocusWorkspaceView({
   selectedProjectId,
@@ -74,39 +71,30 @@ export function FocusWorkspaceView({
     createProject,
     updateProject,
     createTask,
-    updateTaskEstimate,
-    updateTaskDueDate,
     setTaskStatus,
     deleteTask,
     loadSampleWorkspace,
   } = useWorkspace();
 
   const todayKey = toDateKey(new Date());
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(todayKey);
-  const [draftMode, setDraftMode] = useState<TimerMode>('stopwatch');
+  const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
 
-  // Instant to-do composer state
+  // Task composer state
   const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskHours, setNewTaskHours] = useState('1');
-  const [composerProjectId, setComposerProjectId] = useState('');
-  const [showBacklog, setShowBacklog] = useState(false);
+  const [newTaskMinutes, setNewTaskMinutes] = useState<number>(60);
 
-  // Inline billing editor for selected project
+  // Inline pricing editor state
   const [editingBilling, setEditingBilling] = useState(false);
-  const [editBillingType, setEditBillingType] = useState<BillingType>('hourly');
+  const [editBillingType, setEditBillingType] = useState<BillingType>('fixed');
   const [editAmountValue, setEditAmountValue] = useState('');
 
-  // First-run inline client + project creator state
+  // First-run onboarding form state
   const [firstClientName, setFirstClientName] = useState('');
   const [firstProjName, setFirstProjName] = useState('');
   const [firstProjBillingType, setFirstProjBillingType] = useState<BillingType>('fixed');
-  const [firstProjAmount, setFirstProjAmount] = useState('2500');
+  const [firstProjAmount, setFirstProjAmount] = useState('1500');
   const [firstProjColor, setFirstProjColor] = useState<string>(PROJECT_PALETTE[0]);
   const [creatingFirstProj, setCreatingFirstProj] = useState(false);
-
-  // Inline task hour editing state
-  const [editingHoursTaskId, setEditingHoursTaskId] = useState<string | null>(null);
-  const [editingHoursValue, setEditingHoursValue] = useState('');
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -118,79 +106,60 @@ export function FocusWorkspaceView({
     [projects]
   );
 
+  // Always resolve a concrete project when projects exist so the workspace stays focused
   const selectedProject = useMemo(() => {
-    if (selectedProjectId === 'all') return null;
-    return projects.find((p) => p.id === selectedProjectId) || null;
-  }, [projects, selectedProjectId]);
+    if (selectedProjectId !== 'all') {
+      const exact = projects.find((p) => p.id === selectedProjectId);
+      if (exact) return exact;
+    }
+    return activeProjects[0] || projects[0] || null;
+  }, [projects, activeProjects, selectedProjectId]);
 
   useEffect(() => {
     setEditingBilling(false);
   }, [selectedProject?.id]);
 
-  const targetComposerProjectId =
-    selectedProject?.id || composerProjectId || activeProjects[0]?.id || '';
+  // Keep local mode toggle synced with active timer
+  const currentMode: 'stopwatch' | 'focus_25' =
+    activeTimer?.mode === 'focus_25'
+      ? 'focus_25'
+      : activeTimer
+      ? 'stopwatch'
+      : draftMode;
 
-  const isSelectedToday = selectedDateKey === todayKey;
-
-  const formattedSelectedDate = useMemo(() => {
-    const parsed = parseISO(selectedDateKey);
-    const label = format(parsed, 'EEEE, MMM d');
-    if (selectedDateKey === todayKey) return `Today · ${label}`;
-    return label;
-  }, [selectedDateKey, todayKey]);
-
-  const shiftDate = (deltaDays: number) => {
-    const next = addDays(parseISO(selectedDateKey), deltaDays);
-    setSelectedDateKey(toDateKey(next));
-  };
-
-  // Lifetime tracked seconds for selected project (including live session!)
-  const selectedProjectLifetimeSeconds = useMemo(() => {
+  // Lifetime tracked seconds for selected project (including live session)
+  const selectedProjectTotalSeconds = useMemo(() => {
     if (!selectedProject) return 0;
     const saved = timeEntries
       .filter((e) => e.projectId === selectedProject.id)
       .reduce((sum, e) => sum + e.durationSeconds, 0);
-    const live =
-      activeTimer?.projectId === selectedProject.id ? elapsedSeconds : 0;
+    const live = activeTimer?.projectId === selectedProject.id ? elapsedSeconds : 0;
     return saved + live;
   }, [selectedProject, timeEntries, activeTimer, elapsedSeconds]);
 
-  // Project financial calculation (Project Basis -> Effective Hourly Rate; Hourly Basis -> Total Value)
-  const selectedProjectEconomics = useMemo(() => {
+  // Project economics summary
+  const projectEconomics = useMemo(() => {
     if (!selectedProject) return null;
-    const totalHours = selectedProjectLifetimeSeconds / 3600;
+    const totalHours = selectedProjectTotalSeconds / 3600;
     if (selectedProject.billingType === 'fixed') {
-      const effectiveRate =
-        totalHours > 0 ? selectedProject.fixedAmount / totalHours : null;
       return {
-        billingType: 'fixed' as const,
-        projectValue: selectedProject.fixedAmount,
-        totalHours,
-        effectiveHourlyRate: effectiveRate,
+        type: 'fixed' as const,
+        value: selectedProject.fixedAmount,
+        effectiveRate: totalHours > 0 ? selectedProject.fixedAmount / totalHours : null,
       };
     }
-    const totalEarned = totalHours * selectedProject.hourlyRate;
     return {
-      billingType: 'hourly' as const,
-      hourlyRate: selectedProject.hourlyRate,
-      totalHours,
-      totalEarnedValue: totalEarned,
+      type: 'hourly' as const,
+      rate: selectedProject.hourlyRate,
+      earned: totalHours * selectedProject.hourlyRate,
     };
-  }, [selectedProject, selectedProjectLifetimeSeconds]);
+  }, [selectedProject, selectedProjectTotalSeconds]);
 
-  // Tasks scheduled for the selected day (filtered by selected project when one is chosen)
-  const dayTasks = useMemo(() => {
+  // All tasks for the selected project (open first, active task at top, done muted below)
+  const projectTasks = useMemo(() => {
+    if (!selectedProject) return [];
     return tasks
-      .filter((t) => {
-        if (selectedProject && t.projectId !== selectedProject.id) return false;
-        const matchesDue = t.dueDate === selectedDateKey;
-        const completedOnDay =
-          t.status === 'done' &&
-          t.completedAt &&
-          t.completedAt.slice(0, 10) === selectedDateKey &&
-          !t.dueDate;
-        return matchesDue || completedOnDay;
-      })
+      .filter((t) => t.projectId === selectedProject.id)
       .sort((a, b) => {
         const aRunning = activeTimer?.taskId === a.id ? 0 : 1;
         const bRunning = activeTimer?.taskId === b.id ? 0 : 1;
@@ -199,133 +168,96 @@ export function FocusWorkspaceView({
         if (a.status !== 'done' && b.status === 'done') return -1;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-  }, [tasks, selectedProject, selectedDateKey, activeTimer?.taskId]);
+  }, [tasks, selectedProject, activeTimer?.taskId]);
 
-  // Open tasks in the selected project that aren't scheduled on the selected day
-  const backlogTasks = useMemo(() => {
-    return tasks.filter((t) => {
-      if (t.status === 'done') return false;
-      if (selectedProject && t.projectId !== selectedProject.id) return false;
-      return t.dueDate !== selectedDateKey;
-    });
-  }, [tasks, selectedProject, selectedDateKey]);
+  const openTasks = useMemo(
+    () => projectTasks.filter((t) => t.status !== 'done'),
+    [projectTasks]
+  );
+  const completedTasks = useMemo(
+    () => projectTasks.filter((t) => t.status === 'done'),
+    [projectTasks]
+  );
 
-  // Recorded seconds per task on the selected day (including live timer if on today)
+  // Total recorded seconds per task (lifetime + active timer)
   const taskRecordedMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of timeEntries) {
-      if (entry.dateKey !== selectedDateKey || !entry.taskId) continue;
+      if (!entry.taskId) continue;
       map.set(entry.taskId, (map.get(entry.taskId) || 0) + entry.durationSeconds);
     }
-    if (isSelectedToday && activeTimer?.taskId) {
+    if (activeTimer?.taskId) {
       map.set(
         activeTimer.taskId,
         (map.get(activeTimer.taskId) || 0) + elapsedSeconds
       );
     }
     return map;
-  }, [timeEntries, selectedDateKey, isSelectedToday, activeTimer, elapsedSeconds]);
+  }, [timeEntries, activeTimer, elapsedSeconds]);
 
-  // Recorded entries on selected date (filtered by project if selected)
-  const dayEntries = useMemo(() => {
-    return timeEntries.filter((e) => {
-      if (e.dateKey !== selectedDateKey) return false;
-      if (selectedProject && e.projectId !== selectedProject.id) return false;
-      return true;
-    });
-  }, [timeEntries, selectedDateKey, selectedProject]);
-
-  // Day totals for the current scope (selected project or all projects)
-  const plannedDayMinutes = useMemo(
-    () => dayTasks.reduce((sum, t) => sum + (t.estimatedMinutes || 0), 0),
-    [dayTasks]
+  // Today's recorded sessions only (for the Right Panel "Today's Activity")
+  const todayEntries = useMemo(
+    () => timeEntries.filter((e) => e.dateKey === todayKey),
+    [timeEntries, todayKey]
   );
 
-  const recordedDaySeconds = useMemo(() => {
-    const logged = dayEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
-    const liveMatchesScope =
-      isSelectedToday &&
-      activeTimer &&
-      (!selectedProject || activeTimer.projectId === selectedProject.id);
-    return logged + (liveMatchesScope ? elapsedSeconds : 0);
-  }, [dayEntries, isSelectedToday, activeTimer, selectedProject, elapsedSeconds]);
+  const todayTotalSeconds = useMemo(() => {
+    const saved = todayEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
+    return saved + (activeTimer ? elapsedSeconds : 0);
+  }, [todayEntries, activeTimer, elapsedSeconds]);
 
-  const completedDayCount = useMemo(
-    () => dayTasks.filter((t) => t.status === 'done').length,
-    [dayTasks]
-  );
-
-  const dayProgressPercent =
-    plannedDayMinutes > 0
-      ? Math.min(100, Math.round((recordedDaySeconds / (plannedDayMinutes * 60)) * 100))
-      : 0;
-
-  // WatchFace active target telemetry
+  // Active timer display metadata
   const activeProject = activeTimer
-    ? projects.find((p) => p.id === activeTimer.projectId) || null
+    ? projectMap.get(activeTimer.projectId) || null
     : null;
   const activeTask = activeTimer?.taskId
     ? tasks.find((t) => t.id === activeTimer.taskId) || null
     : null;
 
-  const watchTargetRecordedSeconds = useMemo(() => {
-    if (activeTimer?.taskId) {
-      const savedToday = timeEntries
-        .filter((e) => e.dateKey === todayKey && e.taskId === activeTimer.taskId)
-        .reduce((sum, e) => sum + e.durationSeconds, 0);
-      return savedToday + elapsedSeconds;
+  const displayedClock = useMemo(() => {
+    if (currentMode === 'focus_25') {
+      const remaining = activeTimer
+        ? Math.max(0, FOCUS_25_SECONDS - elapsedSeconds)
+        : FOCUS_25_SECONDS;
+      return formatTimerClock(remaining);
     }
-    if (activeTimer?.projectId) {
-      const savedToday = timeEntries
-        .filter((e) => e.dateKey === todayKey && e.projectId === activeTimer.projectId)
-        .reduce((sum, e) => sum + e.durationSeconds, 0);
-      return savedToday + elapsedSeconds;
-    }
-    return recordedDaySeconds;
-  }, [activeTimer, timeEntries, todayKey, elapsedSeconds, recordedDaySeconds]);
+    return formatTimerClock(activeTimer ? elapsedSeconds : 0);
+  }, [currentMode, activeTimer, elapsedSeconds]);
 
-  const watchTargetPlannedSeconds = useMemo(() => {
-    if (activeTask && activeTask.estimatedMinutes > 0) {
-      return activeTask.estimatedMinutes * 60;
-    }
-    if (activeProject) {
-      const projTodayPlanned = tasks
-        .filter((t) => t.projectId === activeProject.id && t.dueDate === todayKey)
-        .reduce((sum, t) => sum + (t.estimatedMinutes || 0), 0);
-      if (projTodayPlanned > 0) return projTodayPlanned * 60;
-    }
-    return plannedDayMinutes * 60;
-  }, [activeTask, activeProject, tasks, todayKey, plannedDayMinutes]);
+  const focusProgressPercent = useMemo(() => {
+    if (currentMode !== 'focus_25' || !activeTimer) return 0;
+    return Math.min(100, (elapsedSeconds / FOCUS_25_SECONDS) * 100);
+  }, [currentMode, activeTimer, elapsedSeconds]);
 
-  const handleAddTask = async (startImmediately = false) => {
+  const handleModeSelect = async (mode: 'stopwatch' | 'focus_25') => {
+    setDraftMode(mode);
+    if (activeTimer) {
+      await updateLiveTimer({
+        projectId: activeTimer.projectId,
+        taskId: activeTimer.taskId,
+        description: activeTimer.description,
+        workType: activeTimer.workType,
+        billable: activeTimer.billable,
+        mode: mode as TimerMode,
+      });
+    }
+  };
+
+  const handleAddTask = async (e: React.FormEvent) => {
+    e.preventDefault();
     const title = newTaskTitle.trim();
-    if (!title || !targetComposerProjectId) return;
+    if (!title || !selectedProject) return;
 
-    const parsedHours = Math.max(0.25, Math.min(24, parseFloat(newTaskHours) || 1));
-    const estimatedMinutes = Math.round(parsedHours * 60);
-
-    const newTaskId = await createTask({
-      projectId: targetComposerProjectId,
+    await createTask({
+      projectId: selectedProject.id,
       title,
       notes: '',
       priority: 'medium',
-      status: startImmediately ? 'in_progress' : 'todo',
-      estimatedMinutes,
-      dueDate: selectedDateKey,
+      status: 'todo',
+      estimatedMinutes: newTaskMinutes,
+      dueDate: todayKey,
     });
-
     setNewTaskTitle('');
-
-    if (startImmediately) {
-      await startTimer({
-        projectId: targetComposerProjectId,
-        taskId: newTaskId,
-        description: title,
-        workType: 'deep_work',
-        billable: true,
-        mode: draftMode,
-      });
-    }
   };
 
   const handleToggleTaskTimer = async (task: Task) => {
@@ -348,37 +280,34 @@ export function FocusWorkspaceView({
     });
   };
 
-  const handleStartSelectedProject = async () => {
-    const projectToStart = selectedProject || activeProjects[0];
-    if (!projectToStart) return;
-    const nextOpenTask = dayTasks.find(
-      (t) => t.projectId === projectToStart.id && t.status !== 'done'
-    );
+  const handlePrimaryTimerButton = async () => {
+    if (activeTimer) {
+      if (activeTimer.isPaused) {
+        await resumeTimer();
+      } else {
+        await pauseTimer();
+      }
+      return;
+    }
+
+    const targetProject = selectedProject || activeProjects[0] || null;
+    const nextTask = targetProject
+      ? openTasks.find((t) => t.projectId === targetProject.id)
+      : null;
+
     await startTimer({
-      projectId: projectToStart.id,
-      taskId: nextOpenTask?.id || '',
-      description: nextOpenTask?.title || `${projectToStart.name} focus session`,
+      projectId: targetProject?.id || '',
+      taskId: nextTask?.id || '',
+      description:
+        nextTask?.title ||
+        (targetProject ? `${targetProject.name} session` : 'Focus session'),
       workType: 'deep_work',
       billable: true,
       mode: draftMode,
     });
   };
 
-  const handleModeChange = async (mode: TimerMode) => {
-    setDraftMode(mode);
-    if (activeTimer) {
-      await updateLiveTimer({
-        projectId: activeTimer.projectId,
-        taskId: activeTimer.taskId,
-        description: activeTimer.description,
-        workType: activeTimer.workType,
-        billable: activeTimer.billable,
-        mode,
-      });
-    }
-  };
-
-  const openInlineBillingEditor = () => {
+  const openPricingEditor = () => {
     if (!selectedProject) return;
     setEditBillingType(selectedProject.billingType);
     setEditAmountValue(
@@ -391,7 +320,7 @@ export function FocusWorkspaceView({
     setEditingBilling(true);
   };
 
-  const handleSaveInlineBilling = async (e: React.FormEvent) => {
+  const handleSavePricing = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProject) return;
     const numericVal = Math.max(0, parseFloat(editAmountValue) || 0);
@@ -431,313 +360,445 @@ export function FocusWorkspaceView({
     }
   };
 
-  const commitInlineHours = async (taskId: string) => {
-    const parsed = parseFloat(editingHoursValue);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      await updateTaskEstimate(taskId, Math.round(Math.min(24, parsed) * 60));
-    }
-    setEditingHoursTaskId(null);
-  };
-
-  // Minimalist first-run setup when user has no projects yet
-  if (activeProjects.length === 0) {
-    return (
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-        <div className="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8">
-          <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-            Create your first client &amp; project
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg">
-            Organize projects under clients, choose either Project Basis (fixed total value) or
-            Hourly Basis (rate per hour), and track your tasks and effective earnings automatically.
-          </p>
-
-          <form
-            onSubmit={(e) => void handleCreateFirstProject(e)}
-            className="mt-6 space-y-4 max-w-md"
+  // Right Panel: Minimalist Digital Focus Timer + Today's Activity
+  const rightPanel = (
+    <aside className="w-full xl:w-[320px] 2xl:w-[344px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 dark:border-white/[0.07] bg-slate-50/50 dark:bg-[#0D1016] flex flex-col xl:min-h-screen">
+      {/* Digital Timer Block */}
+      <div className="p-6 border-b border-slate-200/80 dark:border-white/[0.07]">
+        {/* Mode Toggle + Pop-out Mini Timer */}
+        <div className="flex items-center justify-between gap-2">
+          <div
+            className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/60 dark:bg-white/[0.05]"
+            role="tablist"
+            aria-label="Timer mode"
           >
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Client Name
-              </label>
-              <input
-                type="text"
-                maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                value={firstClientName}
-                onChange={(e) => setFirstClientName(e.target.value)}
-                placeholder="e.g., Northstar Logistics, Acme Corp"
-                className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currentMode === 'stopwatch'}
+              onClick={() => void handleModeSelect('stopwatch')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                currentMode === 'stopwatch'
+                  ? 'bg-white dark:bg-white/[0.11] text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              Stopwatch
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={currentMode === 'focus_25'}
+              onClick={() => void handleModeSelect('focus_25')}
+              className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                currentMode === 'focus_25'
+                  ? 'bg-white dark:bg-white/[0.11] text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              25m Focus
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenPopoutOverlay}
+            title={isPopoutOpen ? 'Mini timer open' : 'Float mini timer'}
+            aria-label="Float mini timer"
+            className={`p-1.5 rounded-md transition-colors ${
+              isPopoutOpen
+                ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10'
+                : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.05]'
+            }`}
+          >
+            <PictureInPicture2 className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Crisp Digital Timer Display */}
+        <div className="mt-8 mb-6 text-center">
+          <div
+            className={`font-mono tabular-nums text-[42px] font-medium tracking-tight leading-none transition-colors ${
+              activeTimer && !activeTimer.isPaused
+                ? 'text-slate-950 dark:text-white'
+                : 'text-slate-800 dark:text-slate-200'
+            }`}
+          >
+            {displayedClock}
+          </div>
+
+          {currentMode === 'focus_25' && activeTimer && (
+            <div className="mt-4 h-1 w-full bg-slate-200/80 dark:bg-white/[0.07] rounded-full overflow-hidden">
+              <div
+                className="h-full bg-blue-600 dark:bg-blue-500 transition-all duration-500"
+                style={{ width: `${focusProgressPercent}%` }}
               />
             </div>
+          )}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                Project Name
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
-                value={firstProjName}
-                onChange={(e) => setFirstProjName(e.target.value)}
-                placeholder="e.g., Website Redesign, Analytics Dashboard"
-                className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  Job Type
+          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400 truncate px-2">
+            {activeTimer ? (
+              <>
+                <span className="text-slate-700 dark:text-slate-200 font-medium">
+                  {activeTask?.title || activeTimer.description || 'Focus session'}
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFirstProjBillingType('fixed');
-                      setFirstProjAmount('2500');
-                    }}
-                    className={`py-2 text-xs font-medium rounded-lg transition-colors ${
-                      firstProjBillingType === 'fixed'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Project Basis
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFirstProjBillingType('hourly');
-                      setFirstProjAmount(String(settings.defaultHourlyRate));
-                    }}
-                    className={`py-2 text-xs font-medium rounded-lg transition-colors ${
-                      firstProjBillingType === 'hourly'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Hourly Basis
-                  </button>
-                </div>
+                {activeProject && (
+                  <span className="text-slate-400 dark:text-slate-500">
+                    {' '}
+                    · {activeProject.name}
+                  </span>
+                )}
+              </>
+            ) : selectedProject ? (
+              <span>Ready · {selectedProject.name}</span>
+            ) : (
+              <span>Ready to focus</span>
+            )}
+          </p>
+        </div>
+
+        {/* Single Primary Start / Pause Action */}
+        <button
+          type="button"
+          onClick={() => void handlePrimaryTimerButton()}
+          className={`w-full h-10 inline-flex items-center justify-center gap-2 rounded-lg text-[13px] font-medium transition-colors ${
+            activeTimer && !activeTimer.isPaused
+              ? 'bg-slate-900 hover:bg-slate-800 text-white dark:bg-white/12 dark:hover:bg-white/18 dark:text-white'
+              : 'bg-blue-600 hover:bg-blue-500 text-white'
+          }`}
+        >
+          {activeTimer && !activeTimer.isPaused ? (
+            <>
+              <Pause className="w-3.5 h-3.5" />
+              <span>Pause</span>
+            </>
+          ) : (
+            <>
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>{activeTimer ? 'Resume' : 'Start'}</span>
+            </>
+          )}
+        </button>
+
+        {/* Quiet Finish / Discard Controls (Only visible while a session is active) */}
+        {activeTimer && (
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => void stopAndSaveTimer()}
+              className="flex-1 h-8 inline-flex items-center justify-center gap-1.5 rounded-md text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] transition-colors"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>Stop &amp; Save</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void discardTimer()}
+              className="px-2.5 h-8 text-xs font-medium text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+            >
+              Discard
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Today's Activity Section */}
+      <div className="flex-1 p-6 flex flex-col min-h-0">
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="flex items-baseline gap-2 min-w-0">
+            <h3 className="text-xs font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
+              Today&apos;s Activity
+            </h3>
+            {todayTotalSeconds > 0 && (
+              <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
+                {formatHoursMinutes(todayTotalSeconds)}
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenManualEntry}
+            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Log manually</span>
+          </button>
+        </div>
+
+        {todayEntries.length === 0 ? (
+          <div className="py-8 text-center">
+            <p className="text-xs text-slate-400 dark:text-slate-500 leading-relaxed">
+              No sessions recorded today yet.
+            </p>
+          </div>
+        ) : (
+          <ul className="space-y-1 overflow-y-auto -mx-2 px-2">
+            {todayEntries.map((entry) => {
+              const proj = projectMap.get(entry.projectId);
+              return (
+                <li
+                  key={entry.id}
+                  className="py-2.5 px-2 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: proj?.color || '#64748B' }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[13px] text-slate-800 dark:text-slate-200 truncate">
+                        {entry.description || proj?.name || 'Work session'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums truncate">
+                        {proj ? `${proj.name} · ` : ''}
+                        {formatTimeRange(entry.startTime, entry.endTime)}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0 pt-0.5">
+                    {formatHoursMinutes(entry.durationSeconds)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+
+  // First-run minimal onboarding when no projects exist
+  if (!selectedProject) {
+    return (
+      <div className="flex flex-col xl:flex-row min-h-[calc(100vh-56px)] lg:min-h-screen">
+        <div className="flex-1 min-w-0 px-6 sm:px-10 lg:px-14 py-10 lg:py-16">
+          <div className="max-w-md mx-auto">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Start your workspace
+            </h1>
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              Add your first client and project to organize tasks and track working hours.
+            </p>
+
+            <form
+              onSubmit={(e) => void handleCreateFirstProject(e)}
+              className="mt-8 space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  Client
+                </label>
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                  value={firstClientName}
+                  onChange={(e) => setFirstClientName(e.target.value)}
+                  placeholder="e.g., Acme Corp"
+                  className="w-full h-10 px-3 text-sm bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  {firstProjBillingType === 'fixed'
-                    ? 'Total Project Value (USD)'
-                    : 'Hourly Rate (USD/hr)'}
+                  Project
                 </label>
                 <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={firstProjAmount}
-                  onChange={(e) => setFirstProjAmount(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-600"
+                  type="text"
+                  required
+                  maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
+                  value={firstProjName}
+                  onChange={(e) => setFirstProjName(e.target.value)}
+                  placeholder="e.g., Website Redesign"
+                  className="w-full h-10 px-3 text-sm bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
-            </div>
 
-            <div>
-              <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
-                Accent Color
-              </span>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                    Billing
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 dark:bg-white/[0.06] rounded-lg h-10 items-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFirstProjBillingType('fixed');
+                        setFirstProjAmount('1500');
+                      }}
+                      className={`h-8 text-xs font-medium rounded-md transition-colors ${
+                        firstProjBillingType === 'fixed'
+                          ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Fixed
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFirstProjBillingType('hourly');
+                        setFirstProjAmount(String(settings.defaultHourlyRate));
+                      }}
+                      className={`h-8 text-xs font-medium rounded-md transition-colors ${
+                        firstProjBillingType === 'hourly'
+                          ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      Hourly
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                    {firstProjBillingType === 'fixed' ? 'Value ($)' : 'Rate ($/h)'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={firstProjAmount}
+                    onChange={(e) => setFirstProjAmount(e.target.value)}
+                    className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
                 {PROJECT_PALETTE.map((hex) => (
                   <button
                     key={hex}
                     type="button"
                     onClick={() => setFirstProjColor(hex)}
-                    className={`w-7 h-7 rounded-full transition-transform ${
+                    className={`w-5 h-5 rounded-full transition-transform ${
                       firstProjColor === hex
-                        ? 'scale-110 ring-2 ring-offset-2 ring-slate-900 dark:ring-slate-100 dark:ring-offset-slate-900'
-                        : 'hover:scale-105'
+                        ? 'scale-110 ring-2 ring-offset-2 ring-slate-900 dark:ring-slate-100 dark:ring-offset-[#0B0D12]'
+                        : 'opacity-75 hover:opacity-100'
                     }`}
                     style={{ backgroundColor: hex }}
                     aria-label={`Select color ${hex}`}
                   />
                 ))}
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={creatingFirstProj || !firstProjName.trim()}
-                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                Create Project
-              </button>
-              <button
-                type="button"
-                onClick={() => void loadSampleWorkspace()}
-                className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-xl transition-colors"
-              >
-                Load Sample Clients &amp; Projects
-              </button>
-            </div>
-          </form>
+              <div className="flex flex-wrap items-center gap-3 pt-3">
+                <button
+                  type="submit"
+                  disabled={creatingFirstProj || !firstProjName.trim()}
+                  className="h-10 inline-flex items-center gap-2 px-4 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-lg transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Project</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadSampleWorkspace()}
+                  className="h-10 px-4 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-white/[0.1] hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-lg transition-colors"
+                >
+                  Load Sample Data
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
 
-        <div className="xl:col-span-5">
-          <WatchFace
-            activeTimer={activeTimer}
-            elapsedSeconds={elapsedSeconds}
-            selectedProject={null}
-            activeProject={activeProject}
-            activeTask={activeTask}
-            targetRecordedTodaySeconds={watchTargetRecordedSeconds}
-            targetPlannedSeconds={watchTargetPlannedSeconds}
-            draftMode={draftMode}
-            onChangeMode={(m) => void handleModeChange(m)}
-            onStartPrimary={() => void handleStartSelectedProject()}
-            onPause={() => void pauseTimer()}
-            onResume={() => void resumeTimer()}
-            onStopAndSave={() => void stopAndSaveTimer()}
-            onDiscard={() => void discardTimer()}
-            onOpenPopoutOverlay={onOpenPopoutOverlay}
-            isPopoutOpen={isPopoutOpen}
-            canStart={false}
-          />
-        </div>
+        {rightPanel}
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-      {/* Left Primary Column: Project Financial Tracking + Daily Task-Wise To-Do List */}
-      <div className="xl:col-span-7 space-y-6 min-w-0">
-        {/* Clean Date Switcher & Daily Summary */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => shiftDate(-1)}
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-              aria-label="Previous day"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-slate-900 dark:text-slate-100">
-              <Calendar className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-              <span>{formattedSelectedDate}</span>
+    <div className="flex flex-col xl:flex-row min-h-[calc(100vh-56px)] lg:min-h-screen">
+      {/* Center Main Area: Distraction-Free Project Workspace */}
+      <div className="flex-1 min-w-0 px-6 sm:px-10 lg:px-14 py-8 lg:py-12">
+        <div className="max-w-[740px] mx-auto">
+          {/* Clean Project Header: Client > Project, Type/Value, Total Hours */}
+          <header className="pb-7 border-b border-slate-200/80 dark:border-white/[0.07]">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+              <span>{selectedProject.client || 'Personal'}</span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" />
+              <span className="text-slate-700 dark:text-slate-300">
+                {selectedProject.name}
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => shiftDate(1)}
-              className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-              aria-label="Next day"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            {!isSelectedToday && (
-              <button
-                type="button"
-                onClick={() => setSelectedDateKey(todayKey)}
-                className="ml-1 px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
-              >
-                Today
-              </button>
-            )}
-          </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-              {formatHoursMinutes(recordedDaySeconds)}
-            </span>
-            <span>recorded</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-              {plannedDayMinutes > 0 ? formatMinutesAsDuration(plannedDayMinutes) : '0h'}
-            </span>
-            <span>planned</span>
-          </div>
-        </div>
+            <div className="flex items-center gap-3">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: selectedProject.color }}
+                aria-hidden="true"
+              />
+              <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                {selectedProject.name}
+              </h1>
+            </div>
 
-        {/* Selected Project Workspace Surface */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-          {/* Project Header + Live Value / Effective Rate Strip */}
-          <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                {selectedProject ? (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    {selectedProject.client || 'Personal'} ·{' '}
-                    {selectedProject.billingType === 'fixed'
-                      ? 'Project Basis'
-                      : 'Hourly Basis'}
-                  </p>
-                ) : (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
-                    All Clients
-                  </p>
-                )}
-
-                <div className="flex items-center gap-2.5">
-                  {selectedProject && (
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: selectedProject.color }}
-                      aria-hidden="true"
-                    />
+            {/* Quiet inline project metrics (no cards, no pills, no duplicate buttons) */}
+            {!editingBilling ? (
+              <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-slate-500 dark:text-slate-400">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-slate-800 dark:text-slate-200 font-mono tabular-nums">
+                    {projectEconomics?.type === 'fixed'
+                      ? `Fixed ${formatCurrency(projectEconomics.value)}`
+                      : `Hourly ${formatCurrency(projectEconomics?.rate || 0)}/h`}
+                  </span>
+                  {projectEconomics?.type === 'fixed' &&
+                    projectEconomics.effectiveRate !== null && (
+                      <span className="text-xs font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                        ({formatCurrency(projectEconomics.effectiveRate, 2)}/h effective)
+                      </span>
+                    )}
+                  {projectEconomics?.type === 'hourly' && projectEconomics.earned > 0 && (
+                    <span className="text-xs font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                      ({formatCurrency(projectEconomics.earned, 2)} earned)
+                    </span>
                   )}
-                  <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {selectedProject ? selectedProject.name : 'All Active Projects'}
-                  </h2>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {selectedProject && !editingBilling && (
                   <button
                     type="button"
-                    onClick={openInlineBillingEditor}
-                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                    onClick={openPricingEditor}
+                    className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 rounded transition-colors"
+                    aria-label="Edit project pricing"
+                    title="Edit pricing"
                   >
                     <Pencil className="w-3 h-3" />
-                    <span>Pricing</span>
                   </button>
-                )}
+                </div>
 
-                {selectedProject &&
-                  (!activeTimer || activeTimer.projectId !== selectedProject.id) && (
-                    <button
-                      type="button"
-                      onClick={() => void handleStartSelectedProject()}
-                      className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Start Project</span>
-                    </button>
-                  )}
+                <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
+                  |
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200">
+                    {formatDecimalHours(selectedProjectTotalSeconds, 2)}
+                  </span>
+                  <span>tracked</span>
+                </div>
               </div>
-            </div>
-
-            {/* Inline Quick Billing Switcher (Project Basis vs Hourly Basis) */}
-            {selectedProject && editingBilling && (
+            ) : (
               <form
-                onSubmit={(e) => void handleSaveInlineBilling(e)}
-                className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2.5"
+                onSubmit={(e) => void handleSavePricing(e)}
+                className="mt-4 flex flex-wrap items-center gap-2"
               >
-                <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                <div className="inline-flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06]">
                   <button
                     type="button"
                     onClick={() => {
                       setEditBillingType('fixed');
                       if (editBillingType !== 'fixed' && !selectedProject.fixedAmount) {
-                        setEditAmountValue('2000');
+                        setEditAmountValue('1500');
                       }
                     }}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                       editBillingType === 'fixed'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                        ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
+                        : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    Project Basis
+                    Fixed
                   </button>
                   <button
                     type="button"
@@ -747,581 +808,291 @@ export function FocusWorkspaceView({
                         setEditAmountValue(String(settings.defaultHourlyRate));
                       }
                     }}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                       editBillingType === 'hourly'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
+                        ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
+                        : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    Hourly Basis
+                    Hourly
                   </button>
                 </div>
 
-                <div className="inline-flex items-center bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5">
-                  <span className="text-xs text-slate-400 dark:text-slate-500 mr-1.5">
-                    {editBillingType === 'fixed' ? 'Project Value $' : 'Hourly Rate $'}
-                  </span>
+                <div className="inline-flex items-center bg-white dark:bg-[#12151D] border border-slate-200 dark:border-white/[0.1] rounded-md px-2.5 h-8">
+                  <span className="text-xs text-slate-400 mr-1">$</span>
                   <input
                     type="number"
                     min="0"
                     step="any"
+                    autoFocus
                     value={editAmountValue}
                     onChange={(e) => setEditAmountValue(e.target.value)}
-                    className="w-24 font-mono tabular-nums text-xs font-semibold bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                    className="w-20 font-mono tabular-nums text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                   {editBillingType === 'hourly' && (
-                    <span className="text-xs text-slate-400 dark:text-slate-500 ml-1">/hr</span>
+                    <span className="text-xs text-slate-400 ml-1">/h</span>
                   )}
                 </div>
 
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                  className="h-8 inline-flex items-center gap-1 px-3 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  Save
+                  <span>Save</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingBilling(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                  className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
                   aria-label="Cancel pricing edit"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </form>
             )}
+          </header>
 
-            {/* Live Project Economics Summary (Project Basis vs Hourly Basis) */}
-            {selectedProject && selectedProjectEconomics && !editingBilling && (
-              <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-4">
-                {selectedProjectEconomics.billingType === 'fixed' ? (
-                  <>
-                    <div>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Project Value
-                      </p>
-                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                        {formatCurrency(selectedProjectEconomics.projectValue)}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Hours Tracked
-                      </p>
-                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                        {formatDecimalHours(selectedProjectLifetimeSeconds, 2)}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Effective Hourly Rate
-                      </p>
-                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-emerald-600 dark:text-emerald-400">
-                        {selectedProjectEconomics.effectiveHourlyRate !== null
-                          ? `${formatCurrency(selectedProjectEconomics.effectiveHourlyRate, 2)}/h`
-                          : '—'}
-                      </p>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Hourly Rate
-                      </p>
-                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                        {formatCurrency(selectedProjectEconomics.hourlyRate)}/h
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Hours Tracked
-                      </p>
-                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-slate-100">
-                        {formatDecimalHours(selectedProjectLifetimeSeconds, 2)}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        Total Project Value
-                      </p>
-                      <p className="mt-0.5 font-mono tabular-nums text-base font-semibold text-emerald-600 dark:text-emerald-400">
-                        {formatCurrency(selectedProjectEconomics.totalEarnedValue, 2)}
-                      </p>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            {/* Clean Daily Progress Hairline Bar */}
-            <div className="mt-4">
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1.5">
-                <span>
-                  {dayTasks.length === 0
-                    ? 'No tasks scheduled for this day yet'
-                    : `${completedDayCount} of ${dayTasks.length} tasks done`}
-                </span>
-                <span className="font-mono tabular-nums">
-                  {dayProgressPercent}% of today&apos;s plan
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${dayProgressPercent}%`,
-                    backgroundColor: selectedProject?.color || '#2563EB',
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Minimalist Instant To-Do + Task Hours Composer */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleAddTask(false);
-            }}
-            className="px-6 py-4 bg-slate-50/70 dark:bg-slate-950/40 border-b border-slate-100 dark:border-slate-800 space-y-3"
-          >
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              {selectedProjectId === 'all' && (
-                <select
-                  value={targetComposerProjectId}
-                  onChange={(e) => setComposerProjectId(e.target.value)}
-                  aria-label="Project for new task"
-                  className="min-h-[40px] sm:w-44 px-3 py-2 text-xs font-medium bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                >
-                  {activeProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.client ? `${p.client} · ${p.name}` : p.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
+          {/* Simple To-Do List Section */}
+          <section className="pt-7">
+            {/* Clean Task Input Bar + Quick Time-Estimate Selector */}
+            <form
+              onSubmit={(e) => void handleAddTask(e)}
+              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-1.5 rounded-xl bg-slate-50/90 dark:bg-[#12151D] border border-slate-200/80 dark:border-white/[0.08] focus-within:border-slate-300 dark:focus-within:border-white/20 transition-colors"
+            >
               <input
                 type="text"
                 maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
                 value={newTaskTitle}
                 onChange={(e) => setNewTaskTitle(e.target.value)}
-                placeholder="Add a task to this project's to-do list..."
-                className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                placeholder="Add a task..."
+                className="flex-1 min-w-0 h-9 px-3 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
               />
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <div className="inline-flex items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 min-h-[40px]">
-                  <input
-                    type="number"
-                    min="0.25"
-                    max="24"
-                    step="0.25"
-                    value={newTaskHours}
-                    onChange={(e) => setNewTaskHours(e.target.value)}
-                    aria-label="Planned hours for this task"
-                    className="w-12 text-right font-mono tabular-nums text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
-                  />
-                  <span className="ml-1 text-xs text-slate-400 dark:text-slate-500">hrs</span>
+              <div className="flex items-center justify-between sm:justify-end gap-2 px-1 sm:px-0">
+                <div
+                  className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/60 dark:bg-white/[0.05]"
+                  role="group"
+                  aria-label="Task time estimate"
+                >
+                  {ESTIMATE_OPTIONS.map((opt) => {
+                    const isSelected = newTaskMinutes === opt.minutes;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setNewTaskMinutes(opt.minutes)}
+                        className={`px-2 py-1 text-[11px] font-mono tabular-nums rounded-md transition-colors ${
+                          isSelected
+                            ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white font-medium'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <button
                   type="submit"
                   disabled={!newTaskTitle.trim()}
-                  className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-medium text-white bg-slate-900 dark:bg-slate-100 dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+                  className="h-8 inline-flex items-center gap-1 px-3 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-35 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Add
-                </button>
-
-                <button
-                  type="button"
-                  disabled={!newTaskTitle.trim()}
-                  onClick={() => void handleAddTask(true)}
-                  className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 dark:hover:bg-blue-950 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
-                  title="Add task and start recording immediately"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  <span className="hidden sm:inline">Start</span>
+                  <span>Add</span>
                 </button>
               </div>
-            </div>
+            </form>
 
-            {/* Quick hour presets */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] text-slate-400 dark:text-slate-500 mr-1">
-                Quick set:
-              </span>
-              {HOUR_PRESETS.map((preset) => {
-                const presetHours = String(preset.minutes / 60);
-                const isSelectedPreset = parseFloat(newTaskHours) === preset.minutes / 60;
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => setNewTaskHours(presetHours)}
-                    className={`px-2 py-0.5 text-[11px] font-mono tabular-nums rounded-md transition-colors ${
-                      isSelectedPreset
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-medium'
-                        : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          </form>
+            {/* Task Rows */}
+            <div className="mt-6">
+              {projectTasks.length === 0 ? (
+                <div className="py-16 text-center">
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    No tasks in {selectedProject.name} yet.
+                  </p>
+                  <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                    Add a task above and click it to begin tracking time.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Open Tasks */}
+                  {openTasks.length > 0 && (
+                    <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                      {openTasks.map((task) => {
+                        const isRunningThis =
+                          activeTimer?.taskId === task.id && !activeTimer.isPaused;
+                        const isPausedThis =
+                          activeTimer?.taskId === task.id && activeTimer.isPaused;
+                        const recordedSecs = taskRecordedMap.get(task.id) || 0;
 
-          {/* Daily Task-Wise To-Do List */}
-          {dayTasks.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                Your plan for {isSelectedToday ? 'today' : formattedSelectedDate} is clear
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                Add a task above, set how many hours you want to spend on it, and click Add or
-                Start.
-              </p>
-            </div>
-          ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {dayTasks.map((task) => {
-                const proj = projectMap.get(task.projectId);
-                const isRunningThis =
-                  activeTimer?.taskId === task.id && !activeTimer.isPaused;
-                const isPausedThis =
-                  activeTimer?.taskId === task.id && activeTimer.isPaused;
-                const isDone = task.status === 'done';
-                const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                const plannedSecs = (task.estimatedMinutes || 0) * 60;
-                const pct =
-                  plannedSecs > 0
-                    ? Math.min(100, Math.round((recordedSecs / plannedSecs) * 100))
-                    : 0;
-                const plannedHoursNumber = Math.round((task.estimatedMinutes / 60) * 100) / 100;
-
-                return (
-                  <li
-                    key={task.id}
-                    className={`group px-6 py-3.5 transition-colors ${
-                      isRunningThis
-                        ? 'bg-blue-50/40 dark:bg-blue-950/20'
-                        : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void setTaskStatus(task.id, isDone ? 'todo' : 'done')
-                        }
-                        className="text-slate-400 dark:text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
-                        aria-label={isDone ? 'Mark task incomplete' : 'Mark task complete'}
-                      >
-                        {isDone ? (
-                          <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                        ) : (
-                          <Circle className="w-5 h-5" />
-                        )}
-                      </button>
-
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`text-sm font-medium truncate ${
-                              isDone
-                                ? 'line-through text-slate-400 dark:text-slate-500'
-                                : 'text-slate-900 dark:text-slate-100'
+                        return (
+                          <li
+                            key={task.id}
+                            className={`group flex items-center gap-3 py-3 px-2 -mx-2 rounded-lg transition-colors ${
+                              isRunningThis
+                                ? 'bg-blue-50/60 dark:bg-blue-500/[0.07]'
+                                : 'hover:bg-slate-50 dark:hover:bg-white/[0.025]'
                             }`}
                           >
-                            {task.title}
-                          </span>
-                          {isRunningThis && (
-                            <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 whitespace-nowrap shrink-0">
-                              Recording
-                            </span>
-                          )}
-                          {isPausedThis && (
-                            <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap shrink-0">
-                              Paused
-                            </span>
-                          )}
-                        </div>
+                            {/* Checkbox */}
+                            <button
+                              type="button"
+                              onClick={() => void setTaskStatus(task.id, 'done')}
+                              aria-label={`Mark "${task.title}" complete`}
+                              className="text-slate-300 dark:text-slate-600 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
+                            >
+                              <Circle className="w-[18px] h-[18px]" />
+                            </button>
 
-                        <div className="mt-1 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          {selectedProjectId === 'all' && proj && (
-                            <>
-                              <span className="inline-flex items-center gap-1.5 truncate">
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: proj.color }}
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate">
-                                  {proj.client ? `${proj.client} · ${proj.name}` : proj.name}
-                                </span>
-                              </span>
-                              <span aria-hidden="true">·</span>
-                            </>
-                          )}
-                          <span className="font-mono tabular-nums">
-                            {formatHoursMinutes(recordedSecs)}
-                            {plannedSecs > 0
-                              ? ` / ${formatMinutesAsDuration(task.estimatedMinutes)}`
-                              : ''}
-                          </span>
-                          {plannedSecs > 0 && (
-                            <span className="hidden sm:inline-block w-16 h-1 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                            {/* Clicking the task title starts/toggles tracking time */}
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleTaskTimer(task)}
+                              className="flex-1 min-w-0 text-left py-0.5"
+                              title={
+                                isRunningThis
+                                  ? 'Pause tracking this task'
+                                  : 'Click to track time for this task'
+                              }
+                            >
                               <span
-                                className="block h-full rounded-full transition-all duration-300"
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundColor: isDone
-                                    ? '#10B981'
-                                    : proj?.color || '#2563EB',
-                                }}
-                              />
+                                className={`block text-sm truncate transition-colors ${
+                                  isRunningThis
+                                    ? 'text-blue-700 dark:text-blue-300 font-medium'
+                                    : 'text-slate-800 dark:text-slate-200 group-hover:text-slate-950 dark:group-hover:text-white'
+                                }`}
+                              >
+                                {task.title}
+                              </span>
+                            </button>
+
+                            {/* Quiet tracked / estimate figure */}
+                            <span className="font-mono tabular-nums text-xs text-slate-400 dark:text-slate-500 shrink-0">
+                              {recordedSecs > 0 ? (
+                                <>
+                                  <span
+                                    className={
+                                      isRunningThis
+                                        ? 'text-blue-600 dark:text-blue-400 font-medium'
+                                        : 'text-slate-600 dark:text-slate-300'
+                                    }
+                                  >
+                                    {formatHoursMinutes(recordedSecs)}
+                                  </span>
+                                  {task.estimatedMinutes > 0 && (
+                                    <span>
+                                      {' '}
+                                      / {formatMinutesAsDuration(task.estimatedMinutes)}
+                                    </span>
+                                  )}
+                                </>
+                              ) : task.estimatedMinutes > 0 ? (
+                                formatMinutesAsDuration(task.estimatedMinutes)
+                              ) : null}
                             </span>
-                          )}
-                        </div>
-                      </div>
 
-                      {/* Inline Daily Planned Hours Stepper */}
-                      <div className="flex items-center gap-1 shrink-0">
-                        {editingHoursTaskId === task.id ? (
-                          <input
-                            type="number"
-                            min="0.25"
-                            max="24"
-                            step="0.25"
-                            autoFocus
-                            value={editingHoursValue}
-                            onChange={(e) => setEditingHoursValue(e.target.value)}
-                            onBlur={() => void commitInlineHours(task.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void commitInlineHours(task.id);
-                              if (e.key === 'Escape') setEditingHoursTaskId(null);
-                            }}
-                            className="w-16 px-2 py-1 text-right font-mono tabular-nums text-xs bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-blue-500 rounded-md focus:outline-none"
-                          />
-                        ) : (
-                          <div className="inline-flex items-center border border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50/60 dark:bg-slate-950/40">
+                            {/* Single Play / Pause trigger */}
                             <button
                               type="button"
-                              onClick={() =>
-                                void updateTaskEstimate(
-                                  task.id,
-                                  Math.max(15, (task.estimatedMinutes || 60) - 30)
-                                )
+                              onClick={() => void handleToggleTaskTimer(task)}
+                              aria-label={
+                                isRunningThis
+                                  ? `Pause "${task.title}"`
+                                  : `Start tracking "${task.title}"`
                               }
-                              className="w-6 h-7 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
-                              aria-label="Decrease planned hours by 30 minutes"
-                            >
-                              <Minus className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingHoursTaskId(task.id);
-                                setEditingHoursValue(String(plannedHoursNumber || 1));
-                              }}
-                              className="px-1.5 h-7 font-mono tabular-nums text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
-                              title="Click to edit planned hours"
-                            >
-                              {plannedHoursNumber > 0 ? `${plannedHoursNumber}h` : '0h'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void updateTaskEstimate(
-                                  task.id,
-                                  Math.min(1440, (task.estimatedMinutes || 0) + 30)
-                                )
+                              title={
+                                isRunningThis
+                                  ? 'Pause timer'
+                                  : isPausedThis
+                                  ? 'Resume timer'
+                                  : 'Start tracking'
                               }
-                              className="w-6 h-7 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
-                              aria-label="Increase planned hours by 30 minutes"
+                              className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors shrink-0 ${
+                                isRunningThis
+                                  ? 'bg-blue-600 text-white'
+                                  : isPausedThis
+                                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                                  : 'text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10'
+                              }`}
                             >
-                              <Plus className="w-3 h-3" />
+                              {isRunningThis ? (
+                                <Pause className="w-3.5 h-3.5" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                              )}
                             </button>
-                          </div>
-                        )}
-                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleTaskTimer(task)}
-                        className={`w-8 h-8 inline-flex items-center justify-center rounded-lg transition-colors shrink-0 ${
-                          isRunningThis
-                            ? 'bg-red-600 hover:bg-red-700 text-white'
-                            : isPausedThis
-                            ? 'bg-amber-500 hover:bg-amber-600 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-300'
-                        }`}
-                        aria-label={
-                          isRunningThis
-                            ? `Pause ${task.title}`
-                            : `Start recording ${task.title}`
-                        }
-                        title={isRunningThis ? 'Pause task' : 'Start recording'}
-                      >
-                        {isRunningThis ? (
-                          <Pause className="w-3.5 h-3.5" />
-                        ) : (
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                        )}
-                      </button>
+                            {/* Subtle Hover Delete */}
+                            <button
+                              type="button"
+                              onClick={() => void deleteTask(task.id)}
+                              aria-label={`Delete "${task.title}"`}
+                              className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-600 hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
 
-                      <button
-                        type="button"
-                        onClick={() => void deleteTask(task.id)}
-                        className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-slate-300 dark:text-slate-600 hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
-                        aria-label={`Delete ${task.title}`}
-                        title="Delete task"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                  {/* Completed Tasks (Cleanly muted below open tasks) */}
+                  {completedTasks.length > 0 && (
+                    <div className={openTasks.length > 0 ? 'mt-8' : ''}>
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500 mb-2">
+                        Completed ({completedTasks.length})
+                      </p>
+                      <ul className="divide-y divide-slate-100 dark:divide-white/[0.04]">
+                        {completedTasks.map((task) => {
+                          const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                          return (
+                            <li
+                              key={task.id}
+                              className="group flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-white/[0.02] transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void setTaskStatus(task.id, 'todo')}
+                                aria-label={`Reopen "${task.title}"`}
+                                className="text-emerald-600 dark:text-emerald-500 hover:text-slate-400 transition-colors shrink-0"
+                              >
+                                <CheckCircle2 className="w-[18px] h-[18px]" />
+                              </button>
+                              <span className="flex-1 min-w-0 text-sm text-slate-400 dark:text-slate-500 line-through truncate">
+                                {task.title}
+                              </span>
+                              {recordedSecs > 0 && (
+                                <span className="font-mono tabular-nums text-xs text-slate-400 dark:text-slate-600 shrink-0">
+                                  {formatHoursMinutes(recordedSecs)}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => void deleteTask(task.id)}
+                                aria-label={`Delete "${task.title}"`}
+                                className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-600 hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
                     </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          {/* Collapsible Unscheduled / Other Days Backlog */}
-          {backlogTasks.length > 0 && (
-            <div className="border-t border-slate-100 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowBacklog((v) => !v)}
-                className="w-full px-6 py-3 flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
-              >
-                <span>Other open tasks ({backlogTasks.length})</span>
-                {showBacklog ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
-              </button>
-
-              {showBacklog && (
-                <ul className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30">
-                  {backlogTasks.map((task) => {
-                    const proj = projectMap.get(task.projectId);
-                    return (
-                      <li
-                        key={task.id}
-                        className="px-6 py-2.5 flex items-center justify-between gap-3 text-xs"
-                      >
-                        <div className="min-w-0 flex items-center gap-2">
-                          {proj && (
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: proj.color }}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span className="text-slate-700 dark:text-slate-300 truncate">
-                            {task.title}
-                          </span>
-                          {task.estimatedMinutes > 0 && (
-                            <span className="font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
-                              {formatMinutesAsDuration(task.estimatedMinutes)}
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => void updateTaskDueDate(task.id, selectedDateKey)}
-                          className="text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium whitespace-nowrap shrink-0"
-                        >
-                          Schedule for{' '}
-                          {isSelectedToday ? 'today' : format(parseISO(selectedDateKey), 'MMM d')}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                  )}
+                </>
               )}
             </div>
-          )}
-        </section>
+          </section>
+        </div>
       </div>
 
-      {/* Right Focal Column: Live Chronograph Watch + Today's Recorded Sessions */}
-      <div className="xl:col-span-5 xl:sticky xl:top-6 space-y-5">
-        <WatchFace
-          activeTimer={activeTimer}
-          elapsedSeconds={elapsedSeconds}
-          selectedProject={selectedProject || activeProjects[0] || null}
-          activeProject={activeProject}
-          activeTask={activeTask}
-          targetRecordedTodaySeconds={watchTargetRecordedSeconds}
-          targetPlannedSeconds={watchTargetPlannedSeconds}
-          draftMode={draftMode}
-          onChangeMode={(m) => void handleModeChange(m)}
-          onStartPrimary={() => void handleStartSelectedProject()}
-          onPause={() => void pauseTimer()}
-          onResume={() => void resumeTimer()}
-          onStopAndSave={() => void stopAndSaveTimer()}
-          onDiscard={() => void discardTimer()}
-          onOpenPopoutOverlay={onOpenPopoutOverlay}
-          isPopoutOpen={isPopoutOpen}
-          canStart={activeProjects.length > 0}
-        />
-
-        {/* Quiet Today's Recorded Hours Feed */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Recorded {isSelectedToday ? 'Today' : format(parseISO(selectedDateKey), 'MMM d')}
-            </h3>
-            <button
-              type="button"
-              onClick={onOpenManualEntry}
-              className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
-            >
-              + Log manually
-            </button>
-          </div>
-
-          {dayEntries.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-3">
-              No saved sessions for this day yet. Start the watch to record your working hours.
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {dayEntries.slice(0, 5).map((entry) => {
-                const proj = projectMap.get(entry.projectId);
-                return (
-                  <li
-                    key={entry.id}
-                    className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                        {entry.description || 'Focused session'}
-                      </p>
-                      <p className="text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {proj?.name || 'Project'} · {formatTimeRange(entry.startTime, entry.endTime)}
-                      </p>
-                    </div>
-                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 shrink-0">
-                      {formatHoursMinutes(entry.durationSeconds)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      </div>
+      {/* Slim Right Panel: Digital Focus Timer + Today's Activity */}
+      {rightPanel}
     </div>
   );
 }
