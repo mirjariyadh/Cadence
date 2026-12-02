@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowLeft,
   BarChart3,
   Check,
@@ -69,11 +71,13 @@ export function Sidebar({
     deleteClient,
     createProject,
     updateProject,
+    toggleProjectStatus,
     deleteProject,
   } = useWorkspace();
 
   // Drill-down navigation state: null = Clients list, string = Active Client's Projects view
   const [activeClientId, setActiveClientId] = useState<string | null>(null);
+  const [viewingArchived, setViewingArchived] = useState(false);
 
   // Inline delete confirmation state (no browser confirm popups)
   const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
@@ -101,6 +105,11 @@ export function Sidebar({
     [projects]
   );
 
+  const archivedProjects = useMemo(
+    () => projects.filter((p) => p.status === 'archived'),
+    [projects]
+  );
+
   // Lifetime tracked seconds per project (including active timer)
   const projectSecondsMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -116,25 +125,32 @@ export function Sidebar({
     return map;
   }, [timeEntries, activeTimer, elapsedSeconds]);
 
-  // Group active projects under Clients
+  // Group active and archived projects under Clients
   const clientGroups = useMemo(() => {
-    const byClientId = new Map<string, typeof activeProjects>();
+    const activeByClientId = new Map<string, typeof projects>();
+    const archivedByClientId = new Map<string, typeof projects>();
     for (const client of clients) {
-      byClientId.set(client.id, []);
+      activeByClientId.set(client.id, []);
+      archivedByClientId.set(client.id, []);
     }
 
-    const unassigned: typeof activeProjects = [];
-    for (const proj of activeProjects) {
-      if (proj.clientId && byClientId.has(proj.clientId)) {
-        byClientId.get(proj.clientId)!.push(proj);
+    const unassignedActive: typeof projects = [];
+    const unassignedArchived: typeof projects = [];
+
+    for (const proj of projects) {
+      const targetMap = proj.status === 'archived' ? archivedByClientId : activeByClientId;
+      const unassignedBucket = proj.status === 'archived' ? unassignedArchived : unassignedActive;
+
+      if (proj.clientId && targetMap.has(proj.clientId)) {
+        targetMap.get(proj.clientId)!.push(proj);
       } else {
         const matchByName = clients.find(
           (c) => c.name.toLowerCase() === (proj.client || '').toLowerCase()
         );
         if (matchByName) {
-          byClientId.get(matchByName.id)!.push(proj);
+          targetMap.get(matchByName.id)!.push(proj);
         } else {
-          unassigned.push(proj);
+          unassignedBucket.push(proj);
         }
       }
     }
@@ -142,19 +158,21 @@ export function Sidebar({
     const groups = clients.map((client) => ({
       id: client.id,
       name: client.name,
-      projects: byClientId.get(client.id) || [],
+      projects: activeByClientId.get(client.id) || [],
+      archivedProjects: archivedByClientId.get(client.id) || [],
     }));
 
-    if (unassigned.length > 0) {
+    if (unassignedActive.length > 0 || unassignedArchived.length > 0) {
       groups.push({
         id: '__unassigned__',
         name: 'Personal',
-        projects: unassigned,
+        projects: unassignedActive,
+        archivedProjects: unassignedArchived,
       });
     }
 
     return groups;
-  }, [clients, activeProjects]);
+  }, [clients, projects]);
 
   const activeClientGroup = useMemo(
     () => clientGroups.find((g) => g.id === activeClientId) || null,
@@ -168,6 +186,13 @@ export function Sidebar({
       setAddingProject(false);
     }
   }, [activeClientId, clientGroups]);
+
+  // Return to Clients list automatically if all archived projects are restored or deleted
+  useEffect(() => {
+    if (viewingArchived && archivedProjects.length === 0) {
+      setViewingArchived(false);
+    }
+  }, [viewingArchived, archivedProjects.length]);
 
   const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -307,7 +332,140 @@ export function Sidebar({
 
       {/* Middle Section: Clients Drill-Down View (NO Dropdowns / Accordions) */}
       <div className="flex-1 overflow-y-auto px-3 py-4">
-        {activeClientGroup === null ? (
+        {viewingArchived ? (
+          /* GLOBAL ARCHIVED PROJECTS DRILL-DOWN VIEW */
+          <div>
+            <button
+              type="button"
+              onClick={() => {
+                setViewingArchived(false);
+                setConfirmDeleteProjectId(null);
+              }}
+              className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Back to Clients</span>
+            </button>
+
+            <div className="px-2.5 mb-2.5 flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                Archived Projects
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                {archivedProjects.length}
+              </span>
+            </div>
+
+            <ul className="space-y-0.5">
+              {archivedProjects.map((project) => {
+                const isSelected =
+                  activeTab === 'focus' && selectedProjectId === project.id;
+                const totalSecs = projectSecondsMap.get(project.id) || 0;
+                const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
+
+                return (
+                  <li key={project.id}>
+                    <div
+                      className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                        isSelected
+                          ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
+                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectProject(project.id);
+                          onSelectTab('focus');
+                          onCloseMobile();
+                        }}
+                        className="flex-1 min-w-0 py-1.5 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0 opacity-50"
+                            style={{ backgroundColor: project.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0">
+                            <span className="block text-[13px] font-medium truncate">
+                              {project.name}
+                            </span>
+                            <span className="block text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                              {project.client || 'Personal'}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                          {formatDecimalHours(totalSecs, 1)}
+                        </span>
+                      </button>
+
+                      <div className="mr-1 flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteProjectId(null);
+                            void toggleProjectStatus(project.id, 'active');
+                            onSelectProject(project.id);
+                            onSelectTab('focus');
+                          }}
+                          aria-label={`Restore project ${project.name}`}
+                          title="Restore to active"
+                          className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                        >
+                          <ArchiveRestore className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteProjectId(
+                              isConfirmingProjDelete ? null : project.id
+                            );
+                          }}
+                          aria-label={`Delete project ${project.name}`}
+                          title={`Delete ${project.name}`}
+                          className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {isConfirmingProjDelete && (
+                      <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          Delete project?
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteProjectId(null)}
+                            className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void deleteProject(project.id);
+                              setConfirmDeleteProjectId(null);
+                            }}
+                            className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : activeClientGroup === null ? (
           /* DEFAULT VIEW: Clean list of Clients */
           <div>
             <div className="px-2.5 mb-2 flex items-center justify-between gap-2">
@@ -370,9 +528,9 @@ export function Sidebar({
             ) : (
               <ul className="space-y-0.5">
                 {clientGroups.map((group) => {
-                  const hasSelectedProject = group.projects.some(
-                    (p) => p.id === selectedProjectId
-                  );
+                  const hasSelectedProject =
+                    group.projects.some((p) => p.id === selectedProjectId) ||
+                    group.archivedProjects.some((p) => p.id === selectedProjectId);
                   const hasActiveTimer = group.projects.some(
                     (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
                   );
@@ -529,6 +687,32 @@ export function Sidebar({
                   );
                 })}
               </ul>
+            )}
+
+            {archivedProjects.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewingArchived(true);
+                    setActiveClientId(null);
+                    setConfirmDeleteClientId(null);
+                    setConfirmDeleteProjectId(null);
+                    setEditingClientId(null);
+                    setEditingProjectId(null);
+                  }}
+                  className="group w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 transition-colors text-left"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Archive className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                    <span className="text-[13px] font-medium truncate">Archived</span>
+                  </span>
+                  <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                    <span>{archivedProjects.length}</span>
+                    <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                  </span>
+                </button>
+              </div>
             )}
           </div>
         ) : (
@@ -775,11 +959,18 @@ export function Sidebar({
               </form>
             )}
 
-            {activeClientGroup.projects.length === 0 ? (
+            {activeClientGroup.projects.length === 0 &&
+            activeClientGroup.archivedProjects.length === 0 ? (
               <p className="px-2.5 py-3 text-xs text-slate-400 dark:text-slate-500 leading-relaxed">
                 No projects under {activeClientGroup.name} yet. Click + Add Project above.
               </p>
             ) : (
+              <>
+                {activeClientGroup.projects.length === 0 ? (
+                  <p className="px-2.5 py-2 text-xs text-slate-400 dark:text-slate-500">
+                    No active projects.
+                  </p>
+                ) : (
               <ul className="space-y-0.5">
                 {activeClientGroup.projects.map((project) => {
                   const isSelected =
@@ -890,6 +1081,20 @@ export function Sidebar({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setEditingProjectId(null);
+                                setConfirmDeleteProjectId(null);
+                                void toggleProjectStatus(project.id, 'archived');
+                              }}
+                              aria-label={`Archive project ${project.name}`}
+                              title={`Archive ${project.name}`}
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors"
+                            >
+                              <Archive className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingProjectId(null);
                                 setConfirmDeleteProjectId(
                                   isConfirmingProjDelete ? null : project.id
                                 );
@@ -934,6 +1139,119 @@ export function Sidebar({
                   );
                 })}
               </ul>
+                )}
+
+                {activeClientGroup.archivedProjects.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.06]">
+                    <p className="px-2.5 mb-1.5 text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                      Archived ({activeClientGroup.archivedProjects.length})
+                    </p>
+                    <ul className="space-y-0.5">
+                      {activeClientGroup.archivedProjects.map((project) => {
+                        const isSelected =
+                          activeTab === 'focus' && selectedProjectId === project.id;
+                        const totalSecs = projectSecondsMap.get(project.id) || 0;
+                        const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
+
+                        return (
+                          <li key={project.id}>
+                            <div
+                              className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                                isSelected
+                                  ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
+                                  : 'text-slate-400 dark:text-slate-500 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-700 dark:hover:text-slate-300'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectProject(project.id);
+                                  onSelectTab('focus');
+                                  onCloseMobile();
+                                }}
+                                className="flex-1 min-w-0 h-8 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0 opacity-45"
+                                    style={{ backgroundColor: project.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="text-[12px] font-medium truncate">
+                                    {project.name}
+                                  </span>
+                                </span>
+                                <span className="text-[11px] font-mono tabular-nums shrink-0 opacity-75">
+                                  {formatDecimalHours(totalSecs, 1)}
+                                </span>
+                              </button>
+
+                              <div className="mr-1 flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteProjectId(null);
+                                    void toggleProjectStatus(project.id, 'active');
+                                    onSelectProject(project.id);
+                                    onSelectTab('focus');
+                                  }}
+                                  aria-label={`Restore project ${project.name}`}
+                                  title="Restore to active"
+                                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                                >
+                                  <ArchiveRestore className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteProjectId(
+                                      isConfirmingProjDelete ? null : project.id
+                                    );
+                                  }}
+                                  aria-label={`Delete project ${project.name}`}
+                                  title={`Delete ${project.name}`}
+                                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {isConfirmingProjDelete && (
+                              <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                                  Delete project?
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteProjectId(null)}
+                                    className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void deleteProject(project.id);
+                                      setConfirmDeleteProjectId(null);
+                                    }}
+                                    className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

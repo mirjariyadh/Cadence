@@ -100,7 +100,7 @@ export function OverviewView({
   const openTasks = useMemo(() => {
     const priorityRank = { high: 0, medium: 1, low: 2 };
     return tasks
-      .filter((t) => t.status !== 'done')
+      .filter((t) => t.status !== 'done' && projectMap.get(t.projectId)?.status !== 'archived')
       .sort((a, b) => {
         if (priorityRank[a.priority] !== priorityRank[b.priority]) {
           return priorityRank[a.priority] - priorityRank[b.priority];
@@ -108,7 +108,7 @@ export function OverviewView({
         return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
       })
       .slice(0, 6);
-  }, [tasks]);
+  }, [tasks, projectMap]);
 
   const recentEntries = useMemo(() => timeEntries.slice(0, 6), [timeEntries]);
 

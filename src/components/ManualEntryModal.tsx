@@ -61,8 +61,9 @@ export function ManualEntryModal({
       setBillable(editingEntry.billable);
       setDescription(editingEntry.description);
     } else {
+      const defaultIsActive = activeProjects.some((p) => p.id === defaultProjectId);
       const initialProject =
-        defaultProjectId || activeProjects[0]?.id || projects[0]?.id || '';
+        (defaultIsActive ? defaultProjectId : '') || activeProjects[0]?.id || projects[0]?.id || '';
       setProjectId(initialProject);
       setTaskId('');
       setDateKey(toDateKey(new Date()));
@@ -172,6 +173,7 @@ export function ManualEntryModal({
                 {selectableProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
+                    {p.status === 'archived' ? ' (Archived)' : ''}
                   </option>
                 ))}
               </select>

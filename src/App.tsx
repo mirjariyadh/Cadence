@@ -43,22 +43,22 @@ function WorkspaceShell() {
     [projects]
   );
 
-  // Keep selectedProjectId valid if a project is created, archived, or deleted
+  // Keep selectedProjectId valid if a project is created or deleted (allow viewing archived projects)
   useEffect(() => {
-    if (activeProjects.length === 0) {
+    if (projects.length === 0) {
       if (selectedProjectId !== 'all') setSelectedProjectId('all');
       return;
     }
-    const exists = activeProjects.some((p) => p.id === selectedProjectId);
+    const exists = projects.some((p) => p.id === selectedProjectId);
     if (!exists) {
-      setSelectedProjectId(activeProjects[0].id);
+      setSelectedProjectId(activeProjects[0]?.id || projects[0].id);
     }
-  }, [activeProjects, selectedProjectId]);
+  }, [projects, activeProjects, selectedProjectId]);
 
   const selectedProject = useMemo(
     () =>
       selectedProjectId === 'all'
-        ? activeProjects[0] || null
+        ? activeProjects[0] || projects[0] || null
         : projects.find((p) => p.id === selectedProjectId) || null,
     [projects, activeProjects, selectedProjectId]
   );

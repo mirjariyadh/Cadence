@@ -277,6 +277,7 @@ export function normalizeWorkspaceData(
               0,
               FIELD_LIMITS.MAX_BUDGET_HOURS
             ),
+            status: p.status === 'archived' ? 'archived' : 'active',
           };
         })
     : [];
