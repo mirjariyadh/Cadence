@@ -14,12 +14,6 @@ export const BACKUP_FILENAME = 'cadence-workspace-backup.json';
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  provider.addScope(scope);
-}
-provider.setCustomParameters({ prompt: 'select_account' });
-
 // Strict in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
@@ -45,10 +39,32 @@ export function initDriveAuth(
   });
 }
 
-export async function connectGoogleDrive(): Promise<{ user: User; accessToken: string }> {
+export class DriveTokenExpiredError extends Error {
+  constructor(message = 'Google Drive access token expired. Please sign in with Google again.') {
+    super(message);
+    this.name = 'DriveTokenExpiredError';
+  }
+}
+
+export function isDriveTokenExpiredError(err: unknown): boolean {
+  return err instanceof DriveTokenExpiredError;
+}
+
+export async function connectGoogleDrive(
+  loginHint?: string | null
+): Promise<{ user: User; accessToken: string }> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const authProvider = new GoogleAuthProvider();
+    for (const scope of SCOPES) {
+      authProvider.addScope(scope);
+    }
+    if (loginHint) {
+      authProvider.setCustomParameters({ login_hint: loginHint });
+    } else {
+      authProvider.setCustomParameters({ prompt: 'select_account' });
+    }
+    const result = await signInWithPopup(auth, authProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error('Could not obtain a Google Drive access token. Please try again.');
@@ -71,7 +87,9 @@ export function getCachedDriveToken(): string | null {
 
 async function driveFetch(url: string, init: RequestInit = {}): Promise<Response> {
   if (!cachedAccessToken) {
-    throw new Error('Google Drive session expired. Please sign in with Google again.');
+    throw new DriveTokenExpiredError(
+      'Google Drive session expired. Please sign in with Google again.'
+    );
   }
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${cachedAccessToken}`);
@@ -79,7 +97,9 @@ async function driveFetch(url: string, init: RequestInit = {}): Promise<Response
   const response = await fetch(url, { ...init, headers });
   if (response.status === 401) {
     cachedAccessToken = null;
-    throw new Error('Google Drive access token expired. Please sign in with Google again.');
+    throw new DriveTokenExpiredError(
+      'Google Drive access token expired. Please sign in with Google again.'
+    );
   }
   if (!response.ok) {
     const errText = await response.text().catch(() => '');

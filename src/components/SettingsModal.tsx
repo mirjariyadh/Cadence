@@ -22,6 +22,7 @@ import {
   downloadDriveBackup,
   findDriveBackupFile,
   initDriveAuth,
+  isDriveTokenExpiredError,
   saveBackupToDrive,
   type DriveBackupFile,
 } from '../lib/googleDriveService';
@@ -107,6 +108,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           const found = await findDriveBackupFile();
           setDriveFile(found);
         } catch (err) {
+          if (isDriveTokenExpiredError(err)) {
+            setDriveConnected(false);
+            setDriveFile(null);
+          }
           setDriveNotice({
             type: 'err',
             text: err instanceof Error ? err.message : 'Unable to check Google Drive backup.',
@@ -173,7 +178,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setPendingConfirm(null);
     setDriveBusy(true);
     try {
-      const { user } = await connectGoogleDrive();
+      const { user } = await connectGoogleDrive(driveUser?.email);
       setDriveUser(user);
       setDriveConnected(true);
       const existing = await findDriveBackupFile();
@@ -238,6 +243,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         text: `Saved "${saved.name}" to Google Drive (${formatModifiedTime(saved.modifiedTime)}).`,
       });
     } catch (err) {
+      if (isDriveTokenExpiredError(err)) {
+        setDriveConnected(false);
+        setDriveFile(null);
+      }
       setDriveNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to save backup to Google Drive.',
@@ -260,6 +269,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         text: `Workspace restored from "${driveFile.name}" on Google Drive.`,
       });
     } catch (err) {
+      if (isDriveTokenExpiredError(err)) {
+        setDriveConnected(false);
+        setDriveFile(null);
+      }
       setDriveNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to restore backup from Google Drive.',
@@ -282,6 +295,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         text: `Deleted "${BACKUP_FILENAME}" from Google Drive.`,
       });
     } catch (err) {
+      if (isDriveTokenExpiredError(err)) {
+        setDriveConnected(false);
+        setDriveFile(null);
+      }
       setDriveNotice({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to delete backup from Google Drive.',
