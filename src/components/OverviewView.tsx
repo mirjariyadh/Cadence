@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   Pause,
+  Pencil,
   Play,
   Plus,
   Square,
@@ -32,13 +33,14 @@ import {
   FIELD_LIMITS,
   WORK_TYPE_META,
   type Task,
+  type TimeEntry,
   type WorkspaceTab,
   type WorkType,
 } from '../types/models';
 
 interface OverviewViewProps {
   onNavigate: (tab: WorkspaceTab) => void;
-  onOpenManualEntry: () => void;
+  onOpenManualEntry: (entry?: TimeEntry | null) => void;
   onStartTaskTimer: (task: Task) => void;
 }
 
@@ -446,7 +448,7 @@ export function OverviewView({
               <div className="flex items-center gap-4">
                 <button
                   type="button"
-                  onClick={onOpenManualEntry}
+                  onClick={() => onOpenManualEntry(null)}
                   className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
                 >
                   Log Manual Hours
@@ -473,7 +475,7 @@ export function OverviewView({
                   return (
                     <div
                       key={entry.id}
-                      className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
+                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
@@ -494,9 +496,20 @@ export function OverviewView({
                           <span>{formatShortDate(entry.dateKey)}</span>
                         </div>
                       </div>
-                      <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-slate-100 shrink-0">
-                        {formatHoursMinutes(entry.durationSeconds)}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-slate-100">
+                          {formatHoursMinutes(entry.durationSeconds)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenManualEntry(entry)}
+                          aria-label={`Edit "${entry.description || 'session'}"`}
+                          title="Edit entry"
+                          className="p-1.5 rounded-md text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

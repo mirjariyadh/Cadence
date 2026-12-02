@@ -28,13 +28,14 @@ import {
   PROJECT_PALETTE,
   type BillingType,
   type Task,
+  type TimeEntry,
   type TimerMode,
 } from '../types/models';
 
 interface FocusWorkspaceViewProps {
   selectedProjectId: string | 'all';
   onSelectProject: (projectId: string | 'all') => void;
-  onOpenManualEntry: () => void;
+  onOpenManualEntry: (entry?: TimeEntry | null) => void;
   onOpenPopoutOverlay: () => void;
   isPopoutOpen: boolean;
 }
@@ -77,6 +78,7 @@ export function FocusWorkspaceView({
     updateTaskEstimate,
     setTaskStatus,
     deleteTask,
+    deleteEntry,
     loadSampleWorkspace,
   } = useWorkspace();
 
@@ -91,6 +93,9 @@ export function FocusWorkspaceView({
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editTaskTitleValue, setEditTaskTitleValue] = useState('');
   const [editTaskHoursValue, setEditTaskHoursValue] = useState('');
+
+  // Inline delete confirmation for Today's Activity entries
+  const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
 
   // Inline pricing, rename & delete project state
   const [editingBilling, setEditingBilling] = useState(false);
@@ -604,7 +609,7 @@ export function FocusWorkspaceView({
 
           <button
             type="button"
-            onClick={onOpenManualEntry}
+            onClick={() => onOpenManualEntry(null)}
             className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -622,30 +627,83 @@ export function FocusWorkspaceView({
           <ul className="space-y-1 overflow-y-auto -mx-2 px-2">
             {todayEntries.map((entry) => {
               const proj = projectMap.get(entry.projectId);
+              const isConfirmingDelete = confirmDeleteEntryId === entry.id;
               return (
                 <li
                   key={entry.id}
-                  className="py-2.5 px-2 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors flex items-start justify-between gap-3"
+                  className="group py-2.5 px-2 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors"
                 >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span
-                      className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: proj?.color || '#64748B' }}
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[13px] text-slate-800 dark:text-slate-200 truncate">
-                        {entry.description || proj?.name || 'Work session'}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums truncate">
-                        {proj ? `${proj.name} · ` : ''}
-                        {formatTimeRange(entry.startTime, entry.endTime)}
-                      </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <span
+                        className="mt-1.5 w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: proj?.color || '#64748B' }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[13px] text-slate-800 dark:text-slate-200 truncate">
+                          {entry.description || proj?.name || 'Work session'}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums truncate">
+                          {proj ? `${proj.name} · ` : ''}
+                          {formatTimeRange(entry.startTime, entry.endTime)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                      <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 mr-0.5">
+                        {formatHoursMinutes(entry.durationSeconds)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onOpenManualEntry(entry)}
+                        aria-label={`Edit "${entry.description || 'time entry'}"`}
+                        title="Edit logged hours"
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfirmDeleteEntryId(isConfirmingDelete ? null : entry.id)
+                        }
+                        aria-label={`Delete "${entry.description || 'time entry'}"`}
+                        title="Delete entry"
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
                     </div>
                   </div>
-                  <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0 pt-0.5">
-                    {formatHoursMinutes(entry.durationSeconds)}
-                  </span>
+
+                  {isConfirmingDelete && (
+                    <div className="mt-2 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Delete this log?
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteEntryId(null)}
+                          className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void deleteEntry(entry.id);
+                            setConfirmDeleteEntryId(null);
+                          }}
+                          className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               );
             })}

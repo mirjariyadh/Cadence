@@ -129,7 +129,7 @@ function WorkspaceShell() {
             <FocusWorkspaceView
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
-              onOpenManualEntry={() => handleOpenManualEntry(null)}
+              onOpenManualEntry={handleOpenManualEntry}
               onOpenPopoutOverlay={() => setPopoutTriggerNonce((n) => n + 1)}
               isPopoutOpen={isPopoutOpen}
             />
@@ -140,7 +140,7 @@ function WorkspaceShell() {
               {activeTab === 'overview' && (
                 <OverviewView
                   onNavigate={setActiveTab}
-                  onOpenManualEntry={() => handleOpenManualEntry(null)}
+                  onOpenManualEntry={handleOpenManualEntry}
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
                 />
               )}
