@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0F172A" />
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#1E293B" stroke-width="18" />
+  <path d="M 256 88 A 168 168 0 1 1 94 298" fill="none" stroke="#2563EB" stroke-width="18" stroke-linecap="round" />
+  <line x1="256" y1="118" x2="256" y2="142" stroke="#94A3B8" stroke-width="10" stroke-linecap="round" />
+  <line x1="394" y1="256" x2="370" y2="256" stroke="#94A3B8" stroke-width="10" stroke-linecap="round" />
+  <line x1="256" y1="394" x2="256" y2="370" stroke="#94A3B8" stroke-width="10" stroke-linecap="round" />
+  <line x1="118" y1="256" x2="142" y2="256" stroke="#94A3B8" stroke-width="10" stroke-linecap="round" />
+  <line x1="256" y1="256" x2="256" y2="154" stroke="#F8FAFC" stroke-width="16" stroke-linecap="round" />
+  <line x1="256" y1="256" x2="332" y2="212" stroke="#CBD5E1" stroke-width="12" stroke-linecap="round" />
+  <line x1="234" y1="278" x2="346" y2="166" stroke="#EF4444" stroke-width="7" stroke-linecap="round" />
+  <circle cx="256" cy="256" r="16" fill="#F8FAFC" />
+  <circle cx="256" cy="256" r="7" fill="#EF4444" />
+</svg>

@@ -5,6 +5,7 @@ import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { OverviewView } from './components/OverviewView';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { ProjectsTasksView } from './components/ProjectsTasksView';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -250,6 +251,8 @@ function WorkspaceShell() {
         popoutTriggerNonce={popoutTriggerNonce}
         onPopoutStateChange={setIsPopoutOpen}
       />
+
+      <OfflineIndicator />
 
       <ManualEntryModal
         open={manualModalOpen}

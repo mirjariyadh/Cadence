@@ -26,6 +26,7 @@ import {
   type BillingType,
   type WorkspaceTab,
 } from '../types/models';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   activeTab: WorkspaceTab;
@@ -667,8 +668,10 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer: Theme Toggle + Settings */}
+      {/* Footer: Install App + Theme Toggle + Settings */}
       <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-1 shrink-0">
+        <PWAInstallButton onActionComplete={onCloseMobile} />
+
         <button
           type="button"
           onClick={toggleTheme}
