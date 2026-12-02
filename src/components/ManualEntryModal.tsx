@@ -213,8 +213,8 @@ export function ManualEntryModal({
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="col-span-2 sm:col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
               <label htmlFor="entry-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Date
               </label>
@@ -230,43 +230,89 @@ export function ManualEntryModal({
 
             <div>
               <label htmlFor="entry-start" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Start
+                Start Time
               </label>
               <input
                 id="entry-start"
                 type="time"
                 value={startTimeStr}
                 onChange={(e) => setStartTimeStr(e.target.value)}
-                className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 required
               />
             </div>
+          </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label htmlFor="entry-duration-hours" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Duration
               </label>
               <div className="flex items-center gap-1">
+                {[
+                  { label: '30m', h: '0', m: '30' },
+                  { label: '1h', h: '1', m: '0' },
+                  { label: '1.5h', h: '1', m: '30' },
+                  { label: '2h', h: '2', m: '0' },
+                  { label: '4h', h: '4', m: '0' },
+                ].map((preset) => {
+                  const isSelected =
+                    (Number(hours) || 0) === Number(preset.h) &&
+                    (Number(minutes) || 0) === Number(preset.m);
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setHours(preset.h);
+                        setMinutes(preset.m);
+                      }}
+                      className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                        isSelected
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="relative">
                 <input
+                  id="entry-duration-hours"
                   type="number"
+                  inputMode="numeric"
                   min={0}
-                  max={23}
+                  max={24}
+                  placeholder="0"
                   aria-label="Duration hours"
                   value={hours}
                   onChange={(e) => setHours(e.target.value)}
-                  className="w-full px-2 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full pl-3.5 pr-12 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
-                <span className="text-xs text-slate-400 dark:text-slate-500">h</span>
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 dark:text-slate-400">
+                  hrs
+                </span>
+              </div>
+              <div className="relative">
                 <input
+                  id="entry-duration-minutes"
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   max={59}
+                  placeholder="0"
                   aria-label="Duration minutes"
                   value={minutes}
                   onChange={(e) => setMinutes(e.target.value)}
-                  className="w-full px-2 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full pl-3.5 pr-12 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
-                <span className="text-xs text-slate-400 dark:text-slate-500">m</span>
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 dark:text-slate-400">
+                  min
+                </span>
               </div>
             </div>
           </div>

@@ -21,7 +21,7 @@ const TAB_TITLES: Record<WorkspaceTab, string> = {
   overview: 'Overview',
   timer: 'Time Logs',
   projects: 'Clients & Projects',
-  reports: 'Weekly Report',
+  reports: 'Reports',
 };
 
 function WorkspaceShell() {

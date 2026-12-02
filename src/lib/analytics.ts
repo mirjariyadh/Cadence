@@ -1,20 +1,46 @@
 import {
   addDays,
+  differenceInCalendarDays,
+  endOfMonth,
   endOfWeek,
   format,
+  parseISO,
+  startOfMonth,
   startOfWeek,
+  subMonths,
   subWeeks,
 } from 'date-fns';
 import {
   WORK_TYPE_META,
+  type BillingType,
+  type Client,
   type Project,
   type Task,
+  type TaskStatus,
   type TimeEntry,
   type UserSettings,
   type WorkType,
   type WorkweekStart,
 } from '../types/models';
 import { formatDecimalHours, formatHoursMinutes } from './formatters';
+
+export type ReportPeriodMode = 'week' | 'month' | 'custom' | 'all';
+export type ReportBillableFilter = 'all' | 'billable' | 'non_billable';
+export type ReportTaskStatusFilter = 'all' | TaskStatus;
+
+export interface ReportFilterOptions {
+  periodMode?: ReportPeriodMode;
+  customStart?: string; // YYYY-MM-DD
+  customEnd?: string; // YYYY-MM-DD
+  clientId?: string; // 'all' | client.id | '__unassigned__'
+  projectId?: string; // 'all' | project.id
+  taskId?: string; // 'all' | 'unassigned' | task.id
+  workType?: 'all' | WorkType;
+  billable?: ReportBillableFilter;
+  taskStatus?: ReportTaskStatusFilter;
+  searchQuery?: string;
+  clients?: Client[];
+}
 
 export interface DailyChartPoint {
   dateKey: string;
@@ -33,6 +59,8 @@ export interface ProjectAllocationRow {
   name: string;
   client: string;
   color: string;
+  billingType: BillingType;
+  fixedAmount: number;
   seconds: number;
   sharePercent: number;
   billableSeconds: number;
@@ -42,6 +70,21 @@ export interface ProjectAllocationRow {
   lifetimeHours: number;
   budgetUsedPercent: number;
   tasksCompletedThisWeek: number;
+}
+
+export interface TaskAllocationRow {
+  taskId: string; // '' for unassigned general work
+  title: string;
+  projectId: string;
+  projectName: string;
+  clientName: string;
+  projectColor: string;
+  status: TaskStatus | 'unassigned';
+  estimatedMinutes: number;
+  seconds: number;
+  sharePercent: number;
+  billableAmount: number;
+  sessionCount: number;
 }
 
 export interface WorkCategoryRow {
@@ -60,6 +103,10 @@ export interface ReportInsight {
 }
 
 export interface WeeklyReportData {
+  periodMode: ReportPeriodMode;
+  periodDays: number;
+  isFiltered: boolean;
+  activeFilterSummary: string[];
   weekStart: string;
   weekEnd: string;
   weekLabel: string;
@@ -87,9 +134,11 @@ export interface WeeklyReportData {
   daysMeetingTarget: number;
   dailySeries: DailyChartPoint[];
   projectAllocations: ProjectAllocationRow[];
+  taskAllocations: TaskAllocationRow[];
   workCategories: WorkCategoryRow[];
   weekEntries: TimeEntry[];
   completedTasks: Task[];
+  matchingTasks: Task[];
   insights: ReportInsight[];
   executiveSummary: string;
 }
@@ -107,26 +156,72 @@ export function getWeekBounds(referenceDate: Date, weekStart: WorkweekStart) {
   };
 }
 
+export function getMonthBounds(referenceDate: Date) {
+  const start = startOfMonth(referenceDate);
+  const end = endOfMonth(referenceDate);
+  return {
+    start,
+    end,
+    startKey: format(start, 'yyyy-MM-dd'),
+    endKey: format(end, 'yyyy-MM-dd'),
+    label: format(start, 'MMMM yyyy'),
+  };
+}
+
+export function projectMatchesClient(
+  project: Project | undefined,
+  clientId: string,
+  clients: Client[]
+): boolean {
+  if (!clientId || clientId === 'all') return true;
+  if (!project) return false;
+  if (clientId === '__unassigned__') {
+    if (project.clientId && clients.some((c) => c.id === project.clientId)) {
+      return false;
+    }
+    const matchedByName = clients.some(
+      (c) => c.name.toLowerCase() === (project.client || '').toLowerCase()
+    );
+    return !matchedByName;
+  }
+  if (project.clientId === clientId) return true;
+  const targetClient = clients.find((c) => c.id === clientId);
+  if (!targetClient) return false;
+  return (project.client || '').toLowerCase() === targetClient.name.toLowerCase();
+}
+
 export function buildWeeklyReport(
   referenceDate: Date,
   entries: TimeEntry[],
   tasks: Task[],
   projects: Project[],
-  settings: UserSettings | null
+  settings: UserSettings | null,
+  options?: ReportFilterOptions
 ): WeeklyReportData {
   const workweekStart: WorkweekStart = settings?.workweekStart ?? 'monday';
-  const targetHours = settings?.weeklyTargetHours ?? 40;
+  const weeklyTargetHours = settings?.weeklyTargetHours ?? 40;
   const dailyTargetHours = settings?.dailyTargetHours ?? 8;
 
-  const currentBounds = getWeekBounds(referenceDate, workweekStart);
-  const prevBounds = getWeekBounds(subWeeks(referenceDate, 1), workweekStart);
+  const periodMode: ReportPeriodMode = options?.periodMode ?? 'week';
+  const clientFilter = options?.clientId ?? 'all';
+  const projectFilter = options?.projectId ?? 'all';
+  const taskFilter = options?.taskId ?? 'all';
+  const workTypeFilter = options?.workType ?? 'all';
+  const billableFilter: ReportBillableFilter = options?.billable ?? 'all';
+  const taskStatusFilter: ReportTaskStatusFilter = options?.taskStatus ?? 'all';
+  const searchQuery = (options?.searchQuery ?? '').trim().toLowerCase();
+  const clientsList = options?.clients ?? [];
 
   const projectMap = new Map<string, Project>();
   for (const p of projects) {
     projectMap.set(p.id, p);
   }
+  const taskMap = new Map<string, Task>();
+  for (const t of tasks) {
+    taskMap.set(t.id, t);
+  }
 
-  // Lifetime hours per project (for budget burn calculation)
+  // Lifetime hours per project across ALL entries (for accurate fixed-price effective rate & budget burn)
   const lifetimeSecondsByProject = new Map<string, number>();
   for (const e of entries) {
     lifetimeSecondsByProject.set(
@@ -135,19 +230,131 @@ export function buildWeeklyReport(
     );
   }
 
-  const weekEntries = entries
-    .filter((e) => e.dateKey >= currentBounds.startKey && e.dateKey <= currentBounds.endKey)
+  // Non-date attribute filter for entries
+  const matchesEntryFilters = (e: TimeEntry): boolean => {
+    const proj = projectMap.get(e.projectId);
+    if (clientFilter !== 'all' && !projectMatchesClient(proj, clientFilter, clientsList)) {
+      return false;
+    }
+    if (projectFilter !== 'all' && e.projectId !== projectFilter) {
+      return false;
+    }
+    if (taskFilter === 'unassigned') {
+      if (e.taskId) return false;
+    } else if (taskFilter !== 'all') {
+      if (e.taskId !== taskFilter) return false;
+    }
+    if (workTypeFilter !== 'all' && e.workType !== workTypeFilter) {
+      return false;
+    }
+    if (billableFilter === 'billable' && !e.billable) return false;
+    if (billableFilter === 'non_billable' && e.billable) return false;
+
+    if (taskStatusFilter !== 'all') {
+      const linkedTask = e.taskId ? taskMap.get(e.taskId) : undefined;
+      if (!linkedTask || linkedTask.status !== taskStatusFilter) {
+        return false;
+      }
+    }
+
+    if (searchQuery) {
+      const linkedTask = e.taskId ? taskMap.get(e.taskId) : undefined;
+      const hay = [
+        e.description,
+        proj?.name ?? '',
+        proj?.client ?? '',
+        linkedTask?.title ?? '',
+        WORK_TYPE_META[e.workType].label,
+      ]
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(searchQuery)) return false;
+    }
+
+    return true;
+  };
+
+  const attributeFilteredEntries = entries.filter(matchesEntryFilters);
+
+  // Resolve date range bounds
+  let rangeStartKey: string;
+  let rangeEndKey: string;
+  let rangeLabel: string;
+  let prevStartKey = '';
+  let prevEndKey = '';
+  let periodDays = 7;
+  let rangeStartDate: Date;
+
+  if (periodMode === 'month') {
+    const currentMonth = getMonthBounds(referenceDate);
+    const prevMonth = getMonthBounds(subMonths(referenceDate, 1));
+    rangeStartKey = currentMonth.startKey;
+    rangeEndKey = currentMonth.endKey;
+    rangeLabel = currentMonth.label;
+    prevStartKey = prevMonth.startKey;
+    prevEndKey = prevMonth.endKey;
+    rangeStartDate = currentMonth.start;
+    periodDays = differenceInCalendarDays(currentMonth.end, currentMonth.start) + 1;
+  } else if (periodMode === 'custom') {
+    const fallbackBounds = getWeekBounds(referenceDate, workweekStart);
+    const rawStart = options?.customStart || fallbackBounds.startKey;
+    const rawEnd = options?.customEnd || fallbackBounds.endKey;
+    rangeStartKey = rawStart <= rawEnd ? rawStart : rawEnd;
+    rangeEndKey = rawStart <= rawEnd ? rawEnd : rawStart;
+    const parsedStart = parseISO(rangeStartKey);
+    const parsedEnd = parseISO(rangeEndKey);
+    rangeStartDate = Number.isNaN(parsedStart.getTime()) ? fallbackBounds.start : parsedStart;
+    const safeEnd = Number.isNaN(parsedEnd.getTime()) ? fallbackBounds.end : parsedEnd;
+    periodDays = Math.max(1, differenceInCalendarDays(safeEnd, rangeStartDate) + 1);
+    rangeLabel = `${format(rangeStartDate, 'MMM d, yyyy')} – ${format(safeEnd, 'MMM d, yyyy')}`;
+  } else if (periodMode === 'all') {
+    const sortedDates = attributeFilteredEntries.map((e) => e.dateKey).sort();
+    const todayKey = format(new Date(), 'yyyy-MM-dd');
+    rangeStartKey = sortedDates[0] ?? todayKey;
+    rangeEndKey = sortedDates[sortedDates.length - 1] ?? todayKey;
+    const parsedStart = parseISO(rangeStartKey);
+    const parsedEnd = parseISO(rangeEndKey);
+    rangeStartDate = Number.isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+    const safeEnd = Number.isNaN(parsedEnd.getTime()) ? new Date() : parsedEnd;
+    periodDays = Math.max(1, differenceInCalendarDays(safeEnd, rangeStartDate) + 1);
+    rangeLabel =
+      sortedDates.length > 0
+        ? `All Time (${format(rangeStartDate, 'MMM d, yyyy')} – ${format(safeEnd, 'MMM d, yyyy')})`
+        : 'All Time';
+  } else {
+    const currentBounds = getWeekBounds(referenceDate, workweekStart);
+    const prevBounds = getWeekBounds(subWeeks(referenceDate, 1), workweekStart);
+    rangeStartKey = currentBounds.startKey;
+    rangeEndKey = currentBounds.endKey;
+    rangeLabel = currentBounds.label;
+    prevStartKey = prevBounds.startKey;
+    prevEndKey = prevBounds.endKey;
+    rangeStartDate = currentBounds.start;
+    periodDays = 7;
+  }
+
+  const weekEntries = attributeFilteredEntries
+    .filter((e) =>
+      periodMode === 'all'
+        ? true
+        : e.dateKey >= rangeStartKey && e.dateKey <= rangeEndKey
+    )
     .sort((a, b) => b.startTime.localeCompare(a.startTime));
 
-  const prevWeekEntries = entries.filter(
-    (e) => e.dateKey >= prevBounds.startKey && e.dateKey <= prevBounds.endKey
-  );
+  const prevWeekEntries =
+    prevStartKey && prevEndKey
+      ? attributeFilteredEntries.filter(
+          (e) => e.dateKey >= prevStartKey && e.dateKey <= prevEndKey
+        )
+      : [];
 
   const totalSeconds = weekEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
   const prevTotalSeconds = prevWeekEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
   const deltaSeconds = totalSeconds - prevTotalSeconds;
   const deltaPercent =
-    prevTotalSeconds > 0 ? Math.round((deltaSeconds / prevTotalSeconds) * 100) : null;
+    prevStartKey && prevTotalSeconds > 0
+      ? Math.round((deltaSeconds / prevTotalSeconds) * 100)
+      : null;
 
   const deepWorkSeconds = weekEntries
     .filter((e) => e.workType === 'deep_work')
@@ -186,24 +393,55 @@ export function buildWeeklyReport(
   const billablePercent =
     totalSeconds > 0 ? Math.round((billableSeconds / totalSeconds) * 100) : 0;
 
+  const targetHours =
+    periodMode === 'week'
+      ? weeklyTargetHours
+      : periodMode === 'month'
+        ? Math.round((weeklyTargetHours / 7) * periodDays)
+        : Math.max(1, Math.round((weeklyTargetHours / 7) * Math.min(periodDays, 365)));
+
   const targetSeconds = targetHours * 3600;
   const targetAttainmentPercent =
     targetSeconds > 0 ? Math.round((totalSeconds / targetSeconds) * 100) : 0;
 
-  // Completed tasks in selected week
-  const completedTasks = tasks.filter((t) => {
-    if (t.status !== 'done' || !t.completedAt) return false;
-    const completedDay = t.completedAt.slice(0, 10);
-    return completedDay >= currentBounds.startKey && completedDay <= currentBounds.endKey;
+  // Matching tasks (filtered by client, project, task, taskStatus, search)
+  const matchingTasks = tasks.filter((t) => {
+    const proj = projectMap.get(t.projectId);
+    if (clientFilter !== 'all' && !projectMatchesClient(proj, clientFilter, clientsList)) {
+      return false;
+    }
+    if (projectFilter !== 'all' && t.projectId !== projectFilter) {
+      return false;
+    }
+    if (taskFilter === 'unassigned') {
+      return false;
+    }
+    if (taskFilter !== 'all' && t.id !== taskFilter) {
+      return false;
+    }
+    if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) {
+      return false;
+    }
+    if (searchQuery) {
+      const hay = `${t.title} ${t.notes} ${proj?.name ?? ''} ${proj?.client ?? ''}`.toLowerCase();
+      if (!hay.includes(searchQuery)) return false;
+    }
+    return true;
   });
 
-  // Daily series (7 days)
-  const dailySeries: DailyChartPoint[] = [];
-  for (let i = 0; i < 7; i++) {
-    const dayDate = addDays(currentBounds.start, i);
-    const dateKey = format(dayDate, 'yyyy-MM-dd');
-    const dayEntries = weekEntries.filter((e) => e.dateKey === dateKey);
+  // Completed tasks in selected period
+  const completedTasks = matchingTasks.filter((t) => {
+    if (t.status !== 'done' || !t.completedAt) return false;
+    if (periodMode === 'all') return true;
+    const completedDay = t.completedAt.slice(0, 10);
+    return completedDay >= rangeStartKey && completedDay <= rangeEndKey;
+  });
 
+  // Build Daily Series
+  const dailySeries: DailyChartPoint[] = [];
+
+  const buildDayPoint = (dateKey: string, dayDate: Date, shortFmt: string) => {
+    const dayEntries = weekEntries.filter((e) => e.dateKey === dateKey);
     const byType: Record<WorkType, number> = {
       deep_work: 0,
       meetings: 0,
@@ -222,17 +460,35 @@ export function buildWeeklyReport(
       (dayEntries.reduce((s, e) => s + e.durationSeconds, 0) / 3600).toFixed(2)
     );
 
-    dailySeries.push({
+    return {
       dateKey,
-      dayLabel: format(dayDate, 'EEE'),
-      fullLabel: format(dayDate, 'EEE, MMM d'),
+      dayLabel: format(dayDate, shortFmt),
+      fullLabel: format(dayDate, 'EEE, MMM d, yyyy'),
       totalHours,
       deep_work: Number(byType.deep_work.toFixed(2)),
       meetings: Number(byType.meetings.toFixed(2)),
       planning: Number(byType.planning.toFixed(2)),
       admin: Number(byType.admin.toFixed(2)),
       byProject,
-    });
+    };
+  };
+
+  if (periodMode === 'week' || (periodMode !== 'all' && periodDays <= 35)) {
+    const labelFmt = periodDays <= 7 ? 'EEE' : 'MMM d';
+    for (let i = 0; i < periodDays; i++) {
+      const dayDate = addDays(rangeStartDate, i);
+      const dateKey = format(dayDate, 'yyyy-MM-dd');
+      dailySeries.push(buildDayPoint(dateKey, dayDate, labelFmt));
+    }
+  } else {
+    // For longer custom ranges or All Time, plot all unique active dates chronologically
+    const uniqueDates = Array.from(new Set(weekEntries.map((e) => e.dateKey))).sort();
+    for (const dateKey of uniqueDates) {
+      const parsed = parseISO(dateKey);
+      if (!Number.isNaN(parsed.getTime())) {
+        dailySeries.push(buildDayPoint(dateKey, parsed, 'MMM d'));
+      }
+    }
   }
 
   // Peak day & consistency
@@ -296,6 +552,8 @@ export function buildWeeklyReport(
         name: proj?.name ?? 'Deleted Project',
         client: proj?.client || 'Personal',
         color: proj?.color ?? '#64748B',
+        billingType: proj?.billingType ?? 'hourly',
+        fixedAmount: proj?.fixedAmount ?? 0,
         seconds: agg.seconds,
         sharePercent: totalSeconds > 0 ? Math.round((agg.seconds / totalSeconds) * 100) : 0,
         billableSeconds: agg.billableSeconds,
@@ -305,6 +563,55 @@ export function buildWeeklyReport(
         lifetimeHours,
         budgetUsedPercent,
         tasksCompletedThisWeek,
+      };
+    })
+    .sort((a, b) => b.seconds - a.seconds);
+
+  // Task / To-do Allocations
+  const taskAggMap = new Map<
+    string,
+    { projectId: string; seconds: number; billableAmount: number; sessionCount: number }
+  >();
+  for (const e of weekEntries) {
+    const key = e.taskId ? e.taskId : `__unassigned__:${e.projectId}`;
+    const existing = taskAggMap.get(key) ?? {
+      projectId: e.projectId,
+      seconds: 0,
+      billableAmount: 0,
+      sessionCount: 0,
+    };
+    existing.seconds += e.durationSeconds;
+    existing.sessionCount += 1;
+    if (e.billable) {
+      const rate = getEffectiveProjectRate(e.projectId);
+      existing.billableAmount += (e.durationSeconds / 3600) * rate;
+    }
+    taskAggMap.set(key, existing);
+  }
+
+  const taskAllocations: TaskAllocationRow[] = Array.from(taskAggMap.entries())
+    .map(([key, agg]) => {
+      const isUnassigned = key.startsWith('__unassigned__:');
+      const taskObj = isUnassigned ? undefined : taskMap.get(key);
+      const proj = projectMap.get(taskObj?.projectId ?? agg.projectId);
+
+      const status: TaskStatus | 'unassigned' = isUnassigned
+        ? 'unassigned'
+        : (taskObj?.status ?? 'todo');
+
+      return {
+        taskId: isUnassigned ? '' : key,
+        title: isUnassigned ? 'General / Unassigned Work' : taskObj?.title ?? 'Deleted Task',
+        projectId: agg.projectId,
+        projectName: proj?.name ?? 'Deleted Project',
+        clientName: proj?.client || 'Personal',
+        projectColor: proj?.color ?? '#64748B',
+        status,
+        estimatedMinutes: taskObj?.estimatedMinutes ?? 0,
+        seconds: agg.seconds,
+        sharePercent: totalSeconds > 0 ? Math.round((agg.seconds / totalSeconds) * 100) : 0,
+        billableAmount: Math.round(agg.billableAmount * 100) / 100,
+        sessionCount: agg.sessionCount,
       };
     })
     .sort((a, b) => b.seconds - a.seconds);
@@ -324,20 +631,71 @@ export function buildWeeklyReport(
     };
   });
 
+  // Active filter summary labels
+  const activeFilterSummary: string[] = [];
+  if (clientFilter !== 'all') {
+    const cName =
+      clientFilter === '__unassigned__'
+        ? 'Other'
+        : clientsList.find((c) => c.id === clientFilter)?.name ?? 'Selected Client';
+    activeFilterSummary.push(`Client: ${cName}`);
+  }
+  if (projectFilter !== 'all') {
+    const pName = projectMap.get(projectFilter)?.name ?? 'Selected Project';
+    activeFilterSummary.push(`Project: ${pName}`);
+  }
+  if (taskFilter === 'unassigned') {
+    activeFilterSummary.push('To-do: General / Unassigned');
+  } else if (taskFilter !== 'all') {
+    const tTitle = taskMap.get(taskFilter)?.title ?? 'Selected To-do';
+    activeFilterSummary.push(`To-do: ${tTitle}`);
+  }
+  if (workTypeFilter !== 'all') {
+    activeFilterSummary.push(`Category: ${WORK_TYPE_META[workTypeFilter].label}`);
+  }
+  if (billableFilter === 'billable') {
+    activeFilterSummary.push('Billable Only');
+  } else if (billableFilter === 'non_billable') {
+    activeFilterSummary.push('Non-Billable Only');
+  }
+  if (taskStatusFilter !== 'all') {
+    const statusMap: Record<TaskStatus, string> = {
+      todo: 'To Do',
+      in_progress: 'In Progress',
+      done: 'Done',
+    };
+    activeFilterSummary.push(`To-do Status: ${statusMap[taskStatusFilter]}`);
+  }
+  if (searchQuery) {
+    activeFilterSummary.push(`Search: "${options?.searchQuery?.trim()}"`);
+  }
+
+  const isFiltered = activeFilterSummary.length > 0;
+
   // Deterministic, data-backed automated insights
   const insights: ReportInsight[] = [];
 
   if (totalSeconds === 0) {
     insights.push({
       id: 'empty',
-      title: 'No working hours logged for this week',
-      detail:
-        'Start a live focus session or log manual hours to generate automatic pacing, focus ratio, and project allocation insights.',
+      title: isFiltered
+        ? 'No working hours match your active filters'
+        : 'No working hours logged for this period',
+      detail: isFiltered
+        ? 'Try clearing or widening one of your client, project, to-do, or date filters to include matching sessions.'
+        : 'Start a live focus session or log manual hours to generate automatic pacing, focus ratio, and project allocation insights.',
       tone: 'neutral',
     });
   } else {
-    // 1. Weekly Target Pacing
-    if (targetAttainmentPercent >= 95 && targetAttainmentPercent <= 115) {
+    // 1. Pacing / Scope Summary
+    if (isFiltered || periodMode !== 'week') {
+      insights.push({
+        id: 'scope-summary',
+        title: `${formatDecimalHours(totalSeconds)} logged across ${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'}`,
+        detail: `Active across ${daysActive} ${daysActive === 1 ? 'day' : 'days'} with ${formatHoursMinutes(avgSessionSeconds)} average session length${peakDayHours > 0 ? ` and peak output on ${peakDayLabel} (${peakDayHours.toFixed(1)}h)` : ''}.`,
+        tone: 'positive',
+      });
+    } else if (targetAttainmentPercent >= 95 && targetAttainmentPercent <= 115) {
       insights.push({
         id: 'pacing-strong',
         title: `On target at ${targetAttainmentPercent}% of weekly goal`,
@@ -403,24 +761,31 @@ export function buildWeeklyReport(
         insights.push({
           id: 'project-lead',
           title: `Primary effort invested in ${topProject.name} (${topProject.sharePercent}%)`,
-          detail: `${formatHoursMinutes(topProject.seconds)} logged across ${projectAllocations.length} active ${projectAllocations.length === 1 ? 'project' : 'projects'}${completedTasks.length > 0 ? `, with ${completedTasks.length} ${completedTasks.length === 1 ? 'task' : 'tasks'} completed this week` : ''}.`,
+          detail: `${formatHoursMinutes(topProject.seconds)} logged across ${projectAllocations.length} ${projectAllocations.length === 1 ? 'project' : 'projects'}${completedTasks.length > 0 ? `, with ${completedTasks.length} ${completedTasks.length === 1 ? 'task' : 'tasks'} completed` : ''}.`,
           tone: 'positive',
         });
       }
     }
   }
 
+  const scopeClause = isFiltered ? ` (${activeFilterSummary.join(' · ')})` : '';
   const executiveSummary =
     totalSeconds === 0
-      ? `No hours logged for ${currentBounds.label}.`
-      : `During ${currentBounds.label}, you logged ${formatDecimalHours(totalSeconds)} (${targetAttainmentPercent}% of your ${targetHours}h weekly target) across ${sessionCount} sessions and ${projectAllocations.length} ${projectAllocations.length === 1 ? 'project' : 'projects'}. Deep work represented ${deepWorkPercent}% of total hours, ${completedTasks.length} ${completedTasks.length === 1 ? 'task was' : 'tasks were'} completed, and billable output reached $${Math.round(billableAmount).toLocaleString()}.`;
+      ? `No hours logged for ${rangeLabel}${scopeClause}.`
+      : periodMode === 'week' && !isFiltered
+        ? `During ${rangeLabel}, you logged ${formatDecimalHours(totalSeconds)} (${targetAttainmentPercent}% of your ${targetHours}h weekly target) across ${sessionCount} sessions and ${projectAllocations.length} ${projectAllocations.length === 1 ? 'project' : 'projects'}. Deep work represented ${deepWorkPercent}% of total hours, ${completedTasks.length} ${completedTasks.length === 1 ? 'task was' : 'tasks were'} completed, and billable output reached $${Math.round(billableAmount).toLocaleString()}.`
+        : `For ${rangeLabel}${scopeClause}, total tracked time reached ${formatDecimalHours(totalSeconds)} across ${sessionCount} ${sessionCount === 1 ? 'session' : 'sessions'} and ${projectAllocations.length} ${projectAllocations.length === 1 ? 'project' : 'projects'}. Deep work accounted for ${deepWorkPercent}% of logged hours, ${completedTasks.length} ${completedTasks.length === 1 ? 'to-do was' : 'to-dos were'} completed, and billable value totaled $${Math.round(billableAmount).toLocaleString()}.`;
 
   return {
-    weekStart: currentBounds.startKey,
-    weekEnd: currentBounds.endKey,
-    weekLabel: currentBounds.label,
-    prevWeekStart: prevBounds.startKey,
-    prevWeekEnd: prevBounds.endKey,
+    periodMode,
+    periodDays,
+    isFiltered,
+    activeFilterSummary,
+    weekStart: rangeStartKey,
+    weekEnd: rangeEndKey,
+    weekLabel: rangeLabel,
+    prevWeekStart: prevStartKey,
+    prevWeekEnd: prevEndKey,
     totalSeconds,
     prevTotalSeconds,
     deltaSeconds,
@@ -443,9 +808,11 @@ export function buildWeeklyReport(
     daysMeetingTarget,
     dailySeries,
     projectAllocations,
+    taskAllocations,
     workCategories,
     weekEntries,
     completedTasks,
+    matchingTasks,
     insights,
     executiveSummary,
   };
@@ -463,9 +830,9 @@ export function buildWeeklyCsv(
 
   const headers = [
     'Date',
-    'Project',
     'Client',
-    'Task',
+    'Project',
+    'Task / To-do',
     'Category',
     'Description',
     'Billable',
@@ -487,8 +854,8 @@ export function buildWeeklyCsv(
 
     return [
       entry.dateKey,
-      project?.name ?? 'Deleted Project',
       project?.client ?? '',
+      project?.name ?? 'Deleted Project',
       task?.title ?? '',
       WORK_TYPE_META[entry.workType].label,
       entry.description,

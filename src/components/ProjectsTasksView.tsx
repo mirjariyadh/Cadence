@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   Archive,
+  Briefcase,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Clock,
   Pencil,
@@ -54,6 +58,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     tasks,
     timeEntries,
     activeTimer,
+    createClient,
+    renameClient,
+    deleteClient,
     createProject,
     updateProject,
     toggleProjectStatus,
@@ -64,11 +71,20 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     deleteTask,
   } = useWorkspace();
 
+  const [selectedClientFilter, setSelectedClientFilter] = useState<string>('all');
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [taskSearch, setTaskSearch] = useState('');
+
+  // Client category expand/collapse & inline creation/editing
+  const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
+  const [addingClient, setAddingClient] = useState(false);
+  const [newClientName, setNewClientName] = useState('');
+  const [renamingClientId, setRenamingClientId] = useState<string | null>(null);
+  const [renameClientDraft, setRenameClientDraft] = useState('');
+  const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
 
   // Quick-add task inline state
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
@@ -84,7 +100,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
   // Project form state
   const [pName, setPName] = useState('');
-  const [pClient, setPClient] = useState('');
+  const [pClientId, setPClientId] = useState('');
+  const [pClientCustom, setPClientCustom] = useState('');
   const [pColor, setPColor] = useState<string>(PROJECT_PALETTE[0]);
   const [pBillingType, setPBillingType] = useState<BillingType>('fixed');
   const [pRate, setPRate] = useState('95');
@@ -118,6 +135,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     [projects]
   );
 
+  const clientMap = useMemo(
+    () => new Map(clients.map((c) => [c.id, c])),
+    [clients]
+  );
+
   const secondsByProject = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of timeEntries) {
@@ -136,10 +158,143 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     return map;
   }, [timeEntries]);
 
-  const openNewProjectModal = () => {
+  // Group visible projects under Client Categories
+  const clientCategories = useMemo(() => {
+    const byClientId = new Map<string, Project[]>();
+    for (const c of clients) {
+      byClientId.set(c.id, []);
+    }
+
+    const unassigned: Project[] = [];
+    for (const proj of visibleProjects) {
+      if (proj.clientId && byClientId.has(proj.clientId)) {
+        byClientId.get(proj.clientId)!.push(proj);
+      } else {
+        const matchByName = clients.find(
+          (c) => c.name.toLowerCase() === (proj.client || '').toLowerCase()
+        );
+        if (matchByName) {
+          byClientId.get(matchByName.id)!.push(proj);
+        } else {
+          unassigned.push(proj);
+        }
+      }
+    }
+
+    const categories = clients.map((client) => {
+      const clientProjs = byClientId.get(client.id) || [];
+      let totalSeconds = 0;
+      let totalValue = 0;
+      for (const proj of clientProjs) {
+        const secs = secondsByProject.get(proj.id) ?? 0;
+        totalSeconds += secs;
+        totalValue +=
+          proj.billingType === 'fixed'
+            ? proj.fixedAmount
+            : (secs / 3600) * proj.hourlyRate;
+      }
+      return {
+        id: client.id,
+        name: client.name,
+        isUnassigned: false,
+        projects: clientProjs,
+        totalSeconds,
+        totalValue,
+      };
+    });
+
+    if (unassigned.length > 0) {
+      let totalSeconds = 0;
+      let totalValue = 0;
+      for (const proj of unassigned) {
+        const secs = secondsByProject.get(proj.id) ?? 0;
+        totalSeconds += secs;
+        totalValue +=
+          proj.billingType === 'fixed'
+            ? proj.fixedAmount
+            : (secs / 3600) * proj.hourlyRate;
+      }
+      categories.push({
+        id: '__unassigned__',
+        name: 'Other / Unassigned',
+        isUnassigned: true,
+        projects: unassigned,
+        totalSeconds,
+        totalValue,
+      });
+    }
+
+    return categories;
+  }, [clients, visibleProjects, secondsByProject]);
+
+  // Map each project to its resolved client category ID
+  const projectClientCategoryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const proj of projects) {
+      if (proj.clientId && clientMap.has(proj.clientId)) {
+        map.set(proj.id, proj.clientId);
+      } else {
+        const matchByName = clients.find(
+          (c) => c.name.toLowerCase() === (proj.client || '').toLowerCase()
+        );
+        map.set(proj.id, matchByName ? matchByName.id : '__unassigned__');
+      }
+    }
+    return map;
+  }, [projects, clients, clientMap]);
+
+  const toggleClientCollapse = (clientId: string) => {
+    setCollapsedClients((prev) => ({ ...prev, [clientId]: !prev[clientId] }));
+  };
+
+  const handleSelectClientCategory = (clientId: string) => {
+    if (selectedClientFilter === clientId && selectedProjectFilter === 'all') {
+      setSelectedClientFilter('all');
+    } else {
+      setSelectedClientFilter(clientId);
+      setSelectedProjectFilter('all');
+    }
+  };
+
+  const handleSelectProjectRow = (projectId: string, clientId: string) => {
+    if (selectedProjectFilter === projectId) {
+      setSelectedProjectFilter('all');
+    } else {
+      setSelectedClientFilter(clientId);
+      setSelectedProjectFilter(projectId);
+    }
+  };
+
+  const handleCreateClientInline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newClientName.trim();
+    if (!cleaned) return;
+    const newId = await createClient(cleaned);
+    setNewClientName('');
+    setAddingClient(false);
+    setCollapsedClients((prev) => ({ ...prev, [newId]: false }));
+  };
+
+  const handleSaveRenameClient = async (clientId: string) => {
+    const cleaned = renameClientDraft.trim();
+    if (cleaned) {
+      await renameClient(clientId, cleaned);
+    }
+    setRenamingClientId(null);
+    setRenameClientDraft('');
+  };
+
+  const openNewProjectModal = (preselectedClientId?: string) => {
     setEditingProject(null);
     setPName('');
-    setPClient(clients[0]?.name || '');
+    const resolvedClientId =
+      preselectedClientId && preselectedClientId !== '__unassigned__'
+        ? preselectedClientId
+        : selectedClientFilter !== 'all' && selectedClientFilter !== '__unassigned__'
+          ? selectedClientFilter
+          : clients[0]?.id || '__new__';
+    setPClientId(resolvedClientId);
+    setPClientCustom('');
     setPColor(PROJECT_PALETTE[projects.length % PROJECT_PALETTE.length]);
     setPBillingType('fixed');
     setPRate(String(settings?.defaultHourlyRate ?? 95));
@@ -151,7 +306,16 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const openEditProjectModal = (proj: Project) => {
     setEditingProject(proj);
     setPName(proj.name);
-    setPClient(proj.client);
+    const matchedClient =
+      (proj.clientId && clientMap.get(proj.clientId)) ||
+      clients.find((c) => c.name.toLowerCase() === (proj.client || '').toLowerCase());
+    if (matchedClient) {
+      setPClientId(matchedClient.id);
+      setPClientCustom('');
+    } else {
+      setPClientId('__new__');
+      setPClientCustom(proj.client || '');
+    }
     setPColor(proj.color);
     setPBillingType(proj.billingType || 'hourly');
     setPRate(String(proj.hourlyRate));
@@ -165,9 +329,16 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     if (!pName.trim()) return;
     setSavingProject(true);
     try {
+      const selectedClientObj =
+        pClientId && pClientId !== '__new__' ? clientMap.get(pClientId) : undefined;
+      const clientName = selectedClientObj
+        ? selectedClientObj.name
+        : pClientCustom.trim() || 'Personal';
+
       const payload = {
         name: pName.trim(),
-        client: pClient.trim() || 'Personal',
+        client: clientName,
+        clientId: selectedClientObj?.id,
         color: pColor,
         billingType: pBillingType,
         hourlyRate: pBillingType === 'hourly' ? Number(pRate) || 0 : 0,
@@ -185,12 +356,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     }
   };
 
+  const scopedActiveProjects = useMemo(() => {
+    if (selectedClientFilter === 'all') return activeProjects;
+    return activeProjects.filter(
+      (p) => projectClientCategoryMap.get(p.id) === selectedClientFilter
+    );
+  }, [activeProjects, selectedClientFilter, projectClientCategoryMap]);
+
   const openNewTaskModal = () => {
     setEditingTask(null);
     setTProjectId(
       selectedProjectFilter !== 'all'
         ? selectedProjectFilter
-        : activeProjects[0]?.id || ''
+        : scopedActiveProjects[0]?.id || activeProjects[0]?.id || ''
     );
     setTTitle('');
     setTNotes('');
@@ -241,8 +419,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const handleQuickAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetProject =
-      quickTaskProjectId ||
-      (selectedProjectFilter !== 'all' ? selectedProjectFilter : activeProjects[0]?.id || '');
+      selectedProjectFilter !== 'all'
+        ? selectedProjectFilter
+        : quickTaskProjectId || scopedActiveProjects[0]?.id || activeProjects[0]?.id || '';
     if (!quickTaskTitle.trim() || !targetProject) return;
 
     await createTask({
@@ -264,14 +443,25 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
     return tasks
       .filter((t) => {
-        if (selectedProjectFilter !== 'all' && t.projectId !== selectedProjectFilter) {
-          return false;
+        if (selectedProjectFilter !== 'all') {
+          if (t.projectId !== selectedProjectFilter) return false;
+        } else if (selectedClientFilter !== 'all') {
+          if (projectClientCategoryMap.get(t.projectId) !== selectedClientFilter) {
+            return false;
+          }
         }
         if (statusFilter !== 'all' && t.status !== statusFilter) return false;
         if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
         if (q) {
-          const pNameMatch = projectMap.get(t.projectId)?.name.toLowerCase().includes(q) ?? false;
-          if (!t.title.toLowerCase().includes(q) && !t.notes.toLowerCase().includes(q) && !pNameMatch) {
+          const proj = projectMap.get(t.projectId);
+          const pNameMatch = proj?.name.toLowerCase().includes(q) ?? false;
+          const cNameMatch = proj?.client.toLowerCase().includes(q) ?? false;
+          if (
+            !t.title.toLowerCase().includes(q) &&
+            !t.notes.toLowerCase().includes(q) &&
+            !pNameMatch &&
+            !cNameMatch
+          ) {
             return false;
           }
         }
@@ -286,22 +476,45 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         }
         return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
       });
-  }, [tasks, selectedProjectFilter, statusFilter, priorityFilter, taskSearch, projectMap]);
+  }, [
+    tasks,
+    selectedClientFilter,
+    selectedProjectFilter,
+    statusFilter,
+    priorityFilter,
+    taskSearch,
+    projectMap,
+    projectClientCategoryMap,
+  ]);
+
+  const selectedClientName =
+    selectedClientFilter === 'all'
+      ? null
+      : selectedClientFilter === '__unassigned__'
+        ? 'Other / Unassigned'
+        : clientMap.get(selectedClientFilter)?.name ?? null;
+
+  const selectedProjectName =
+    selectedProjectFilter === 'all'
+      ? null
+      : projectMap.get(selectedProjectFilter)?.name ?? null;
 
   return (
     <div className="space-y-6">
-      {/* Projects Portfolio Section */}
+      {/* Clients & Nested Project Lists Section */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Projects</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Clients &amp; Projects
+            </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Select a project to filter tasks, or track logged hours against budget
+              Organized by client category. Click any client or project to filter work tasks below.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {projects.some((p) => p.status === 'archived') && (
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none mr-1">
                 <input
                   type="checkbox"
                   checked={showArchivedProjects}
@@ -313,7 +526,15 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
             )}
             <button
               type="button"
-              onClick={openNewProjectModal}
+              onClick={() => setAddingClient((v) => !v)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Briefcase className="w-3.5 h-3.5" />
+              New Client
+            </button>
+            <button
+              type="button"
+              onClick={() => openNewProjectModal()}
               className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -322,215 +543,451 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
           </div>
         </div>
 
-        {visibleProjects.length === 0 ? (
+        {/* Inline New Client Category Creator */}
+        {addingClient && (
+          <form
+            onSubmit={(e) => void handleCreateClientInline(e)}
+            className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-900/70 rounded-xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          >
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300 shrink-0">
+              <Briefcase className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <span>New Client Category</span>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+              value={newClientName}
+              onChange={(e) => setNewClientName(e.target.value)}
+              placeholder="e.g. Northstar Logistics, Acme Studio, Personal..."
+              className="flex-1 min-h-[36px] px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              required
+            />
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                className="min-h-[36px] px-4 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+              >
+                Create Client
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingClient(false);
+                  setNewClientName('');
+                }}
+                className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Client Categories with Nested Project Lists */}
+        {clientCategories.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center">
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              Create your first project to organize work tasks, hourly rates, and time budgets.
+              Create your first client category and add projects underneath to organize tasks, hourly rates, and fixed-price work.
             </p>
-            <button
-              type="button"
-              onClick={openNewProjectModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Create Project
-            </button>
+            <div className="inline-flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAddingClient(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
+              >
+                <Briefcase className="w-3.5 h-3.5" />
+                Create Client
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewProjectModal()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Create Project
+              </button>
+            </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {visibleProjects.map((project) => {
-              const loggedSeconds = secondsByProject.get(project.id) ?? 0;
-              const loggedHours = loggedSeconds / 3600;
-              const budgetPercent =
-                project.budgetHours > 0
-                  ? Math.min(100, Math.round((loggedHours / project.budgetHours) * 100))
-                  : 0;
-              const isOverBudget =
-                project.budgetHours > 0 && loggedHours > project.budgetHours;
-              const openCount = tasks.filter(
-                (t) => t.projectId === project.id && t.status !== 'done'
-              ).length;
-              const isSelected = selectedProjectFilter === project.id;
+          <div className="space-y-4">
+            {clientCategories.map((category) => {
+              const isCollapsed = Boolean(collapsedClients[category.id]);
+              const isClientSelected =
+                selectedClientFilter === category.id && selectedProjectFilter === 'all';
+              const isRenaming = renamingClientId === category.id;
 
               return (
                 <div
-                  key={project.id}
-                  onClick={() =>
-                    setSelectedProjectFilter((prev) =>
-                      prev === project.id ? 'all' : project.id
-                    )
-                  }
-                  className={`bg-white dark:bg-slate-900 rounded-xl p-5 border transition-colors cursor-pointer ${
-                    isSelected
+                  key={category.id}
+                  className={`bg-white dark:bg-slate-900 rounded-xl border overflow-hidden transition-colors ${
+                    isClientSelected
                       ? 'border-blue-600 dark:border-blue-500 ring-1 ring-blue-600/20 dark:ring-blue-500/30'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                  } ${project.status === 'archived' ? 'opacity-70' : ''}`}
+                      : 'border-slate-200 dark:border-slate-800'
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-3 mb-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-2.5 h-2.5 rounded-[2px] shrink-0"
-                          style={{ backgroundColor: project.color }}
-                          aria-hidden="true"
-                        />
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {project.name}
-                        </h3>
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
-                        {project.client || 'Personal'} ·{' '}
-                        {project.billingType === 'fixed' ? 'Project Basis' : 'Hourly Basis'}
-                        {project.status === 'archived' && ' · Archived'}
-                      </p>
-                    </div>
-
-                    <div
-                      className="flex items-center gap-1 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                  {/* Client Category Header */}
+                  <div className="px-5 py-3.5 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <button
                         type="button"
-                        onClick={() => openEditProjectModal(project)}
-                        aria-label={`Edit ${project.name}`}
-                        className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
+                        onClick={() => toggleClientCollapse(category.id)}
+                        aria-label={isCollapsed ? `Expand ${category.name}` : `Collapse ${category.name}`}
+                        className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 rounded-md shrink-0"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void toggleProjectStatus(
-                            project.id,
-                            project.status === 'active' ? 'archived' : 'active'
-                          )
-                        }
-                        aria-label={
-                          project.status === 'active'
-                            ? `Archive ${project.name}`
-                            : `Restore ${project.name}`
-                        }
-                        className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
-                      >
-                        {project.status === 'active' ? (
-                          <Archive className="w-3.5 h-3.5" />
+                        {isCollapsed ? (
+                          <ChevronRight className="w-4 h-4" />
                         ) : (
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          <ChevronDown className="w-4 h-4" />
                         )}
                       </button>
-                      {confirmDeleteProjectId === project.id ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void deleteProject(project.id);
-                            if (selectedProjectFilter === project.id) {
-                              setSelectedProjectFilter('all');
-                            }
-                            setConfirmDeleteProjectId(null);
+
+                      <Briefcase className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+
+                      {isRenaming ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleSaveRenameClient(category.id);
                           }}
-                          className="px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
+                          className="flex items-center gap-1.5 flex-1 max-w-xs"
                         >
-                          Delete
-                        </button>
+                          <input
+                            type="text"
+                            autoFocus
+                            maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                            value={renameClientDraft}
+                            onChange={(e) => setRenameClientDraft(e.target.value)}
+                            className="w-full px-2.5 py-1 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-blue-500 rounded-md focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            aria-label="Save client name"
+                            className="p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-md"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingClientId(null);
+                              setRenameClientDraft('');
+                            }}
+                            aria-label="Cancel rename"
+                            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteProjectId(project.id)}
-                          aria-label={`Delete ${project.name}`}
-                          className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
+                          onClick={() => handleSelectClientCategory(category.id)}
+                          className="text-left min-w-0 group flex items-baseline gap-2.5"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
+                            {category.name}
+                          </h3>
+                          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                            {category.projects.length}{' '}
+                            {category.projects.length === 1 ? 'project' : 'projects'}
+                          </span>
                         </button>
                       )}
                     </div>
-                  </div>
 
-                  {/* Financial & Hour Economics */}
-                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-                    <div className="grid grid-cols-2 gap-3 text-xs">
-                      {project.billingType === 'fixed' ? (
-                        <>
-                          <div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Project Value
-                            </p>
-                            <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                              {formatCurrency(project.fixedAmount)}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Effective Rate
-                            </p>
-                            <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                              {loggedHours > 0
-                                ? `${formatCurrency(project.fixedAmount / loggedHours, 2)}/h`
-                                : '—'}
-                            </p>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Hourly Rate
-                            </p>
-                            <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                              {project.hourlyRate > 0
-                                ? `${formatCurrency(project.hourlyRate)}/h`
-                                : 'Non-billable'}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Total Value
-                            </p>
-                            <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                              {formatCurrency(loggedHours * project.hourlyRate, 2)}
-                            </p>
-                          </div>
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex items-baseline justify-between text-xs pt-1 border-t border-slate-100 dark:border-slate-800/70">
-                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                        {formatDecimalHours(loggedSeconds)} tracked
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {project.budgetHours > 0
-                          ? `of ${project.budgetHours}h budget`
-                          : `${openCount} open tasks`}
-                      </span>
-                    </div>
-                    {project.budgetHours > 0 && (
-                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${budgetPercent}%`,
-                            backgroundColor: isOverBudget ? '#DC2626' : project.color,
-                          }}
-                        />
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <div className="hidden sm:flex items-center gap-3 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 pr-2 border-r border-slate-200 dark:border-slate-700">
+                        <span>{formatDecimalHours(category.totalSeconds)}</span>
+                        {category.totalValue > 0 && (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                            {formatCurrency(category.totalValue)}
+                          </span>
+                        )}
                       </div>
-                    )}
-                    <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                      <span>
-                        {openCount} open {openCount === 1 ? 'task' : 'tasks'}
-                      </span>
-                      {project.budgetHours > 0 && (
-                        <span
-                          className={`font-mono tabular-nums ${
-                            isOverBudget
-                              ? 'text-red-600 dark:text-red-400 font-medium'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {Math.round((loggedHours / project.budgetHours) * 100)}% used
-                        </span>
-                      )}
+
+                      <div className="flex items-center gap-1">
+                        {!category.isUnassigned && (
+                          <button
+                            type="button"
+                            onClick={() => openNewProjectModal(category.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-md transition-colors whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add Project
+                          </button>
+                        )}
+                        {!category.isUnassigned && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRenamingClientId(category.id);
+                              setRenameClientDraft(category.name);
+                            }}
+                            aria-label={`Rename ${category.name}`}
+                            className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded-md"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {!category.isUnassigned &&
+                          (confirmDeleteClientId === category.id ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void deleteClient(category.id);
+                                if (selectedClientFilter === category.id) {
+                                  setSelectedClientFilter('all');
+                                  setSelectedProjectFilter('all');
+                                }
+                                setConfirmDeleteClientId(null);
+                              }}
+                              className="px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
+                            >
+                              Delete
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteClientId(category.id)}
+                              aria-label={`Delete ${category.name}`}
+                              className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
+                      </div>
                     </div>
                   </div>
+
+                  {/* Project List inside Client Category */}
+                  {!isCollapsed && (
+                    category.projects.length === 0 ? (
+                      <div className="px-6 py-5 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+                        <span>No projects under {category.name} yet.</span>
+                        {!category.isUnassigned && (
+                          <button
+                            type="button"
+                            onClick={() => openNewProjectModal(category.id)}
+                            className="inline-flex items-center gap-1 font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Add first project
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {category.projects.map((project) => {
+                          const loggedSeconds = secondsByProject.get(project.id) ?? 0;
+                          const loggedHours = loggedSeconds / 3600;
+                          const budgetPercent =
+                            project.budgetHours > 0
+                              ? Math.min(100, Math.round((loggedHours / project.budgetHours) * 100))
+                              : 0;
+                          const isOverBudget =
+                            project.budgetHours > 0 && loggedHours > project.budgetHours;
+                          const openCount = tasks.filter(
+                            (t) => t.projectId === project.id && t.status !== 'done'
+                          ).length;
+                          const totalTaskCount = tasks.filter(
+                            (t) => t.projectId === project.id
+                          ).length;
+                          const isSelected = selectedProjectFilter === project.id;
+
+                          return (
+                            <div
+                              key={project.id}
+                              onClick={() => handleSelectProjectRow(project.id, category.id)}
+                              className={`px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-blue-50/70 dark:bg-blue-950/35'
+                                  : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                              } ${project.status === 'archived' ? 'opacity-70' : ''}`}
+                            >
+                              {/* Left: Project Name, Basis & Open Tasks */}
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-[2px] shrink-0 mt-1.5"
+                                  style={{ backgroundColor: project.color }}
+                                  aria-hidden="true"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                      {project.name}
+                                    </h4>
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      · {project.billingType === 'fixed' ? 'Project Basis' : 'Hourly Basis'}
+                                    </span>
+                                    {project.status === 'archived' && (
+                                      <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
+                                        · Archived
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                    <span>
+                                      {openCount} open / {totalTaskCount} total{' '}
+                                      {totalTaskCount === 1 ? 'task' : 'tasks'}
+                                    </span>
+                                    {project.budgetHours > 0 && (
+                                      <span className="inline-flex items-center gap-2">
+                                        <span className="w-16 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden inline-block align-middle">
+                                          <span
+                                            className="block h-full rounded-full"
+                                            style={{
+                                              width: `${budgetPercent}%`,
+                                              backgroundColor: isOverBudget
+                                                ? '#DC2626'
+                                                : project.color,
+                                            }}
+                                          />
+                                        </span>
+                                        <span
+                                          className={`font-mono tabular-nums ${
+                                            isOverBudget
+                                              ? 'text-red-600 dark:text-red-400 font-medium'
+                                              : ''
+                                          }`}
+                                        >
+                                          {Math.round((loggedHours / project.budgetHours) * 100)}% of{' '}
+                                          {project.budgetHours}h
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Middle: Project Economics (Value / Rate / Hours Tracked) */}
+                              <div className="grid grid-cols-3 gap-4 sm:gap-6 pl-5 lg:pl-0 shrink-0 text-xs">
+                                {project.billingType === 'fixed' ? (
+                                  <>
+                                    <div>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Project Value
+                                      </p>
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                        {formatCurrency(project.fixedAmount)}
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Hours Tracked
+                                      </p>
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                        {formatDecimalHours(loggedSeconds)}
+                                      </p>
+                                    </div>
+                                    <div className="text-right">
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Effective Rate
+                                      </p>
+                                      <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                        {loggedHours > 0
+                                          ? `${formatCurrency(project.fixedAmount / loggedHours, 2)}/h`
+                                          : '—'}
+                                      </p>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Hourly Rate
+                                      </p>
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                        {project.hourlyRate > 0
+                                          ? `${formatCurrency(project.hourlyRate)}/h`
+                                          : 'Non-billable'}
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Hours Tracked
+                                      </p>
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                        {formatDecimalHours(loggedSeconds)}
+                                      </p>
+                                    </div>
+                                    <div className="text-right">
+                                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                        Total Value
+                                      </p>
+                                      <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                        {formatCurrency(loggedHours * project.hourlyRate, 2)}
+                                      </p>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+
+                              {/* Right: Project Row Actions */}
+                              <div
+                                className="flex items-center justify-end gap-1 shrink-0 pl-5 lg:pl-2 lg:border-l border-slate-100 dark:border-slate-800"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => openEditProjectModal(project)}
+                                  aria-label={`Edit ${project.name}`}
+                                  className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void toggleProjectStatus(
+                                      project.id,
+                                      project.status === 'active' ? 'archived' : 'active'
+                                    )
+                                  }
+                                  aria-label={
+                                    project.status === 'active'
+                                      ? `Archive ${project.name}`
+                                      : `Restore ${project.name}`
+                                  }
+                                  className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
+                                >
+                                  {project.status === 'active' ? (
+                                    <Archive className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                {confirmDeleteProjectId === project.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void deleteProject(project.id);
+                                      if (selectedProjectFilter === project.id) {
+                                        setSelectedProjectFilter('all');
+                                      }
+                                      setConfirmDeleteProjectId(null);
+                                    }}
+                                    className="px-2 py-1 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
+                                  >
+                                    Delete
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteProjectId(project.id)}
+                                    aria-label={`Delete ${project.name}`}
+                                    className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )
+                  )}
                 </div>
               );
             })}
@@ -544,20 +1001,29 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Work Tasks
-              {selectedProjectFilter !== 'all' && projectMap.get(selectedProjectFilter) && (
+              {selectedClientName && (
                 <span className="text-slate-400 dark:text-slate-500 font-normal">
                   {' '}
-                  / {projectMap.get(selectedProjectFilter)?.name}
+                  / {selectedClientName}
+                </span>
+              )}
+              {selectedProjectName && (
+                <span className="text-slate-400 dark:text-slate-500 font-normal">
+                  {' '}
+                  / {selectedProjectName}
                 </span>
               )}
             </h2>
-            {selectedProjectFilter !== 'all' && (
+            {(selectedClientFilter !== 'all' || selectedProjectFilter !== 'all') && (
               <button
                 type="button"
-                onClick={() => setSelectedProjectFilter('all')}
+                onClick={() => {
+                  setSelectedClientFilter('all');
+                  setSelectedProjectFilter('all');
+                }}
                 className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
               >
-                Show All Projects
+                Show All Clients
               </button>
             )}
           </div>
@@ -632,12 +1098,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
             {selectedProjectFilter === 'all' && (
               <select
                 aria-label="Project for quick task"
-                value={quickTaskProjectId || activeProjects[0]?.id || ''}
+                value={
+                  (scopedActiveProjects.some((p) => p.id === quickTaskProjectId)
+                    ? quickTaskProjectId
+                    : scopedActiveProjects[0]?.id) ||
+                  activeProjects[0]?.id ||
+                  ''
+                }
                 onChange={(e) => setQuickTaskProjectId(e.target.value)}
-                className="min-h-[36px] px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg max-w-[180px]"
+                className="min-h-[36px] px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg max-w-[220px]"
               >
-                {activeProjects.map((p) => (
+                {(scopedActiveProjects.length > 0 ? scopedActiveProjects : activeProjects).map((p) => (
                   <option key={p.id} value={p.id}>
+                    {p.client ? `${p.client} · ` : ''}
                     {p.name}
                   </option>
                 ))}
@@ -704,6 +1177,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                             style={{ backgroundColor: project?.color ?? '#64748B' }}
                             aria-hidden="true"
                           />
+                          {project?.client ? `${project.client} / ` : ''}
                           {project?.name ?? 'Project'}
                         </span>
                         <span aria-hidden="true">·</span>
@@ -837,6 +1311,37 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
             <form onSubmit={(e) => void handleSaveProject(e)} className="p-6 space-y-4">
               <div>
+                <label htmlFor="proj-client-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Client Category
+                </label>
+                <select
+                  id="proj-client-select"
+                  value={pClientId}
+                  onChange={(e) => setPClientId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                >
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                  <option value="__new__">+ Create new client category...</option>
+                </select>
+                {pClientId === '__new__' && (
+                  <input
+                    id="proj-client-new"
+                    type="text"
+                    maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                    value={pClientCustom}
+                    onChange={(e) => setPClientCustom(e.target.value)}
+                    placeholder="Enter new client name (e.g. Northstar Logistics)"
+                    className="mt-2 w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    required
+                  />
+                )}
+              </div>
+
+              <div>
                 <label htmlFor="proj-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Project Name
                 </label>
@@ -850,27 +1355,6 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   required
                 />
-              </div>
-
-              <div>
-                <label htmlFor="proj-client" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Client
-                </label>
-                <input
-                  id="proj-client"
-                  type="text"
-                  list="client-name-suggestions"
-                  maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                  value={pClient}
-                  onChange={(e) => setPClient(e.target.value)}
-                  placeholder="e.g. Northstar Logistics or Personal"
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-                <datalist id="client-name-suggestions">
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.name} />
-                  ))}
-                </datalist>
               </div>
 
               <div>
@@ -1051,6 +1535,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   >
                     {projects.map((p) => (
                       <option key={p.id} value={p.id}>
+                        {p.client ? `${p.client} · ` : ''}
                         {p.name}
                       </option>
                     ))}

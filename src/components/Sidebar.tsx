@@ -44,7 +44,7 @@ const VIEW_ITEMS: Array<{ id: WorkspaceTab; label: string; icon: typeof Watch }>
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'timer', label: 'Time Logs', icon: Clock },
   { id: 'projects', label: 'Clients & Projects', icon: FolderKanban },
-  { id: 'reports', label: 'Weekly Report', icon: BarChart3 },
+  { id: 'reports', label: 'Reports', icon: BarChart3 },
 ];
 
 export function Sidebar({
