@@ -80,3 +80,55 @@ export function formatDayHeading(dateKey: string): string {
   if (dateKey === yesterdayKey) return `Yesterday · ${formatted}`;
   return formatted;
 }
+
+export interface DeadlineMeta {
+  dateKey: string;
+  formattedDate: string;
+  relativeLabel: string;
+  daysLeft: number;
+  tone: 'overdue' | 'soon' | 'normal' | 'archived';
+}
+
+export function getDeadlineMeta(
+  deadline?: string,
+  isArchived = false
+): DeadlineMeta | null {
+  if (!deadline || !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return null;
+  const [y, m, d] = deadline.split('-').map(Number);
+  const target = new Date(y, m - 1, d);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const daysLeft = Math.round(
+    (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  const sameYear = target.getFullYear() === today.getFullYear();
+  const formattedDate = format(target, sameYear ? 'MMM d' : 'MMM d, yyyy');
+
+  let relativeLabel: string;
+  if (daysLeft < 0) {
+    relativeLabel = `${Math.abs(daysLeft)}d overdue`;
+  } else if (daysLeft === 0) {
+    relativeLabel = 'Due today';
+  } else if (daysLeft === 1) {
+    relativeLabel = 'Due tomorrow';
+  } else {
+    relativeLabel = `${daysLeft}d left`;
+  }
+
+  const tone: DeadlineMeta['tone'] = isArchived
+    ? 'archived'
+    : daysLeft < 0
+      ? 'overdue'
+      : daysLeft <= 3
+        ? 'soon'
+        : 'normal';
+
+  return {
+    dateKey: deadline,
+    formattedDate,
+    relativeLabel,
+    daysLeft,
+    tone,
+  };
+}
+

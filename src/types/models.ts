@@ -85,6 +85,7 @@ export interface Project {
   hourlyRate: number;
   fixedAmount: number;
   budgetHours: number;
+  deadline?: string; // YYYY-MM-DD or ''
   status: ProjectStatus;
   createdAt?: string;
   updatedAt?: string;

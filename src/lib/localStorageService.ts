@@ -1,4 +1,4 @@
-import { format, subDays } from 'date-fns';
+import { addDays, format, subDays } from 'date-fns';
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
@@ -31,6 +31,7 @@ export interface ProjectInput {
   hourlyRate: number;
   fixedAmount?: number;
   budgetHours: number;
+  deadline?: string;
 }
 
 export interface TaskInput {
@@ -277,6 +278,7 @@ export function normalizeWorkspaceData(
               0,
               FIELD_LIMITS.MAX_BUDGET_HOURS
             ),
+            deadline: cleanOptionalDateKey(p.deadline || ''),
             status: p.status === 'archived' ? 'archived' : 'active',
           };
         })
@@ -364,6 +366,7 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       hourlyRate: 120,
       fixedAmount: 0,
       budgetHours: 60,
+      deadline: '',
       status: 'active',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -379,6 +382,7 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       hourlyRate: 0,
       fixedAmount: 4800,
       budgetHours: 45,
+      deadline: format(addDays(now, 6), 'yyyy-MM-dd'),
       status: 'active',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -394,6 +398,7 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       hourlyRate: 0,
       fixedAmount: 2400,
       budgetHours: 24,
+      deadline: format(addDays(now, 14), 'yyyy-MM-dd'),
       status: 'active',
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -409,6 +414,7 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
       hourlyRate: 135,
       fixedAmount: 0,
       budgetHours: 16,
+      deadline: '',
       status: 'active',
       createdAt: nowIso,
       updatedAt: nowIso,

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Calendar,
   CheckCircle2,
   Circle,
   Pause,
@@ -33,6 +34,7 @@ import {
   formatHoursMinutes,
   formatShortDate,
   formatTimerClock,
+  getDeadlineMeta,
   toDateKey,
 } from '../lib/formatters';
 import {
@@ -211,6 +213,21 @@ export function OverviewView({
     ]
   );
 
+  const upcomingProjectDeadlines = useMemo(() => {
+    if (!isAllScope) return [];
+    return activeProjects
+      .filter((p) => Boolean(p.deadline) && matchesScope(p.id))
+      .map((p) => ({
+        project: p,
+        meta: getDeadlineMeta(p.deadline, false),
+      }))
+      .filter(
+        (item): item is { project: (typeof activeProjects)[number]; meta: NonNullable<ReturnType<typeof getDeadlineMeta>> } =>
+          item.meta !== null
+      )
+      .sort((a, b) => a.meta.dateKey.localeCompare(b.meta.dateKey));
+  }, [isAllScope, activeProjects, effectiveProjectId, effectiveClientId, projectMap, clients]);
+
   const hasAllFilters =
     isAllScope &&
     (clientFilter !== 'all' || projectFilter !== 'all' || periodMode !== 'week');
@@ -384,25 +401,50 @@ export function OverviewView({
           </div>
         </section>
       ) : (
-        scopedProject && (
-          <section className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: scopedProject.color }}
-                aria-hidden="true"
-              />
-              <div className="min-w-0">
-                <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                  {scopedProject.name}
-                </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {scopedProject.client || 'Personal'} · {weekReport.weekLabel}
-                </p>
+        scopedProject && (() => {
+          const deadlineMeta = getDeadlineMeta(
+            scopedProject.deadline,
+            scopedProject.status === 'archived'
+          );
+          return (
+            <section className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: scopedProject.color }}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                    {scopedProject.name}
+                  </h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {scopedProject.client || 'Personal'} · {weekReport.weekLabel}
+                  </p>
+                </div>
               </div>
-            </div>
-          </section>
-        )
+              {deadlineMeta && (
+                <div
+                  className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
+                    deadlineMeta.tone === 'overdue'
+                      ? 'text-red-600 dark:text-red-400'
+                      : deadlineMeta.tone === 'soon'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : deadlineMeta.tone === 'archived'
+                          ? 'text-slate-400 dark:text-slate-500'
+                          : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-mono tabular-nums">
+                    Due {deadlineMeta.formattedDate}
+                  </span>
+                  <span className="opacity-80">({deadlineMeta.relativeLabel})</span>
+                </div>
+              )}
+            </section>
+          );
+        })()
       )}
 
       {/* Quick Focus Timer Strip */}
@@ -753,8 +795,74 @@ export function OverviewView({
           </section>
         </div>
 
-        {/* Right: Priority Project Tasks Queue */}
-        <div className="lg:col-span-5">
+        {/* Right: Upcoming Project Deadlines (if any) + Priority Project Tasks Queue */}
+        <div className="lg:col-span-5 space-y-6">
+          {upcomingProjectDeadlines.length > 0 && (
+            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+              <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-slate-400 dark:text-slate-500" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Project Deadlines
+                  </h2>
+                </div>
+                <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                  {upcomingProjectDeadlines.length}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {upcomingProjectDeadlines.map(({ project, meta }) => (
+                  <div
+                    key={project.id}
+                    className="px-5 py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: project.color }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {project.name}
+                        </p>
+                        {project.client && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {project.client}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p
+                        className={`text-xs font-mono tabular-nums font-medium ${
+                          meta.tone === 'overdue'
+                            ? 'text-red-600 dark:text-red-400'
+                            : meta.tone === 'soon'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {meta.formattedDate}
+                      </p>
+                      <p
+                        className={`text-[11px] ${
+                          meta.tone === 'overdue'
+                            ? 'text-red-600/80 dark:text-red-400/80'
+                            : meta.tone === 'soon'
+                              ? 'text-amber-600/80 dark:text-amber-400/80'
+                              : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        {meta.relativeLabel}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>

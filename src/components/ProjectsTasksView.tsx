@@ -107,6 +107,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const [pRate, setPRate] = useState('95');
   const [pFixedAmount, setPFixedAmount] = useState('2000');
   const [pBudget, setPBudget] = useState('40');
+  const [pDeadline, setPDeadline] = useState('');
   const [savingProject, setSavingProject] = useState(false);
 
   // Task form state
@@ -300,6 +301,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     setPRate(String(settings?.defaultHourlyRate ?? 95));
     setPFixedAmount('2000');
     setPBudget('40');
+    setPDeadline('');
     setProjectModalOpen(true);
   };
 
@@ -321,6 +323,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     setPRate(String(proj.hourlyRate));
     setPFixedAmount(String(proj.fixedAmount || 0));
     setPBudget(String(proj.budgetHours));
+    setPDeadline(proj.deadline || '');
     setProjectModalOpen(true);
   };
 
@@ -344,6 +347,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         hourlyRate: pBillingType === 'hourly' ? Number(pRate) || 0 : 0,
         fixedAmount: pBillingType === 'fixed' ? Number(pFixedAmount) || 0 : 0,
         budgetHours: Number(pBudget) || 0,
+        deadline: pDeadline,
       };
       if (editingProject) {
         await updateProject(editingProject.id, payload);
@@ -1436,6 +1440,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="proj-deadline" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Deadline (Optional)
+                </label>
+                <input
+                  id="proj-deadline"
+                  type="date"
+                  value={pDeadline}
+                  onChange={(e) => setPDeadline(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
               </div>
 
               <div>

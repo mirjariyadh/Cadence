@@ -67,6 +67,7 @@ interface WorkspaceContextValue {
   deleteClient: (clientId: string) => Promise<void>;
   createProject: (input: ProjectInput) => Promise<string>;
   updateProject: (projectId: string, input: ProjectInput) => Promise<void>;
+  updateProjectDeadline: (projectId: string, deadline: string) => Promise<void>;
   toggleProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   createTask: (input: TaskInput) => Promise<string>;
@@ -428,6 +429,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           hourlyRate: prev.settings.defaultHourlyRate,
           fixedAmount: 0,
           budgetHours: 40,
+          deadline: '',
           status: 'active',
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -589,6 +591,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             ? clampNumber(Number(input.fixedAmount ?? 0), 0, FIELD_LIMITS.MAX_FIXED_AMOUNT)
             : 0,
         budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
+        deadline: cleanOptionalDateKey(input.deadline || ''),
         status: 'active',
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -669,6 +672,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                     0,
                     FIELD_LIMITS.MAX_BUDGET_HOURS
                   ),
+                  deadline:
+                    input.deadline !== undefined
+                      ? cleanOptionalDateKey(input.deadline)
+                      : p.deadline || '',
                   updatedAt: nowIso,
                 }
               : p
@@ -676,6 +683,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => a.name.localeCompare(b.name)),
       };
     });
+  }, []);
+
+  const updateProjectDeadline = useCallback(async (projectId: string, deadline: string) => {
+    const cleaned = cleanOptionalDateKey(deadline);
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId ? { ...p, deadline: cleaned, updatedAt: nowIso } : p
+      ),
+    }));
   }, []);
 
   const toggleProjectStatus = useCallback(async (projectId: string, status: ProjectStatus) => {
@@ -1037,6 +1055,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteClient,
       createProject,
       updateProject,
+      updateProjectDeadline,
       toggleProjectStatus,
       deleteProject,
       createTask,
@@ -1072,6 +1091,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       deleteClient,
       createProject,
       updateProject,
+      updateProjectDeadline,
       toggleProjectStatus,
       deleteProject,
       createTask,

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { formatDecimalHours } from '../lib/formatters';
+import { formatDecimalHours, getDeadlineMeta } from '../lib/formatters';
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
@@ -83,6 +83,7 @@ export function Sidebar({
   const [newProjColorIndex, setNewProjColorIndex] = useState(0);
   const [newProjBillingType, setNewProjBillingType] = useState<BillingType>('fixed');
   const [newProjAmount, setNewProjAmount] = useState('1500');
+  const [newProjDeadline, setNewProjDeadline] = useState('');
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -191,6 +192,7 @@ export function Sidebar({
     setNewProjName('');
     setNewProjBillingType('fixed');
     setNewProjAmount('1500');
+    setNewProjDeadline('');
   };
 
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -211,9 +213,11 @@ export function Sidebar({
       hourlyRate: newProjBillingType === 'hourly' ? parsedAmount : 0,
       fixedAmount: newProjBillingType === 'fixed' ? parsedAmount : 0,
       budgetHours: 0,
+      deadline: newProjDeadline,
     });
 
     setNewProjName('');
+    setNewProjDeadline('');
     setNewProjColorIndex((i) => (i + 1) % PROJECT_PALETTE.length);
     setAddingProject(false);
     onSelectProject(id);
@@ -767,6 +771,7 @@ export function Sidebar({
                       setNewProjName('');
                       setNewProjBillingType('fixed');
                       setNewProjAmount('1500');
+                      setNewProjDeadline('');
                     }}
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
                   >
@@ -920,6 +925,22 @@ export function Sidebar({
                   />
                 </div>
 
+                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
+                  <label
+                    htmlFor="sidebar-new-proj-deadline"
+                    className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                  >
+                    Deadline <span className="opacity-65">(opt)</span>
+                  </label>
+                  <input
+                    id="sidebar-new-proj-deadline"
+                    type="date"
+                    value={newProjDeadline}
+                    onChange={(e) => setNewProjDeadline(e.target.value)}
+                    className="w-[112px] text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 focus:outline-none"
+                  />
+                </div>
+
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
@@ -959,6 +980,7 @@ export function Sidebar({
                     activeTimer?.projectId === project.id && !activeTimer.isPaused;
                   const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
                   const isEditingThisProject = editingProjectId === project.id;
+                  const deadlineMeta = getDeadlineMeta(project.deadline, false);
 
                   return (
                     <li key={project.id}>
@@ -1016,7 +1038,9 @@ export function Sidebar({
                               onSelectProject(project.id);
                               onCloseMobile();
                             }}
-                            className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                            className={`flex-1 min-w-0 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left ${
+                              deadlineMeta ? 'py-1.5' : 'h-9'
+                            }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <span
@@ -1024,8 +1048,25 @@ export function Sidebar({
                                 style={{ backgroundColor: project.color }}
                                 aria-hidden="true"
                               />
-                              <span className="text-[13px] font-medium truncate">
-                                {project.name}
+                              <span className="min-w-0">
+                                <span className="block text-[13px] font-medium truncate">
+                                  {project.name}
+                                </span>
+                                {deadlineMeta && (
+                                  <span
+                                    className={`block text-[10px] font-mono tabular-nums truncate ${
+                                      deadlineMeta.tone === 'overdue'
+                                        ? 'text-red-600 dark:text-red-400'
+                                        : deadlineMeta.tone === 'soon'
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-slate-400 dark:text-slate-500'
+                                    }`}
+                                  >
+                                    {deadlineMeta.tone === 'overdue'
+                                      ? `${deadlineMeta.relativeLabel} · ${deadlineMeta.formattedDate}`
+                                      : `Due ${deadlineMeta.formattedDate}`}
+                                  </span>
+                                )}
                               </span>
                             </span>
                             <span

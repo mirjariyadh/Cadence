@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -25,6 +26,7 @@ import {
   formatMinutesAsDuration,
   formatTimeRange,
   formatTimerClock,
+  getDeadlineMeta,
   toDateKey,
 } from '../lib/formatters';
 import {
@@ -77,6 +79,7 @@ export function FocusWorkspaceView({
     renameClient,
     createProject,
     updateProject,
+    updateProjectDeadline,
     toggleProjectStatus,
     deleteProject,
     createTask,
@@ -111,6 +114,8 @@ export function FocusWorkspaceView({
   const [editProjectTitleValue, setEditProjectTitleValue] = useState('');
   const [editingClientTitle, setEditingClientTitle] = useState(false);
   const [editClientTitleValue, setEditClientTitleValue] = useState('');
+  const [editingDeadline, setEditingDeadline] = useState(false);
+  const [editDeadlineValue, setEditDeadlineValue] = useState('');
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
 
   // Filters when viewing "All Projects"
@@ -123,6 +128,7 @@ export function FocusWorkspaceView({
   const [firstProjName, setFirstProjName] = useState('');
   const [firstProjBillingType, setFirstProjBillingType] = useState<BillingType>('fixed');
   const [firstProjAmount, setFirstProjAmount] = useState('1500');
+  const [firstProjDeadline, setFirstProjDeadline] = useState('');
   const [firstProjColor, setFirstProjColor] = useState<string>(PROJECT_PALETTE[0]);
   const [creatingFirstProj, setCreatingFirstProj] = useState(false);
 
@@ -194,6 +200,7 @@ export function FocusWorkspaceView({
     setEditingBilling(false);
     setEditingProjectTitle(false);
     setEditingClientTitle(false);
+    setEditingDeadline(false);
     setEditingTaskId(null);
     setConfirmDeleteProject(false);
   }, [selectedProject?.id]);
@@ -501,6 +508,20 @@ export function FocusWorkspaceView({
     setEditingClientTitle(false);
   };
 
+  const handleSaveDeadline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    await updateProjectDeadline(selectedProject.id, editDeadlineValue);
+    setEditingDeadline(false);
+  };
+
+  const handleClearDeadline = async () => {
+    if (!selectedProject) return;
+    await updateProjectDeadline(selectedProject.id, '');
+    setEditDeadlineValue('');
+    setEditingDeadline(false);
+  };
+
   const handleCreateFirstProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstProjName.trim()) return;
@@ -515,9 +536,11 @@ export function FocusWorkspaceView({
         hourlyRate: firstProjBillingType === 'hourly' ? amount : 0,
         fixedAmount: firstProjBillingType === 'fixed' ? amount : 0,
         budgetHours: 0,
+        deadline: firstProjDeadline,
       });
       setFirstProjName('');
       setFirstClientName('');
+      setFirstProjDeadline('');
       onSelectProject(id);
     } finally {
       setCreatingFirstProj(false);
@@ -882,6 +905,18 @@ export function FocusWorkspaceView({
                     className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  Deadline <span className="font-normal text-slate-400 dark:text-slate-500">(optional)</span>
+                </label>
+                <input
+                  type="date"
+                  value={firstProjDeadline}
+                  onChange={(e) => setFirstProjDeadline(e.target.value)}
+                  className="w-full h-10 px-3 text-sm font-mono tabular-nums bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                />
               </div>
 
               <div className="flex items-center gap-2 pt-1">
@@ -1253,6 +1288,101 @@ export function FocusWorkspaceView({
                   </span>
                   <span>tracked</span>
                 </div>
+
+                <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
+                  |
+                </span>
+
+                {editingDeadline ? (
+                  <form
+                    onSubmit={(e) => void handleSaveDeadline(e)}
+                    className="inline-flex flex-wrap items-center gap-1.5"
+                  >
+                    <input
+                      type="date"
+                      autoFocus
+                      aria-label="Project deadline"
+                      value={editDeadlineValue}
+                      onChange={(e) => setEditDeadlineValue(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setEditingDeadline(false);
+                      }}
+                      className="h-7 px-2 text-xs font-mono tabular-nums bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.15] rounded-md focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="submit"
+                      className="h-7 inline-flex items-center gap-1 px-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Save</span>
+                    </button>
+                    {selectedProject.deadline && (
+                      <button
+                        type="button"
+                        onClick={() => void handleClearDeadline()}
+                        className="h-7 px-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-md transition-colors"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingDeadline(false)}
+                      aria-label="Cancel deadline edit"
+                      className="h-7 px-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (() => {
+                  const deadlineMeta = getDeadlineMeta(
+                    selectedProject.deadline,
+                    selectedProject.status === 'archived'
+                  );
+                  if (deadlineMeta) {
+                    const toneClass =
+                      deadlineMeta.tone === 'overdue'
+                        ? 'text-red-600 dark:text-red-400'
+                        : deadlineMeta.tone === 'soon'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : deadlineMeta.tone === 'archived'
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : 'text-slate-700 dark:text-slate-200';
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditDeadlineValue(selectedProject.deadline || '');
+                          setEditingDeadline(true);
+                        }}
+                        title="Edit project deadline"
+                        className={`group/deadline inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity ${toneClass}`}
+                      >
+                        <Calendar className="w-3.5 h-3.5 shrink-0" />
+                        <span className="font-medium font-mono tabular-nums">
+                          Due {deadlineMeta.formattedDate}
+                        </span>
+                        <span className="text-xs opacity-80">
+                          ({deadlineMeta.relativeLabel})
+                        </span>
+                        <Pencil className="w-3 h-3 opacity-0 group-hover/deadline:opacity-100 transition-opacity text-slate-400 dark:text-slate-500" />
+                      </button>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditDeadlineValue('');
+                        setEditingDeadline(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+                    >
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>Add deadline</span>
+                    </button>
+                  );
+                })()}
               </div>
             ) : (
               <form
