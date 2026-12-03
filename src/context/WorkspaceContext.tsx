@@ -126,6 +126,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const lastInputAtMsRef = useRef<number>(0);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const lastMoveSampleMsRef = useRef<number>(0);
+  const desktopGlobalClicksKeysRef = useRef<boolean>(false);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const focusNotifiedSessionRef = useRef<string | null>(null);
   const lastIntervalMarkerRef = useRef<{ sessionId: string; step: number }>({
@@ -190,10 +191,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     );
     if (store.activeTimer.isPaused) return;
 
+    const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
+
     const interval = window.setInterval(() => {
       setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
-      // Count 1 active second if any input occurred within the last 5 seconds
-      if (Date.now() - lastInputAtMsRef.current <= 5000) {
+      // In web mode, count 1 active second if any input occurred within the last 5 seconds.
+      // In Electron desktop mode, OS-wide powerMonitor tracks activeSeconds across all displays.
+      if (!isDesktopApp && Date.now() - lastInputAtMsRef.current <= 5000) {
         pendingActivityRef.current.activeSeconds += 1;
       }
       setLiveActivity(
@@ -206,9 +210,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // Privacy-safe input activity listeners (counts & cursor distance only; never logs keys/content)
   useEffect(() => {
     const isRunning = Boolean(store.activeTimer && !store.activeTimer.isPaused);
-    if (!isRunning) return;
+    if (!isRunning) {
+      desktopGlobalClicksKeysRef.current = false;
+      return;
+    }
+
+    const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
 
     const handleMouseMove = (e: MouseEvent) => {
+      // On desktop, Electron's main process tracks cursor motion across ALL displays (1, 2, 3+)
+      if (isDesktopApp) return;
       const now = Date.now();
       const prev = lastMousePosRef.current;
       if (prev) {
@@ -228,21 +239,29 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
 
     const handleMouseDown = () => {
+      // Avoid double-counting once the desktop OS-wide multi-display counter is active
+      if (isDesktopApp && desktopGlobalClicksKeysRef.current) return;
       pendingActivityRef.current.mouseClicks += 1;
       lastInputAtMsRef.current = Date.now();
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (isDesktopApp && desktopGlobalClicksKeysRef.current) return;
       pendingActivityRef.current.keyPresses += 1;
       lastInputAtMsRef.current = Date.now();
     };
 
-    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    if (!isDesktopApp) {
+      window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    }
     window.addEventListener('mousedown', handleMouseDown, { passive: true });
     window.addEventListener('keydown', handleKeyDown, { passive: true });
 
     const unsubscribeDesktop = window.cadenceDesktop?.onActivityDelta?.((delta) => {
+      if (typeof delta.globalClicksKeysActive === 'boolean') {
+        desktopGlobalClicksKeysRef.current = delta.globalClicksKeysActive;
+      }
       pendingActivityRef.current.mouseMoves += Math.max(0, Math.round(delta.mouseMoves || 0));
       pendingActivityRef.current.mouseDistancePx += Math.max(
         0,
@@ -290,7 +309,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }, 2500);
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
+      if (!isDesktopApp) {
+        window.removeEventListener('mousemove', handleMouseMove);
+      }
       window.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('keydown', handleKeyDown);
       unsubscribeDesktop?.();

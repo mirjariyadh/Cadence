@@ -9,6 +9,7 @@ const {
   shell,
   Tray,
 } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -56,6 +57,9 @@ let latestTimerState = {
   projectColor: '#2563EB',
 };
 let activityPollInterval = null;
+let globalInputChild = null;
+let globalInputStdoutBuf = '';
+let globalClicksKeysActive = false;
 let lastCursorPoint = null;
 let pendingDesktopActivity = {
   mouseMoves: 0,
@@ -66,6 +70,7 @@ let pendingDesktopActivity = {
 };
 let lastActivityFlushMs = 0;
 let lastActiveTickSec = 0;
+let lastDesktopInputMs = 0;
 
 // Pure-Node RGBA -> PNG encoder so tray icons are always crisp and never blank
 function crc32(buf) {
@@ -292,12 +297,302 @@ function stopTrayPulse() {
   }
 }
 
+function getConnectedDisplayCount() {
+  try {
+    return Math.max(1, screen.getAllDisplays().length);
+  } catch {
+    return 1;
+  }
+}
+
+function stopGlobalInputHelper() {
+  if (globalInputChild) {
+    try {
+      globalInputChild.kill();
+    } catch {
+      // Ignore already exited child
+    }
+    globalInputChild = null;
+  }
+  globalInputStdoutBuf = '';
+  if (globalClicksKeysActive) {
+    globalClicksKeysActive = false;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cadence:activity-delta', {
+        mouseMoves: 0,
+        mouseDistancePx: 0,
+        mouseClicks: 0,
+        keyPresses: 0,
+        activeSeconds: 0,
+        globalClicksKeysActive: false,
+        displayCount: getConnectedDisplayCount(),
+      });
+    }
+  }
+}
+
+function handleGlobalInputLine(rawLine) {
+  const line = String(rawLine || '').trim();
+  if (!line || !line.startsWith('{')) return;
+  try {
+    const msg = JSON.parse(line);
+    if (msg.ready === true) {
+      const supported = Boolean(msg.supported);
+      globalClicksKeysActive = supported;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('cadence:activity-delta', {
+          mouseMoves: 0,
+          mouseDistancePx: 0,
+          mouseClicks: 0,
+          keyPresses: 0,
+          activeSeconds: 0,
+          globalClicksKeysActive: supported,
+          displayCount: getConnectedDisplayCount(),
+        });
+      }
+      if (!supported) {
+        stopGlobalInputHelper();
+      }
+      return;
+    }
+
+    const clicks = Math.max(0, Math.round(Number(msg.clicks) || 0));
+    const keys = Math.max(0, Math.round(Number(msg.keys) || 0));
+    if (clicks > 0 || keys > 0) {
+      pendingDesktopActivity.mouseClicks += clicks;
+      pendingDesktopActivity.keyPresses += keys;
+      lastDesktopInputMs = Date.now();
+    }
+  } catch {
+    // Ignore malformed helper output
+  }
+}
+
+function startGlobalInputHelper() {
+  if (globalInputChild) return;
+
+  if (process.platform === 'win32') {
+    // Privacy-safe system-wide click & keypress counter across ALL connected displays.
+    // Uses Win32 GetAsyncKeyState polling (no global hooks, never logs key identities or coordinates).
+    const psScript = `
+$code = @"
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class CadenceInputCounter {
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    public static void Run(int parentPid) {
+        int[] mouseKeys = new int[] { 0x01, 0x02, 0x04, 0x05, 0x06 };
+        bool[] wasDown = new bool[256];
+
+        // Prime states so pre-session presses are never counted
+        for (int vk = 1; vk < 255; vk++) {
+            short s = GetAsyncKeyState(vk);
+            wasDown[vk] = (s & 0x8000) != 0;
+        }
+
+        Console.Out.WriteLine("{\\"ready\\":true,\\"supported\\":true}");
+        Console.Out.Flush();
+
+        int clicks = 0;
+        int keys = 0;
+        Stopwatch sw = Stopwatch.StartNew();
+        long lastEmitMs = 0;
+
+        while (true) {
+            for (int i = 0; i < mouseKeys.Length; i++) {
+                int vk = mouseKeys[i];
+                short state = GetAsyncKeyState(vk);
+                bool down = (state & 0x8000) != 0;
+                bool pressedSinceLast = (state & 0x0001) != 0;
+                if (!wasDown[vk] && (down || pressedSinceLast)) {
+                    clicks++;
+                }
+                wasDown[vk] = down;
+            }
+
+            for (int vk = 0x08; vk <= 0xFE; vk++) {
+                // Skip left/right specific modifier VKs (0xA0..0xA5) since 0x10/0x11/0x12 cover them
+                if (vk >= 0xA0 && vk <= 0xA5) continue;
+                short state = GetAsyncKeyState(vk);
+                bool down = (state & 0x8000) != 0;
+                bool pressedSinceLast = (state & 0x0001) != 0;
+                if (!wasDown[vk] && (down || pressedSinceLast)) {
+                    keys++;
+                }
+                wasDown[vk] = down;
+            }
+
+            long nowMs = sw.ElapsedMilliseconds;
+            if (nowMs - lastEmitMs >= 1000) {
+                try {
+                    using (Process p = Process.GetProcessById(parentPid)) {
+                        if (p.HasExited) break;
+                    }
+                } catch {
+                    break;
+                }
+
+                if (clicks > 0 || keys > 0) {
+                    Console.Out.WriteLine("{\\"clicks\\":" + clicks + ",\\"keys\\":" + keys + "}");
+                    Console.Out.Flush();
+                    clicks = 0;
+                    keys = 0;
+                }
+                lastEmitMs = nowMs;
+            }
+
+            Thread.Sleep(25);
+        }
+    }
+}
+"@
+Add-Type -TypeDefinition $code -Language CSharp
+[CadenceInputCounter]::Run(${process.pid})
+`;
+    try {
+      const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+      globalInputChild = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-WindowStyle',
+          'Hidden',
+          '-EncodedCommand',
+          encoded,
+        ],
+        {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      );
+    } catch {
+      globalInputChild = null;
+      return;
+    }
+  } else if (process.platform === 'darwin') {
+    // Privacy-safe system-wide click & keypress counter across ALL connected macOS displays
+    // using CoreGraphics monotonic event counters (returns counts only — never key characters).
+    const jxaScript = `
+ObjC.import('CoreGraphics');
+ObjC.import('Foundation');
+ObjC.import('AppKit');
+
+var stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+function writeLine(str) {
+  var nsStr = $.NSString.stringWithString(str + '\\n');
+  var data = nsStr.dataUsingEncoding($.NSUTF8StringEncoding);
+  stdout.writeData(data);
+}
+
+var COMBINED = 0;
+var LEFT_DOWN = 1;
+var RIGHT_DOWN = 3;
+var OTHER_DOWN = 25;
+var KEY_DOWN = 10;
+
+function readCounters() {
+  var clicks =
+    Number($.CGEventSourceCounterForEventType(COMBINED, LEFT_DOWN)) +
+    Number($.CGEventSourceCounterForEventType(COMBINED, RIGHT_DOWN)) +
+    Number($.CGEventSourceCounterForEventType(COMBINED, OTHER_DOWN));
+  var keys = Number($.CGEventSourceCounterForEventType(COMBINED, KEY_DOWN));
+  return { clicks: clicks, keys: keys };
+}
+
+var supported = false;
+var prev = { clicks: 0, keys: 0 };
+try {
+  if (typeof $.CGEventSourceCounterForEventType === 'function') {
+    prev = readCounters();
+    supported = (prev.clicks > 0 || prev.keys > 0);
+  }
+} catch (e) {
+  supported = false;
+}
+
+writeLine(JSON.stringify({ ready: true, supported: supported }));
+
+if (supported) {
+  var parentPid = ${process.pid};
+  while (true) {
+    $.NSThread.sleepForTimeInterval(1.0);
+    try {
+      var parentApp = $.NSRunningApplication.runningApplicationWithProcessIdentifier(parentPid);
+      if (!parentApp || parentApp.isNil()) break;
+    } catch (e) {
+      break;
+    }
+    var curr = readCounters();
+    var dClicks = curr.clicks >= prev.clicks ? (curr.clicks - prev.clicks) : 0;
+    var dKeys = curr.keys >= prev.keys ? (curr.keys - prev.keys) : 0;
+    prev = curr;
+    if (dClicks > 0 || dKeys > 0) {
+      writeLine(JSON.stringify({ clicks: dClicks, keys: dKeys }));
+    }
+  }
+}
+`;
+    try {
+      globalInputChild = spawn('osascript', ['-l', 'JavaScript', '-e', jxaScript], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch {
+      globalInputChild = null;
+      return;
+    }
+  } else {
+    return;
+  }
+
+  globalInputStdoutBuf = '';
+  globalInputChild.stdout.on('data', (chunk) => {
+    globalInputStdoutBuf += chunk.toString('utf8');
+    const lines = globalInputStdoutBuf.split(/\r?\n/);
+    globalInputStdoutBuf = lines.pop() || '';
+    for (const line of lines) {
+      handleGlobalInputLine(line);
+    }
+  });
+
+  globalInputChild.on('error', () => {
+    stopGlobalInputHelper();
+  });
+
+  globalInputChild.on('exit', () => {
+    globalInputChild = null;
+    if (globalClicksKeysActive) {
+      globalClicksKeysActive = false;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('cadence:activity-delta', {
+          mouseMoves: 0,
+          mouseDistancePx: 0,
+          mouseClicks: 0,
+          keyPresses: 0,
+          activeSeconds: 0,
+          globalClicksKeysActive: false,
+          displayCount: getConnectedDisplayCount(),
+        });
+      }
+    }
+  });
+}
+
 function stopDesktopActivityMonitor() {
   if (activityPollInterval) {
     clearInterval(activityPollInterval);
     activityPollInterval = null;
   }
+  stopGlobalInputHelper();
   lastCursorPoint = null;
+  lastDesktopInputMs = 0;
   pendingDesktopActivity = {
     mouseMoves: 0,
     mouseDistancePx: 0,
@@ -316,7 +611,11 @@ function flushDesktopActivity() {
     pendingDesktopActivity.activeSeconds > 0;
   if (!hasDelta) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('cadence:activity-delta', { ...pendingDesktopActivity });
+    mainWindow.webContents.send('cadence:activity-delta', {
+      ...pendingDesktopActivity,
+      globalClicksKeysActive,
+      displayCount: getConnectedDisplayCount(),
+    });
   }
   pendingDesktopActivity = {
     mouseMoves: 0,
@@ -335,6 +634,10 @@ function syncDesktopActivityMonitor() {
     stopDesktopActivityMonitor();
     return;
   }
+
+  // Ensure OS-wide click & keypress helper is running across all connected displays
+  startGlobalInputHelper();
+
   if (activityPollInterval) return;
 
   try {
@@ -344,7 +647,10 @@ function syncDesktopActivityMonitor() {
   }
   lastActivityFlushMs = Date.now();
   lastActiveTickSec = Math.floor(Date.now() / 1000);
+  lastDesktopInputMs = 0;
 
+  // Track cursor movement across the ENTIRE multi-display virtual desktop (1, 2, 3+ displays)
+  // regardless of which display or window is currently focused.
   activityPollInterval = setInterval(() => {
     if (!latestTimerState.active || latestTimerState.isPaused) {
       flushDesktopActivity();
@@ -352,36 +658,26 @@ function syncDesktopActivityMonitor() {
       return;
     }
 
-    // Only record OS-level cursor motion when Cadence is unfocused so we never double-count renderer events
-    const windowFocused = Boolean(
-      mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
-    );
-    if (windowFocused) {
-      try {
-        lastCursorPoint = screen.getCursorScreenPoint();
-      } catch {
-        // Ignore
-      }
-      return;
-    }
-
     try {
       const pt = screen.getCursorScreenPoint();
       if (lastCursorPoint) {
         const dist = Math.hypot(pt.x - lastCursorPoint.x, pt.y - lastCursorPoint.y);
-        if (dist >= 6) {
+        // Ignore tiny jitter (<6px) and artificial jumps from monitor plug/unplug (>5000px per 200ms)
+        if (dist >= 6 && dist <= 5000) {
           pendingDesktopActivity.mouseMoves += 1;
           pendingDesktopActivity.mouseDistancePx += Math.round(dist);
+          lastDesktopInputMs = Date.now();
         }
       }
       lastCursorPoint = pt;
 
-      // Track active engagement seconds system-wide using OS idle time
+      // Track active engagement seconds system-wide across all displays & input devices
       const nowSec = Math.floor(Date.now() / 1000);
       if (nowSec > lastActiveTickSec) {
         const idleSecs = powerMonitor.getSystemIdleTime();
-        if (idleSecs <= 2) {
-          pendingDesktopActivity.activeSeconds += nowSec - lastActiveTickSec;
+        const recentHelperInput = Date.now() - lastDesktopInputMs <= 3000;
+        if (idleSecs <= 2 || recentHelperInput) {
+          pendingDesktopActivity.activeSeconds += Math.min(3, nowSec - lastActiveTickSec);
         }
         lastActiveTickSec = nowSec;
       }
@@ -389,10 +685,10 @@ function syncDesktopActivityMonitor() {
       // Ignore transient OS display query errors
     }
 
-    if (Date.now() - lastActivityFlushMs >= 1500) {
+    if (Date.now() - lastActivityFlushMs >= 1000) {
       flushDesktopActivity();
     }
-  }, 250);
+  }, 200);
 }
 
 function updateTrayVisualState() {
@@ -554,7 +850,10 @@ function openMiniTimerWindow() {
     return;
   }
 
-  const display = screen.getPrimaryDisplay();
+  const display =
+    mainWindow && !mainWindow.isDestroyed()
+      ? screen.getDisplayMatching(mainWindow.getBounds())
+      : screen.getPrimaryDisplay();
   const { width: workW, height: workH, x: workX, y: workY } = display.workArea;
   const winW = 248;
   const winH = 52;
@@ -821,6 +1120,14 @@ if (!gotLock) {
     }
     createMainWindow();
     createTray();
+
+    // Reset cursor reference cleanly when displays are added, removed, or rearranged
+    const handleDisplayChange = () => {
+      lastCursorPoint = null;
+    };
+    screen.on('display-added', handleDisplayChange);
+    screen.on('display-removed', handleDisplayChange);
+    screen.on('display-metrics-changed', handleDisplayChange);
 
     app.on('activate', () => {
       showMainWindow();

@@ -15,6 +15,8 @@ export interface CadenceDesktopActivityDelta {
   mouseClicks: number;
   keyPresses: number;
   activeSeconds: number;
+  globalClicksKeysActive?: boolean;
+  displayCount?: number;
 }
 
 export interface CadenceDesktopBridge {
