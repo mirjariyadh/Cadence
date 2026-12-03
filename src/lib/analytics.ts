@@ -52,6 +52,11 @@ export interface DailyChartPoint {
   planning: number;
   admin: number;
   byProject: Record<string, number>;
+  mouseMoves: number;
+  mouseDistancePx: number;
+  mouseClicks: number;
+  keyPresses: number;
+  activityScore: number;
 }
 
 export interface ProjectAllocationRow {
@@ -70,6 +75,25 @@ export interface ProjectAllocationRow {
   lifetimeHours: number;
   budgetUsedPercent: number;
   tasksCompletedThisWeek: number;
+  mouseMoves: number;
+  mouseDistancePx: number;
+  mouseClicks: number;
+  keyPresses: number;
+  activityScore: number;
+}
+
+export interface InputActivitySummary {
+  totalMouseMoves: number;
+  totalMouseDistancePx: number;
+  totalMouseClicks: number;
+  totalKeyPresses: number;
+  trackedActiveSeconds: number;
+  trackedDurationWithActivity: number;
+  activityScorePercent: number;
+  avgMovesPerMin: number;
+  avgClicksPerMin: number;
+  avgKeysPerMin: number;
+  sessionsWithActivity: number;
 }
 
 export interface TaskAllocationRow {
@@ -136,6 +160,7 @@ export interface WeeklyReportData {
   projectAllocations: ProjectAllocationRow[];
   taskAllocations: TaskAllocationRow[];
   workCategories: WorkCategoryRow[];
+  activitySummary: InputActivitySummary;
   weekEntries: TimeEntry[];
   completedTasks: Task[];
   matchingTasks: Task[];
@@ -449,16 +474,34 @@ export function buildWeeklyReport(
       admin: 0,
     };
     const byProject: Record<string, number> = {};
+    let mouseMoves = 0;
+    let mouseDistancePx = 0;
+    let mouseClicks = 0;
+    let keyPresses = 0;
+    let activeSecs = 0;
+    let activityDurationSecs = 0;
 
     for (const e of dayEntries) {
       const hrs = e.durationSeconds / 3600;
       byType[e.workType] += hrs;
       byProject[e.projectId] = Number(((byProject[e.projectId] ?? 0) + hrs).toFixed(2));
+      if (e.activity) {
+        mouseMoves += e.activity.mouseMoves;
+        mouseDistancePx += e.activity.mouseDistancePx;
+        mouseClicks += e.activity.mouseClicks;
+        keyPresses += e.activity.keyPresses;
+        activeSecs += Math.min(e.durationSeconds, e.activity.activeSeconds);
+        activityDurationSecs += e.durationSeconds;
+      }
     }
 
     const totalHours = Number(
       (dayEntries.reduce((s, e) => s + e.durationSeconds, 0) / 3600).toFixed(2)
     );
+    const activityScore =
+      activityDurationSecs > 0
+        ? Math.min(100, Math.round((activeSecs / activityDurationSecs) * 100))
+        : 0;
 
     return {
       dateKey,
@@ -470,6 +513,11 @@ export function buildWeeklyReport(
       planning: Number(byType.planning.toFixed(2)),
       admin: Number(byType.admin.toFixed(2)),
       byProject,
+      mouseMoves,
+      mouseDistancePx,
+      mouseClicks,
+      keyPresses,
+      activityScore,
     };
   };
 
@@ -513,16 +561,41 @@ export function buildWeeklyReport(
     0
   );
 
-  // Project Allocations
+  // Project Allocations + Input Activity Summary
   const projectWeekMap = new Map<
     string,
-    { seconds: number; billableSeconds: number; billableAmount: number }
+    {
+      seconds: number;
+      billableSeconds: number;
+      billableAmount: number;
+      mouseMoves: number;
+      mouseDistancePx: number;
+      mouseClicks: number;
+      keyPresses: number;
+      activeSeconds: number;
+      activityDurationSeconds: number;
+    }
   >();
+
+  let totalMouseMoves = 0;
+  let totalMouseDistancePx = 0;
+  let totalMouseClicks = 0;
+  let totalKeyPresses = 0;
+  let trackedActiveSeconds = 0;
+  let trackedDurationWithActivity = 0;
+  let sessionsWithActivity = 0;
+
   for (const e of weekEntries) {
     const existing = projectWeekMap.get(e.projectId) ?? {
       seconds: 0,
       billableSeconds: 0,
       billableAmount: 0,
+      mouseMoves: 0,
+      mouseDistancePx: 0,
+      mouseClicks: 0,
+      keyPresses: 0,
+      activeSeconds: 0,
+      activityDurationSeconds: 0,
     };
     existing.seconds += e.durationSeconds;
     if (e.billable) {
@@ -530,8 +603,46 @@ export function buildWeeklyReport(
       const rate = getEffectiveProjectRate(e.projectId);
       existing.billableAmount += (e.durationSeconds / 3600) * rate;
     }
+    if (e.activity) {
+      const clampedActive = Math.min(e.durationSeconds, e.activity.activeSeconds);
+      existing.mouseMoves += e.activity.mouseMoves;
+      existing.mouseDistancePx += e.activity.mouseDistancePx;
+      existing.mouseClicks += e.activity.mouseClicks;
+      existing.keyPresses += e.activity.keyPresses;
+      existing.activeSeconds += clampedActive;
+      existing.activityDurationSeconds += e.durationSeconds;
+
+      totalMouseMoves += e.activity.mouseMoves;
+      totalMouseDistancePx += e.activity.mouseDistancePx;
+      totalMouseClicks += e.activity.mouseClicks;
+      totalKeyPresses += e.activity.keyPresses;
+      trackedActiveSeconds += clampedActive;
+      trackedDurationWithActivity += e.durationSeconds;
+      sessionsWithActivity += 1;
+    }
     projectWeekMap.set(e.projectId, existing);
   }
+
+  const activityMinutes = trackedDurationWithActivity / 60;
+  const activitySummary: InputActivitySummary = {
+    totalMouseMoves,
+    totalMouseDistancePx,
+    totalMouseClicks,
+    totalKeyPresses,
+    trackedActiveSeconds,
+    trackedDurationWithActivity,
+    activityScorePercent:
+      trackedDurationWithActivity > 0
+        ? Math.min(100, Math.round((trackedActiveSeconds / trackedDurationWithActivity) * 100))
+        : 0,
+    avgMovesPerMin:
+      activityMinutes > 0 ? Math.round((totalMouseMoves / activityMinutes) * 10) / 10 : 0,
+    avgClicksPerMin:
+      activityMinutes > 0 ? Math.round((totalMouseClicks / activityMinutes) * 10) / 10 : 0,
+    avgKeysPerMin:
+      activityMinutes > 0 ? Math.round((totalKeyPresses / activityMinutes) * 10) / 10 : 0,
+    sessionsWithActivity,
+  };
 
   const projectAllocations: ProjectAllocationRow[] = Array.from(projectWeekMap.entries())
     .map(([projectId, agg]) => {
@@ -546,6 +657,10 @@ export function buildWeeklyReport(
         (t) => t.projectId === projectId
       ).length;
       const effectiveRate = Math.round(getEffectiveProjectRate(projectId) * 100) / 100;
+      const activityScore =
+        agg.activityDurationSeconds > 0
+          ? Math.min(100, Math.round((agg.activeSeconds / agg.activityDurationSeconds) * 100))
+          : 0;
 
       return {
         projectId,
@@ -563,6 +678,11 @@ export function buildWeeklyReport(
         lifetimeHours,
         budgetUsedPercent,
         tasksCompletedThisWeek,
+        mouseMoves: agg.mouseMoves,
+        mouseDistancePx: agg.mouseDistancePx,
+        mouseClicks: agg.mouseClicks,
+        keyPresses: agg.keyPresses,
+        activityScore,
       };
     })
     .sort((a, b) => b.seconds - a.seconds);
@@ -810,6 +930,7 @@ export function buildWeeklyReport(
     projectAllocations,
     taskAllocations,
     workCategories,
+    activitySummary,
     weekEntries,
     completedTasks,
     matchingTasks,
@@ -839,6 +960,10 @@ export function buildWeeklyCsv(
     'Duration (Hours)',
     'Rate (USD)',
     'Billable Value (USD)',
+    'Mouse Moves',
+    'Mouse Clicks',
+    'Keyboard Presses',
+    'Activity (%)',
   ];
 
   const allocationRateMap = new Map(
@@ -851,6 +976,11 @@ export function buildWeeklyCsv(
     const hours = entry.durationSeconds / 3600;
     const rate = allocationRateMap.get(entry.projectId) ?? project?.hourlyRate ?? 0;
     const value = entry.billable ? hours * rate : 0;
+    const act = entry.activity;
+    const actPct =
+      act && entry.durationSeconds > 0
+        ? Math.min(100, Math.round((act.activeSeconds / entry.durationSeconds) * 100))
+        : '';
 
     return [
       entry.dateKey,
@@ -863,6 +993,10 @@ export function buildWeeklyCsv(
       hours.toFixed(2),
       rate.toFixed(2),
       value.toFixed(2),
+      act ? String(act.mouseMoves) : '',
+      act ? String(act.mouseClicks) : '',
+      act ? String(act.keyPresses) : '',
+      actPct !== '' ? `${actPct}%` : '',
     ]
       .map((cell) => escapeCsv(String(cell)))
       .join(',');

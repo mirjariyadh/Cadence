@@ -9,6 +9,14 @@ export interface CadenceDesktopTimerState {
 
 export type CadenceDesktopCommand = 'pause' | 'resume' | 'stop' | 'focus';
 
+export interface CadenceDesktopActivityDelta {
+  mouseMoves: number;
+  mouseDistancePx: number;
+  mouseClicks: number;
+  keyPresses: number;
+  activeSeconds: number;
+}
+
 export interface CadenceDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -18,6 +26,7 @@ export interface CadenceDesktopBridge {
   onTimerState: (callback: (state: CadenceDesktopTimerState) => void) => () => void;
   onMiniTimerVisibility: (callback: (isOpen: boolean) => void) => () => void;
   onTimerCommand: (callback: (command: CadenceDesktopCommand) => void) => () => void;
+  onActivityDelta?: (callback: (delta: CadenceDesktopActivityDelta) => void) => () => void;
 }
 
 declare global {

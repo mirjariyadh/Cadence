@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
   Calendar,
   CheckCircle2,
   Circle,
+  Keyboard,
+  MousePointer2,
+  MousePointerClick,
   Pause,
   Pencil,
   Play,
@@ -30,6 +34,8 @@ import {
   type ReportPeriodMode,
 } from '../lib/analytics';
 import {
+  formatCompactCount,
+  formatCursorDistance,
   formatDecimalHours,
   formatHoursMinutes,
   formatShortDate,
@@ -69,6 +75,7 @@ export function OverviewView({
     timeEntries,
     activeTimer,
     elapsedSeconds,
+    liveActivity,
     startTimer,
     pauseTimer,
     resumeTimer,
@@ -171,6 +178,49 @@ export function OverviewView({
       clients,
     ]
   );
+
+  const includeLiveActivityInScope = Boolean(
+    activeTimer &&
+      matchesScope(activeTimer.projectId) &&
+      (effectivePeriodMode === 'all' ||
+        (todayKey >= weekReport.weekStart && todayKey <= weekReport.weekEnd))
+  );
+
+  const scopedActivity = useMemo(() => {
+    const base = weekReport.activitySummary;
+    if (!includeLiveActivityInScope) return base;
+
+    const totalMouseMoves = base.totalMouseMoves + liveActivity.mouseMoves;
+    const totalMouseDistancePx =
+      base.totalMouseDistancePx + liveActivity.mouseDistancePx;
+    const totalMouseClicks = base.totalMouseClicks + liveActivity.mouseClicks;
+    const totalKeyPresses = base.totalKeyPresses + liveActivity.keyPresses;
+    const liveActiveClamped = Math.min(elapsedSeconds, liveActivity.activeSeconds);
+    const trackedActiveSeconds = base.trackedActiveSeconds + liveActiveClamped;
+    const trackedDurationWithActivity =
+      base.trackedDurationWithActivity + elapsedSeconds;
+    const minutes = trackedDurationWithActivity / 60;
+
+    return {
+      totalMouseMoves,
+      totalMouseDistancePx,
+      totalMouseClicks,
+      totalKeyPresses,
+      trackedActiveSeconds,
+      trackedDurationWithActivity,
+      activityScorePercent:
+        trackedDurationWithActivity > 0
+          ? Math.min(
+              100,
+              Math.round((trackedActiveSeconds / trackedDurationWithActivity) * 100)
+            )
+          : 0,
+      avgMovesPerMin: minutes > 0 ? Math.round(totalMouseMoves / minutes) : 0,
+      avgClicksPerMin: minutes > 0 ? Math.round(totalMouseClicks / minutes) : 0,
+      avgKeysPerMin: minutes > 0 ? Math.round(totalKeyPresses / minutes) : 0,
+      sessionsWithActivity: base.sessionsWithActivity + 1,
+    };
+  }, [weekReport.activitySummary, includeLiveActivityInScope, liveActivity, elapsedSeconds]);
 
   const openTasks = useMemo(() => {
     const priorityRank = { high: 0, medium: 1, low: 2 };
@@ -622,6 +672,113 @@ export function OverviewView({
               ? `In ${scopedProject.name}`
               : `Across ${activeProjects.length} active ${activeProjects.length === 1 ? 'project' : 'projects'}`}
           </p>
+        </div>
+      </section>
+
+      {/* Input Activity Analytics Summary */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Input Activity
+            </h2>
+            <span className="text-xs text-slate-400 dark:text-slate-500">·</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {weekReport.weekLabel}
+            </span>
+            {includeLiveActivityInScope && activeTimer && !activeTimer.isPaused && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-600 dark:text-blue-400 ml-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 animate-pulse" />
+                Live
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('reports')}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+          >
+            Input Analytics
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <MousePointer2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Mouse Movements</span>
+            </div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {formatCompactCount(scopedActivity.totalMouseMoves)}
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                {formatCursorDistance(scopedActivity.totalMouseDistancePx)}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              {scopedActivity.avgMovesPerMin}/min avg
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <MousePointerClick className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>Mouse Clicks</span>
+            </div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {formatCompactCount(scopedActivity.totalMouseClicks)}
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                {scopedActivity.avgClicksPerMin}/min
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Across {scopedActivity.sessionsWithActivity}{' '}
+              {scopedActivity.sessionsWithActivity === 1 ? 'session' : 'sessions'}
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <Keyboard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              <span>Keyboard Presses</span>
+            </div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {formatCompactCount(scopedActivity.totalKeyPresses)}
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                {scopedActivity.avgKeysPerMin}/min
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Key counts only (private)
+            </p>
+          </div>
+
+          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Active Input Rate</span>
+            </div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-2">
+              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {scopedActivity.activityScorePercent}%
+              </span>
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                {formatHoursMinutes(scopedActivity.trackedActiveSeconds)}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full bg-slate-200/80 dark:bg-slate-700/80 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-600 dark:bg-emerald-500 rounded-full transition-all"
+                style={{ width: `${scopedActivity.activityScorePercent}%` }}
+              />
+            </div>
+          </div>
         </div>
       </section>
 

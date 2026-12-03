@@ -132,3 +132,20 @@ export function getDeadlineMeta(
   };
 }
 
+export function formatCompactCount(count: number): string {
+  const safe = Math.max(0, Math.round(Number.isFinite(count) ? count : 0));
+  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(1)}M`;
+  if (safe >= 10_000) return `${(safe / 1_000).toFixed(1)}k`;
+  return safe.toLocaleString('en-US');
+}
+
+export function formatCursorDistance(pixels: number): string {
+  const safePx = Math.max(0, Number.isFinite(pixels) ? pixels : 0);
+  // Standard CSS 96 DPI (~37.8 px/cm = 3780 px/m)
+  const meters = safePx / 3780;
+  if (meters >= 1000) return `${(meters / 1000).toFixed(2)} km`;
+  if (meters >= 1) return `${meters.toFixed(1)} m`;
+  return `${Math.round(safePx).toLocaleString('en-US')} px`;
+}
+
+

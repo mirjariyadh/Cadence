@@ -3,10 +3,12 @@ import { toDateKey } from '../lib/formatters';
 import {
   buildSampleWorkspaceData,
   clampNumber,
+  cleanActivityMetrics,
   cleanDateKey,
   cleanHexColor,
   cleanOptionalDateKey,
   cleanText,
+  createEmptyActivityMetrics,
   createValidId,
   loadWorkspaceFromStorage,
   LOCAL_USER_ID,
@@ -23,6 +25,7 @@ import { playNotificationSound } from '../lib/soundService';
 import {
   FIELD_LIMITS,
   type ActiveTimer,
+  type ActivityMetrics,
   type BillingType,
   type Client,
   type NotificationSoundPreset,
@@ -52,6 +55,7 @@ interface WorkspaceContextValue {
   activeTimer: ActiveTimer | null;
   weeklySnapshots: WeeklyReportSnapshot[];
   elapsedSeconds: number;
+  liveActivity: ActivityMetrics;
   activeReminder: ActiveReminder | null;
   dismissReminder: () => void;
   startTimer: (input: StartTimerInput) => Promise<void>;
@@ -115,11 +119,35 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() =>
     computeElapsedSeconds(loadWorkspaceFromStorage().activeTimer)
   );
+  const [liveActivity, setLiveActivity] = useState<ActivityMetrics>(
+    () => loadWorkspaceFromStorage().activeTimer?.activity ?? createEmptyActivityMetrics()
+  );
+  const pendingActivityRef = useRef<ActivityMetrics>(createEmptyActivityMetrics());
+  const lastInputAtMsRef = useRef<number>(0);
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastMoveSampleMsRef = useRef<number>(0);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const focusNotifiedSessionRef = useRef<string | null>(null);
   const lastIntervalMarkerRef = useRef<{ sessionId: string; step: number }>({
     sessionId: '',
     step: 0,
+  });
+
+  const consumePendingActivity = useCallback((): ActivityMetrics => {
+    const pending = { ...pendingActivityRef.current };
+    pendingActivityRef.current = createEmptyActivityMetrics();
+    return pending;
+  }, []);
+
+  const mergeActivity = (
+    base: ActivityMetrics | undefined,
+    delta: ActivityMetrics
+  ): ActivityMetrics => ({
+    mouseMoves: (base?.mouseMoves ?? 0) + delta.mouseMoves,
+    mouseDistancePx: (base?.mouseDistancePx ?? 0) + delta.mouseDistancePx,
+    mouseClicks: (base?.mouseClicks ?? 0) + delta.mouseClicks,
+    keyPresses: (base?.keyPresses ?? 0) + delta.keyPresses,
+    activeSeconds: (base?.activeSeconds ?? 0) + delta.activeSeconds,
   });
 
   const dismissReminder = useCallback(() => {
@@ -151,16 +179,124 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!store.activeTimer) {
       setElapsedSeconds(0);
+      setLiveActivity(createEmptyActivityMetrics());
+      pendingActivityRef.current = createEmptyActivityMetrics();
+      lastMousePosRef.current = null;
       return;
     }
     setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
+    setLiveActivity(
+      mergeActivity(store.activeTimer.activity, pendingActivityRef.current)
+    );
     if (store.activeTimer.isPaused) return;
 
     const interval = window.setInterval(() => {
       setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
+      // Count 1 active second if any input occurred within the last 5 seconds
+      if (Date.now() - lastInputAtMsRef.current <= 5000) {
+        pendingActivityRef.current.activeSeconds += 1;
+      }
+      setLiveActivity(
+        mergeActivity(store.activeTimer?.activity, pendingActivityRef.current)
+      );
     }, 1000);
     return () => window.clearInterval(interval);
   }, [store.activeTimer]);
+
+  // Privacy-safe input activity listeners (counts & cursor distance only; never logs keys/content)
+  useEffect(() => {
+    const isRunning = Boolean(store.activeTimer && !store.activeTimer.isPaused);
+    if (!isRunning) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const now = Date.now();
+      const prev = lastMousePosRef.current;
+      if (prev) {
+        const dist = Math.hypot(e.clientX - prev.x, e.clientY - prev.y);
+        if (dist >= 6) {
+          pendingActivityRef.current.mouseDistancePx += Math.round(dist);
+          if (now - lastMoveSampleMsRef.current >= 150) {
+            pendingActivityRef.current.mouseMoves += 1;
+            lastMoveSampleMsRef.current = now;
+          }
+          lastInputAtMsRef.current = now;
+          lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        }
+      } else {
+        lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+      }
+    };
+
+    const handleMouseDown = () => {
+      pendingActivityRef.current.mouseClicks += 1;
+      lastInputAtMsRef.current = Date.now();
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      pendingActivityRef.current.keyPresses += 1;
+      lastInputAtMsRef.current = Date.now();
+    };
+
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('mousedown', handleMouseDown, { passive: true });
+    window.addEventListener('keydown', handleKeyDown, { passive: true });
+
+    const unsubscribeDesktop = window.cadenceDesktop?.onActivityDelta?.((delta) => {
+      pendingActivityRef.current.mouseMoves += Math.max(0, Math.round(delta.mouseMoves || 0));
+      pendingActivityRef.current.mouseDistancePx += Math.max(
+        0,
+        Math.round(delta.mouseDistancePx || 0)
+      );
+      pendingActivityRef.current.mouseClicks += Math.max(0, Math.round(delta.mouseClicks || 0));
+      pendingActivityRef.current.keyPresses += Math.max(0, Math.round(delta.keyPresses || 0));
+      pendingActivityRef.current.activeSeconds += Math.max(
+        0,
+        Math.round(delta.activeSeconds || 0)
+      );
+      if (
+        delta.mouseMoves > 0 ||
+        delta.mouseClicks > 0 ||
+        delta.keyPresses > 0 ||
+        delta.activeSeconds > 0
+      ) {
+        lastInputAtMsRef.current = Date.now();
+      }
+    });
+
+    // Periodically flush pending counts into persisted activeTimer state
+    const flushInterval = window.setInterval(() => {
+      const p = pendingActivityRef.current;
+      if (
+        p.mouseMoves === 0 &&
+        p.mouseDistancePx === 0 &&
+        p.mouseClicks === 0 &&
+        p.keyPresses === 0 &&
+        p.activeSeconds === 0
+      ) {
+        return;
+      }
+      const delta = consumePendingActivity();
+      setStore((prev) => {
+        if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
+        return {
+          ...prev,
+          activeTimer: {
+            ...prev.activeTimer,
+            activity: mergeActivity(prev.activeTimer.activity, delta),
+          },
+        };
+      });
+    }, 2500);
+
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown);
+      unsubscribeDesktop?.();
+      window.clearInterval(flushInterval);
+    };
+  }, [store.activeTimer?.id, store.activeTimer?.isPaused, consumePendingActivity]);
 
   // Reflect live recording time in browser tab title and dynamic favicon
   useEffect(() => {
@@ -257,6 +393,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   // Timer actions
   const startTimer = useCallback(async (input: StartTimerInput) => {
+    const flushedDelta = consumePendingActivity();
+    lastMousePosRef.current = null;
+    lastInputAtMsRef.current = Date.now();
     setStore((prev) => {
       const nowIso = new Date().toISOString();
       let nextEntries = prev.timeEntries;
@@ -272,6 +411,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (targetProjectId) {
             const endDate = new Date();
             const startDate = new Date(endDate.getTime() - currentSecs * 1000);
+            const finalActivity = cleanActivityMetrics(
+              mergeActivity(prev.activeTimer.activity, flushedDelta)
+            );
             const savedEntry: TimeEntry = {
               id: createValidId('entry'),
               userId: LOCAL_USER_ID,
@@ -288,6 +430,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 FIELD_LIMITS.MIN_DURATION_SECONDS,
                 FIELD_LIMITS.MAX_DURATION_SECONDS
               ),
+              activity: finalActivity
+                ? {
+                    ...finalActivity,
+                    activeSeconds: Math.min(Math.round(currentSecs), finalActivity.activeSeconds),
+                  }
+                : undefined,
               createdAt: nowIso,
               updatedAt: nowIso,
             };
@@ -310,6 +458,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         isPaused: false,
         startedAtMs: Date.now(),
         accumulatedSeconds: 0,
+        activity: createEmptyActivityMetrics(),
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -329,9 +478,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         activeTimer: nextTimer,
       };
     });
-  }, []);
+  }, [consumePendingActivity]);
 
   const pauseTimer = useCallback(async () => {
+    const flushedDelta = consumePendingActivity();
     setStore((prev) => {
       if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
       const total = computeElapsedSeconds(prev.activeTimer);
@@ -341,11 +491,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           ...prev.activeTimer,
           isPaused: true,
           accumulatedSeconds: clampNumber(total, 0, FIELD_LIMITS.MAX_DURATION_SECONDS),
+          activity: mergeActivity(prev.activeTimer.activity, flushedDelta),
           updatedAt: new Date().toISOString(),
         },
       };
     });
-  }, []);
+  }, [consumePendingActivity]);
 
   const resumeTimer = useCallback(async () => {
     setStore((prev) => {
@@ -387,6 +538,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const stopAndSaveTimer = useCallback(async (overrideProjectId?: string) => {
+    const flushedDelta = consumePendingActivity();
+    lastMousePosRef.current = null;
     setStore((prev) => {
       if (!prev.activeTimer) return prev;
       const nowIso = new Date().toISOString();
@@ -441,6 +594,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       const endDate = new Date();
       const startDate = new Date(endDate.getTime() - totalSecs * 1000);
+      const finalActivity = cleanActivityMetrics(
+        mergeActivity(prev.activeTimer.activity, flushedDelta)
+      );
 
       const newEntry: TimeEntry = {
         id: createValidId('entry'),
@@ -458,6 +614,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           FIELD_LIMITS.MIN_DURATION_SECONDS,
           FIELD_LIMITS.MAX_DURATION_SECONDS
         ),
+        activity: finalActivity
+          ? {
+              ...finalActivity,
+              activeSeconds: Math.min(Math.round(totalSecs), finalActivity.activeSeconds),
+            }
+          : undefined,
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -472,11 +634,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         activeTimer: null,
       };
     });
-  }, []);
+  }, [consumePendingActivity]);
 
   const discardTimer = useCallback(async () => {
+    consumePendingActivity();
+    lastMousePosRef.current = null;
     setStore((prev) => ({ ...prev, activeTimer: null }));
-  }, []);
+  }, [consumePendingActivity]);
 
   // Client actions
   const createClient = useCallback(async (rawName: string) => {
@@ -1042,6 +1206,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       activeTimer: store.activeTimer,
       weeklySnapshots: store.weeklySnapshots,
       elapsedSeconds,
+      liveActivity,
       activeReminder,
       dismissReminder,
       startTimer,
@@ -1078,6 +1243,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [
       store,
       elapsedSeconds,
+      liveActivity,
       activeReminder,
       dismissReminder,
       startTimer,

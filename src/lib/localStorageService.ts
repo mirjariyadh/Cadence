@@ -3,6 +3,7 @@ import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
   type ActiveTimer,
+  type ActivityMetrics,
   type BillingType,
   type Client,
   type NotificationSoundPreset,
@@ -104,6 +105,47 @@ export function cleanDateKey(value: string, fallback: string): string {
 
 export function cleanOptionalDateKey(value: string): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+}
+
+export function createEmptyActivityMetrics(): ActivityMetrics {
+  return {
+    mouseMoves: 0,
+    mouseDistancePx: 0,
+    mouseClicks: 0,
+    keyPresses: 0,
+    activeSeconds: 0,
+  };
+}
+
+export function cleanActivityMetrics(
+  raw?: Partial<ActivityMetrics> | null
+): ActivityMetrics | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const mouseMoves = clampNumber(Math.round(Number(raw.mouseMoves ?? 0)), 0, 10_000_000);
+  const mouseDistancePx = clampNumber(
+    Math.round(Number(raw.mouseDistancePx ?? 0)),
+    0,
+    1_000_000_000
+  );
+  const mouseClicks = clampNumber(Math.round(Number(raw.mouseClicks ?? 0)), 0, 10_000_000);
+  const keyPresses = clampNumber(Math.round(Number(raw.keyPresses ?? 0)), 0, 10_000_000);
+  const activeSeconds = clampNumber(Math.round(Number(raw.activeSeconds ?? 0)), 0, 86400);
+  if (
+    mouseMoves === 0 &&
+    mouseDistancePx === 0 &&
+    mouseClicks === 0 &&
+    keyPresses === 0 &&
+    activeSeconds === 0
+  ) {
+    return undefined;
+  }
+  return {
+    mouseMoves,
+    mouseDistancePx,
+    mouseClicks,
+    keyPresses,
+    activeSeconds,
+  };
 }
 
 export function createDefaultSettings(): UserSettings {
@@ -293,12 +335,22 @@ export function normalizeWorkspaceData(
     : [];
 
   const timeEntries: TimeEntry[] = Array.isArray(parsed.timeEntries)
-    ? parsed.timeEntries.filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
+    ? parsed.timeEntries
+        .filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
+        .map((e) => {
+          const activity = cleanActivityMetrics(e.activity);
+          return activity ? { ...e, activity } : { ...e, activity: undefined };
+        })
     : [];
 
   const activeTimer: ActiveTimer | null =
     parsed.activeTimer && typeof parsed.activeTimer === 'object'
-      ? parsed.activeTimer
+      ? {
+          ...parsed.activeTimer,
+          activity:
+            cleanActivityMetrics(parsed.activeTimer.activity) ??
+            createEmptyActivityMetrics(),
+        }
       : null;
 
   const weeklySnapshots: WeeklyReportSnapshot[] = Array.isArray(parsed.weeklySnapshots)
@@ -765,10 +817,30 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
   ];
 
   const timeEntries: TimeEntry[] = entriesSpec
-    .map((item) => {
+    .map((item, idx) => {
       const start = subDays(now, item.daysAgo);
       start.setHours(item.startHour, 0, 0, 0);
       const end = new Date(start.getTime() + item.durationMinutes * 60 * 1000);
+      const durationSeconds = item.durationMinutes * 60;
+      const variance = 0.88 + ((idx * 7) % 25) / 100;
+      const profile =
+        item.workType === 'deep_work'
+          ? { movesPerMin: 18, clicksPerMin: 7.5, keysPerMin: 56, activeRatio: 0.86 }
+          : item.workType === 'planning'
+            ? { movesPerMin: 15, clicksPerMin: 6.2, keysPerMin: 34, activeRatio: 0.76 }
+            : item.workType === 'admin'
+              ? { movesPerMin: 20, clicksPerMin: 9.4, keysPerMin: 28, activeRatio: 0.72 }
+              : { movesPerMin: 7, clicksPerMin: 2.6, keysPerMin: 9, activeRatio: 0.44 };
+
+      const mouseMoves = Math.round(item.durationMinutes * profile.movesPerMin * variance);
+      const mouseDistancePx = Math.round(mouseMoves * (135 + ((idx * 19) % 55)));
+      const mouseClicks = Math.round(item.durationMinutes * profile.clicksPerMin * variance);
+      const keyPresses = Math.round(item.durationMinutes * profile.keysPerMin * variance);
+      const activeSeconds = Math.min(
+        durationSeconds,
+        Math.round(durationSeconds * Math.min(0.96, profile.activeRatio * (0.94 + ((idx * 5) % 12) / 100)))
+      );
+
       return {
         id: createValidId('entry'),
         userId: LOCAL_USER_ID,
@@ -780,7 +852,14 @@ export function buildSampleWorkspaceData(existingSettings: UserSettings): Worksp
         dateKey: format(start, 'yyyy-MM-dd'),
         startTime: start.toISOString(),
         endTime: end.toISOString(),
-        durationSeconds: item.durationMinutes * 60,
+        durationSeconds,
+        activity: {
+          mouseMoves,
+          mouseDistancePx,
+          mouseClicks,
+          keyPresses,
+          activeSeconds,
+        },
         createdAt: nowIso,
         updatedAt: nowIso,
       };

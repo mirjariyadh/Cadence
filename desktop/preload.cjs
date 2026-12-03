@@ -33,4 +33,10 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     ipcRenderer.on('cadence:timer-command', listener);
     return () => ipcRenderer.removeListener('cadence:timer-command', listener);
   },
+
+  onActivityDelta(callback) {
+    const listener = (_event, delta) => callback(delta);
+    ipcRenderer.on('cadence:activity-delta', listener);
+    return () => ipcRenderer.removeListener('cadence:activity-delta', listener);
+  },
 });

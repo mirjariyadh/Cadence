@@ -4,6 +4,7 @@ const {
   ipcMain,
   Menu,
   nativeImage,
+  powerMonitor,
   screen,
   shell,
   Tray,
@@ -54,6 +55,17 @@ let latestTimerState = {
   taskTitle: '',
   projectColor: '#2563EB',
 };
+let activityPollInterval = null;
+let lastCursorPoint = null;
+let pendingDesktopActivity = {
+  mouseMoves: 0,
+  mouseDistancePx: 0,
+  mouseClicks: 0,
+  keyPresses: 0,
+  activeSeconds: 0,
+};
+let lastActivityFlushMs = 0;
+let lastActiveTickSec = 0;
 
 // Pure-Node RGBA -> PNG encoder so tray icons are always crisp and never blank
 function crc32(buf) {
@@ -278,6 +290,109 @@ function stopTrayPulse() {
     clearInterval(trayPulseInterval);
     trayPulseInterval = null;
   }
+}
+
+function stopDesktopActivityMonitor() {
+  if (activityPollInterval) {
+    clearInterval(activityPollInterval);
+    activityPollInterval = null;
+  }
+  lastCursorPoint = null;
+  pendingDesktopActivity = {
+    mouseMoves: 0,
+    mouseDistancePx: 0,
+    mouseClicks: 0,
+    keyPresses: 0,
+    activeSeconds: 0,
+  };
+}
+
+function flushDesktopActivity() {
+  const hasDelta =
+    pendingDesktopActivity.mouseMoves > 0 ||
+    pendingDesktopActivity.mouseDistancePx > 0 ||
+    pendingDesktopActivity.mouseClicks > 0 ||
+    pendingDesktopActivity.keyPresses > 0 ||
+    pendingDesktopActivity.activeSeconds > 0;
+  if (!hasDelta) return;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('cadence:activity-delta', { ...pendingDesktopActivity });
+  }
+  pendingDesktopActivity = {
+    mouseMoves: 0,
+    mouseDistancePx: 0,
+    mouseClicks: 0,
+    keyPresses: 0,
+    activeSeconds: 0,
+  };
+  lastActivityFlushMs = Date.now();
+}
+
+function syncDesktopActivityMonitor() {
+  const shouldTrack = Boolean(latestTimerState.active && !latestTimerState.isPaused);
+  if (!shouldTrack) {
+    flushDesktopActivity();
+    stopDesktopActivityMonitor();
+    return;
+  }
+  if (activityPollInterval) return;
+
+  try {
+    lastCursorPoint = screen.getCursorScreenPoint();
+  } catch {
+    lastCursorPoint = null;
+  }
+  lastActivityFlushMs = Date.now();
+  lastActiveTickSec = Math.floor(Date.now() / 1000);
+
+  activityPollInterval = setInterval(() => {
+    if (!latestTimerState.active || latestTimerState.isPaused) {
+      flushDesktopActivity();
+      stopDesktopActivityMonitor();
+      return;
+    }
+
+    // Only record OS-level cursor motion when Cadence is unfocused so we never double-count renderer events
+    const windowFocused = Boolean(
+      mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
+    );
+    if (windowFocused) {
+      try {
+        lastCursorPoint = screen.getCursorScreenPoint();
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+
+    try {
+      const pt = screen.getCursorScreenPoint();
+      if (lastCursorPoint) {
+        const dist = Math.hypot(pt.x - lastCursorPoint.x, pt.y - lastCursorPoint.y);
+        if (dist >= 6) {
+          pendingDesktopActivity.mouseMoves += 1;
+          pendingDesktopActivity.mouseDistancePx += Math.round(dist);
+        }
+      }
+      lastCursorPoint = pt;
+
+      // Track active engagement seconds system-wide using OS idle time
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (nowSec > lastActiveTickSec) {
+        const idleSecs = powerMonitor.getSystemIdleTime();
+        if (idleSecs <= 2) {
+          pendingDesktopActivity.activeSeconds += nowSec - lastActiveTickSec;
+        }
+        lastActiveTickSec = nowSec;
+      }
+    } catch {
+      // Ignore transient OS display query errors
+    }
+
+    if (Date.now() - lastActivityFlushMs >= 1500) {
+      flushDesktopActivity();
+    }
+  }, 250);
 }
 
 function updateTrayVisualState() {
@@ -662,6 +777,7 @@ ipcMain.on('cadence:timer-state', (_event, state) => {
   }
 
   updateTrayVisualState();
+  syncDesktopActivityMonitor();
   refreshTrayMenu();
 });
 
@@ -714,6 +830,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     stopTrayPulse();
+    stopDesktopActivityMonitor();
     if (localServer) {
       localServer.close();
       localServer = null;

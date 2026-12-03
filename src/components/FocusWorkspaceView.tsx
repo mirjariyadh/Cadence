@@ -7,6 +7,9 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  Keyboard,
+  MousePointer2,
+  MousePointerClick,
   Pause,
   Pencil,
   PictureInPicture2,
@@ -20,7 +23,9 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { projectMatchesClient } from '../lib/analytics';
 import {
+  formatCompactCount,
   formatCurrency,
+  formatCursorDistance,
   formatDecimalHours,
   formatHoursMinutes,
   formatMinutesAsDuration,
@@ -70,6 +75,7 @@ export function FocusWorkspaceView({
     timeEntries,
     activeTimer,
     elapsedSeconds,
+    liveActivity,
     startTimer,
     pauseTimer,
     resumeTimer,
@@ -685,6 +691,42 @@ export function FocusWorkspaceView({
             >
               Discard
             </button>
+          </div>
+        )}
+
+        {/* Live Input Activity Counters (visible while a session is active) */}
+        {activeTimer && (
+          <div className="mt-4 pt-3.5 border-t border-slate-200/80 dark:border-white/[0.06] grid grid-cols-3 gap-2">
+            <div
+              className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-2 text-center"
+              title={`Cursor travel: ${formatCursorDistance(liveActivity.mouseDistancePx)}`}
+            >
+              <div className="inline-flex items-center justify-center gap-1 text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <MousePointer2 className="w-2.5 h-2.5" />
+                <span>Moves</span>
+              </div>
+              <p className="mt-0.5 font-mono tabular-nums text-xs font-semibold text-slate-800 dark:text-slate-200">
+                {formatCompactCount(liveActivity.mouseMoves)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-2 text-center">
+              <div className="inline-flex items-center justify-center gap-1 text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <MousePointerClick className="w-2.5 h-2.5" />
+                <span>Clicks</span>
+              </div>
+              <p className="mt-0.5 font-mono tabular-nums text-xs font-semibold text-slate-800 dark:text-slate-200">
+                {formatCompactCount(liveActivity.mouseClicks)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-100/70 dark:bg-white/[0.03] px-2.5 py-2 text-center">
+              <div className="inline-flex items-center justify-center gap-1 text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <Keyboard className="w-2.5 h-2.5" />
+                <span>Keys</span>
+              </div>
+              <p className="mt-0.5 font-mono tabular-nums text-xs font-semibold text-slate-800 dark:text-slate-200">
+                {formatCompactCount(liveActivity.keyPresses)}
+              </p>
+            </div>
           </div>
         )}
       </div>

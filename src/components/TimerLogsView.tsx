@@ -16,6 +16,7 @@ import {
   projectMatchesClient,
 } from '../lib/analytics';
 import {
+  formatCompactCount,
   formatDayHeading,
   formatHoursMinutes,
   formatTimeRange,
@@ -726,6 +727,19 @@ export function TimerLogsView({
                             <span className={entry.billable ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'}>
                               {entry.billable ? 'Billable' : 'Non-billable'}
                             </span>
+                            {entry.activity &&
+                              (entry.activity.mouseMoves > 0 ||
+                                entry.activity.mouseClicks > 0 ||
+                                entry.activity.keyPresses > 0) && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                    {formatCompactCount(entry.activity.mouseMoves)} moves ·{' '}
+                                    {formatCompactCount(entry.activity.mouseClicks)} clicks ·{' '}
+                                    {formatCompactCount(entry.activity.keyPresses)} keys
+                                  </span>
+                                </>
+                              )}
                           </div>
                         </div>
 

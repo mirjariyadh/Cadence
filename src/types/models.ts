@@ -106,6 +106,14 @@ export interface Task {
   updatedAt?: string;
 }
 
+export interface ActivityMetrics {
+  mouseMoves: number;
+  mouseDistancePx: number;
+  mouseClicks: number;
+  keyPresses: number;
+  activeSeconds: number;
+}
+
 export interface TimeEntry {
   id: string;
   userId: string;
@@ -118,6 +126,7 @@ export interface TimeEntry {
   startTime: string; // ISO string
   endTime: string; // ISO string
   durationSeconds: number;
+  activity?: ActivityMetrics;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -134,6 +143,7 @@ export interface ActiveTimer {
   isPaused: boolean;
   startedAtMs: number;
   accumulatedSeconds: number;
+  activity?: ActivityMetrics;
   createdAt?: string;
   updatedAt?: string;
 }
