@@ -161,10 +161,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(interval);
   }, [store.activeTimer]);
 
-  // Reflect live recording time in browser tab title
+  // Reflect live recording time in browser tab title and dynamic favicon
   useEffect(() => {
+    const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+
     if (!store.activeTimer) {
       document.title = 'Cadence — Working Hours & Weekly Reports';
+      if (iconLink) {
+        iconLink.type = 'image/svg+xml';
+        iconLink.href = './icon.svg';
+      }
       return;
     }
     const hrs = Math.floor(elapsedSeconds / 3600);
@@ -176,6 +182,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     document.title = store.activeTimer.isPaused
       ? `Paused ${clock} · ${label} — Cadence`
       : `● ${clock} · ${label} — Cadence`;
+
+    if (iconLink) {
+      const svg = store.activeTimer.isPaused
+        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#0F172A" stroke="#F59E0B" stroke-width="5"/><rect x="22" y="20" width="7" height="24" rx="2" fill="#FBBF24"/><rect x="35" y="20" width="7" height="24" rx="2" fill="#FBBF24"/></svg>`
+        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FF5A5F" stop-opacity="1"/><stop offset="55%" stop-color="#EF4444" stop-opacity="0.95"/><stop offset="100%" stop-color="#EF4444" stop-opacity="0"/></radialGradient></defs><circle cx="32" cy="32" r="31" fill="url(#g)"/><circle cx="32" cy="32" r="18" fill="#EF2020"/><circle cx="26" cy="26" r="5" fill="#FFC4C4" fill-opacity="0.7"/></svg>`;
+      iconLink.type = 'image/svg+xml';
+      iconLink.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    }
   }, [store.activeTimer, store.projects, elapsedSeconds]);
 
   // Reminder sound & subtle alert watcher (25m Focus end + periodic interval)

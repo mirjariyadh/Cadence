@@ -13,6 +13,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: null,
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: './',
@@ -81,7 +82,9 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          // vite-plugin-pwa's dev SW registers via Vite HMR WebSocket (import.meta.hot.send),
+          // which throws when HMR is disabled (DISABLE_HMR=true). Production builds still include full PWA SW.
+          enabled: process.env.DISABLE_HMR !== 'true',
           type: 'module',
         },
       }),

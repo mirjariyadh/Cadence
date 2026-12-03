@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -7,6 +7,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RotateCcw,
   Square,
 } from 'lucide-react';
 import {
@@ -21,7 +22,12 @@ import {
 } from 'recharts';
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { buildWeeklyReport } from '../lib/analytics';
+import {
+  buildWeeklyReport,
+  getWeekBounds,
+  projectMatchesClient,
+  type ReportPeriodMode,
+} from '../lib/analytics';
 import {
   formatDecimalHours,
   formatHoursMinutes,
@@ -39,12 +45,14 @@ import {
 } from '../types/models';
 
 interface OverviewViewProps {
+  selectedProjectId: string | 'all';
   onNavigate: (tab: WorkspaceTab) => void;
   onOpenManualEntry: (entry?: TimeEntry | null) => void;
   onStartTaskTimer: (task: Task) => void;
 }
 
 export function OverviewView({
+  selectedProjectId,
   onNavigate,
   onOpenManualEntry,
   onStartTaskTimer,
@@ -53,6 +61,7 @@ export function OverviewView({
   const {
     dataLoading,
     settings,
+    clients,
     projects,
     tasks,
     timeEntries,
@@ -71,36 +80,105 @@ export function OverviewView({
     [projects]
   );
 
-  const [quickProjectId, setQuickProjectId] = useState('');
-  const [quickDesc, setQuickDesc] = useState('');
-  const [quickWorkType, setQuickWorkType] = useState<WorkType>('deep_work');
-  const [seeding, setSeeding] = useState(false);
-
-  const resolvedQuickProjectId = quickProjectId || activeProjects[0]?.id || '';
-
-  const todayKey = toDateKey(new Date());
-  const todaySeconds = useMemo(
-    () =>
-      timeEntries
-        .filter((e) => e.dateKey === todayKey)
-        .reduce((sum, e) => sum + e.durationSeconds, 0),
-    [timeEntries, todayKey]
-  );
-
-  const weekReport = useMemo(
-    () => buildWeeklyReport(new Date(), timeEntries, tasks, projects, settings),
-    [timeEntries, tasks, projects, settings]
-  );
-
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
     [projects]
   );
 
+  const isAllScope = selectedProjectId === 'all';
+  const scopedProject = !isAllScope ? projectMap.get(selectedProjectId) || null : null;
+
+  // All-scope dynamic filters (Client, Project, Date Range)
+  const [clientFilter, setClientFilter] = useState<string>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
+  const [customStart, setCustomStart] = useState<string>(() =>
+    getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey
+  );
+  const [customEnd, setCustomEnd] = useState<string>(() =>
+    getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
+  );
+
+  const [quickProjectId, setQuickProjectId] = useState('');
+  const [quickDesc, setQuickDesc] = useState('');
+  const [quickWorkType, setQuickWorkType] = useState<WorkType>('deep_work');
+  const [seeding, setSeeding] = useState(false);
+
+  const availableFilterProjects = useMemo(() => {
+    if (clientFilter === 'all') return projects;
+    return projects.filter((p) => projectMatchesClient(p, clientFilter, clients));
+  }, [projects, clientFilter, clients]);
+
+  useEffect(() => {
+    if (
+      projectFilter !== 'all' &&
+      !availableFilterProjects.some((p) => p.id === projectFilter)
+    ) {
+      setProjectFilter('all');
+    }
+  }, [availableFilterProjects, projectFilter]);
+
+  const effectiveClientId = isAllScope ? clientFilter : 'all';
+  const effectiveProjectId = isAllScope ? projectFilter : selectedProjectId;
+  const effectivePeriodMode: ReportPeriodMode = isAllScope ? periodMode : 'week';
+
+  const resolvedQuickProjectId =
+    (!isAllScope ? selectedProjectId : '') ||
+    (projectFilter !== 'all' ? projectFilter : '') ||
+    quickProjectId ||
+    activeProjects[0]?.id ||
+    '';
+
+  const matchesScope = (projId: string) => {
+    if (effectiveProjectId !== 'all') return projId === effectiveProjectId;
+    if (effectiveClientId !== 'all') {
+      return projectMatchesClient(projectMap.get(projId), effectiveClientId, clients);
+    }
+    return true;
+  };
+
+  const todayKey = toDateKey(new Date());
+  const todaySeconds = useMemo(
+    () =>
+      timeEntries
+        .filter((e) => e.dateKey === todayKey && matchesScope(e.projectId))
+        .reduce((sum, e) => sum + e.durationSeconds, 0),
+    [timeEntries, todayKey, effectiveProjectId, effectiveClientId, projectMap, clients]
+  );
+
+  const weekReport = useMemo(
+    () =>
+      buildWeeklyReport(new Date(), timeEntries, tasks, projects, settings, {
+        periodMode: effectivePeriodMode,
+        customStart,
+        customEnd,
+        clientId: effectiveClientId,
+        projectId: effectiveProjectId,
+        clients,
+      }),
+    [
+      timeEntries,
+      tasks,
+      projects,
+      settings,
+      effectivePeriodMode,
+      customStart,
+      customEnd,
+      effectiveClientId,
+      effectiveProjectId,
+      clients,
+    ]
+  );
+
   const openTasks = useMemo(() => {
     const priorityRank = { high: 0, medium: 1, low: 2 };
     return tasks
-      .filter((t) => t.status !== 'done' && projectMap.get(t.projectId)?.status !== 'archived')
+      .filter((t) => {
+        if (t.status === 'done') return false;
+        if (!matchesScope(t.projectId)) return false;
+        if (isAllScope && projectMap.get(t.projectId)?.status === 'archived') return false;
+        return true;
+      })
       .sort((a, b) => {
         if (priorityRank[a.priority] !== priorityRank[b.priority]) {
           return priorityRank[a.priority] - priorityRank[b.priority];
@@ -108,9 +186,34 @@ export function OverviewView({
         return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
       })
       .slice(0, 6);
-  }, [tasks, projectMap]);
+  }, [tasks, projectMap, effectiveProjectId, effectiveClientId, clients, isAllScope]);
 
-  const recentEntries = useMemo(() => timeEntries.slice(0, 6), [timeEntries]);
+  const recentEntries = useMemo(
+    () =>
+      timeEntries
+        .filter((e) => {
+          if (!matchesScope(e.projectId)) return false;
+          if (effectivePeriodMode !== 'all') {
+            return e.dateKey >= weekReport.weekStart && e.dateKey <= weekReport.weekEnd;
+          }
+          return true;
+        })
+        .slice(0, 6),
+    [
+      timeEntries,
+      effectiveProjectId,
+      effectiveClientId,
+      effectivePeriodMode,
+      weekReport.weekStart,
+      weekReport.weekEnd,
+      projectMap,
+      clients,
+    ]
+  );
+
+  const hasAllFilters =
+    isAllScope &&
+    (clientFilter !== 'all' || projectFilter !== 'all' || periodMode !== 'week');
 
   const dailyGoalHours = settings?.dailyTargetHours ?? 8;
   const todayPercent = Math.min(
@@ -190,6 +293,118 @@ export function OverviewView({
 
   return (
     <div className="space-y-6">
+      {/* Scope Header or All-Projects Filter Bar */}
+      {isAllScope ? (
+        <section className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Overview
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {weekReport.weekLabel}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter overview by client"
+              value={clientFilter}
+              onChange={(e) => setClientFilter(e.target.value)}
+              className="h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
+            >
+              <option value="all">All Clients ({clients.length})</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter overview by project"
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              className="h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
+            >
+              <option value="all">All Projects ({availableFilterProjects.length})</option>
+              {availableFilterProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
+                  {p.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter overview by date range"
+              value={periodMode}
+              onChange={(e) => setPeriodMode(e.target.value as ReportPeriodMode)}
+              className="h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
+            >
+              <option value="week">This Week</option>
+              <option value="month">This Month</option>
+              <option value="all">All Time</option>
+              <option value="custom">Custom Range</option>
+            </select>
+
+            {periodMode === 'custom' && (
+              <div className="inline-flex items-center gap-1.5">
+                <input
+                  type="date"
+                  aria-label="Overview start date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="date"
+                  aria-label="Overview end date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            )}
+
+            {hasAllFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClientFilter('all');
+                  setProjectFilter('all');
+                  setPeriodMode('week');
+                }}
+                className="inline-flex items-center gap-1 px-2 h-8 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+        </section>
+      ) : (
+        scopedProject && (
+          <section className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: scopedProject.color }}
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                  {scopedProject.name}
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {scopedProject.client || 'Personal'} · {weekReport.weekLabel}
+                </p>
+              </div>
+            </div>
+          </section>
+        )
+      )}
+
       {/* Quick Focus Timer Strip */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
         {activeTimer ? (
@@ -238,22 +453,28 @@ export function OverviewView({
               maxLength={FIELD_LIMITS.ENTRY_DESCRIPTION_MAX}
               value={quickDesc}
               onChange={(e) => setQuickDesc(e.target.value)}
-              placeholder="What are you working on right now?"
+              placeholder={
+                scopedProject
+                  ? `What are you working on for ${scopedProject.name}?`
+                  : 'What are you working on right now?'
+              }
               className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
-              <select
-                aria-label="Select project for quick timer"
-                value={resolvedQuickProjectId}
-                onChange={(e) => setQuickProjectId(e.target.value)}
-                className="min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 max-w-[190px]"
-              >
-                {activeProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              {isAllScope && (
+                <select
+                  aria-label="Select project for quick timer"
+                  value={resolvedQuickProjectId}
+                  onChange={(e) => setQuickProjectId(e.target.value)}
+                  className="min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 max-w-[190px]"
+                >
+                  {activeProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <select
                 aria-label="Select work category"
                 value={quickWorkType}
@@ -300,13 +521,23 @@ export function OverviewView({
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">This Week</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            {effectivePeriodMode === 'week'
+              ? 'This Week'
+              : effectivePeriodMode === 'month'
+              ? 'This Month'
+              : effectivePeriodMode === 'custom'
+              ? 'Selected Range'
+              : 'All Time'}
+          </p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {formatDecimalHours(weekReport.totalSeconds)}
             </span>
             <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
-              {weekReport.targetAttainmentPercent}% of {weekReport.targetHours}h
+              {effectivePeriodMode === 'week' && !scopedProject && !hasAllFilters
+                ? `${weekReport.targetAttainmentPercent}% of ${weekReport.targetHours}h`
+                : `${weekReport.sessionCount} ${weekReport.sessionCount === 1 ? 'session' : 'sessions'}`}
             </span>
           </div>
           <div className="mt-3 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
@@ -333,7 +564,9 @@ export function OverviewView({
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Tasks Completed (Week)</p>
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Tasks Completed
+          </p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {weekReport.completedTasks.length}
@@ -343,7 +576,9 @@ export function OverviewView({
             </span>
           </div>
           <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
-            Across {activeProjects.length} active {activeProjects.length === 1 ? 'project' : 'projects'}
+            {scopedProject
+              ? `In ${scopedProject.name}`
+              : `Across ${activeProjects.length} active ${activeProjects.length === 1 ? 'project' : 'projects'}`}
           </p>
         </div>
       </section>

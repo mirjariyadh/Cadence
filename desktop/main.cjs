@@ -11,6 +11,7 @@ const {
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const zlib = require('zlib');
 
 const PREFERRED_PORT = 43817;
 const RENDERER_DIR = path.join(__dirname, 'renderer');
@@ -38,6 +39,10 @@ const MIME_TYPES = {
 let mainWindow = null;
 let miniWindow = null;
 let tray = null;
+let trayIcons = null;
+let currentTrayMode = null;
+let trayPulseInterval = null;
+let trayPulseFrame = 0;
 let localServer = null;
 let appUrl = null;
 let isQuitting = false;
@@ -49,6 +54,284 @@ let latestTimerState = {
   taskTitle: '',
   projectColor: '#2563EB',
 };
+
+// Pure-Node RGBA -> PNG encoder so tray icons are always crisp and never blank
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c ^= buf[i];
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, 'ascii');
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+function encodePng(width, height, rgba) {
+  const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // 8-bit
+  ihdr[9] = 6; // RGBA
+  const stride = width * 4;
+  const raw = Buffer.alloc((stride + 1) * height);
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0;
+    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
+  }
+  const idat = zlib.deflateSync(raw, { level: 6 });
+  return Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function blendPixel(rgba, w, x, y, r, g, b, a) {
+  if (a <= 0 || x < 0 || y < 0 || x >= w || y >= w) return;
+  const idx = (y * w + x) * 4;
+  const sa = Math.min(1, Math.max(0, a));
+  const da = rgba[idx + 3] / 255;
+  const outA = sa + da * (1 - sa);
+  if (outA <= 0) return;
+  rgba[idx] = Math.round((r * sa + rgba[idx] * da * (1 - sa)) / outA);
+  rgba[idx + 1] = Math.round((g * sa + rgba[idx + 1] * da * (1 - sa)) / outA);
+  rgba[idx + 2] = Math.round((b * sa + rgba[idx + 2] * da * (1 - sa)) / outA);
+  rgba[idx + 3] = Math.round(outA * 255);
+}
+
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  const t =
+    lenSq === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function buildNativeTrayImage(rgba, size) {
+  const pngBuf = encodePng(size, size, rgba);
+  // macOS menu bar uses 16pt @2x Retina; Windows/Linux scale 32x32 cleanly across DPI levels
+  if (process.platform === 'darwin') {
+    return nativeImage.createFromBuffer(pngBuf, {
+      width: 16,
+      height: 16,
+      scaleFactor: 2.0,
+    });
+  }
+  return nativeImage.createFromBuffer(pngBuf);
+}
+
+function createIdleTrayImage() {
+  const size = 32;
+  const rgba = Buffer.alloc(size * size * 4);
+  const cx = 15.5;
+  const cy = 15.5;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      // Dark navy circular watch dial (high contrast on both dark & light taskbars)
+      if (d < 15.2) {
+        blendPixel(rgba, size, x, y, 15, 23, 42, Math.min(1, Math.max(0, 15.2 - d)));
+      }
+      // Crisp cobalt watch bezel ring
+      const ringDist = Math.abs(d - 12.2);
+      if (ringDist < 2.2) {
+        blendPixel(rgba, size, x, y, 59, 130, 246, Math.min(1, Math.max(0, 1.9 - ringDist)));
+      }
+      // Minute hand (12 o'clock)
+      const dMin = distToSegment(x, y, cx, cy, cx, cy - 7.8);
+      if (dMin < 1.8) {
+        blendPixel(rgba, size, x, y, 248, 250, 252, Math.min(1, Math.max(0, 1.5 - dMin)));
+      }
+      // Hour hand (2 o'clock)
+      const dHr = distToSegment(x, y, cx, cy, cx + 5.8, cy - 2.6);
+      if (dHr < 1.6) {
+        blendPixel(rgba, size, x, y, 226, 232, 240, Math.min(1, Math.max(0, 1.3 - dHr)));
+      }
+      // Center pivot dot
+      if (d < 2.4) {
+        blendPixel(rgba, size, x, y, 248, 250, 252, Math.min(1, Math.max(0, 2.2 - d)));
+      }
+    }
+  }
+  return buildNativeTrayImage(rgba, size);
+}
+
+function createRecordingTrayImage(glowStrength) {
+  const size = 32;
+  const rgba = Buffer.alloc(size * size * 4);
+  const cx = 15.5;
+  const cy = 15.5;
+  const outerGlowRadius = 15.8;
+  const coreRadius = 8.4 + glowStrength * 1.1;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+
+      // Soft pulsing red radial glow halo
+      if (d < outerGlowRadius) {
+        const norm = Math.max(0, 1 - d / outerGlowRadius);
+        const haloAlpha = Math.pow(norm, 1.45) * (0.58 + glowStrength * 0.36);
+        blendPixel(rgba, size, x, y, 239, 35, 60, haloAlpha);
+      }
+
+      // Outer luminous ring that brightens on peak pulse
+      const ringDist = Math.abs(d - (11.8 + glowStrength * 0.6));
+      if (ringDist < 2.0) {
+        const ringAlpha = Math.min(1, Math.max(0, 1.7 - ringDist)) * (0.45 + glowStrength * 0.45);
+        blendPixel(rgba, size, x, y, 255, 77, 79, ringAlpha);
+      }
+
+      // Vivid red recording beacon core
+      if (d < coreRadius + 1.0) {
+        const coreAlpha = Math.min(1, Math.max(0, coreRadius + 0.6 - d));
+        blendPixel(rgba, size, x, y, 239, 32, 32, coreAlpha);
+      }
+
+      // Bright inner glowing center highlight
+      const hlDist = Math.hypot(x - (cx - 2.0), y - (cy - 2.0));
+      if (hlDist < 5.2 && d < coreRadius) {
+        const hlAlpha = Math.pow(Math.max(0, 1 - hlDist / 5.2), 1.7) * (0.45 + glowStrength * 0.25);
+        blendPixel(rgba, size, x, y, 255, 196, 196, hlAlpha);
+      }
+    }
+  }
+  return buildNativeTrayImage(rgba, size);
+}
+
+function createPausedTrayImage() {
+  const size = 32;
+  const rgba = Buffer.alloc(size * size * 4);
+  const cx = 15.5;
+  const cy = 15.5;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < 15.2) {
+        blendPixel(rgba, size, x, y, 15, 23, 42, Math.min(1, Math.max(0, 15.2 - d)));
+      }
+      const ringDist = Math.abs(d - 12.2);
+      if (ringDist < 2.2) {
+        blendPixel(rgba, size, x, y, 245, 158, 11, Math.min(1, Math.max(0, 1.9 - ringDist)));
+      }
+      // Crisp amber pause bars
+      const inLeftBar = x >= 11 && x <= 14 && y >= 10 && y <= 21;
+      const inRightBar = x >= 17 && x <= 20 && y >= 10 && y <= 21;
+      if (inLeftBar || inRightBar) {
+        blendPixel(rgba, size, x, y, 251, 191, 36, 1);
+      }
+    }
+  }
+  return buildNativeTrayImage(rgba, size);
+}
+
+function ensureTrayIcons() {
+  if (trayIcons) return trayIcons;
+
+  // Use generated crisp watch dial as idle icon so it's never blank even if files are missing
+  let idleImg = null;
+  if (fs.existsSync(TRAY_ICON_PATH)) {
+    const fromDisk = nativeImage.createFromPath(TRAY_ICON_PATH);
+    if (!fromDisk.isEmpty()) {
+      idleImg =
+        process.platform === 'darwin'
+          ? fromDisk.resize({ width: 16, height: 16 })
+          : fromDisk;
+    }
+  }
+  if (!idleImg) {
+    idleImg = createIdleTrayImage();
+  }
+
+  trayIcons = {
+    idle: idleImg,
+    paused: createPausedTrayImage(),
+    recordingFrames: [
+      createRecordingTrayImage(0.2),
+      createRecordingTrayImage(0.65),
+      createRecordingTrayImage(1.0),
+      createRecordingTrayImage(0.65),
+    ],
+  };
+  return trayIcons;
+}
+
+function stopTrayPulse() {
+  if (trayPulseInterval) {
+    clearInterval(trayPulseInterval);
+    trayPulseInterval = null;
+  }
+}
+
+function updateTrayVisualState() {
+  if (!tray) return;
+  const icons = ensureTrayIcons();
+  const desiredMode = latestTimerState.active
+    ? latestTimerState.isPaused
+      ? 'paused'
+      : 'recording'
+    : 'idle';
+
+  if (desiredMode === currentTrayMode) return;
+  currentTrayMode = desiredMode;
+  stopTrayPulse();
+
+  if (desiredMode === 'recording') {
+    trayPulseFrame = 2; // Start on bright glowing red frame immediately
+    tray.setImage(icons.recordingFrames[trayPulseFrame]);
+    trayPulseInterval = setInterval(() => {
+      if (!tray || currentTrayMode !== 'recording') {
+        stopTrayPulse();
+        return;
+      }
+      trayPulseFrame = (trayPulseFrame + 1) % icons.recordingFrames.length;
+      tray.setImage(icons.recordingFrames[trayPulseFrame]);
+    }, 650);
+
+    if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.setOverlayIcon(icons.recordingFrames[2], 'Recording working hours');
+      } catch {
+        // Ignore on unsupported Windows shells
+      }
+    }
+  } else if (desiredMode === 'paused') {
+    tray.setImage(icons.paused);
+    if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.setOverlayIcon(icons.paused, 'Timer paused');
+      } catch {
+        // Ignore
+      }
+    }
+  } else {
+    tray.setImage(icons.idle);
+    if (process.platform === 'win32' && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.setOverlayIcon(null, '');
+      } catch {
+        // Ignore
+      }
+    }
+  }
+}
 
 function formatClock(totalSeconds) {
   const safe = Math.max(0, Math.floor(totalSeconds || 0));
@@ -295,21 +578,23 @@ function refreshTrayMenu() {
 }
 
 function createTray() {
-  const iconSource = fs.existsSync(TRAY_ICON_PATH) ? TRAY_ICON_PATH : ICON_PATH;
-  const img = nativeImage.createFromPath(iconSource).resize({ width: 18, height: 18 });
-  tray = new Tray(img);
+  const icons = ensureTrayIcons();
+  tray = new Tray(icons.idle);
+  currentTrayMode = 'idle';
   tray.on('click', () => showMainWindow());
+  updateTrayVisualState();
   refreshTrayMenu();
 }
 
 function createMainWindow() {
+  const windowIcon = fs.existsSync(ICON_PATH) ? ICON_PATH : ensureTrayIcons().idle;
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 940,
     minHeight: 620,
     title: 'Cadence',
-    icon: ICON_PATH,
+    icon: windowIcon,
     backgroundColor: '#020617',
     autoHideMenuBar: true,
     webPreferences: {
@@ -376,6 +661,7 @@ ipcMain.on('cadence:timer-state', (_event, state) => {
     miniWindow.webContents.send('cadence:timer-state-update', latestTimerState);
   }
 
+  updateTrayVisualState();
   refreshTrayMenu();
 });
 
@@ -427,6 +713,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    stopTrayPulse();
     if (localServer) {
       localServer.close();
       localServer = null;

@@ -11,11 +11,13 @@ import {
   PictureInPicture2,
   Play,
   Plus,
+  RotateCcw,
   Square,
   Trash2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { projectMatchesClient } from '../lib/analytics';
 import {
   formatCurrency,
   formatDecimalHours,
@@ -60,6 +62,7 @@ export function FocusWorkspaceView({
 }: FocusWorkspaceViewProps) {
   const {
     settings,
+    clients,
     projects,
     tasks,
     timeEntries,
@@ -110,6 +113,11 @@ export function FocusWorkspaceView({
   const [editClientTitleValue, setEditClientTitleValue] = useState('');
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
 
+  // Filters when viewing "All Projects"
+  const [allClientFilter, setAllClientFilter] = useState<string>('all');
+  const [allProjectFilter, setAllProjectFilter] = useState<string>('all');
+  const [newTaskProjectId, setNewTaskProjectId] = useState<string>('');
+
   // First-run onboarding form state
   const [firstClientName, setFirstClientName] = useState('');
   const [firstProjName, setFirstProjName] = useState('');
@@ -128,14 +136,59 @@ export function FocusWorkspaceView({
     [projects]
   );
 
-  // Always resolve a concrete project when projects exist so the workspace stays focused
+  const isAllScope = selectedProjectId === 'all';
+
   const selectedProject = useMemo(() => {
-    if (selectedProjectId !== 'all') {
-      const exact = projects.find((p) => p.id === selectedProjectId);
-      if (exact) return exact;
+    if (selectedProjectId === 'all') return null;
+    return projects.find((p) => p.id === selectedProjectId) || null;
+  }, [projects, selectedProjectId]);
+
+  // Available projects inside "All Projects" filter bar (narrowed by selected Client)
+  const allScopeAvailableProjects = useMemo(() => {
+    if (allClientFilter === 'all') return activeProjects;
+    return activeProjects.filter((p) =>
+      projectMatchesClient(p, allClientFilter, clients)
+    );
+  }, [activeProjects, allClientFilter, clients]);
+
+  useEffect(() => {
+    if (
+      allProjectFilter !== 'all' &&
+      !allScopeAvailableProjects.some((p) => p.id === allProjectFilter)
+    ) {
+      setAllProjectFilter('all');
     }
-    return activeProjects[0] || projects[0] || null;
-  }, [projects, activeProjects, selectedProjectId]);
+  }, [allScopeAvailableProjects, allProjectFilter]);
+
+  const resolvedNewTaskProjectId = useMemo(() => {
+    if (selectedProject) return selectedProject.id;
+    if (allProjectFilter !== 'all') return allProjectFilter;
+    if (
+      newTaskProjectId &&
+      allScopeAvailableProjects.some((p) => p.id === newTaskProjectId)
+    ) {
+      return newTaskProjectId;
+    }
+    return allScopeAvailableProjects[0]?.id || activeProjects[0]?.id || projects[0]?.id || '';
+  }, [selectedProject, allProjectFilter, newTaskProjectId, allScopeAvailableProjects, activeProjects, projects]);
+
+  // Set of project IDs currently in scope (single project OR filtered All Projects)
+  const scopedProjectIds = useMemo(() => {
+    if (selectedProject) {
+      return new Set<string>([selectedProject.id]);
+    }
+    if (allProjectFilter !== 'all') {
+      return new Set<string>([allProjectFilter]);
+    }
+    if (allClientFilter !== 'all') {
+      return new Set<string>(
+        projects
+          .filter((p) => projectMatchesClient(p, allClientFilter, clients))
+          .map((p) => p.id)
+      );
+    }
+    return null; // Unfiltered "All Projects"
+  }, [selectedProject, allProjectFilter, allClientFilter, projects, clients]);
 
   useEffect(() => {
     setEditingBilling(false);
@@ -153,17 +206,19 @@ export function FocusWorkspaceView({
       ? 'stopwatch'
       : draftMode;
 
-  // Lifetime tracked seconds for selected project (including live session)
+  // Lifetime tracked seconds for selected project or All scope (including live session)
   const selectedProjectTotalSeconds = useMemo(() => {
-    if (!selectedProject) return 0;
     const saved = timeEntries
-      .filter((e) => e.projectId === selectedProject.id)
+      .filter((e) => !scopedProjectIds || scopedProjectIds.has(e.projectId))
       .reduce((sum, e) => sum + e.durationSeconds, 0);
-    const live = activeTimer?.projectId === selectedProject.id ? elapsedSeconds : 0;
+    const live =
+      activeTimer && (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))
+        ? elapsedSeconds
+        : 0;
     return saved + live;
-  }, [selectedProject, timeEntries, activeTimer, elapsedSeconds]);
+  }, [scopedProjectIds, timeEntries, activeTimer, elapsedSeconds]);
 
-  // Project economics summary
+  // Project economics summary (single project mode)
   const projectEconomics = useMemo(() => {
     if (!selectedProject) return null;
     const totalHours = selectedProjectTotalSeconds / 3600;
@@ -181,11 +236,13 @@ export function FocusWorkspaceView({
     };
   }, [selectedProject, selectedProjectTotalSeconds]);
 
-  // All tasks for the selected project (open first, active task at top, done muted below)
+  // Tasks for the selected project or filtered All Projects (active projects only in All mode)
   const projectTasks = useMemo(() => {
-    if (!selectedProject) return [];
     return tasks
-      .filter((t) => t.projectId === selectedProject.id)
+      .filter((t) => {
+        if (scopedProjectIds) return scopedProjectIds.has(t.projectId);
+        return projectMap.get(t.projectId)?.status !== 'archived';
+      })
       .sort((a, b) => {
         const aRunning = activeTimer?.taskId === a.id ? 0 : 1;
         const bRunning = activeTimer?.taskId === b.id ? 0 : 1;
@@ -194,7 +251,7 @@ export function FocusWorkspaceView({
         if (a.status !== 'done' && b.status === 'done') return -1;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-  }, [tasks, selectedProject, activeTimer?.taskId]);
+  }, [tasks, scopedProjectIds, projectMap, activeTimer?.taskId]);
 
   const openTasks = useMemo(
     () => projectTasks.filter((t) => t.status !== 'done'),
@@ -221,16 +278,25 @@ export function FocusWorkspaceView({
     return map;
   }, [timeEntries, activeTimer, elapsedSeconds]);
 
-  // Today's recorded sessions only (for the Right Panel "Today's Activity")
+  // Today's recorded sessions scoped to selected project (or filtered All scope)
   const todayEntries = useMemo(
-    () => timeEntries.filter((e) => e.dateKey === todayKey),
-    [timeEntries, todayKey]
+    () =>
+      timeEntries.filter(
+        (e) =>
+          e.dateKey === todayKey &&
+          (!scopedProjectIds || scopedProjectIds.has(e.projectId))
+      ),
+    [timeEntries, todayKey, scopedProjectIds]
   );
 
   const todayTotalSeconds = useMemo(() => {
     const saved = todayEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
-    return saved + (activeTimer ? elapsedSeconds : 0);
-  }, [todayEntries, activeTimer, elapsedSeconds]);
+    const live =
+      activeTimer && (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))
+        ? elapsedSeconds
+        : 0;
+    return saved + live;
+  }, [todayEntries, activeTimer, scopedProjectIds, elapsedSeconds]);
 
   // Active timer display metadata
   const activeProject = activeTimer
@@ -272,7 +338,7 @@ export function FocusWorkspaceView({
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newTaskTitle.trim();
-    if (!title || !selectedProject) return;
+    if (!title || !resolvedNewTaskProjectId) return;
 
     const parsedHours = parseFloat(newTaskHours);
     const estimatedMinutes =
@@ -281,7 +347,7 @@ export function FocusWorkspaceView({
         : 0;
 
     await createTask({
-      projectId: selectedProject.id,
+      projectId: resolvedNewTaskProjectId,
       title,
       notes: '',
       priority: 'medium',
@@ -344,13 +410,17 @@ export function FocusWorkspaceView({
       return;
     }
 
-    const targetProject = selectedProject || activeProjects[0] || null;
+    const targetProject =
+      selectedProject ||
+      projectMap.get(resolvedNewTaskProjectId) ||
+      activeProjects[0] ||
+      null;
     const nextTask = targetProject
       ? openTasks.find((t) => t.projectId === targetProject.id)
-      : null;
+      : openTasks[0] || null;
 
     await startTimer({
-      projectId: targetProject?.id || '',
+      projectId: nextTask?.projectId || targetProject?.id || '',
       taskId: nextTask?.id || '',
       description:
         nextTask?.title ||
@@ -456,7 +526,7 @@ export function FocusWorkspaceView({
 
   // Right Panel: Minimalist Digital Focus Timer + Today's Activity
   const rightPanel = (
-    <aside className="w-full xl:w-[320px] 2xl:w-[344px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 dark:border-white/[0.07] bg-slate-50/50 dark:bg-[#0D1016] flex flex-col xl:min-h-screen">
+    <aside className="w-full xl:w-[320px] 2xl:w-[344px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/80 dark:border-white/[0.07] bg-slate-50/50 dark:bg-[#0D1016] flex flex-col xl:min-h-[calc(100vh-52px)]">
       {/* Digital Timer Block */}
       <div className="p-6 border-b border-slate-200/80 dark:border-white/[0.07]">
         {/* Mode Toggle + Pop-out Mini Timer */}
@@ -716,10 +786,10 @@ export function FocusWorkspaceView({
     </aside>
   );
 
-  // First-run minimal onboarding when no projects exist
-  if (!selectedProject) {
+  // First-run minimal onboarding when no projects exist at all
+  if (projects.length === 0) {
     return (
-      <div className="flex flex-col xl:flex-row min-h-[calc(100vh-56px)] lg:min-h-screen">
+      <div className="flex flex-col xl:flex-row min-h-[calc(100vh-52px)]">
         <div className="flex-1 min-w-0 px-6 sm:px-10 lg:px-14 py-10 lg:py-16">
           <div className="max-w-md mx-auto">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
@@ -858,12 +928,82 @@ export function FocusWorkspaceView({
   }
 
   return (
-    <div className="flex flex-col xl:flex-row min-h-[calc(100vh-56px)] lg:min-h-screen">
+    <div className="flex flex-col xl:flex-row min-h-[calc(100vh-52px)]">
       {/* Center Main Area: Distraction-Free Project Workspace */}
-      <div className="flex-1 min-w-0 px-6 sm:px-10 lg:px-14 py-8 lg:py-12">
+      <div className="flex-1 min-w-0 px-6 sm:px-10 lg:px-14 py-8 lg:py-10">
         <div className="max-w-[740px] mx-auto">
-          {/* Clean Project Header: Client > Project, Type/Value, Total Hours */}
-          <header className="pb-7 border-b border-slate-200/80 dark:border-white/[0.07]">
+          {/* Header: Either "All Projects" with Client/Project filters OR single Project header */}
+          {isAllScope || !selectedProject ? (
+            <header className="pb-7 border-b border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                    Workspace
+                  </p>
+                  <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                    All Projects
+                  </h1>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+                    {formatDecimalHours(selectedProjectTotalSeconds, 2)}
+                  </span>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {openTasks.length} open {openTasks.length === 1 ? 'task' : 'tasks'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Clean inline Client & Project filter bar */}
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <select
+                  aria-label="Filter focus tasks by client"
+                  value={allClientFilter}
+                  onChange={(e) => setAllClientFilter(e.target.value)}
+                  className="h-8 px-2.5 text-xs bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">All Clients ({clients.length})</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filter focus tasks by project"
+                  value={allProjectFilter}
+                  onChange={(e) => setAllProjectFilter(e.target.value)}
+                  className="h-8 px-2.5 text-xs bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">
+                    All Active Projects ({allScopeAvailableProjects.length})
+                  </option>
+                  {allScopeAvailableProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {allClientFilter === 'all' && p.client ? `${p.client} · ` : ''}
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+
+                {(allClientFilter !== 'all' || allProjectFilter !== 'all') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAllClientFilter('all');
+                      setAllProjectFilter('all');
+                    }}
+                    className="inline-flex items-center gap-1 px-2 h-8 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+            </header>
+          ) : (
+            <header className="pb-7 border-b border-slate-200/80 dark:border-white/[0.07]">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
               {editingClientTitle ? (
                 <form
@@ -1188,6 +1328,7 @@ export function FocusWorkspaceView({
               </form>
             )}
           </header>
+          )}
 
           {/* Simple To-Do List Section */}
           <section className="pt-7">
@@ -1196,6 +1337,21 @@ export function FocusWorkspaceView({
               onSubmit={(e) => void handleAddTask(e)}
               className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-1.5 rounded-xl bg-slate-50/90 dark:bg-[#12151D] border border-slate-200/80 dark:border-white/[0.08] focus-within:border-slate-300 dark:focus-within:border-white/20 transition-colors"
             >
+              {isAllScope && allProjectFilter === 'all' && allScopeAvailableProjects.length > 0 && (
+                <select
+                  aria-label="Project for new task"
+                  value={resolvedNewTaskProjectId}
+                  onChange={(e) => setNewTaskProjectId(e.target.value)}
+                  className="h-9 max-w-[160px] px-2.5 text-xs font-medium bg-white dark:bg-[#0D1016] text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-white/[0.08] rounded-lg focus:outline-none focus:border-blue-500 shrink-0"
+                >
+                  {allScopeAvailableProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <input
                 type="text"
                 maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
@@ -1272,7 +1428,9 @@ export function FocusWorkspaceView({
               {projectTasks.length === 0 ? (
                 <div className="py-16 text-center">
                   <p className="text-sm text-slate-500 dark:text-slate-400">
-                    No tasks in {selectedProject.name} yet.
+                    {selectedProject
+                      ? `No tasks in ${selectedProject.name} yet.`
+                      : 'No tasks match the current filter.'}
                   </p>
                   <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
                     Add a task above and click it to begin tracking time.
@@ -1388,6 +1546,23 @@ export function FocusWorkspaceView({
                               >
                                 {task.title}
                               </span>
+                              {isAllScope && (() => {
+                                const proj = projectMap.get(task.projectId);
+                                if (!proj) return null;
+                                return (
+                                  <span className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: proj.color }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">
+                                      {proj.client ? `${proj.client} · ` : ''}
+                                      {proj.name}
+                                    </span>
+                                  </span>
+                                );
+                              })()}
                             </button>
 
                             {/* Quiet tracked / estimate figure */}

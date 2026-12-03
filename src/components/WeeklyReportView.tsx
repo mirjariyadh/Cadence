@@ -50,7 +50,11 @@ const TASK_STATUS_LABEL: Record<TaskStatus | 'unassigned', string> = {
   unassigned: 'General',
 };
 
-export function WeeklyReportView() {
+interface WeeklyReportViewProps {
+  selectedProjectId: string | 'all';
+}
+
+export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
   const { isDark } = useTheme();
   const {
     settings,
@@ -62,6 +66,8 @@ export function WeeklyReportView() {
     saveWeeklySnapshot,
     deleteWeeklySnapshot,
   } = useWorkspace();
+
+  const isAllScope = selectedProjectId === 'all';
 
   const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
   const [dateCursor, setDateCursor] = useState<Date>(() => new Date());
@@ -95,6 +101,10 @@ export function WeeklyReportView() {
     [tasks]
   );
 
+  const scopedProject = !isAllScope ? projectMap.get(selectedProjectId) ?? null : null;
+  const effectiveClientId = isAllScope ? clientFilter : 'all';
+  const effectiveProjectId = isAllScope ? projectFilter : selectedProjectId;
+
   const hasUnassignedClientProjects = useMemo(
     () => projects.some((p) => projectMatchesClient(p, '__unassigned__', clients)),
     [projects, clients]
@@ -109,16 +119,16 @@ export function WeeklyReportView() {
   // Cascade: Available tasks / to-dos narrow by selected Client & Project
   const availableTasks = useMemo(() => {
     return tasks.filter((t) => {
-      if (projectFilter !== 'all') {
-        return t.projectId === projectFilter;
+      if (effectiveProjectId !== 'all') {
+        return t.projectId === effectiveProjectId;
       }
-      if (clientFilter !== 'all') {
+      if (effectiveClientId !== 'all') {
         const proj = projectMap.get(t.projectId);
-        return projectMatchesClient(proj, clientFilter, clients);
+        return projectMatchesClient(proj, effectiveClientId, clients);
       }
       return true;
     });
-  }, [tasks, projectFilter, clientFilter, projectMap, clients]);
+  }, [tasks, effectiveProjectId, effectiveClientId, projectMap, clients]);
 
   // Keep dependent filters valid when parent selection changes
   useEffect(() => {
@@ -146,8 +156,8 @@ export function WeeklyReportView() {
         periodMode,
         customStart,
         customEnd,
-        clientId: clientFilter,
-        projectId: projectFilter,
+        clientId: effectiveClientId,
+        projectId: effectiveProjectId,
         taskId: taskFilter,
         workType: workTypeFilter,
         billable: billableFilter,
@@ -164,8 +174,8 @@ export function WeeklyReportView() {
       periodMode,
       customStart,
       customEnd,
-      clientFilter,
-      projectFilter,
+      effectiveClientId,
+      effectiveProjectId,
       taskFilter,
       workTypeFilter,
       billableFilter,
@@ -176,8 +186,7 @@ export function WeeklyReportView() {
   );
 
   const hasActiveFilters =
-    clientFilter !== 'all' ||
-    projectFilter !== 'all' ||
+    (isAllScope && (clientFilter !== 'all' || projectFilter !== 'all')) ||
     taskFilter !== 'all' ||
     workTypeFilter !== 'all' ||
     billableFilter !== 'all' ||
@@ -185,8 +194,10 @@ export function WeeklyReportView() {
     searchQuery.trim().length > 0;
 
   const resetAllFilters = () => {
-    setClientFilter('all');
-    setProjectFilter('all');
+    if (isAllScope) {
+      setClientFilter('all');
+      setProjectFilter('all');
+    }
     setTaskFilter('all');
     setWorkTypeFilter('all');
     setBillableFilter('all');
@@ -268,18 +279,42 @@ export function WeeklyReportView() {
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              {report.isFiltered
-                ? 'Filtered Productivity & Billing Report'
-                : periodMode === 'week'
-                  ? 'Automated Weekly Productivity Report'
-                  : periodMode === 'month'
-                    ? 'Monthly Productivity Report'
-                    : periodMode === 'custom'
-                      ? 'Custom Range Productivity Report'
-                      : 'All-Time Productivity Report'}
-              {settings?.displayName ? ` · ${settings.displayName}` : ''}
-            </p>
+            {!isAllScope && scopedProject ? (
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+                <span
+                  className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                  style={{ backgroundColor: scopedProject.color }}
+                  aria-hidden="true"
+                />
+                <span>
+                  {scopedProject.client ? `${scopedProject.client} › ` : ''}
+                  {scopedProject.name}
+                </span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {periodMode === 'week'
+                    ? 'Weekly Report'
+                    : periodMode === 'month'
+                      ? 'Monthly Report'
+                      : periodMode === 'custom'
+                        ? 'Custom Range Report'
+                        : 'All-Time Report'}
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {report.isFiltered
+                  ? 'Filtered Productivity & Billing Report'
+                  : periodMode === 'week'
+                    ? 'Automated Weekly Productivity Report'
+                    : periodMode === 'month'
+                      ? 'Monthly Productivity Report'
+                      : periodMode === 'custom'
+                        ? 'Custom Range Productivity Report'
+                        : 'All-Time Productivity Report'}
+                {settings?.displayName ? ` · ${settings.displayName}` : ''}
+              </p>
+            )}
             <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1">
               {report.weekLabel}
             </h2>
@@ -435,57 +470,61 @@ export function WeeklyReportView() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {/* Client Filter */}
-            <div>
-              <label
-                htmlFor="report-filter-client"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-              >
-                Client
-              </label>
-              <select
-                id="report-filter-client"
-                value={clientFilter}
-                onChange={(e) => setClientFilter(e.target.value)}
-                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              >
-                <option value="all">All Clients ({clients.length})</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-                {hasUnassignedClientProjects && (
-                  <option value="__unassigned__">Other / Unassigned</option>
-                )}
-              </select>
-            </div>
+            {isAllScope && (
+              <>
+                {/* Client Filter */}
+                <div>
+                  <label
+                    htmlFor="report-filter-client"
+                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                  >
+                    Client
+                  </label>
+                  <select
+                    id="report-filter-client"
+                    value={clientFilter}
+                    onChange={(e) => setClientFilter(e.target.value)}
+                    className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    <option value="all">All Clients ({clients.length})</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                    {hasUnassignedClientProjects && (
+                      <option value="__unassigned__">Other / Unassigned</option>
+                    )}
+                  </select>
+                </div>
 
-            {/* Project Filter */}
-            <div>
-              <label
-                htmlFor="report-filter-project"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
-              >
-                Project
-              </label>
-              <select
-                id="report-filter-project"
-                value={projectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              >
-                <option value="all">
-                  All Projects ({availableProjects.length})
-                </option>
-                {availableProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+                {/* Project Filter */}
+                <div>
+                  <label
+                    htmlFor="report-filter-project"
+                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                  >
+                    Project
+                  </label>
+                  <select
+                    id="report-filter-project"
+                    value={projectFilter}
+                    onChange={(e) => setProjectFilter(e.target.value)}
+                    className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    <option value="all">
+                      All Projects ({availableProjects.length})
+                    </option>
+                    {availableProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
 
             {/* Task / To-do Filter */}
             <div>
@@ -507,7 +546,7 @@ export function WeeklyReportView() {
                   const p = projectMap.get(t.projectId);
                   return (
                     <option key={t.id} value={t.id}>
-                      {projectFilter === 'all' && p ? `${p.name} · ` : ''}
+                      {effectiveProjectId === 'all' && p ? `${p.name} · ` : ''}
                       {t.title}
                     </option>
                   );

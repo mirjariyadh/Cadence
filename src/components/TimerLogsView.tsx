@@ -1,19 +1,26 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pause,
   Pencil,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Square,
   Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  getMonthBounds,
+  getWeekBounds,
+  projectMatchesClient,
+} from '../lib/analytics';
+import {
   formatDayHeading,
   formatHoursMinutes,
   formatTimeRange,
   formatTimerClock,
+  toDateKey,
 } from '../lib/formatters';
 import {
   FIELD_LIMITS,
@@ -23,7 +30,10 @@ import {
   type WorkType,
 } from '../types/models';
 
+type LogDateRange = 'all' | 'today' | 'week' | 'month' | 'custom';
+
 interface TimerLogsViewProps {
+  selectedProjectId: string | 'all';
   onOpenManualEntry: (entry: TimeEntry | null) => void;
 }
 
@@ -33,8 +43,13 @@ const TIMER_MODES: Array<{ id: TimerMode; label: string; targetSeconds: number |
   { id: 'focus_50', label: '50m Deep Focus', targetSeconds: 50 * 60 },
 ];
 
-export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
+export function TimerLogsView({
+  selectedProjectId,
+  onOpenManualEntry,
+}: TimerLogsViewProps) {
   const {
+    settings,
+    clients,
     projects,
     tasks,
     timeEntries,
@@ -49,10 +64,20 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
     deleteEntry,
   } = useWorkspace();
 
+  const isAllScope = selectedProjectId === 'all';
+
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
     [projects]
   );
+
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+  const taskMap = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+
+  const scopedProject = !isAllScope ? projectMap.get(selectedProjectId) ?? null : null;
 
   // Draft timer fields when idle
   const [draftProjectId, setDraftProjectId] = useState('');
@@ -65,13 +90,47 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
 
   // Filters for time log table
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterClient, setFilterClient] = useState('all');
   const [filterProject, setFilterProject] = useState('all');
   const [filterCategory, setFilterCategory] = useState<'all' | WorkType>('all');
+  const [dateRange, setDateRange] = useState<LogDateRange>('all');
+  const [customStart, setCustomStart] = useState<string>(
+    () => getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey
+  );
+  const [customEnd, setCustomEnd] = useState<string>(
+    () => getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
+  );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const hasUnassignedClientProjects = useMemo(
+    () => projects.some((p) => projectMatchesClient(p, '__unassigned__', clients)),
+    [projects, clients]
+  );
+
+  const availableFilterProjects = useMemo(() => {
+    if (filterClient === 'all') return projects;
+    return projects.filter((p) => projectMatchesClient(p, filterClient, clients));
+  }, [projects, filterClient, clients]);
+
+  useEffect(() => {
+    if (
+      filterProject !== 'all' &&
+      !availableFilterProjects.some((p) => p.id === filterProject)
+    ) {
+      setFilterProject('all');
+    }
+  }, [availableFilterProjects, filterProject]);
+
+  // Clear draft task when sidebar project scope changes
+  useEffect(() => {
+    setDraftTaskId('');
+  }, [selectedProjectId]);
 
   const currentProjectId = activeTimer
     ? activeTimer.projectId
-    : draftProjectId || activeProjects[0]?.id || '';
+    : !isAllScope
+      ? selectedProjectId
+      : draftProjectId || activeProjects[0]?.id || '';
   const currentTaskId = activeTimer ? activeTimer.taskId : draftTaskId;
   const currentDesc = activeTimer
     ? liveDescDraft ?? activeTimer.description
@@ -84,12 +143,6 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
     () => tasks.filter((t) => t.projectId === currentProjectId && t.status !== 'done'),
     [tasks, currentProjectId]
   );
-
-  const projectMap = useMemo(
-    () => new Map(projects.map((p) => [p.id, p])),
-    [projects]
-  );
-  const taskMap = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
   const activeModeConfig = TIMER_MODES.find((m) => m.id === currentMode) ?? TIMER_MODES[0];
   const focusTargetSeconds = activeModeConfig.targetSeconds;
@@ -142,23 +195,85 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
     });
   };
 
+  const dateBounds = useMemo(() => {
+    const now = new Date();
+    if (dateRange === 'today') {
+      const todayKey = toDateKey(now);
+      return { startKey: todayKey, endKey: todayKey };
+    }
+    if (dateRange === 'week') {
+      const b = getWeekBounds(now, settings?.workweekStart ?? 'monday');
+      return { startKey: b.startKey, endKey: b.endKey };
+    }
+    if (dateRange === 'month') {
+      const b = getMonthBounds(now);
+      return { startKey: b.startKey, endKey: b.endKey };
+    }
+    if (dateRange === 'custom') {
+      const startKey = customStart <= customEnd ? customStart : customEnd;
+      const endKey = customStart <= customEnd ? customEnd : customStart;
+      return { startKey, endKey };
+    }
+    return null;
+  }, [dateRange, customStart, customEnd, settings?.workweekStart]);
+
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return timeEntries.filter((entry) => {
-      if (filterProject !== 'all' && entry.projectId !== filterProject) return false;
+      if (!isAllScope) {
+        if (entry.projectId !== selectedProjectId) return false;
+      } else {
+        if (filterProject !== 'all' && entry.projectId !== filterProject) return false;
+        if (filterClient !== 'all') {
+          const proj = projectMap.get(entry.projectId);
+          if (!projectMatchesClient(proj, filterClient, clients)) return false;
+        }
+      }
       if (filterCategory !== 'all' && entry.workType !== filterCategory) return false;
+      if (dateBounds && (entry.dateKey < dateBounds.startKey || entry.dateKey > dateBounds.endKey)) {
+        return false;
+      }
       if (q) {
-        const projName = projectMap.get(entry.projectId)?.name.toLowerCase() ?? '';
+        const proj = projectMap.get(entry.projectId);
+        const projName = proj?.name.toLowerCase() ?? '';
+        const clientName = proj?.client?.toLowerCase() ?? '';
         const taskTitle = entry.taskId ? taskMap.get(entry.taskId)?.title.toLowerCase() ?? '' : '';
         const matches =
           entry.description.toLowerCase().includes(q) ||
           projName.includes(q) ||
+          clientName.includes(q) ||
           taskTitle.includes(q);
         if (!matches) return false;
       }
       return true;
     });
-  }, [timeEntries, searchQuery, filterProject, filterCategory, projectMap, taskMap]);
+  }, [
+    timeEntries,
+    isAllScope,
+    selectedProjectId,
+    searchQuery,
+    filterClient,
+    filterProject,
+    filterCategory,
+    dateBounds,
+    projectMap,
+    taskMap,
+    clients,
+  ]);
+
+  const hasActiveFilters =
+    (isAllScope && (filterClient !== 'all' || filterProject !== 'all')) ||
+    filterCategory !== 'all' ||
+    dateRange !== 'all' ||
+    searchQuery.trim().length > 0;
+
+  const resetFilters = () => {
+    setFilterClient('all');
+    setFilterProject('all');
+    setFilterCategory('all');
+    setDateRange('all');
+    setSearchQuery('');
+  };
 
   const groupedByDay = useMemo(() => {
     const groups = new Map<string, { dateKey: string; totalSeconds: number; entries: TimeEntry[] }>();
@@ -314,21 +429,32 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
             <label htmlFor="timer-project" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
               Project
             </label>
-            <select
-              id="timer-project"
-              value={currentProjectId}
-              onChange={(e) =>
-                handleMetaUpdate({ projectId: e.target.value, taskId: '' })
-              }
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-            >
-              {activeProjects.length === 0 && <option value="">Default General Work</option>}
-              {activeProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            {!isAllScope && !activeTimer && scopedProject ? (
+              <div className="w-full min-h-[40px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800/60 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700/80 rounded-lg flex items-center gap-2 truncate">
+                <span
+                  className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                  style={{ backgroundColor: scopedProject.color }}
+                  aria-hidden="true"
+                />
+                <span className="truncate font-medium">{scopedProject.name}</span>
+              </div>
+            ) : (
+              <select
+                id="timer-project"
+                value={currentProjectId}
+                onChange={(e) =>
+                  handleMetaUpdate({ projectId: e.target.value, taskId: '' })
+                }
+                className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              >
+                {activeProjects.length === 0 && <option value="">Default General Work</option>}
+                {activeProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className="md:col-span-2">
@@ -393,59 +519,146 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
 
       {/* Filterable Time Logs Table */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Time Log Ledger</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              {filteredEntries.length} {filteredEntries.length === 1 ? 'session' : 'sessions'} · Total{' '}
-              <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
-                {formatHoursMinutes(
-                  filteredEntries.reduce((s, e) => s + e.durationSeconds, 0)
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Time Log Ledger
+                </h2>
+                {!isAllScope && scopedProject && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span
+                      className="w-2 h-2 rounded-[2px] shrink-0"
+                      style={{ backgroundColor: scopedProject.color }}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {scopedProject.client ? `${scopedProject.client} › ` : ''}
+                      {scopedProject.name}
+                    </span>
+                  </span>
                 )}
-              </span>
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search notes or projects..."
-                className="min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 w-48"
-              />
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {filteredEntries.length} {filteredEntries.length === 1 ? 'session' : 'sessions'} · Total{' '}
+                <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
+                  {formatHoursMinutes(
+                    filteredEntries.reduce((s, e) => s + e.durationSeconds, 0)
+                  )}
+                </span>
+              </p>
             </div>
 
-            <select
-              aria-label="Filter logs by project"
-              value={filterProject}
-              onChange={(e) => setFilterProject(e.target.value)}
-              className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-            >
-              <option value="all">All Projects</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={isAllScope ? 'Search notes, projects...' : 'Search notes or tasks...'}
+                  className="min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 w-44 sm:w-48"
+                />
+              </div>
 
-            <select
-              aria-label="Filter logs by category"
-              value={filterCategory}
-              onChange={(e) => setFilterCategory(e.target.value as 'all' | WorkType)}
-              className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-            >
-              <option value="all">All Categories</option>
-              {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
-                <option key={key} value={key}>
-                  {WORK_TYPE_META[key].shortLabel}
-                </option>
-              ))}
-            </select>
+              {isAllScope && (
+                <>
+                  <select
+                    aria-label="Filter logs by client"
+                    value={filterClient}
+                    onChange={(e) => setFilterClient(e.target.value)}
+                    className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    <option value="all">All Clients</option>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                    {hasUnassignedClientProjects && (
+                      <option value="__unassigned__">Other / Unassigned</option>
+                    )}
+                  </select>
+
+                  <select
+                    aria-label="Filter logs by project"
+                    value={filterProject}
+                    onChange={(e) => setFilterProject(e.target.value)}
+                    className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    <option value="all">All Projects</option>
+                    {availableFilterProjects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {filterClient === 'all' && p.client ? `${p.client} · ` : ''}
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+
+              <select
+                aria-label="Filter logs by date range"
+                value={dateRange}
+                onChange={(e) => setDateRange(e.target.value as LogDateRange)}
+                className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              >
+                <option value="all">All Dates</option>
+                <option value="today">Today</option>
+                <option value="week">This Week</option>
+                <option value="month">This Month</option>
+                <option value="custom">Custom Range</option>
+              </select>
+
+              <select
+                aria-label="Filter logs by category"
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value as 'all' | WorkType)}
+                className="min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              >
+                <option value="all">All Categories</option>
+                {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
+                  <option key={key} value={key}>
+                    {WORK_TYPE_META[key].shortLabel}
+                  </option>
+                ))}
+              </select>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
+
+          {dateRange === 'custom' && (
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <span className="text-xs text-slate-500 dark:text-slate-400">Date range:</span>
+              <input
+                type="date"
+                aria-label="Filter logs start date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="min-h-[34px] px-2.5 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+              />
+              <span className="text-xs text-slate-400">to</span>
+              <input
+                type="date"
+                aria-label="Filter logs end date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="min-h-[34px] px-2.5 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+              />
+            </div>
+          )}
         </div>
 
         {groupedByDay.length === 0 ? (
@@ -453,7 +666,9 @@ export function TimerLogsView({ onOpenManualEntry }: TimerLogsViewProps) {
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
               {timeEntries.length === 0
                 ? 'No working hours logged yet.'
-                : 'No entries match your active filters.'}
+                : !isAllScope && !hasActiveFilters && scopedProject
+                  ? `No sessions logged for ${scopedProject.name} yet.`
+                  : 'No entries match your active filters.'}
             </p>
             <button
               type="button"

@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Menu, X } from 'lucide-react';
+import {
+  BarChart3,
+  Bell,
+  Clock,
+  LayoutDashboard,
+  Menu,
+  Watch,
+  X,
+} from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
@@ -15,6 +23,17 @@ import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
 import type { Task, TimeEntry, WorkspaceTab } from './types/models';
+
+const TOP_WORKSPACE_TABS: Array<{
+  id: WorkspaceTab;
+  label: string;
+  icon: typeof Watch;
+}> = [
+  { id: 'focus', label: 'Focus Watch', icon: Watch },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'timer', label: 'Time Logs', icon: Clock },
+  { id: 'reports', label: 'Reports', icon: BarChart3 },
+];
 
 function WorkspaceShell() {
   const {
@@ -38,29 +57,20 @@ function WorkspaceShell() {
   const [popoutTriggerNonce, setPopoutTriggerNonce] = useState(0);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
 
-  const activeProjects = useMemo(
-    () => projects.filter((p) => p.status === 'active'),
-    [projects]
-  );
-
-  // Keep selectedProjectId valid if a project is created or deleted (allow viewing archived projects)
+  // Preserve 'all' explicitly; only fall back to 'all' if a specific selected project was deleted
   useEffect(() => {
-    if (projects.length === 0) {
-      if (selectedProjectId !== 'all') setSelectedProjectId('all');
-      return;
+    if (selectedProjectId === 'all') return;
+    if (!projects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId('all');
     }
-    const exists = projects.some((p) => p.id === selectedProjectId);
-    if (!exists) {
-      setSelectedProjectId(activeProjects[0]?.id || projects[0].id);
-    }
-  }, [projects, activeProjects, selectedProjectId]);
+  }, [projects, selectedProjectId]);
 
   const selectedProject = useMemo(
     () =>
       selectedProjectId === 'all'
-        ? activeProjects[0] || projects[0] || null
+        ? null
         : projects.find((p) => p.id === selectedProjectId) || null,
-    [projects, activeProjects, selectedProjectId]
+    [projects, selectedProjectId]
   );
 
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
@@ -84,7 +94,6 @@ function WorkspaceShell() {
   return (
     <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-slate-100 transition-colors">
       <Sidebar
-        activeTab={activeTab}
         selectedProjectId={selectedProjectId}
         onSelectTab={setActiveTab}
         onSelectProject={setSelectedProjectId}
@@ -94,33 +103,94 @@ function WorkspaceShell() {
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Minimal Mobile-Only Top Bar (Desktop stays completely distraction-free) */}
-        <header className="lg:hidden h-14 px-4 border-b border-slate-200/80 dark:border-white/[0.07] bg-white dark:bg-[#0B0D12] flex items-center justify-between gap-3 shrink-0 no-print">
-          <div className="flex items-center gap-2.5 min-w-0">
+        {/* Top Workspace Horizontal Navigation Tabs */}
+        <header className="sticky top-0 z-30 h-[52px] px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-4 shrink-0 no-print">
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0 h-full overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="p-1.5 -ml-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md"
+              className="lg:hidden p-1.5 -ml-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <span className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-              {activeTab === 'focus' && selectedProject
-                ? selectedProject.name
-                : 'Cadence'}
-            </span>
+
+            <nav
+              className="flex items-center gap-1 sm:gap-2 h-full"
+              aria-label="Workspace sections"
+            >
+              {TOP_WORKSPACE_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`relative h-full inline-flex items-center gap-2 px-2.5 sm:px-3 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? 'text-slate-900 dark:text-slate-100'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isActive
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : 'text-slate-400 dark:text-slate-500'
+                      }`}
+                    />
+                    <span>{tab.label}</span>
+                    {isActive && (
+                      <span
+                        className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {activeTimer && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('focus')}
-              className="font-mono tabular-nums text-xs font-medium text-blue-600 dark:text-blue-400"
-            >
-              {formatTimerClock(elapsedSeconds)}
-            </button>
-          )}
+          {/* Right Context Indicator: Selected Project or All Projects + Live Timer */}
+          <div className="hidden sm:flex items-center gap-3 shrink-0 text-xs">
+            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 max-w-[240px]">
+              {selectedProject ? (
+                <>
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: selectedProject.color }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                    {selectedProject.name}
+                  </span>
+                </>
+              ) : (
+                <span className="truncate font-medium text-slate-600 dark:text-slate-300">
+                  All Projects
+                </span>
+              )}
+            </div>
+
+            {activeTimer && activeTab !== 'focus' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('focus')}
+                className="inline-flex items-center gap-1.5 font-mono tabular-nums text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    activeTimer.isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'
+                  }`}
+                  aria-hidden="true"
+                />
+                {formatTimerClock(elapsedSeconds)}
+              </button>
+            )}
+          </div>
         </header>
 
         {/* Main Viewport */}
@@ -136,23 +206,29 @@ function WorkspaceShell() {
           )}
 
           {activeTab !== 'focus' && (
-            <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-10 pb-24">
+            <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24">
               {activeTab === 'overview' && (
                 <OverviewView
+                  selectedProjectId={selectedProjectId}
                   onNavigate={setActiveTab}
                   onOpenManualEntry={handleOpenManualEntry}
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
                 />
               )}
               {activeTab === 'timer' && (
-                <TimerLogsView onOpenManualEntry={handleOpenManualEntry} />
+                <TimerLogsView
+                  selectedProjectId={selectedProjectId}
+                  onOpenManualEntry={handleOpenManualEntry}
+                />
               )}
               {activeTab === 'projects' && (
                 <ProjectsTasksView
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
                 />
               )}
-              {activeTab === 'reports' && <WeeklyReportView />}
+              {activeTab === 'reports' && (
+                <WeeklyReportView selectedProjectId={selectedProjectId} />
+              )}
             </div>
           )}
         </main>
@@ -169,7 +245,7 @@ function WorkspaceShell() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-4 right-4 z-50 w-72 bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 no-print"
+          className="fixed top-16 right-4 z-50 w-72 bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 no-print"
         >
           <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
           <div className="flex-1 min-w-0">

@@ -50,6 +50,10 @@ jobs:
         run: |
           rm -rf desktop/renderer
           cp -r dist desktop/renderer
+          mkdir -p desktop/build
+          if [ ! -f desktop/build/icon.png ] && [ -f public/pwa-512x512.png ]; then
+            cp public/pwa-512x512.png desktop/build/icon.png
+          fi
 
       - name: Install Electron desktop dependencies
         working-directory: desktop
