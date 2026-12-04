@@ -27,6 +27,8 @@ export const FIELD_LIMITS = {
   MAX_ESTIMATED_MINUTES: 100000,
   MIN_DURATION_SECONDS: 1,
   MAX_DURATION_SECONDS: 86400,
+  BACKUP_PATH_MAX: 400,
+  BACKUP_FILENAME_MAX: 120,
 } as const;
 
 export const WORK_TYPE_META: Record<
@@ -62,6 +64,8 @@ export interface UserSettings {
   notificationSoundPreset: NotificationSoundPreset;
   notificationVolume: number; // 0-100
   reminderIntervalMinutes: number; // 0 = 25m Focus end only
+  jsonBackupPath: string; // Optional default folder path for JSON import/export
+  jsonBackupFileName: string; // Default JSON backup filename (supports {date})
   createdAt?: string;
   updatedAt?: string;
 }
@@ -70,6 +74,7 @@ export interface Client {
   id: string;
   userId: string;
   name: string;
+  sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -102,6 +107,7 @@ export interface Task {
   estimatedMinutes: number;
   dueDate: string; // YYYY-MM-DD or ''
   completedAt: string; // ISO string or ''
+  sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
 }

@@ -4,6 +4,7 @@ import {
   CloudDownload,
   CloudUpload,
   Download,
+  FolderOpen,
   LogOut,
   Monitor,
   Moon,
@@ -27,6 +28,12 @@ import {
   saveBackupToDrive,
   type DriveBackupFile,
 } from '../lib/googleDriveService';
+import {
+  cleanBackupFileNameTemplate,
+  cleanBackupPath,
+  DEFAULT_JSON_BACKUP_FILENAME,
+  resolveBackupFileName,
+} from '../lib/localStorageService';
 import {
   NOTIFICATION_SOUND_OPTIONS,
   playNotificationSound,
@@ -72,13 +79,17 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     useState<NotificationSoundPreset>('chime');
   const [notificationVolume, setNotificationVolume] = useState(70);
   const [reminderIntervalMinutes, setReminderIntervalMinutes] = useState(0);
+  const [jsonBackupPath, setJsonBackupPath] = useState('');
+  const [jsonBackupFileName, setJsonBackupFileName] = useState(DEFAULT_JSON_BACKUP_FILENAME);
   const [saving, setSaving] = useState(false);
 
   // Local JSON backup notice
+  const [backupBusy, setBackupBusy] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const isDesktopBackupSupported = Boolean(window.cadenceDesktop?.exportJsonBackup);
 
   // Optional Google Drive Backup state
   const [driveUser, setDriveUser] = useState<User | null>(null);
@@ -116,6 +127,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setNotificationSoundPreset(settings.notificationSoundPreset);
     setNotificationVolume(settings.notificationVolume);
     setReminderIntervalMinutes(settings.reminderIntervalMinutes);
+    setJsonBackupPath(settings.jsonBackupPath || '');
+    setJsonBackupFileName(settings.jsonBackupFileName || DEFAULT_JSON_BACKUP_FILENAME);
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -144,39 +157,150 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
   if (!open) return null;
 
+  const buildSettingsPayload = (
+    overridePath?: string,
+    overrideFileName?: string
+  ) => ({
+    displayName: displayName.trim() || 'Personal Workspace',
+    weeklyTargetHours: Number(weeklyTargetHours) || 40,
+    dailyTargetHours: Number(dailyTargetHours) || 8,
+    defaultHourlyRate: Number(defaultHourlyRate) || 0,
+    workweekStart,
+    notificationSoundEnabled,
+    notificationSoundPreset,
+    notificationVolume,
+    reminderIntervalMinutes,
+    jsonBackupPath: cleanBackupPath(overridePath ?? jsonBackupPath),
+    jsonBackupFileName: cleanBackupFileNameTemplate(overrideFileName ?? jsonBackupFileName),
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await updateSettings({
-        displayName: displayName.trim() || 'Personal Workspace',
-        weeklyTargetHours: Number(weeklyTargetHours) || 40,
-        dailyTargetHours: Number(dailyTargetHours) || 8,
-        defaultHourlyRate: Number(defaultHourlyRate) || 0,
-        workweekStart,
-        notificationSoundEnabled,
-        notificationSoundPreset,
-        notificationVolume,
-        reminderIntervalMinutes,
-      });
+      await updateSettings(buildSettingsPayload());
       onClose();
     } finally {
       setSaving(false);
     }
   };
 
-  const handleExportBackup = () => {
+  const handlePickBackupFolder = async () => {
+    if (!window.cadenceDesktop?.pickBackupFolder) return;
+    setBackupBusy(true);
+    try {
+      const result = await window.cadenceDesktop.pickBackupFolder(jsonBackupPath);
+      if (!result.canceled && result.path) {
+        setJsonBackupPath(result.path);
+        await updateSettings(buildSettingsPayload(result.path, jsonBackupFileName));
+        setBackupNotice({
+          type: 'ok',
+          text: `Default folder set to ${result.path}`,
+        });
+      }
+    } catch {
+      setBackupNotice({
+        type: 'err',
+        text: 'Could not open folder selector.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleExportBackup = async (forceSaveAs = false) => {
+    const cleanPath = cleanBackupPath(jsonBackupPath);
+    const cleanTemplate = cleanBackupFileNameTemplate(jsonBackupFileName);
+    const resolvedName = resolveBackupFileName(cleanTemplate);
+
+    await updateSettings(buildSettingsPayload(cleanPath, cleanTemplate));
     const json = exportWorkspaceJson();
+
+    if (window.cadenceDesktop?.exportJsonBackup) {
+      setBackupBusy(true);
+      try {
+        const res = await window.cadenceDesktop.exportJsonBackup({
+          jsonText: json,
+          defaultDir: cleanPath,
+          fileName: resolvedName,
+          directSave: Boolean(!forceSaveAs && cleanPath),
+        });
+        if (res.canceled) return;
+        if (res.error) {
+          setBackupNotice({ type: 'err', text: res.error });
+          return;
+        }
+        setBackupNotice({
+          type: 'ok',
+          text: res.savedPath
+            ? `Backup saved to ${res.savedPath}`
+            : `Backup saved as ${resolvedName}.`,
+        });
+      } catch {
+        setBackupNotice({
+          type: 'err',
+          text: 'Could not export JSON backup file.',
+        });
+      } finally {
+        setBackupBusy(false);
+      }
+      return;
+    }
+
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `cadence-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = resolvedName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setBackupNotice({ type: 'ok', text: 'Backup downloaded as JSON.' });
+    setBackupNotice({ type: 'ok', text: `Backup downloaded as "${resolvedName}".` });
+  };
+
+  const handleImportClick = async () => {
+    const cleanPath = cleanBackupPath(jsonBackupPath);
+    const cleanTemplate = cleanBackupFileNameTemplate(jsonBackupFileName);
+    const resolvedName = resolveBackupFileName(cleanTemplate);
+
+    await updateSettings(buildSettingsPayload(cleanPath, cleanTemplate));
+
+    if (window.cadenceDesktop?.importJsonBackup) {
+      setBackupBusy(true);
+      try {
+        const res = await window.cadenceDesktop.importJsonBackup({
+          defaultDir: cleanPath,
+          fileName: resolvedName,
+          directLoad: false,
+        });
+        if (res.canceled) return;
+        if (res.error || typeof res.jsonText !== 'string') {
+          setBackupNotice({
+            type: 'err',
+            text: res.error || 'Could not read selected JSON backup file.',
+          });
+          return;
+        }
+        importWorkspaceJson(res.jsonText);
+        setBackupNotice({
+          type: 'ok',
+          text: res.filePath
+            ? `Workspace restored from ${res.filePath}`
+            : 'Workspace restored from local JSON backup.',
+        });
+      } catch {
+        setBackupNotice({
+          type: 'err',
+          text: 'Could not import file. Select a valid Cadence JSON backup.',
+        });
+      } finally {
+        setBackupBusy(false);
+      }
+      return;
+    }
+
+    fileInputRef.current?.click();
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -185,7 +309,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     try {
       const text = await file.text();
       importWorkspaceJson(text);
-      setBackupNotice({ type: 'ok', text: 'Workspace restored from local JSON backup.' });
+      setBackupNotice({ type: 'ok', text: `Workspace restored from "${file.name}".` });
     } catch {
       setBackupNotice({
         type: 'err',
@@ -752,23 +876,105 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           </div>
 
           {/* Local JSON File Backup & Restore */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Local File Backup (No Sign-In Needed)
-            </p>
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Local JSON Backup (No Sign-In Needed)
+              </p>
+              {isDesktopBackupSupported && jsonBackupPath.trim() && (
+                <button
+                  type="button"
+                  disabled={backupBusy}
+                  onClick={() => void handleExportBackup(true)}
+                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-50 whitespace-nowrap"
+                >
+                  Save As...
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label
+                  htmlFor="settings-backup-path"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Default Folder Path
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="settings-backup-path"
+                    type="text"
+                    maxLength={FIELD_LIMITS.BACKUP_PATH_MAX}
+                    value={jsonBackupPath}
+                    onChange={(e) => setJsonBackupPath(e.target.value)}
+                    placeholder={
+                      isDesktopBackupSupported
+                        ? 'Select or enter folder path (e.g. Documents/Cadence)'
+                        : 'Optional folder path (used on Desktop app)'
+                    }
+                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  />
+                  {isDesktopBackupSupported && (
+                    <button
+                      type="button"
+                      disabled={backupBusy}
+                      onClick={() => void handlePickBackupFolder()}
+                      className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Browse</span>
+                    </button>
+                  )}
+                </div>
+                {!isDesktopBackupSupported && (
+                  <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                    Used automatically by the desktop app; browsers save downloads to your default Downloads folder.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-backup-filename"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Default File Name
+                </label>
+                <input
+                  id="settings-backup-filename"
+                  type="text"
+                  maxLength={FIELD_LIMITS.BACKUP_FILENAME_MAX}
+                  value={jsonBackupFileName}
+                  onChange={(e) => setJsonBackupFileName(e.target.value)}
+                  placeholder={DEFAULT_JSON_BACKUP_FILENAME}
+                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                />
+                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  File:{' '}
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    {resolveBackupFileName(jsonBackupFileName)}
+                  </span>{' '}
+                  · Tip: use <span className="font-mono">{'{date}'}</span> for today&apos;s date
+                </p>
+              </div>
+            </div>
+
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
-                onClick={handleExportBackup}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                disabled={backupBusy}
+                onClick={() => void handleExportBackup(false)}
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
                 Export JSON
               </button>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                disabled={backupBusy}
+                onClick={() => void handleImportClick()}
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Import JSON
@@ -783,7 +989,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
             {backupNotice && (
               <p
-                className={`text-xs ${
+                className={`text-xs break-all ${
                   backupNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
                 }`}
               >

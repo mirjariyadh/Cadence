@@ -148,6 +148,39 @@ export function cleanActivityMetrics(
   };
 }
 
+export const DEFAULT_JSON_BACKUP_FILENAME = 'cadence-backup.json';
+
+export function cleanBackupPath(value: string): string {
+  return String(value ?? '')
+    .replace(/[\x00-\x1f]/g, '')
+    .trim()
+    .slice(0, FIELD_LIMITS.BACKUP_PATH_MAX);
+}
+
+export function cleanBackupFileNameTemplate(value: string): string {
+  const cleaned = String(value ?? '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+    .trim()
+    .slice(0, FIELD_LIMITS.BACKUP_FILENAME_MAX);
+  return cleaned || DEFAULT_JSON_BACKUP_FILENAME;
+}
+
+export function resolveBackupFileName(template: string, date: Date = new Date()): string {
+  const dateStr = date.toISOString().slice(0, 10);
+  const base = cleanBackupFileNameTemplate(template).replace(/\{date\}/gi, dateStr);
+  const safe = base.replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || DEFAULT_JSON_BACKUP_FILENAME;
+  return /\.json$/i.test(safe) ? safe : `${safe}.json`;
+}
+
+export function sortClients(list: Client[]): Client[] {
+  return [...list].sort((a, b) => {
+    const aOrder = typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
+    const bOrder = typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export function createDefaultSettings(): UserSettings {
   const now = new Date().toISOString();
   return {
@@ -162,6 +195,8 @@ export function createDefaultSettings(): UserSettings {
     notificationSoundPreset: 'chime',
     notificationVolume: 70,
     reminderIntervalMinutes: 0,
+    jsonBackupPath: '',
+    jsonBackupFileName: DEFAULT_JSON_BACKUP_FILENAME,
     createdAt: now,
     updatedAt: now,
   };
@@ -247,6 +282,10 @@ export function normalizeWorkspaceData(
       0,
       240
     ),
+    jsonBackupPath: cleanBackupPath(parsed.settings?.jsonBackupPath ?? defaults.jsonBackupPath),
+    jsonBackupFileName: cleanBackupFileNameTemplate(
+      parsed.settings?.jsonBackupFileName ?? defaults.jsonBackupFileName
+    ),
     createdAt: parsed.settings?.createdAt || defaults.createdAt,
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
   };
@@ -264,6 +303,9 @@ export function normalizeWorkspaceData(
         id: rawClient.id,
         userId: LOCAL_USER_ID,
         name: cleanedName,
+        ...(typeof rawClient.sortOrder === 'number' && Number.isFinite(rawClient.sortOrder)
+          ? { sortOrder: Math.round(rawClient.sortOrder) }
+          : {}),
         createdAt: rawClient.createdAt || nowIso,
         updatedAt: rawClient.updatedAt || nowIso,
       };
@@ -326,12 +368,16 @@ export function normalizeWorkspaceData(
         })
     : [];
 
-  const clients: Client[] = Array.from(clientsById.values()).sort((a, b) =>
-    a.name.localeCompare(b.name)
-  );
+  const clients: Client[] = sortClients(Array.from(clientsById.values()));
 
   const tasks: Task[] = Array.isArray(parsed.tasks)
-    ? parsed.tasks.filter((t): t is Task => Boolean(t && t.id && t.title))
+    ? parsed.tasks
+        .filter((t): t is Task => Boolean(t && t.id && t.title))
+        .map((t) =>
+          typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
+            ? { ...t, sortOrder: Math.round(t.sortOrder) }
+            : t
+        )
     : [];
 
   const timeEntries: TimeEntry[] = Array.isArray(parsed.timeEntries)

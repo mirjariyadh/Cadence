@@ -19,6 +19,24 @@ export interface CadenceDesktopActivityDelta {
   displayCount?: number;
 }
 
+export interface CadenceDesktopFolderPickResult {
+  canceled: boolean;
+  path?: string;
+}
+
+export interface CadenceDesktopExportJsonResult {
+  canceled?: boolean;
+  savedPath?: string;
+  error?: string;
+}
+
+export interface CadenceDesktopImportJsonResult {
+  canceled?: boolean;
+  jsonText?: string;
+  filePath?: string;
+  error?: string;
+}
+
 export interface CadenceDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -29,6 +47,18 @@ export interface CadenceDesktopBridge {
   onMiniTimerVisibility: (callback: (isOpen: boolean) => void) => () => void;
   onTimerCommand: (callback: (command: CadenceDesktopCommand) => void) => () => void;
   onActivityDelta?: (callback: (delta: CadenceDesktopActivityDelta) => void) => () => void;
+  pickBackupFolder?: (currentPath?: string) => Promise<CadenceDesktopFolderPickResult>;
+  exportJsonBackup?: (payload: {
+    jsonText: string;
+    defaultDir?: string;
+    fileName?: string;
+    directSave?: boolean;
+  }) => Promise<CadenceDesktopExportJsonResult>;
+  importJsonBackup?: (payload: {
+    defaultDir?: string;
+    fileName?: string;
+    directLoad?: boolean;
+  }) => Promise<CadenceDesktopImportJsonResult>;
 }
 
 declare global {

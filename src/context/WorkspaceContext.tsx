@@ -4,6 +4,8 @@ import {
   buildSampleWorkspaceData,
   clampNumber,
   cleanActivityMetrics,
+  cleanBackupFileNameTemplate,
+  cleanBackupPath,
   cleanDateKey,
   cleanHexColor,
   cleanOptionalDateKey,
@@ -14,6 +16,7 @@ import {
   LOCAL_USER_ID,
   normalizeWorkspaceData,
   saveWorkspaceToStorage,
+  sortClients,
   STORAGE_KEY,
   type ProjectInput,
   type StartTimerInput,
@@ -68,6 +71,7 @@ interface WorkspaceContextValue {
   discardTimer: () => Promise<void>;
   createClient: (name: string) => Promise<string>;
   renameClient: (clientId: string, name: string) => Promise<void>;
+  reorderClients: (orderedClientIds: string[]) => Promise<void>;
   deleteClient: (clientId: string) => Promise<void>;
   createProject: (input: ProjectInput) => Promise<string>;
   updateProject: (projectId: string, input: ProjectInput) => Promise<void>;
@@ -80,6 +84,7 @@ interface WorkspaceContextValue {
   updateTaskTitle: (taskId: string, title: string) => Promise<void>;
   updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
   setTaskStatus: (taskId: string, status: TaskStatus) => Promise<void>;
+  reorderTasks: (orderedTaskIds: string[]) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   createManualEntry: (input: TimeEntryInput) => Promise<string>;
   updateEntry: (entryId: string, input: TimeEntryInput) => Promise<void>;
@@ -98,6 +103,8 @@ interface WorkspaceContextValue {
       | 'notificationSoundPreset'
       | 'notificationVolume'
       | 'reminderIntervalMinutes'
+      | 'jsonBackupPath'
+      | 'jsonBackupFileName'
     >
   ) => Promise<void>;
   loadSampleWorkspace: () => Promise<void>;
@@ -679,18 +686,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         resolvedId = existing.id;
         return prev;
       }
+      const existingOrders = prev.clients
+        .map((c) => c.sortOrder)
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
       const nextClient: Client = {
         id,
         userId: LOCAL_USER_ID,
         name,
+        ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
         createdAt: nowIso,
         updatedAt: nowIso,
       };
       return {
         ...prev,
-        clients: [...prev.clients, nextClient].sort((a, b) =>
-          a.name.localeCompare(b.name)
-        ),
+        clients: sortClients([...prev.clients, nextClient]),
       };
     });
     return resolvedId;
@@ -702,11 +711,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const nowIso = new Date().toISOString();
     setStore((prev) => ({
       ...prev,
-      clients: prev.clients
-        .map((c) => (c.id === clientId ? { ...c, name, updatedAt: nowIso } : c))
-        .sort((a, b) => a.name.localeCompare(b.name)),
+      clients: sortClients(
+        prev.clients.map((c) => (c.id === clientId ? { ...c, name, updatedAt: nowIso } : c))
+      ),
       projects: prev.projects.map((p) =>
         p.clientId === clientId ? { ...p, client: name, updatedAt: nowIso } : p
+      ),
+    }));
+  }, []);
+
+  const reorderClients = useCallback(async (orderedClientIds: string[]) => {
+    if (!orderedClientIds.length) return;
+    const orderById = new Map<string, number>();
+    orderedClientIds.forEach((id, index) => {
+      orderById.set(id, index);
+    });
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      clients: sortClients(
+        prev.clients.map((c) => {
+          const nextOrder = orderById.get(c.id);
+          if (nextOrder === undefined) return c;
+          return { ...c, sortOrder: nextOrder, updatedAt: nowIso };
+        })
       ),
     }));
   }, []);
@@ -747,16 +775,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!resolvedClient) {
+        const existingOrders = prev.clients
+          .map((c) => c.sortOrder)
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
         resolvedClient = {
           id: createValidId('client'),
           userId: LOCAL_USER_ID,
           name: requestedClientName,
+          ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
           createdAt: nowIso,
           updatedAt: nowIso,
         };
-        nextClients = [...prev.clients, resolvedClient].sort((a, b) =>
-          a.name.localeCompare(b.name)
-        );
+        nextClients = sortClients([...prev.clients, resolvedClient]);
       }
 
       const newProj: Project = {
@@ -815,16 +845,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!resolvedClient) {
+        const existingOrders = prev.clients
+          .map((c) => c.sortOrder)
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
         resolvedClient = {
           id: createValidId('client'),
           userId: LOCAL_USER_ID,
           name: requestedClientName,
+          ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
           createdAt: nowIso,
           updatedAt: nowIso,
         };
-        nextClients = [...prev.clients, resolvedClient].sort((a, b) =>
-          a.name.localeCompare(b.name)
-        );
+        nextClients = sortClients([...prev.clients, resolvedClient]);
       }
 
       return {
@@ -924,10 +956,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updatedAt: nowIso,
     };
 
-    setStore((prev) => ({
-      ...prev,
-      tasks: [newTask, ...prev.tasks],
-    }));
+    setStore((prev) => {
+      const existingOrders = prev.tasks
+        .map((t) => t.sortOrder)
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      const nextSortOrder =
+        existingOrders.length > 0 ? Math.min(...existingOrders) - 1 : 0;
+
+      return {
+        ...prev,
+        tasks: [{ ...newTask, sortOrder: nextSortOrder }, ...prev.tasks],
+      };
+    });
     return id;
   }, []);
 
@@ -1018,6 +1058,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             }
           : t
       ),
+    }));
+  }, []);
+
+  const reorderTasks = useCallback(async (orderedTaskIds: string[]) => {
+    if (!orderedTaskIds.length) return;
+    const orderById = new Map<string, number>();
+    orderedTaskIds.forEach((id, index) => {
+      orderById.set(id, index);
+    });
+    const nowIso = new Date().toISOString();
+
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        const nextOrder = orderById.get(t.id);
+        if (nextOrder === undefined) return t;
+        return {
+          ...t,
+          sortOrder: nextOrder,
+          updatedAt: nowIso,
+        };
+      }),
     }));
   }, []);
 
@@ -1158,6 +1220,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         | 'notificationSoundPreset'
         | 'notificationVolume'
         | 'reminderIntervalMinutes'
+        | 'jsonBackupPath'
+        | 'jsonBackupFileName'
       >
     ) => {
       const nowIso = new Date().toISOString();
@@ -1196,6 +1260,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             0,
             240
           ),
+          jsonBackupPath: cleanBackupPath(updates.jsonBackupPath),
+          jsonBackupFileName: cleanBackupFileNameTemplate(updates.jsonBackupFileName),
           updatedAt: nowIso,
         },
       }));
@@ -1213,7 +1279,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const importWorkspaceJson = useCallback((jsonText: string) => {
     const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData>;
-    setStore(normalizeWorkspaceData(parsed));
+    const normalized = normalizeWorkspaceData(parsed);
+    setStore((prev) => ({
+      ...normalized,
+      settings: {
+        ...normalized.settings,
+        jsonBackupPath:
+          parsed.settings?.jsonBackupPath !== undefined &&
+          cleanBackupPath(parsed.settings.jsonBackupPath)
+            ? normalized.settings.jsonBackupPath
+            : prev.settings.jsonBackupPath,
+        jsonBackupFileName:
+          parsed.settings?.jsonBackupFileName !== undefined &&
+          String(parsed.settings.jsonBackupFileName).trim()
+            ? normalized.settings.jsonBackupFileName
+            : prev.settings.jsonBackupFileName,
+      },
+    }));
   }, []);
 
   const value = useMemo<WorkspaceContextValue>(
@@ -1238,6 +1320,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       discardTimer,
       createClient,
       renameClient,
+      reorderClients,
       deleteClient,
       createProject,
       updateProject,
@@ -1250,6 +1333,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskTitle,
       updateTaskDueDate,
       setTaskStatus,
+      reorderTasks,
       deleteTask,
       createManualEntry,
       updateEntry,
@@ -1275,6 +1359,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       discardTimer,
       createClient,
       renameClient,
+      reorderClients,
       deleteClient,
       createProject,
       updateProject,
@@ -1287,6 +1372,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskTitle,
       updateTaskDueDate,
       setTaskStatus,
+      reorderTasks,
       deleteTask,
       createManualEntry,
       updateEntry,

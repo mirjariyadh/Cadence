@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   ChevronRight,
   Layers,
@@ -52,6 +54,7 @@ export function Sidebar({
     elapsedSeconds,
     createClient,
     renameClient,
+    reorderClients,
     deleteClient,
     createProject,
     updateProject,
@@ -232,6 +235,21 @@ export function Sidebar({
     await renameClient(clientId, cleaned);
     setEditingClientId(null);
     setEditingClientName('');
+  };
+
+  const managedClientIds = useMemo(
+    () => clientGroups.filter((g) => g.id !== '__unassigned__').map((g) => g.id),
+    [clientGroups]
+  );
+
+  const handleMoveClient = async (clientId: string, direction: 'up' | 'down') => {
+    const idx = managedClientIds.indexOf(clientId);
+    if (idx === -1) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= managedClientIds.length) return;
+    const nextIds = [...managedClientIds];
+    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+    await reorderClients(nextIds);
   };
 
   const handleSaveProjectRename = async (
@@ -521,6 +539,10 @@ export function Sidebar({
                   const isConfirmingDelete = confirmDeleteClientId === group.id;
                   const isEditingThisClient = editingClientId === group.id;
                   const canManageClient = group.id !== '__unassigned__';
+                  const managedIdx = canManageClient ? managedClientIds.indexOf(group.id) : -1;
+                  const canReorderClients = canManageClient && managedClientIds.length > 1;
+                  const isFirstClient = managedIdx === 0;
+                  const isLastClient = managedIdx === managedClientIds.length - 1;
 
                   return (
                     <li key={group.id}>
@@ -582,7 +604,7 @@ export function Sidebar({
                               setEditingClientId(null);
                               setEditingProjectId(null);
                             }}
-                            className="flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left"
+                            className="flex-1 min-w-0 h-9 flex items-center justify-between gap-1.5 pl-2.5 pr-1 text-left"
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <span
@@ -599,43 +621,75 @@ export function Sidebar({
                                 {group.name}
                               </span>
                             </span>
-                            <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                            <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0 sm:group-hover:hidden">
                               <span>{group.projects.length}</span>
-                              <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                              <ChevronRight className="w-3.5 h-3.5 opacity-60" />
                             </span>
                           </button>
 
                           {canManageClient && (
-                            <div className="mr-1 flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setConfirmDeleteClientId(null);
-                                  setEditingClientId(group.id);
-                                  setEditingClientName(group.name);
-                                }}
-                                aria-label={`Rename client ${group.name}`}
-                                title={`Rename ${group.name}`}
-                                className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
-                              >
-                                <Pencil className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingClientId(null);
-                                  setConfirmDeleteClientId(
-                                    isConfirmingDelete ? null : group.id
-                                  );
-                                }}
-                                aria-label={`Delete client ${group.name}`}
-                                title={`Delete ${group.name}`}
-                                className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
+                            <div className="mr-1 flex items-center gap-0.5 shrink-0">
+                              {canReorderClients && (
+                                <div className="inline-flex items-center">
+                                  <button
+                                    type="button"
+                                    disabled={isFirstClient}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleMoveClient(group.id, 'up');
+                                    }}
+                                    aria-label={`Move client ${group.name} up`}
+                                    title="Move up"
+                                    className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                  >
+                                    <ArrowUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isLastClient}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleMoveClient(group.id, 'down');
+                                    }}
+                                    aria-label={`Move client ${group.name} down`}
+                                    title="Move down"
+                                    className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                  >
+                                    <ArrowDown className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                              <div className="inline-flex sm:hidden sm:group-hover:inline-flex items-center">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirmDeleteClientId(null);
+                                    setEditingClientId(group.id);
+                                    setEditingClientName(group.name);
+                                  }}
+                                  aria-label={`Rename client ${group.name}`}
+                                  title={`Rename ${group.name}`}
+                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingClientId(null);
+                                    setConfirmDeleteClientId(
+                                      isConfirmingDelete ? null : group.id
+                                    );
+                                  }}
+                                  aria-label={`Delete client ${group.name}`}
+                                  title={`Delete ${group.name}`}
+                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>

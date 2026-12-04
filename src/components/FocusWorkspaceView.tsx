@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
   Calendar,
   Check,
   CheckCircle2,
@@ -92,6 +94,7 @@ export function FocusWorkspaceView({
     updateTaskTitle,
     updateTaskEstimate,
     setTaskStatus,
+    reorderTasks,
     deleteTask,
     deleteEntry,
     loadSampleWorkspace,
@@ -257,14 +260,16 @@ export function FocusWorkspaceView({
         return projectMap.get(t.projectId)?.status !== 'archived';
       })
       .sort((a, b) => {
-        const aRunning = activeTimer?.taskId === a.id ? 0 : 1;
-        const bRunning = activeTimer?.taskId === b.id ? 0 : 1;
-        if (aRunning !== bRunning) return aRunning - bRunning;
         if (a.status === 'done' && b.status !== 'done') return 1;
         if (a.status !== 'done' && b.status === 'done') return -1;
+        const aOrder =
+          typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
+        const bOrder =
+          typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
+        if (aOrder !== bOrder) return aOrder - bOrder;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-  }, [tasks, scopedProjectIds, projectMap, activeTimer?.taskId]);
+  }, [tasks, scopedProjectIds, projectMap]);
 
   const openTasks = useMemo(
     () => projectTasks.filter((t) => t.status !== 'done'),
@@ -391,6 +396,17 @@ export function FocusWorkspaceView({
         : 0;
     await updateTaskEstimate(taskId, nextMinutes);
     setEditingTaskId(null);
+  };
+
+  const handleMoveTask = async (taskId: string, direction: 'up' | 'down') => {
+    const ids = openTasks.map((t) => t.id);
+    const idx = ids.indexOf(taskId);
+    if (idx === -1) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= ids.length) return;
+    const nextIds = [...ids];
+    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+    await reorderTasks(nextIds);
   };
 
   const handleToggleTaskTimer = async (task: Task) => {
@@ -1613,13 +1629,15 @@ export function FocusWorkspaceView({
                   {/* Open Tasks */}
                   {openTasks.length > 0 && (
                     <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                      {openTasks.map((task) => {
+                      {openTasks.map((task, taskIndex) => {
                         const isRunningThis =
                           activeTimer?.taskId === task.id && !activeTimer.isPaused;
                         const isPausedThis =
                           activeTimer?.taskId === task.id && activeTimer.isPaused;
                         const recordedSecs = taskRecordedMap.get(task.id) || 0;
                         const isEditingThis = editingTaskId === task.id;
+                        const isFirstTask = taskIndex === 0;
+                        const isLastTask = taskIndex === openTasks.length - 1;
 
                         if (isEditingThis) {
                           return (
@@ -1792,6 +1810,32 @@ export function FocusWorkspaceView({
                                 <Play className="w-3.5 h-3.5 fill-current" />
                               )}
                             </button>
+
+                            {/* Priority Reorder Controls (Up / Down) */}
+                            {openTasks.length > 1 && (
+                              <div className="inline-flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isFirstTask}
+                                  onClick={() => void handleMoveTask(task.id, 'up')}
+                                  aria-label={`Move "${task.title}" up`}
+                                  title="Move up (higher priority)"
+                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isLastTask}
+                                  onClick={() => void handleMoveTask(task.id, 'down')}
+                                  aria-label={`Move "${task.title}" down`}
+                                  title="Move down (lower priority)"
+                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
 
                             {/* Subtle Hover Edit & Delete */}
                             <button

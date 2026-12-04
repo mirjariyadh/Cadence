@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeImage,
@@ -1097,6 +1098,112 @@ ipcMain.on('cadence:mini-timer-action', (_event, action) => {
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('cadence:timer-command', action);
+  }
+});
+
+function sanitizeBackupFileName(rawName) {
+  const base = path.basename(String(rawName || '').trim()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '');
+  const clean = base && base !== '.' && base !== '..' ? base : 'cadence-backup.json';
+  return /\.json$/i.test(clean) ? clean : `${clean}.json`;
+}
+
+function resolveDefaultBackupDir(rawDir) {
+  const trimmed = String(rawDir || '').replace(/[\x00-\x1f]/g, '').trim();
+  if (trimmed) {
+    return path.resolve(trimmed);
+  }
+  try {
+    return app.getPath('documents');
+  } catch {
+    return app.getPath('userData');
+  }
+}
+
+ipcMain.handle('cadence:pick-backup-folder', async (_event, currentPath) => {
+  const defaultPath = resolveDefaultBackupDir(currentPath);
+  const result = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: 'Select Default JSON Backup Folder',
+    defaultPath: fs.existsSync(defaultPath) ? defaultPath : undefined,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+    return { canceled: true };
+  }
+  return { canceled: false, path: result.filePaths[0] };
+});
+
+ipcMain.handle('cadence:export-json-backup', async (_event, payload) => {
+  try {
+    const jsonText = typeof payload?.jsonText === 'string' ? payload.jsonText : '';
+    const fileName = sanitizeBackupFileName(payload?.fileName);
+    const hasCustomDir = Boolean(String(payload?.defaultDir || '').trim());
+    const targetDir = resolveDefaultBackupDir(payload?.defaultDir);
+    const directSave = Boolean(payload?.directSave && hasCustomDir);
+
+    if (directSave) {
+      fs.mkdirSync(targetDir, { recursive: true });
+      const targetPath = path.join(targetDir, fileName);
+      fs.writeFileSync(targetPath, jsonText, 'utf8');
+      return { canceled: false, savedPath: targetPath };
+    }
+
+    const dialogDefaultPath = path.join(
+      fs.existsSync(targetDir) ? targetDir : app.getPath('documents'),
+      fileName
+    );
+    const result = await dialog.showSaveDialog(mainWindow || undefined, {
+      title: 'Export Workspace JSON Backup',
+      defaultPath: dialogDefaultPath,
+      filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) {
+      return { canceled: true };
+    }
+    fs.writeFileSync(result.filePath, jsonText, 'utf8');
+    return { canceled: false, savedPath: result.filePath };
+  } catch (err) {
+    return {
+      canceled: false,
+      error: err instanceof Error ? err.message : 'Failed to save JSON backup file.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:import-json-backup', async (_event, payload) => {
+  try {
+    const fileName = sanitizeBackupFileName(payload?.fileName);
+    const hasCustomDir = Boolean(String(payload?.defaultDir || '').trim());
+    const targetDir = resolveDefaultBackupDir(payload?.defaultDir);
+    const candidateFile = path.join(targetDir, fileName);
+
+    if (payload?.directLoad && hasCustomDir && fs.existsSync(candidateFile)) {
+      const jsonText = fs.readFileSync(candidateFile, 'utf8');
+      return { canceled: false, jsonText, filePath: candidateFile };
+    }
+
+    const dialogDefaultPath = fs.existsSync(candidateFile)
+      ? candidateFile
+      : fs.existsSync(targetDir)
+        ? targetDir
+        : app.getPath('documents');
+
+    const result = await dialog.showOpenDialog(mainWindow || undefined, {
+      title: 'Import Workspace JSON Backup',
+      defaultPath: dialogDefaultPath,
+      filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    const chosenPath = result.filePaths[0];
+    const jsonText = fs.readFileSync(chosenPath, 'utf8');
+    return { canceled: false, jsonText, filePath: chosenPath };
+  } catch (err) {
+    return {
+      canceled: false,
+      error: err instanceof Error ? err.message : 'Failed to read JSON backup file.',
+    };
   }
 });
 

@@ -39,4 +39,16 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     ipcRenderer.on('cadence:activity-delta', listener);
     return () => ipcRenderer.removeListener('cadence:activity-delta', listener);
   },
+
+  pickBackupFolder(currentPath) {
+    return ipcRenderer.invoke('cadence:pick-backup-folder', currentPath || '');
+  },
+
+  exportJsonBackup(payload) {
+    return ipcRenderer.invoke('cadence:export-json-backup', payload);
+  },
+
+  importJsonBackup(payload) {
+    return ipcRenderer.invoke('cadence:import-json-backup', payload);
+  },
 });
