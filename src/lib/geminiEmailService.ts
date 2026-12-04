@@ -1,7 +1,7 @@
 export const GEMINI_API_KEY_STORAGE_KEY = 'cadence_gemini_api_key_v1';
 export const EMAIL_SIGNATURE_STORAGE_KEY = 'cadence_email_signature_v1';
 export const DEFAULT_EMAIL_SIGNATURE = 'Riyadh';
-export const GEMINI_EMAIL_MODEL = 'gemini-2.5-flash';
+export const GEMINI_EMAIL_MODEL = 'gemini-3.5-flash-lite';
 
 export type EmailReplyIntent =
   | 'agree'
@@ -138,20 +138,60 @@ export interface GenerateEmailReplyParams {
   variationHint?: boolean;
 }
 
-interface GeminiRestResponse {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{
-        text?: string;
-      }>;
-    };
-    finishReason?: string;
-  }>;
+interface GeminiInteractionContentPart {
+  type?: string;
+  text?: string;
+}
+
+interface GeminiInteractionStep {
+  type?: string;
+  content?: GeminiInteractionContentPart[];
+}
+
+interface GeminiInteractionResponse {
+  id?: string;
+  status?: string;
+  output_text?: string | null;
+  steps?: GeminiInteractionStep[];
+  outputs?: GeminiInteractionContentPart[];
   error?: {
     code?: number;
     message?: string;
     status?: string;
   };
+}
+
+function extractInteractionText(data: GeminiInteractionResponse | null): string {
+  if (!data) return '';
+
+  if (Array.isArray(data.steps) && data.steps.length > 0) {
+    const modelChunks: string[] = [];
+    for (const step of data.steps) {
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        for (const part of step.content) {
+          if (part.type === 'text' && typeof part.text === 'string') {
+            modelChunks.push(part.text);
+          }
+        }
+      }
+    }
+    const combined = modelChunks.join('').trim();
+    if (combined) return combined;
+  }
+
+  if (Array.isArray(data.outputs) && data.outputs.length > 0) {
+    const outputChunks = data.outputs
+      .filter((part) => (part.type === 'text' || !part.type) && typeof part.text === 'string')
+      .map((part) => part.text as string);
+    const combined = outputChunks.join('').trim();
+    if (combined) return combined;
+  }
+
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+
+  return '';
 }
 
 function buildSystemInstruction(signature: string, tone: EmailReplyTone): string {
@@ -217,18 +257,13 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
   }
 
   const signature = (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_EMAIL_MODEL}:generateContent`;
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
   const requestBody = {
-    system_instruction: {
-      parts: [{ text: buildSystemInstruction(signature, params.tone) }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: buildUserPrompt(params) }],
-      },
-    ],
+    model: GEMINI_EMAIL_MODEL,
+    system_instruction: buildSystemInstruction(signature, params.tone),
+    input: buildUserPrompt(params),
+    store: false,
   };
 
   let lastError: GeminiEmailError | null = null;
@@ -251,20 +286,15 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
       );
     }
 
-    let data: GeminiRestResponse | null = null;
+    let data: GeminiInteractionResponse | null = null;
     try {
-      data = (await response.json()) as GeminiRestResponse;
+      data = (await response.json()) as GeminiInteractionResponse;
     } catch {
       data = null;
     }
 
     if (response.ok) {
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const text = parts
-        .map((p) => (typeof p.text === 'string' ? p.text : ''))
-        .join('')
-        .trim();
-
+      const text = extractInteractionText(data);
       if (!text) {
         throw new GeminiEmailError(
           'Gemini returned an empty response. Try refining your message or instructions.',
@@ -276,15 +306,18 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
 
     const upstreamMessage = data?.error?.message || '';
     const upstreamStatus = data?.error?.status || '';
+    const lowerMessage = upstreamMessage.toLowerCase();
 
-    if (
-      response.status === 400 ||
+    const isKeyError =
       response.status === 401 ||
       response.status === 403 ||
       upstreamStatus === 'PERMISSION_DENIED' ||
       upstreamStatus === 'UNAUTHENTICATED' ||
-      upstreamMessage.toLowerCase().includes('api key')
-    ) {
+      upstreamStatus === 'API_KEY_INVALID' ||
+      lowerMessage.includes('api key') ||
+      lowerMessage.includes('api_key');
+
+    if (isKeyError) {
       throw new GeminiEmailError(
         'Your Google AI Studio API Key was rejected. Please double-check it in Settings & Backup.',
         'INVALID_KEY'

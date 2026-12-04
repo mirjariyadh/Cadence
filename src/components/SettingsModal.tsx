@@ -1089,7 +1089,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     spellCheck={false}
                     value={geminiApiKey}
                     onChange={(e) => setGeminiApiKey(e.target.value)}
-                    placeholder="AIza..."
+                    placeholder="AQ.... or AIza..."
                     className="w-full pl-3 pr-9 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   />
                   <button
