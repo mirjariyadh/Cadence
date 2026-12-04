@@ -4,7 +4,10 @@ import {
   CloudDownload,
   CloudUpload,
   Download,
+  Eye,
+  EyeOff,
   FolderOpen,
+  KeyRound,
   LogOut,
   Monitor,
   Moon,
@@ -34,6 +37,13 @@ import {
   DEFAULT_JSON_BACKUP_FILENAME,
   resolveBackupFileName,
 } from '../lib/localStorageService';
+import {
+  DEFAULT_EMAIL_SIGNATURE,
+  getStoredEmailSignature,
+  getStoredGeminiApiKey,
+  saveStoredEmailSignature,
+  saveStoredGeminiApiKey,
+} from '../lib/geminiEmailService';
 import {
   NOTIFICATION_SOUND_OPTIONS,
   playNotificationSound,
@@ -82,6 +92,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [jsonBackupPath, setJsonBackupPath] = useState('');
   const [jsonBackupFileName, setJsonBackupFileName] = useState(DEFAULT_JSON_BACKUP_FILENAME);
   const [jsonAutoSyncEnabled, setJsonAutoSyncEnabled] = useState(false);
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [showGeminiApiKey, setShowGeminiApiKey] = useState(false);
+  const [emailSignature, setEmailSignature] = useState(DEFAULT_EMAIL_SIGNATURE);
   const [saving, setSaving] = useState(false);
 
   // Local JSON backup notice
@@ -131,6 +144,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setJsonBackupPath(settings.jsonBackupPath || '');
     setJsonBackupFileName(settings.jsonBackupFileName || DEFAULT_JSON_BACKUP_FILENAME);
     setJsonAutoSyncEnabled(Boolean(settings.jsonAutoSyncEnabled));
+    setGeminiApiKey(getStoredGeminiApiKey());
+    setShowGeminiApiKey(false);
+    setEmailSignature(getStoredEmailSignature());
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -188,6 +204,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     e.preventDefault();
     setSaving(true);
     try {
+      saveStoredGeminiApiKey(geminiApiKey);
+      saveStoredEmailSignature(emailSignature);
+      window.dispatchEvent(new Event('cadence:email-settings-updated'));
       await updateSettings(buildSettingsPayload());
       onClose();
     } finally {
@@ -1040,6 +1059,73 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 {backupNotice.text}
               </p>
             )}
+          </div>
+
+          {/* AI Email Reply (Google AI Studio / Gemini API) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                <span>AI Email Reply (Google AI Studio)</span>
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Stored locally on this device only (never included in JSON or Drive backups).
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label
+                  htmlFor="settings-gemini-key"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Google AI Studio API Key
+                </label>
+                <div className="relative flex items-center">
+                  <input
+                    id="settings-gemini-key"
+                    type={showGeminiApiKey ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={geminiApiKey}
+                    onChange={(e) => setGeminiApiKey(e.target.value)}
+                    placeholder="AIza..."
+                    className="w-full pl-3 pr-9 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiApiKey((v) => !v)}
+                    aria-label={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
+                    title={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
+                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded"
+                  >
+                    {showGeminiApiKey ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-email-signature"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Default Email Signature
+                </label>
+                <input
+                  id="settings-email-signature"
+                  type="text"
+                  maxLength={80}
+                  value={emailSignature}
+                  onChange={(e) => setEmailSignature(e.target.value)}
+                  placeholder={DEFAULT_EMAIL_SIGNATURE}
+                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3">

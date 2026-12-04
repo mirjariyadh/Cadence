@@ -4,10 +4,12 @@ import {
   Bell,
   Clock,
   LayoutDashboard,
+  Mail,
   Menu,
   Watch,
   X,
 } from 'lucide-react';
+import { EmailReplyView } from './components/EmailReplyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
@@ -33,6 +35,7 @@ const TOP_WORKSPACE_TABS: Array<{
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'timer', label: 'Time Logs', icon: Clock },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'email', label: 'Email Reply', icon: Mail },
 ];
 
 function WorkspaceShell() {
@@ -228,6 +231,12 @@ function WorkspaceShell() {
               )}
               {activeTab === 'reports' && (
                 <WeeklyReportView selectedProjectId={selectedProjectId} />
+              )}
+              {activeTab === 'email' && (
+                <EmailReplyView
+                  selectedProjectId={selectedProjectId}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
               )}
             </div>
           )}
