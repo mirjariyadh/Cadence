@@ -11,6 +11,7 @@ import {
   Moon,
   Pencil,
   Plus,
+  RefreshCw,
   Settings,
   Sun,
   Trash2,
@@ -19,6 +20,7 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { formatDecimalHours, getDeadlineMeta } from '../lib/formatters';
+import { resolveBackupFileName } from '../lib/localStorageService';
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
@@ -52,6 +54,7 @@ export function Sidebar({
     timeEntries,
     activeTimer,
     elapsedSeconds,
+    syncingJson,
     createClient,
     renameClient,
     reorderClients,
@@ -60,7 +63,34 @@ export function Sidebar({
     updateProject,
     toggleProjectStatus,
     deleteProject,
+    syncJsonBackup,
   } = useWorkspace();
+
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!syncFeedback) return;
+    const timeout = window.setTimeout(() => setSyncFeedback(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [syncFeedback]);
+
+  const syncTooltip = useMemo(() => {
+    const fileName = resolveBackupFileName(settings.jsonBackupFileName);
+    const dir = (settings.jsonBackupPath || '').trim().replace(/[\\/]+$/, '');
+    return dir ? `Sync JSON (${dir}/${fileName})` : `Sync JSON (${fileName})`;
+  }, [settings.jsonBackupPath, settings.jsonBackupFileName]);
+
+  const handleQuickSync = async () => {
+    setSyncFeedback(null);
+    const res = await syncJsonBackup({ silent: false, promptFolderIfMissing: true });
+    if (res.mode === 'canceled' && !res.message) return;
+    setSyncFeedback({
+      type: res.ok ? 'ok' : 'err',
+      text: res.message || (res.ok ? 'Synced' : 'Sync failed'),
+    });
+  };
 
   // Drill-down navigation state: null = Clients list, string = Active Client's Projects view
   const [activeClientId, setActiveClientId] = useState<string | null>(null);
@@ -1344,6 +1374,38 @@ export function Sidebar({
             <Moon className="w-4 h-4 text-slate-400 shrink-0" />
           )}
           <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={syncingJson}
+          onClick={() => void handleQuickSync()}
+          title={syncTooltip}
+          aria-label="Sync JSON backup"
+          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-[13px] font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
+        >
+          <RefreshCw
+            className={`w-4 h-4 shrink-0 ${
+              syncingJson
+                ? 'animate-spin text-blue-500'
+                : syncFeedback?.type === 'ok'
+                  ? 'text-emerald-500'
+                  : syncFeedback?.type === 'err'
+                    ? 'text-red-500'
+                    : 'text-slate-400'
+            }`}
+          />
+          <span
+            className={`truncate ${
+              syncFeedback?.type === 'ok'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : syncFeedback?.type === 'err'
+                  ? 'text-red-600 dark:text-red-400'
+                  : ''
+            }`}
+          >
+            {syncingJson ? 'Syncing...' : syncFeedback ? syncFeedback.text : 'Sync JSON'}
+          </span>
         </button>
 
         <button

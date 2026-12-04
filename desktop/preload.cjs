@@ -51,4 +51,8 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
   importJsonBackup(payload) {
     return ipcRenderer.invoke('cadence:import-json-backup', payload);
   },
+
+  readDefaultJsonBackup(payload) {
+    return ipcRenderer.invoke('cadence:read-default-json-backup', payload);
+  },
 });

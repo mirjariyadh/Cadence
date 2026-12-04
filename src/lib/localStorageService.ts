@@ -197,9 +197,29 @@ export function createDefaultSettings(): UserSettings {
     reminderIntervalMinutes: 0,
     jsonBackupPath: '',
     jsonBackupFileName: DEFAULT_JSON_BACKUP_FILENAME,
+    jsonAutoSyncEnabled: false,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+export function cleanDeletedIds(
+  raw: Record<string, string> | undefined
+): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const entries = Object.entries(raw)
+    .filter(([k, v]) => typeof k === 'string' && k.length > 0 && typeof v === 'string' && v.length > 0)
+    .sort((a, b) => b[1].localeCompare(a[1]))
+    .slice(0, 500);
+  return Object.fromEntries(entries);
+}
+
+export function recordDeletedId(
+  existing: Record<string, string> | undefined,
+  id: string,
+  nowIso: string = new Date().toISOString()
+): Record<string, string> {
+  return cleanDeletedIds({ ...(existing || {}), [id]: nowIso });
 }
 
 export function createEmptyWorkspace(): WorkspaceStoreData {
@@ -212,6 +232,7 @@ export function createEmptyWorkspace(): WorkspaceStoreData {
     timeEntries: [],
     activeTimer: null,
     weeklySnapshots: [],
+    deletedIds: {},
   };
 }
 
@@ -286,6 +307,10 @@ export function normalizeWorkspaceData(
     jsonBackupFileName: cleanBackupFileNameTemplate(
       parsed.settings?.jsonBackupFileName ?? defaults.jsonBackupFileName
     ),
+    jsonAutoSyncEnabled:
+      typeof parsed.settings?.jsonAutoSyncEnabled === 'boolean'
+        ? parsed.settings.jsonAutoSyncEnabled
+        : defaults.jsonAutoSyncEnabled,
     createdAt: parsed.settings?.createdAt || defaults.createdAt,
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
   };
@@ -412,7 +437,153 @@ export function normalizeWorkspaceData(
     timeEntries: timeEntries.sort((a, b) => b.startTime.localeCompare(a.startTime)),
     activeTimer,
     weeklySnapshots: weeklySnapshots.sort((a, b) => b.weekStart.localeCompare(a.weekStart)),
+    deletedIds: cleanDeletedIds(parsed.deletedIds),
   };
+}
+
+interface SyncableEntity {
+  id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function getEntityTimestamp(item: SyncableEntity): string {
+  return item.updatedAt || item.createdAt || '';
+}
+
+function mergeCollectionByTimestamp<T extends SyncableEntity>(
+  localItems: T[],
+  remoteItems: T[],
+  mergedDeletedIds: Record<string, string>
+): { items: T[]; pulledChanges: number } {
+  const localMap = new Map(localItems.map((item) => [item.id, item]));
+  const remoteMap = new Map(remoteItems.map((item) => [item.id, item]));
+  const allIds = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
+
+  const merged: T[] = [];
+  let pulledChanges = 0;
+
+  for (const id of allIds) {
+    const localItem = localMap.get(id);
+    const remoteItem = remoteMap.get(id);
+    const deletedAt = mergedDeletedIds[id] || '';
+
+    const localTs = localItem ? getEntityTimestamp(localItem) : '';
+    const remoteTs = remoteItem ? getEntityTimestamp(remoteItem) : '';
+
+    // Pick newest surviving candidate between local & remote
+    let chosen: T | undefined;
+    let chosenFromRemote = false;
+
+    if (localItem && remoteItem) {
+      if (remoteTs > localTs) {
+        chosen = remoteItem;
+        chosenFromRemote = true;
+      } else {
+        chosen = localItem;
+      }
+    } else if (remoteItem) {
+      chosen = remoteItem;
+      chosenFromRemote = true;
+    } else {
+      chosen = localItem;
+    }
+
+    if (!chosen) continue;
+
+    const chosenTs = getEntityTimestamp(chosen);
+    if (deletedAt && (!chosenTs || deletedAt >= chosenTs)) {
+      // Deleted more recently than its last update
+      if (localItem && !chosenFromRemote) {
+        pulledChanges += 1;
+      }
+      continue;
+    }
+
+    if (chosenFromRemote) {
+      if (!localItem || JSON.stringify(localItem) !== JSON.stringify(remoteItem)) {
+        pulledChanges += 1;
+      }
+    }
+    merged.push(chosen);
+  }
+
+  return { items: merged, pulledChanges };
+}
+
+export function mergeWorkspaceStores(
+  local: WorkspaceStoreData,
+  remoteRaw: Partial<WorkspaceStoreData>
+): { merged: WorkspaceStoreData; pulledChanges: number } {
+  const remote = normalizeWorkspaceData(remoteRaw);
+
+  // Merge deletion tombstones keeping the latest deletion timestamp per ID
+  const combinedDeleted: Record<string, string> = { ...(local.deletedIds || {}) };
+  for (const [id, ts] of Object.entries(remote.deletedIds || {})) {
+    if (!combinedDeleted[id] || ts > combinedDeleted[id]) {
+      combinedDeleted[id] = ts;
+    }
+  }
+  const mergedDeletedIds = cleanDeletedIds(combinedDeleted);
+
+  const mergedClients = mergeCollectionByTimestamp(
+    local.clients,
+    remote.clients,
+    mergedDeletedIds
+  );
+  const mergedProjects = mergeCollectionByTimestamp(
+    local.projects,
+    remote.projects,
+    mergedDeletedIds
+  );
+  const mergedTasks = mergeCollectionByTimestamp(
+    local.tasks,
+    remote.tasks,
+    mergedDeletedIds
+  );
+  const mergedEntries = mergeCollectionByTimestamp(
+    local.timeEntries,
+    remote.timeEntries,
+    mergedDeletedIds
+  );
+  const mergedSnapshots = mergeCollectionByTimestamp(
+    local.weeklySnapshots,
+    remote.weeklySnapshots,
+    mergedDeletedIds
+  );
+
+  // Merge shared settings by updatedAt, always keeping this machine's local backup path/name/auto-sync
+  const localSettingsTs = local.settings.updatedAt || local.settings.createdAt || '';
+  const remoteSettingsTs = remote.settings.updatedAt || remote.settings.createdAt || '';
+  const baseSettings = remoteSettingsTs > localSettingsTs ? remote.settings : local.settings;
+
+  const mergedSettings: UserSettings = {
+    ...baseSettings,
+    jsonBackupPath: local.settings.jsonBackupPath,
+    jsonBackupFileName: local.settings.jsonBackupFileName,
+    jsonAutoSyncEnabled: local.settings.jsonAutoSyncEnabled,
+  };
+
+  const merged = normalizeWorkspaceData({
+    version: 2,
+    settings: mergedSettings,
+    clients: sortClients(mergedClients.items),
+    projects: mergedProjects.items,
+    tasks: mergedTasks.items,
+    timeEntries: mergedEntries.items,
+    activeTimer: local.activeTimer,
+    weeklySnapshots: mergedSnapshots.items,
+    deletedIds: mergedDeletedIds,
+  });
+
+  const pulledChanges =
+    mergedClients.pulledChanges +
+    mergedProjects.pulledChanges +
+    mergedTasks.pulledChanges +
+    mergedEntries.pulledChanges +
+    mergedSnapshots.pulledChanges;
+
+  return { merged, pulledChanges };
 }
 
 export function buildSampleWorkspaceData(existingSettings: UserSettings): WorkspaceStoreData {

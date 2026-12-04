@@ -81,6 +81,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [reminderIntervalMinutes, setReminderIntervalMinutes] = useState(0);
   const [jsonBackupPath, setJsonBackupPath] = useState('');
   const [jsonBackupFileName, setJsonBackupFileName] = useState(DEFAULT_JSON_BACKUP_FILENAME);
+  const [jsonAutoSyncEnabled, setJsonAutoSyncEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Local JSON backup notice
@@ -129,6 +130,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setReminderIntervalMinutes(settings.reminderIntervalMinutes);
     setJsonBackupPath(settings.jsonBackupPath || '');
     setJsonBackupFileName(settings.jsonBackupFileName || DEFAULT_JSON_BACKUP_FILENAME);
+    setJsonAutoSyncEnabled(Boolean(settings.jsonAutoSyncEnabled));
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -159,7 +161,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
   const buildSettingsPayload = (
     overridePath?: string,
-    overrideFileName?: string
+    overrideFileName?: string,
+    overrideAutoSync?: boolean
   ) => ({
     displayName: displayName.trim() || 'Personal Workspace',
     weeklyTargetHours: Number(weeklyTargetHours) || 40,
@@ -172,7 +175,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     reminderIntervalMinutes,
     jsonBackupPath: cleanBackupPath(overridePath ?? jsonBackupPath),
     jsonBackupFileName: cleanBackupFileNameTemplate(overrideFileName ?? jsonBackupFileName),
+    jsonAutoSyncEnabled: overrideAutoSync ?? jsonAutoSyncEnabled,
   });
+
+  const handleToggleAutoSync = async () => {
+    const next = !jsonAutoSyncEnabled;
+    setJsonAutoSyncEnabled(next);
+    await updateSettings(buildSettingsPayload(jsonBackupPath, jsonBackupFileName, next));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -957,6 +967,40 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   </span>{' '}
                   · Tip: use <span className="font-mono">{'{date}'}</span> for today&apos;s date
                 </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div>
+                  <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Auto Sync JSON
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Automatically pull &amp; push updates to your default JSON file.
+                  </p>
+                  {jsonAutoSyncEnabled && isDesktopBackupSupported && !jsonBackupPath.trim() && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
+                      Set a Default Folder Path above so auto sync can run automatically.
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={jsonAutoSyncEnabled}
+                  aria-label="Toggle automatic JSON sync"
+                  onClick={() => void handleToggleAutoSync()}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                    jsonAutoSyncEnabled
+                      ? 'bg-blue-600'
+                      : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                      jsonAutoSyncEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
 

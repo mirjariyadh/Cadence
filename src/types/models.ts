@@ -66,6 +66,7 @@ export interface UserSettings {
   reminderIntervalMinutes: number; // 0 = 25m Focus end only
   jsonBackupPath: string; // Optional default folder path for JSON import/export
   jsonBackupFileName: string; // Default JSON backup filename (supports {date})
+  jsonAutoSyncEnabled: boolean; // Automatically pull/push JSON backup changes
   createdAt?: string;
   updatedAt?: string;
 }
@@ -179,4 +180,5 @@ export interface WorkspaceStoreData {
   timeEntries: TimeEntry[];
   activeTimer: ActiveTimer | null;
   weeklySnapshots: WeeklyReportSnapshot[];
+  deletedIds?: Record<string, string>; // entityId -> ISO timestamp for two-way sync deletions
 }

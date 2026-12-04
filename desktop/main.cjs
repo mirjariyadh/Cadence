@@ -1207,6 +1207,32 @@ ipcMain.handle('cadence:import-json-backup', async (_event, payload) => {
   }
 });
 
+ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
+  try {
+    const fileName = sanitizeBackupFileName(payload?.fileName);
+    const targetDir = resolveDefaultBackupDir(payload?.defaultDir);
+    const targetPath = path.join(targetDir, fileName);
+
+    if (!fs.existsSync(targetPath)) {
+      return { exists: false, filePath: targetPath };
+    }
+
+    const stat = fs.statSync(targetPath);
+    const jsonText = fs.readFileSync(targetPath, 'utf8');
+    return {
+      exists: true,
+      jsonText,
+      filePath: targetPath,
+      mtimeMs: stat.mtimeMs,
+    };
+  } catch (err) {
+    return {
+      exists: false,
+      error: err instanceof Error ? err.message : 'Failed to read default JSON backup file.',
+    };
+  }
+});
+
 // Single-instance lock so double-clicking Cadence focuses the existing app
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

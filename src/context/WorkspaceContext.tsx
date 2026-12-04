@@ -14,7 +14,10 @@ import {
   createValidId,
   loadWorkspaceFromStorage,
   LOCAL_USER_ID,
+  mergeWorkspaceStores,
   normalizeWorkspaceData,
+  recordDeletedId,
+  resolveBackupFileName,
   saveWorkspaceToStorage,
   sortClients,
   STORAGE_KEY,
@@ -48,6 +51,23 @@ export interface ActiveReminder {
   subtitle: string;
 }
 
+export interface JsonSyncResult {
+  ok: boolean;
+  mode: 'synced' | 'pushed' | 'canceled' | 'error';
+  message: string;
+  filePath?: string;
+  pulledChanges?: number;
+}
+
+interface WebFileSystemFileHandle {
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<{
+    write: (data: string) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
+}
+
 interface WorkspaceContextValue {
   dataLoading: boolean;
   settings: UserSettings;
@@ -60,6 +80,7 @@ interface WorkspaceContextValue {
   elapsedSeconds: number;
   liveActivity: ActivityMetrics;
   activeReminder: ActiveReminder | null;
+  syncingJson: boolean;
   dismissReminder: () => void;
   startTimer: (input: StartTimerInput) => Promise<void>;
   pauseTimer: () => Promise<void>;
@@ -105,11 +126,16 @@ interface WorkspaceContextValue {
       | 'reminderIntervalMinutes'
       | 'jsonBackupPath'
       | 'jsonBackupFileName'
+      | 'jsonAutoSyncEnabled'
     >
   ) => Promise<void>;
   loadSampleWorkspace: () => Promise<void>;
   exportWorkspaceJson: () => string;
   importWorkspaceJson: (jsonText: string) => void;
+  syncJsonBackup: (options?: {
+    silent?: boolean;
+    promptFolderIfMissing?: boolean;
+  }) => Promise<JsonSyncResult>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefined);
@@ -135,6 +161,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const lastMoveSampleMsRef = useRef<number>(0);
   const desktopGlobalClicksKeysRef = useRef<boolean>(false);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
+  const [syncingJson, setSyncingJson] = useState(false);
+  const storeRef = useRef<WorkspaceStoreData>(store);
+  storeRef.current = store;
+  const syncInFlightRef = useRef(false);
+  const suppressAutoSyncRef = useRef(false);
+  const hasMountedAutoSyncRef = useRef(false);
+  const webFileHandleRef = useRef<WebFileSystemFileHandle | null>(null);
   const focusNotifiedSessionRef = useRef<string | null>(null);
   const lastIntervalMarkerRef = useRef<{ sessionId: string; step: number }>({
     sessionId: '',
@@ -740,12 +773,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteClient = useCallback(async (clientId: string) => {
+    const nowIso = new Date().toISOString();
     setStore((prev) => ({
       ...prev,
       clients: prev.clients.filter((c) => c.id !== clientId),
       projects: prev.projects.map((p) =>
-        p.clientId === clientId ? { ...p, clientId: undefined, client: 'Unassigned' } : p
+        p.clientId === clientId
+          ? { ...p, clientId: undefined, client: 'Unassigned', updatedAt: nowIso }
+          : p
       ),
+      deletedIds: recordDeletedId(prev.deletedIds, clientId, nowIso),
     }));
   }, []);
 
@@ -924,9 +961,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteProject = useCallback(async (projectId: string) => {
+    const nowIso = new Date().toISOString();
     setStore((prev) => ({
       ...prev,
       projects: prev.projects.filter((p) => p.id !== projectId),
+      deletedIds: recordDeletedId(prev.deletedIds, projectId, nowIso),
     }));
   }, []);
 
@@ -1084,9 +1123,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteTask = useCallback(async (taskId: string) => {
+    const nowIso = new Date().toISOString();
     setStore((prev) => ({
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== taskId),
+      deletedIds: recordDeletedId(prev.deletedIds, taskId, nowIso),
     }));
   }, []);
 
@@ -1158,9 +1199,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteEntry = useCallback(async (entryId: string) => {
+    const nowIso = new Date().toISOString();
     setStore((prev) => ({
       ...prev,
       timeEntries: prev.timeEntries.filter((e) => e.id !== entryId),
+      deletedIds: recordDeletedId(prev.deletedIds, entryId, nowIso),
     }));
   }, []);
 
@@ -1200,9 +1243,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteWeeklySnapshot = useCallback(async (reportId: string) => {
+    const nowIso = new Date().toISOString();
     setStore((prev) => ({
       ...prev,
       weeklySnapshots: prev.weeklySnapshots.filter((s) => s.id !== reportId),
+      deletedIds: recordDeletedId(prev.deletedIds, reportId, nowIso),
     }));
   }, []);
 
@@ -1222,6 +1267,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         | 'reminderIntervalMinutes'
         | 'jsonBackupPath'
         | 'jsonBackupFileName'
+        | 'jsonAutoSyncEnabled'
       >
     ) => {
       const nowIso = new Date().toISOString();
@@ -1262,6 +1308,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           ),
           jsonBackupPath: cleanBackupPath(updates.jsonBackupPath),
           jsonBackupFileName: cleanBackupFileNameTemplate(updates.jsonBackupFileName),
+          jsonAutoSyncEnabled: Boolean(updates.jsonAutoSyncEnabled),
           updatedAt: nowIso,
         },
       }));
@@ -1280,6 +1327,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const importWorkspaceJson = useCallback((jsonText: string) => {
     const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData>;
     const normalized = normalizeWorkspaceData(parsed);
+    suppressAutoSyncRef.current = true;
     setStore((prev) => ({
       ...normalized,
       settings: {
@@ -1294,9 +1342,357 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           String(parsed.settings.jsonBackupFileName).trim()
             ? normalized.settings.jsonBackupFileName
             : prev.settings.jsonBackupFileName,
+        jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
       },
     }));
   }, []);
+
+  // Two-way JSON sync (pull + smart merge + push) against the configured default path & filename
+  const syncJsonBackup = useCallback(
+    async (options?: {
+      silent?: boolean;
+      promptFolderIfMissing?: boolean;
+    }): Promise<JsonSyncResult> => {
+      const silent = Boolean(options?.silent);
+      const promptFolderIfMissing = options?.promptFolderIfMissing ?? !silent;
+
+      if (syncInFlightRef.current) {
+        return { ok: false, mode: 'canceled', message: 'Sync already in progress.' };
+      }
+
+      syncInFlightRef.current = true;
+      if (!silent) setSyncingJson(true);
+
+      try {
+        let currentStore = storeRef.current;
+        const fileName = resolveBackupFileName(currentStore.settings.jsonBackupFileName);
+
+        // 1) Electron Desktop: direct silent read & write to configured default folder
+        if (
+          window.cadenceDesktop?.readDefaultJsonBackup &&
+          window.cadenceDesktop?.exportJsonBackup
+        ) {
+          let targetDir = cleanBackupPath(currentStore.settings.jsonBackupPath);
+
+          if (!targetDir) {
+            if (!promptFolderIfMissing || !window.cadenceDesktop.pickBackupFolder) {
+              return {
+                ok: false,
+                mode: 'canceled',
+                message: 'Set a default folder in Settings & Backup.',
+              };
+            }
+            const picked = await window.cadenceDesktop.pickBackupFolder('');
+            if (picked.canceled || !picked.path) {
+              return { ok: false, mode: 'canceled', message: '' };
+            }
+            targetDir = cleanBackupPath(picked.path);
+            if (!targetDir) {
+              return { ok: false, mode: 'canceled', message: '' };
+            }
+            const nowIso = new Date().toISOString();
+            const updatedLocal: WorkspaceStoreData = {
+              ...storeRef.current,
+              settings: {
+                ...storeRef.current.settings,
+                jsonBackupPath: targetDir,
+                updatedAt: nowIso,
+              },
+            };
+            suppressAutoSyncRef.current = true;
+            storeRef.current = updatedLocal;
+            setStore(updatedLocal);
+            currentStore = updatedLocal;
+          }
+
+          const readRes = await window.cadenceDesktop.readDefaultJsonBackup({
+            defaultDir: targetDir,
+            fileName,
+          });
+
+          if (readRes.error) {
+            return { ok: false, mode: 'error', message: readRes.error };
+          }
+
+          let mergedStore = storeRef.current;
+          let pulledChanges = 0;
+
+          if (readRes.exists && typeof readRes.jsonText === 'string' && readRes.jsonText.trim()) {
+            let parsed: Partial<WorkspaceStoreData>;
+            try {
+              parsed = JSON.parse(readRes.jsonText) as Partial<WorkspaceStoreData>;
+            } catch {
+              return {
+                ok: false,
+                mode: 'error',
+                message: 'Default JSON file is corrupted or invalid.',
+              };
+            }
+            const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
+            mergedStore = mergeResult.merged;
+            pulledChanges = mergeResult.pulledChanges;
+
+            if (pulledChanges > 0) {
+              suppressAutoSyncRef.current = true;
+              storeRef.current = mergedStore;
+              setStore(mergedStore);
+            }
+          }
+
+          const nextJson = JSON.stringify(mergedStore, null, 2);
+          const needsPush = !readRes.exists || nextJson !== readRes.jsonText;
+
+          if (needsPush) {
+            const writeRes = await window.cadenceDesktop.exportJsonBackup({
+              jsonText: nextJson,
+              defaultDir: targetDir,
+              fileName,
+              directSave: true,
+            });
+            if (writeRes.error) {
+              return { ok: false, mode: 'error', message: writeRes.error };
+            }
+            return {
+              ok: true,
+              mode: pulledChanges > 0 ? 'synced' : 'pushed',
+              pulledChanges,
+              filePath: writeRes.savedPath || readRes.filePath,
+              message:
+                pulledChanges > 0
+                  ? `Pulled ${pulledChanges} & pushed`
+                  : 'Synced to JSON',
+            };
+          }
+
+          return {
+            ok: true,
+            mode: 'synced',
+            pulledChanges,
+            filePath: readRes.filePath,
+            message:
+              pulledChanges > 0
+                ? `Pulled ${pulledChanges} update${pulledChanges === 1 ? '' : 's'}`
+                : 'Up to date',
+          };
+        }
+
+        // 2) Web Browser: use linked File System Access handle if available
+        const syncWithWebHandle = async (
+          handle: WebFileSystemFileHandle
+        ): Promise<JsonSyncResult> => {
+          const file = await handle.getFile();
+          const existingText = await file.text();
+          let mergedStore = storeRef.current;
+          let pulledChanges = 0;
+
+          if (existingText.trim()) {
+            let parsed: Partial<WorkspaceStoreData>;
+            try {
+              parsed = JSON.parse(existingText) as Partial<WorkspaceStoreData>;
+            } catch {
+              return {
+                ok: false,
+                mode: 'error',
+                message: 'Selected JSON file is invalid.',
+              };
+            }
+            const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
+            mergedStore = mergeResult.merged;
+            pulledChanges = mergeResult.pulledChanges;
+
+            if (pulledChanges > 0) {
+              suppressAutoSyncRef.current = true;
+              storeRef.current = mergedStore;
+              setStore(mergedStore);
+            }
+          }
+
+          const nextJson = JSON.stringify(mergedStore, null, 2);
+          if (nextJson !== existingText) {
+            const writable = await handle.createWritable();
+            await writable.write(nextJson);
+            await writable.close();
+            return {
+              ok: true,
+              mode: pulledChanges > 0 ? 'synced' : 'pushed',
+              pulledChanges,
+              filePath: handle.name,
+              message:
+                pulledChanges > 0
+                  ? `Pulled ${pulledChanges} & pushed`
+                  : `Synced ${handle.name}`,
+            };
+          }
+
+          return {
+            ok: true,
+            mode: 'synced',
+            pulledChanges,
+            filePath: handle.name,
+            message:
+              pulledChanges > 0
+                ? `Pulled ${pulledChanges} update${pulledChanges === 1 ? '' : 's'}`
+                : 'Up to date',
+          };
+        };
+
+        if (webFileHandleRef.current) {
+          try {
+            return await syncWithWebHandle(webFileHandleRef.current);
+          } catch {
+            webFileHandleRef.current = null;
+            if (silent) {
+              return { ok: false, mode: 'canceled', message: '' };
+            }
+          }
+        }
+
+        if (silent) {
+          return { ok: false, mode: 'canceled', message: '' };
+        }
+
+        const winWithPicker = window as unknown as {
+          showOpenFilePicker?: (opts?: unknown) => Promise<WebFileSystemFileHandle[]>;
+        };
+        if (window.self === window.top && typeof winWithPicker.showOpenFilePicker === 'function') {
+          try {
+            const handles = await winWithPicker.showOpenFilePicker({
+              multiple: false,
+              types: [
+                {
+                  description: 'Cadence JSON Backup',
+                  accept: { 'application/json': ['.json'] },
+                },
+              ],
+            });
+            if (handles?.[0]) {
+              webFileHandleRef.current = handles[0];
+              return await syncWithWebHandle(handles[0]);
+            }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              return { ok: false, mode: 'canceled', message: '' };
+            }
+            // Fall through to standard JSON download when picker is blocked
+          }
+        }
+
+        // Fallback for browsers without direct file-handle access (or iframe preview)
+        const json = JSON.stringify(storeRef.current, null, 2);
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return {
+          ok: true,
+          mode: 'pushed',
+          filePath: fileName,
+          message: `Exported ${fileName}`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          mode: 'error',
+          message: err instanceof Error ? err.message : 'JSON sync failed.',
+        };
+      } finally {
+        syncInFlightRef.current = false;
+        if (!silent) setSyncingJson(false);
+      }
+    },
+    []
+  );
+
+  // Stable fingerprint of syncable workspace data (excludes live timer ticks & local path prefs)
+  const syncDataFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        clients: store.clients,
+        projects: store.projects,
+        tasks: store.tasks,
+        timeEntries: store.timeEntries,
+        weeklySnapshots: store.weeklySnapshots,
+        deletedIds: store.deletedIds || {},
+        settings: {
+          displayName: store.settings.displayName,
+          weeklyTargetHours: store.settings.weeklyTargetHours,
+          dailyTargetHours: store.settings.dailyTargetHours,
+          workweekStart: store.settings.workweekStart,
+          defaultHourlyRate: store.settings.defaultHourlyRate,
+          notificationSoundEnabled: store.settings.notificationSoundEnabled,
+          notificationSoundPreset: store.settings.notificationSoundPreset,
+          notificationVolume: store.settings.notificationVolume,
+          reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
+        },
+      }),
+    [
+      store.clients,
+      store.projects,
+      store.tasks,
+      store.timeEntries,
+      store.weeklySnapshots,
+      store.deletedIds,
+      store.settings.displayName,
+      store.settings.weeklyTargetHours,
+      store.settings.dailyTargetHours,
+      store.settings.workweekStart,
+      store.settings.defaultHourlyRate,
+      store.settings.notificationSoundEnabled,
+      store.settings.notificationSoundPreset,
+      store.settings.notificationVolume,
+      store.settings.reminderIntervalMinutes,
+    ]
+  );
+
+  // Auto-sync on startup / toggle enable / target path change + window focus + 60s poll
+  useEffect(() => {
+    if (!store.settings.jsonAutoSyncEnabled) return;
+
+    void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+
+    const handleFocus = () => {
+      void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+    };
+    window.addEventListener('focus', handleFocus);
+
+    const interval = window.setInterval(() => {
+      void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+    }, 60_000);
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      window.clearInterval(interval);
+    };
+  }, [
+    store.settings.jsonAutoSyncEnabled,
+    store.settings.jsonBackupPath,
+    store.settings.jsonBackupFileName,
+    syncJsonBackup,
+  ]);
+
+  // Debounced auto-sync whenever local workspace data changes
+  useEffect(() => {
+    if (!hasMountedAutoSyncRef.current) {
+      hasMountedAutoSyncRef.current = true;
+      return;
+    }
+    if (suppressAutoSyncRef.current) {
+      suppressAutoSyncRef.current = false;
+      return;
+    }
+    if (!store.settings.jsonAutoSyncEnabled) return;
+
+    const timeout = window.setTimeout(() => {
+      void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+    }, 3000);
+
+    return () => window.clearTimeout(timeout);
+  }, [syncDataFingerprint, store.settings.jsonAutoSyncEnabled, syncJsonBackup]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -1311,6 +1707,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       elapsedSeconds,
       liveActivity,
       activeReminder,
+      syncingJson,
       dismissReminder,
       startTimer,
       pauseTimer,
@@ -1344,12 +1741,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       loadSampleWorkspace,
       exportWorkspaceJson,
       importWorkspaceJson,
+      syncJsonBackup,
     }),
     [
       store,
       elapsedSeconds,
       liveActivity,
       activeReminder,
+      syncingJson,
       dismissReminder,
       startTimer,
       pauseTimer,
@@ -1383,6 +1782,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       loadSampleWorkspace,
       exportWorkspaceJson,
       importWorkspaceJson,
+      syncJsonBackup,
     ]
   );
 

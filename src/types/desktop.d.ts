@@ -37,6 +37,14 @@ export interface CadenceDesktopImportJsonResult {
   error?: string;
 }
 
+export interface CadenceDesktopReadDefaultJsonResult {
+  exists: boolean;
+  jsonText?: string;
+  filePath?: string;
+  mtimeMs?: number;
+  error?: string;
+}
+
 export interface CadenceDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -59,6 +67,10 @@ export interface CadenceDesktopBridge {
     fileName?: string;
     directLoad?: boolean;
   }) => Promise<CadenceDesktopImportJsonResult>;
+  readDefaultJsonBackup?: (payload: {
+    defaultDir?: string;
+    fileName?: string;
+  }) => Promise<CadenceDesktopReadDefaultJsonResult>;
 }
 
 declare global {
