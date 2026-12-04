@@ -1,0 +1,484 @@
+import {
+  GeminiEmailError,
+  getStoredGeminiApiKey,
+  getStoredGeminiModel,
+} from './geminiEmailService';
+import type { TaskPriority } from '../types/models';
+
+export const GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
+
+export interface MeetingActionItem {
+  id: string;
+  title: string;
+  owner?: string;
+  dueDate?: string; // YYYY-MM-DD if explicitly mentioned
+  priority: TaskPriority;
+}
+
+export interface GeneratedMeetingMinutes {
+  title: string;
+  executiveSummary: string;
+  keyDecisions: string[];
+  actionItems: MeetingActionItem[];
+  nextSteps: string[];
+  generatedAt: string;
+}
+
+interface GeminiInteractionContentPart {
+  type?: string;
+  text?: string;
+}
+
+interface GeminiInteractionStep {
+  type?: string;
+  content?: GeminiInteractionContentPart[];
+}
+
+interface GeminiInteractionResponse {
+  id?: string;
+  status?: string;
+  output_text?: string | null;
+  steps?: GeminiInteractionStep[];
+  outputs?: GeminiInteractionContentPart[];
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+function extractInteractionText(data: GeminiInteractionResponse | null): string {
+  if (!data) return '';
+
+  if (Array.isArray(data.steps) && data.steps.length > 0) {
+    const chunks: string[] = [];
+    for (const step of data.steps) {
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        for (const part of step.content) {
+          if (part.type === 'text' && typeof part.text === 'string') {
+            chunks.push(part.text);
+          }
+        }
+      }
+    }
+    const combined = chunks.join('').trim();
+    if (combined) return combined;
+  }
+
+  if (Array.isArray(data.outputs) && data.outputs.length > 0) {
+    const chunks = data.outputs
+      .filter((part) => (part.type === 'text' || !part.type) && typeof part.text === 'string')
+      .map((part) => part.text as string);
+    const combined = chunks.join('').trim();
+    if (combined) return combined;
+  }
+
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+
+  return '';
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const arrayBuffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+async function callInteractionsApi(
+  requestBody: Record<string, unknown>,
+  apiKey: string
+): Promise<string> {
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const payloadText = JSON.stringify(requestBody);
+  let lastError: GeminiEmailError | null = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: payloadText,
+      });
+    } catch {
+      throw new GeminiEmailError(
+        'Could not reach Google Gemini API. Check your internet connection and try again.',
+        'NETWORK'
+      );
+    }
+
+    let data: GeminiInteractionResponse | null = null;
+    try {
+      data = (await response.json()) as GeminiInteractionResponse;
+    } catch {
+      data = null;
+    }
+
+    if (response.ok) {
+      return extractInteractionText(data);
+    }
+
+    const upstreamMessage = data?.error?.message || '';
+    const upstreamStatus = data?.error?.status || '';
+    const lowerMessage = upstreamMessage.toLowerCase();
+
+    const isKeyError =
+      response.status === 401 ||
+      response.status === 403 ||
+      upstreamStatus === 'PERMISSION_DENIED' ||
+      upstreamStatus === 'UNAUTHENTICATED' ||
+      upstreamStatus === 'API_KEY_INVALID' ||
+      lowerMessage.includes('api key') ||
+      lowerMessage.includes('api_key');
+
+    if (isKeyError) {
+      throw new GeminiEmailError(
+        'Your Google AI Studio API Key was rejected. Please double-check it in Settings & Backup.',
+        'INVALID_KEY'
+      );
+    }
+
+    if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
+      throw new GeminiEmailError(
+        'Gemini API quota or rate limit reached. Wait a moment and try again.',
+        'RATE_LIMIT'
+      );
+    }
+
+    if (response.status >= 500 && attempt === 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      continue;
+    }
+
+    lastError = new GeminiEmailError(
+      upstreamMessage || `Gemini API request failed (HTTP ${response.status}).`,
+      'API_ERROR'
+    );
+    break;
+  }
+
+  throw (
+    lastError ||
+    new GeminiEmailError('Gemini API request failed. Please try again.', 'API_ERROR')
+  );
+}
+
+export interface TranscribeChunkParams {
+  blob: Blob;
+  previousContext?: string;
+  clientName?: string;
+  projectName?: string;
+}
+
+export async function transcribeAudioChunk(params: TranscribeChunkParams): Promise<string> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiEmailError(
+      'Add your Google AI Studio API Key in Settings & Backup to start live transcription.',
+      'MISSING_API_KEY'
+    );
+  }
+
+  const mimeType = params.blob.type || 'audio/wav';
+  let base64Audio: string | null = await blobToBase64(params.blob);
+
+  const contextHint = [
+    params.clientName ? `Client: ${params.clientName}` : '',
+    params.projectName ? `Project: ${params.projectName}` : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const recentTail = (params.previousContext || '').trim().slice(-260);
+
+  const promptLines = [
+    'Transcribe the spoken dialogue in this short meeting audio clip accurately.',
+    'Format each speaker turn cleanly on its own line with speaker labels like "Speaker 1: ..." and "Speaker 2: ...".',
+    'Output ONLY the spoken transcript lines (no timestamps, no commentary, no markdown bullets or headers).',
+    'If there is only silence, ambient noise, or no intelligible speech, output exactly: [NO_SPEECH]',
+  ];
+
+  if (contextHint) {
+    promptLines.push(`Meeting context (for accurate spelling of names/terms): ${contextHint}`);
+  }
+  if (recentTail) {
+    promptLines.push(
+      `Previous transcript tail (for speaker label continuity only — do NOT repeat it):\n"""\n${recentTail}\n"""`
+    );
+  }
+
+  const body: Record<string, unknown> = {
+    model: GEMINI_TRANSCRIBE_MODEL,
+    store: false,
+    input: [
+      {
+        type: 'audio',
+        data: base64Audio,
+        mime_type: mimeType,
+      },
+      {
+        type: 'text',
+        text: promptLines.join('\n'),
+      },
+    ],
+  };
+
+  // Drop reference immediately after constructing request object
+  base64Audio = null;
+
+  const rawText = await callInteractionsApi(body, apiKey);
+  const cleaned = rawText
+    .replace(/^```[a-z]*\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+
+  if (
+    !cleaned ||
+    cleaned === '[NO_SPEECH]' ||
+    /^\[?(no speech|silence|inaudible|background noise)\]?\.?$/i.test(cleaned)
+  ) {
+    return '';
+  }
+
+  return cleaned;
+}
+
+export interface GenerateMeetingMinutesParams {
+  transcript: string;
+  clientName?: string;
+  projectName?: string;
+  projectDeadline?: string;
+}
+
+function normalizePriority(value: unknown): TaskPriority {
+  if (value === 'high' || value === 'medium' || value === 'low') return value;
+  return 'medium';
+}
+
+function normalizeOptionalDate(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : undefined;
+}
+
+function normalizeStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 20);
+}
+
+export async function generateMeetingMinutes(
+  params: GenerateMeetingMinutesParams
+): Promise<GeneratedMeetingMinutes> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiEmailError(
+      'Add your Google AI Studio API Key in Settings & Backup to generate meeting minutes.',
+      'MISSING_API_KEY'
+    );
+  }
+
+  const transcript = params.transcript.trim();
+  if (!transcript) {
+    throw new GeminiEmailError(
+      'No transcript text was captured yet. Record or paste meeting dialogue first.',
+      'API_ERROR'
+    );
+  }
+
+  const activeModel = getStoredGeminiModel();
+  const contextLines = [
+    params.clientName ? `Client: ${params.clientName}` : '',
+    params.projectName ? `Project: ${params.projectName}` : '',
+    params.projectDeadline ? `Project Deadline: ${params.projectDeadline}` : '',
+  ].filter(Boolean);
+
+  const systemInstruction = [
+    'You are a sharp, detail-oriented Engineering & Project Management assistant transforming a live meeting transcript into structured Meeting Minutes.',
+    'Be concise, factual, and grounded strictly in the transcript—never invent decisions, dates, or tasks that were not discussed.',
+    'Return ONLY a valid JSON object matching this exact schema (no markdown explanation outside the JSON):',
+    '{',
+    '  "title": "Short 3-7 word meeting title",',
+    '  "executiveSummary": "2-4 clear sentences summarizing the meeting outcome.",',
+    '  "keyDecisions": ["Concise decision 1", "Concise decision 2"],',
+    '  "actionItems": [',
+    '    {',
+    '      "title": "Clear actionable task title suitable for a project To-Do list",',
+    '      "owner": "Person or speaker name if mentioned, otherwise empty string",',
+    '      "dueDate": "YYYY-MM-DD only if an exact date was explicitly mentioned, otherwise empty string",',
+    '      "priority": "low | medium | high"',
+    '    }',
+    '  ],',
+    '  "nextSteps": ["Clear next step 1", "Clear next step 2"]',
+    '}',
+  ].join('\n');
+
+  const userPrompt = [
+    contextLines.length > 0 ? `Project Context:\n${contextLines.join('\n')}` : '',
+    `Meeting Transcript:\n"""\n${transcript}\n"""`,
+    'Generate the structured JSON Meeting Minutes now.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const rawText = await callInteractionsApi(
+    {
+      model: activeModel,
+      system_instruction: systemInstruction,
+      input: userPrompt,
+      store: false,
+    },
+    apiKey
+  );
+
+  if (!rawText) {
+    throw new GeminiEmailError(
+      'Gemini returned an empty response while generating minutes. Please try again.',
+      'API_ERROR'
+    );
+  }
+
+  const jsonMatch =
+    rawText.match(/```json\s*([\s\S]*?)\s*```/i) ||
+    rawText.match(/(\{[\s\S]*\})/);
+
+  let parsed: Record<string, unknown> | null = null;
+  if (jsonMatch?.[1]) {
+    try {
+      parsed = JSON.parse(jsonMatch[1]) as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+
+  if (!parsed) {
+    // Graceful fallback if the model returned plain prose instead of JSON
+    return {
+      title: params.projectName ? `${params.projectName} — Meeting Minutes` : 'Meeting Minutes',
+      executiveSummary: rawText.trim(),
+      keyDecisions: [],
+      actionItems: [],
+      nextSteps: [],
+      generatedAt: nowIso,
+    };
+  }
+
+  const rawActions = Array.isArray(parsed.actionItems) ? parsed.actionItems : [];
+  const actionItems: MeetingActionItem[] = rawActions
+    .map((item, idx): MeetingActionItem | null => {
+      if (typeof item === 'string') {
+        const title = item.trim();
+        if (!title) return null;
+        return {
+          id: `action_${Date.now()}_${idx}`,
+          title,
+          priority: 'medium',
+        };
+      }
+      if (!item || typeof item !== 'object') return null;
+      const obj = item as Record<string, unknown>;
+      const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+      if (!title) return null;
+      const owner = typeof obj.owner === 'string' ? obj.owner.trim() : '';
+      return {
+        id: `action_${Date.now()}_${idx}`,
+        title,
+        ...(owner ? { owner } : {}),
+        ...(normalizeOptionalDate(obj.dueDate) ? { dueDate: normalizeOptionalDate(obj.dueDate) } : {}),
+        priority: normalizePriority(obj.priority),
+      };
+    })
+    .filter((item): item is MeetingActionItem => item !== null)
+    .slice(0, 25);
+
+  return {
+    title:
+      typeof parsed.title === 'string' && parsed.title.trim()
+        ? parsed.title.trim()
+        : params.projectName
+          ? `${params.projectName} — Meeting Minutes`
+          : 'Meeting Minutes',
+    executiveSummary:
+      typeof parsed.executiveSummary === 'string' ? parsed.executiveSummary.trim() : '',
+    keyDecisions: normalizeStringArray(parsed.keyDecisions),
+    actionItems,
+    nextSteps: normalizeStringArray(parsed.nextSteps),
+    generatedAt: nowIso,
+  };
+}
+
+export function formatTranscriptAndMinutesForCopy(params: {
+  minutes: GeneratedMeetingMinutes | null;
+  transcript: string;
+  clientName?: string;
+  projectName?: string;
+}): string {
+  const lines: string[] = [];
+
+  if (params.minutes) {
+    lines.push(params.minutes.title);
+    if (params.clientName || params.projectName) {
+      const ctx = [params.clientName, params.projectName].filter(Boolean).join(' > ');
+      lines.push(`Project: ${ctx}`);
+    }
+    lines.push('');
+
+    if (params.minutes.executiveSummary) {
+      lines.push('EXECUTIVE SUMMARY');
+      lines.push(params.minutes.executiveSummary);
+      lines.push('');
+    }
+
+    if (params.minutes.keyDecisions.length > 0) {
+      lines.push('KEY DECISIONS');
+      for (const decision of params.minutes.keyDecisions) {
+        lines.push(`- ${decision}`);
+      }
+      lines.push('');
+    }
+
+    if (params.minutes.actionItems.length > 0) {
+      lines.push('ACTION ITEMS');
+      for (const item of params.minutes.actionItems) {
+        const meta = [
+          item.owner ? `Owner: ${item.owner}` : '',
+          item.dueDate ? `Due: ${item.dueDate}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
+        lines.push(`- [ ] ${item.title}${meta ? ` (${meta})` : ''}`);
+      }
+      lines.push('');
+    }
+
+    if (params.minutes.nextSteps.length > 0) {
+      lines.push('NEXT STEPS');
+      for (const step of params.minutes.nextSteps) {
+        lines.push(`- ${step}`);
+      }
+      lines.push('');
+    }
+  }
+
+  if (params.transcript.trim()) {
+    lines.push('LIVE TRANSCRIPT');
+    lines.push(params.transcript.trim());
+  }
+
+  return lines.join('\n').trim();
+}

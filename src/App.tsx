@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Mail,
   Menu,
+  Mic,
   Watch,
   X,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { ManualEntryModal } from './components/ManualEntryModal';
+import { MeetingMinutesView } from './components/MeetingMinutesView';
 import { OverviewView } from './components/OverviewView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ProjectsTasksView } from './components/ProjectsTasksView';
@@ -36,6 +38,7 @@ const TOP_WORKSPACE_TABS: Array<{
   { id: 'timer', label: 'Time Logs', icon: Clock },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'email', label: 'Email Reply', icon: Mail },
+  { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
 ];
 
 function WorkspaceShell() {
@@ -234,6 +237,12 @@ function WorkspaceShell() {
               )}
               {activeTab === 'email' && (
                 <EmailReplyView
+                  selectedProjectId={selectedProjectId}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                />
+              )}
+              {activeTab === 'meetings' && (
+                <MeetingMinutesView
                   selectedProjectId={selectedProjectId}
                   onOpenSettings={() => setSettingsOpen(true)}
                 />

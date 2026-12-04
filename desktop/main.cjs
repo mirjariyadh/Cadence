@@ -1,12 +1,14 @@
 const {
   app,
   BrowserWindow,
+  desktopCapturer,
   dialog,
   ipcMain,
   Menu,
   nativeImage,
   powerMonitor,
   screen,
+  session,
   shell,
   Tray,
 } = require('electron');
@@ -1247,6 +1249,25 @@ if (!gotLock) {
     app.userAgentFallback = app.userAgentFallback
       .replace(/\s*Electron\/[^\s]+/i, '')
       .replace(/\s*cadence-desktop\/[^\s]+/i, '');
+
+    // Enable PC system audio loopback for in-memory Live Transcript capture
+    if (session?.defaultSession?.setDisplayMediaRequestHandler) {
+      session.defaultSession.setDisplayMediaRequestHandler(
+        async (_request, callback) => {
+          try {
+            const sources = await desktopCapturer.getSources({ types: ['screen'] });
+            if (sources && sources.length > 0) {
+              callback({ video: sources[0], audio: 'loopback' });
+            } else {
+              callback({});
+            }
+          } catch {
+            callback({});
+          }
+        },
+        { useSystemPicker: false }
+      );
+    }
 
     if (!process.env.CADENCE_DEV_URL) {
       appUrl = await startLocalRendererServer();
