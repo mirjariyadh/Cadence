@@ -1,7 +1,9 @@
 export const GEMINI_API_KEY_STORAGE_KEY = 'cadence_gemini_api_key_v1';
+export const GEMINI_MODEL_STORAGE_KEY = 'cadence_gemini_model_v1';
 export const EMAIL_SIGNATURE_STORAGE_KEY = 'cadence_email_signature_v1';
 export const DEFAULT_EMAIL_SIGNATURE = 'Riyadh';
-export const GEMINI_EMAIL_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_EMAIL_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_EMAIL_MODEL = DEFAULT_GEMINI_EMAIL_MODEL;
 
 export type EmailReplyIntent =
   | 'agree'
@@ -91,6 +93,35 @@ export function saveStoredGeminiApiKey(apiKey: string): void {
   }
 }
 
+export function cleanGeminiModelName(model: string): string {
+  return model
+    .trim()
+    .replace(/^models\//i, '')
+    .slice(0, 100);
+}
+
+export function getStoredGeminiModel(): string {
+  try {
+    const raw = cleanGeminiModelName(window.localStorage.getItem(GEMINI_MODEL_STORAGE_KEY) || '');
+    return raw || DEFAULT_GEMINI_EMAIL_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_EMAIL_MODEL;
+  }
+}
+
+export function saveStoredGeminiModel(model: string): void {
+  try {
+    const cleaned = cleanGeminiModelName(model);
+    if (cleaned) {
+      window.localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(GEMINI_MODEL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 export function getStoredEmailSignature(): string {
   try {
     const raw = (window.localStorage.getItem(EMAIL_SIGNATURE_STORAGE_KEY) || '').trim();
@@ -111,6 +142,136 @@ export function saveStoredEmailSignature(signature: string): void {
   } catch {
     // Ignore storage quota / privacy mode errors
   }
+}
+
+export interface GeminiModelInfo {
+  id: string;
+  displayName: string;
+}
+
+interface GeminiListModelsResponse {
+  models?: Array<{
+    name?: string;
+    displayName?: string;
+    supportedGenerationMethods?: string[];
+  }>;
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+const EXCLUDED_MODEL_KEYWORDS = [
+  'embedding',
+  'imagen',
+  'veo',
+  'lyria',
+  'aqa',
+  'tts',
+  'transcribe',
+  'live',
+  'image',
+  'audio',
+  'omni',
+  'genie',
+  'decision',
+  'robotics',
+  'computer-use',
+];
+
+export async function fetchAvailableGeminiModels(
+  overrideApiKey?: string
+): Promise<GeminiModelInfo[]> {
+  const apiKey = (overrideApiKey ?? getStoredGeminiApiKey()).trim();
+  if (!apiKey) {
+    throw new GeminiEmailError(
+      'Enter your Google AI Studio API Key first to load available models.',
+      'MISSING_API_KEY'
+    );
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+      {
+        method: 'GET',
+        headers: {
+          'x-goog-api-key': apiKey,
+        },
+      }
+    );
+  } catch {
+    throw new GeminiEmailError(
+      'Could not reach Google Gemini API. Check your internet connection and try again.',
+      'NETWORK'
+    );
+  }
+
+  let data: GeminiListModelsResponse | null = null;
+  try {
+    data = (await response.json()) as GeminiListModelsResponse;
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    const upstreamMessage = data?.error?.message || '';
+    const upstreamStatus = data?.error?.status || '';
+    const lowerMessage = upstreamMessage.toLowerCase();
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      upstreamStatus === 'PERMISSION_DENIED' ||
+      upstreamStatus === 'UNAUTHENTICATED' ||
+      upstreamStatus === 'API_KEY_INVALID' ||
+      lowerMessage.includes('api key') ||
+      lowerMessage.includes('api_key')
+    ) {
+      throw new GeminiEmailError(
+        'Your Google AI Studio API Key was rejected. Please double-check it.',
+        'INVALID_KEY'
+      );
+    }
+    throw new GeminiEmailError(
+      upstreamMessage || `Could not load models (HTTP ${response.status}).`,
+      'API_ERROR'
+    );
+  }
+
+  const rawModels = Array.isArray(data?.models) ? data.models : [];
+  const seen = new Set<string>();
+  const filtered: GeminiModelInfo[] = [];
+
+  for (const item of rawModels) {
+    const id = cleanGeminiModelName(item.name || '');
+    if (!id || seen.has(id)) continue;
+    const lowerId = id.toLowerCase();
+    if (!lowerId.startsWith('gemini-')) continue;
+    if (EXCLUDED_MODEL_KEYWORDS.some((kw) => lowerId.includes(kw))) continue;
+
+    const methods = item.supportedGenerationMethods;
+    if (
+      Array.isArray(methods) &&
+      methods.length > 0 &&
+      !methods.includes('generateContent') &&
+      !methods.includes('createInteraction')
+    ) {
+      continue;
+    }
+
+    seen.add(id);
+    filtered.push({
+      id,
+      displayName: (item.displayName || id).trim(),
+    });
+  }
+
+  // Sort newest / highest version models first so latest updates appear at the top
+  filtered.sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+
+  return filtered;
 }
 
 export class GeminiEmailError extends Error {
@@ -257,10 +418,11 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
   }
 
   const signature = (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
+  const activeModel = getStoredGeminiModel();
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
   const requestBody = {
-    model: GEMINI_EMAIL_MODEL,
+    model: activeModel,
     system_instruction: buildSystemInstruction(signature, params.tone),
     input: buildUserPrompt(params),
     store: false,

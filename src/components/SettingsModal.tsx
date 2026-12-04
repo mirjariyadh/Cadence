@@ -11,6 +11,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  RefreshCw,
   Sun,
   Trash2,
   Upload,
@@ -38,11 +39,17 @@ import {
   resolveBackupFileName,
 } from '../lib/localStorageService';
 import {
+  cleanGeminiModelName,
   DEFAULT_EMAIL_SIGNATURE,
+  DEFAULT_GEMINI_EMAIL_MODEL,
+  fetchAvailableGeminiModels,
   getStoredEmailSignature,
   getStoredGeminiApiKey,
+  getStoredGeminiModel,
   saveStoredEmailSignature,
   saveStoredGeminiApiKey,
+  saveStoredGeminiModel,
+  type GeminiModelInfo,
 } from '../lib/geminiEmailService';
 import {
   NOTIFICATION_SOUND_OPTIONS,
@@ -94,6 +101,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [jsonAutoSyncEnabled, setJsonAutoSyncEnabled] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [showGeminiApiKey, setShowGeminiApiKey] = useState(false);
+  const [geminiModel, setGeminiModel] = useState(DEFAULT_GEMINI_EMAIL_MODEL);
+  const [availableModels, setAvailableModels] = useState<GeminiModelInfo[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [modelsNotice, setModelsNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
   const [emailSignature, setEmailSignature] = useState(DEFAULT_EMAIL_SIGNATURE);
   const [saving, setSaving] = useState(false);
 
@@ -146,6 +159,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setJsonAutoSyncEnabled(Boolean(settings.jsonAutoSyncEnabled));
     setGeminiApiKey(getStoredGeminiApiKey());
     setShowGeminiApiKey(false);
+    setGeminiModel(getStoredGeminiModel());
+    setAvailableModels([]);
+    setModelsNotice(null);
     setEmailSignature(getStoredEmailSignature());
     setBackupNotice(null);
     setDriveNotice(null);
@@ -200,11 +216,39 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     await updateSettings(buildSettingsPayload(jsonBackupPath, jsonBackupFileName, next));
   };
 
+  const handleFetchModels = async () => {
+    setModelsNotice(null);
+    setFetchingModels(true);
+    try {
+      const models = await fetchAvailableGeminiModels(geminiApiKey);
+      setAvailableModels(models);
+      if (models.length === 0) {
+        setModelsNotice({
+          type: 'err',
+          text: 'No text Gemini models were returned for this API key.',
+        });
+      } else {
+        setModelsNotice({
+          type: 'ok',
+          text: `Loaded ${models.length} live Gemini model${models.length === 1 ? '' : 's'} from Google.`,
+        });
+      }
+    } catch (err) {
+      setModelsNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to fetch models from Google.',
+      });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
       saveStoredGeminiApiKey(geminiApiKey);
+      saveStoredGeminiModel(geminiModel);
       saveStoredEmailSignature(emailSignature);
       window.dispatchEvent(new Event('cadence:email-settings-updated'));
       await updateSettings(buildSettingsPayload());
@@ -1106,6 +1150,72 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     )}
                   </button>
                 </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-gemini-model"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Gemini Model
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="settings-gemini-model"
+                    type="text"
+                    maxLength={100}
+                    spellCheck={false}
+                    value={geminiModel}
+                    onChange={(e) => setGeminiModel(e.target.value)}
+                    onBlur={() => setGeminiModel((v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_EMAIL_MODEL)}
+                    placeholder={DEFAULT_GEMINI_EMAIL_MODEL}
+                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={fetchingModels}
+                    onClick={() => void handleFetchModels()}
+                    className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                    <span>{fetchingModels ? 'Loading...' : 'Refresh Models'}</span>
+                  </button>
+                </div>
+
+                {availableModels.length > 0 && (
+                  <select
+                    aria-label="Choose from available Google Gemini models"
+                    value={
+                      availableModels.some((m) => m.id === cleanGeminiModelName(geminiModel))
+                        ? cleanGeminiModelName(geminiModel)
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (e.target.value) setGeminiModel(e.target.value);
+                    }}
+                    className="mt-2 w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    <option value="">Select a fetched model ({availableModels.length})...</option>
+                    {availableModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.id}
+                        {m.displayName && m.displayName !== m.id ? ` — ${m.displayName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {modelsNotice && (
+                  <p
+                    className={`mt-1 text-[11px] ${
+                      modelsNotice.type === 'ok'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {modelsNotice.text}
+                  </p>
+                )}
               </div>
 
               <div>
