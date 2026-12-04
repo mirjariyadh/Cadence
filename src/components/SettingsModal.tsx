@@ -42,13 +42,17 @@ import {
   cleanGeminiModelName,
   DEFAULT_EMAIL_SIGNATURE,
   DEFAULT_GEMINI_EMAIL_MODEL,
+  DEFAULT_GEMINI_TRANSCRIBE_MODEL,
   fetchAvailableGeminiModels,
+  fetchAvailableGeminiTranscribeModels,
   getStoredEmailSignature,
   getStoredGeminiApiKey,
   getStoredGeminiModel,
+  getStoredGeminiTranscribeModel,
   saveStoredEmailSignature,
   saveStoredGeminiApiKey,
   saveStoredGeminiModel,
+  saveStoredGeminiTranscribeModel,
   type GeminiModelInfo,
 } from '../lib/geminiEmailService';
 import {
@@ -107,6 +111,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [modelsNotice, setModelsNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [geminiTranscribeModel, setGeminiTranscribeModel] = useState(
+    DEFAULT_GEMINI_TRANSCRIBE_MODEL
+  );
+  const [availableTranscribeModels, setAvailableTranscribeModels] = useState<GeminiModelInfo[]>([]);
+  const [fetchingTranscribeModels, setFetchingTranscribeModels] = useState(false);
+  const [transcribeModelsNotice, setTranscribeModelsNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   const [emailSignature, setEmailSignature] = useState(DEFAULT_EMAIL_SIGNATURE);
   const [saving, setSaving] = useState(false);
 
@@ -162,6 +175,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setGeminiModel(getStoredGeminiModel());
     setAvailableModels([]);
     setModelsNotice(null);
+    setGeminiTranscribeModel(getStoredGeminiTranscribeModel());
+    setAvailableTranscribeModels([]);
+    setTranscribeModelsNotice(null);
     setEmailSignature(getStoredEmailSignature());
     setBackupNotice(null);
     setDriveNotice(null);
@@ -243,12 +259,40 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     }
   };
 
+  const handleFetchTranscribeModels = async () => {
+    setTranscribeModelsNotice(null);
+    setFetchingTranscribeModels(true);
+    try {
+      const models = await fetchAvailableGeminiTranscribeModels(geminiApiKey);
+      setAvailableTranscribeModels(models);
+      if (models.length === 0) {
+        setTranscribeModelsNotice({
+          type: 'err',
+          text: 'No transcription-capable Gemini models were returned for this API key.',
+        });
+      } else {
+        setTranscribeModelsNotice({
+          type: 'ok',
+          text: `Loaded ${models.length} live transcription model${models.length === 1 ? '' : 's'} from Google.`,
+        });
+      }
+    } catch (err) {
+      setTranscribeModelsNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to fetch models from Google.',
+      });
+    } finally {
+      setFetchingTranscribeModels(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
       saveStoredGeminiApiKey(geminiApiKey);
       saveStoredGeminiModel(geminiModel);
+      saveStoredGeminiTranscribeModel(geminiTranscribeModel);
       saveStoredEmailSignature(emailSignature);
       window.dispatchEvent(new Event('cadence:email-settings-updated'));
       await updateSettings(buildSettingsPayload());
@@ -1105,12 +1149,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             )}
           </div>
 
-          {/* AI Email Reply (Google AI Studio / Gemini API) */}
+          {/* AI Tools (Google AI Studio / Gemini API) */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div>
               <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                <span>AI Email Reply (Google AI Studio)</span>
+                <span>AI Tools — Email Reply &amp; Meeting Minutes (Google AI Studio)</span>
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Stored locally on this device only (never included in JSON or Drive backups).
@@ -1157,7 +1201,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   htmlFor="settings-gemini-model"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
-                  Gemini Model
+                  Gemini Model (Email Reply &amp; Minutes Summary)
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -1214,6 +1258,82 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     }`}
                   >
                     {modelsNotice.text}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-gemini-transcribe-model"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                >
+                  Transcript Model (Live Audio)
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="settings-gemini-transcribe-model"
+                    type="text"
+                    maxLength={100}
+                    spellCheck={false}
+                    value={geminiTranscribeModel}
+                    onChange={(e) => setGeminiTranscribeModel(e.target.value)}
+                    onBlur={() =>
+                      setGeminiTranscribeModel(
+                        (v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_TRANSCRIBE_MODEL
+                      )
+                    }
+                    placeholder={DEFAULT_GEMINI_TRANSCRIBE_MODEL}
+                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={fetchingTranscribeModels}
+                    onClick={() => void handleFetchTranscribeModels()}
+                    className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${fetchingTranscribeModels ? 'animate-spin' : ''}`}
+                    />
+                    <span>{fetchingTranscribeModels ? 'Loading...' : 'Refresh Models'}</span>
+                  </button>
+                </div>
+
+                {availableTranscribeModels.length > 0 && (
+                  <select
+                    aria-label="Choose from available Google Gemini transcription models"
+                    value={
+                      availableTranscribeModels.some(
+                        (m) => m.id === cleanGeminiModelName(geminiTranscribeModel)
+                      )
+                        ? cleanGeminiModelName(geminiTranscribeModel)
+                        : ''
+                    }
+                    onChange={(e) => {
+                      if (e.target.value) setGeminiTranscribeModel(e.target.value);
+                    }}
+                    className="mt-2 w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    <option value="">
+                      Select a transcription model ({availableTranscribeModels.length})...
+                    </option>
+                    {availableTranscribeModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.id}
+                        {m.displayName && m.displayName !== m.id ? ` — ${m.displayName}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {transcribeModelsNotice && (
+                  <p
+                    className={`mt-1 text-[11px] ${
+                      transcribeModelsNotice.type === 'ok'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-red-600 dark:text-red-400'
+                    }`}
+                  >
+                    {transcribeModelsNotice.text}
                   </p>
                 )}
               </div>

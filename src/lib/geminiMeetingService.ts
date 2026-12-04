@@ -1,11 +1,13 @@
 import {
+  DEFAULT_GEMINI_TRANSCRIBE_MODEL,
   GeminiEmailError,
   getStoredGeminiApiKey,
   getStoredGeminiModel,
+  getStoredGeminiTranscribeModel,
 } from './geminiEmailService';
 import type { TaskPriority } from '../types/models';
 
-export const GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
+export const GEMINI_TRANSCRIBE_MODEL = DEFAULT_GEMINI_TRANSCRIBE_MODEL;
 
 export interface MeetingActionItem {
   id: string;
@@ -218,8 +220,10 @@ export async function transcribeAudioChunk(params: TranscribeChunkParams): Promi
     );
   }
 
+  const activeTranscribeModel = getStoredGeminiTranscribeModel();
+
   const body: Record<string, unknown> = {
-    model: GEMINI_TRANSCRIBE_MODEL,
+    model: activeTranscribeModel,
     store: false,
     input: [
       {

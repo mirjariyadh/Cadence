@@ -1,8 +1,10 @@
 export const GEMINI_API_KEY_STORAGE_KEY = 'cadence_gemini_api_key_v1';
 export const GEMINI_MODEL_STORAGE_KEY = 'cadence_gemini_model_v1';
+export const GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY = 'cadence_gemini_transcribe_model_v1';
 export const EMAIL_SIGNATURE_STORAGE_KEY = 'cadence_email_signature_v1';
 export const DEFAULT_EMAIL_SIGNATURE = 'Riyadh';
 export const DEFAULT_GEMINI_EMAIL_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 export const GEMINI_EMAIL_MODEL = DEFAULT_GEMINI_EMAIL_MODEL;
 
 export type EmailReplyIntent =
@@ -122,6 +124,30 @@ export function saveStoredGeminiModel(model: string): void {
   }
 }
 
+export function getStoredGeminiTranscribeModel(): string {
+  try {
+    const raw = cleanGeminiModelName(
+      window.localStorage.getItem(GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY) || ''
+    );
+    return raw || DEFAULT_GEMINI_TRANSCRIBE_MODEL;
+  } catch {
+    return DEFAULT_GEMINI_TRANSCRIBE_MODEL;
+  }
+}
+
+export function saveStoredGeminiTranscribeModel(model: string): void {
+  try {
+    const cleaned = cleanGeminiModelName(model);
+    if (cleaned) {
+      window.localStorage.setItem(GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 export function getStoredEmailSignature(): string {
   try {
     const raw = (window.localStorage.getItem(EMAIL_SIGNATURE_STORAGE_KEY) || '').trim();
@@ -180,9 +206,25 @@ const EXCLUDED_MODEL_KEYWORDS = [
   'computer-use',
 ];
 
-export async function fetchAvailableGeminiModels(
+const EXCLUDED_TRANSCRIBE_KEYWORDS = [
+  'embedding',
+  'imagen',
+  'veo',
+  'lyria',
+  'aqa',
+  'tts',
+  'live',
+  'image',
+  'omni',
+  'genie',
+  'decision',
+  'robotics',
+  'computer-use',
+];
+
+async function fetchRawGeminiModels(
   overrideApiKey?: string
-): Promise<GeminiModelInfo[]> {
+): Promise<Array<{ name?: string; displayName?: string; supportedGenerationMethods?: string[] }>> {
   const apiKey = (overrideApiKey ?? getStoredGeminiApiKey()).trim();
   if (!apiKey) {
     throw new GeminiEmailError(
@@ -240,7 +282,13 @@ export async function fetchAvailableGeminiModels(
     );
   }
 
-  const rawModels = Array.isArray(data?.models) ? data.models : [];
+  return Array.isArray(data?.models) ? data.models : [];
+}
+
+export async function fetchAvailableGeminiModels(
+  overrideApiKey?: string
+): Promise<GeminiModelInfo[]> {
+  const rawModels = await fetchRawGeminiModels(overrideApiKey);
   const seen = new Set<string>();
   const filtered: GeminiModelInfo[] = [];
 
@@ -270,6 +318,48 @@ export async function fetchAvailableGeminiModels(
 
   // Sort newest / highest version models first so latest updates appear at the top
   filtered.sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
+
+  return filtered;
+}
+
+export async function fetchAvailableGeminiTranscribeModels(
+  overrideApiKey?: string
+): Promise<GeminiModelInfo[]> {
+  const rawModels = await fetchRawGeminiModels(overrideApiKey);
+  const seen = new Set<string>();
+  const filtered: GeminiModelInfo[] = [];
+
+  for (const item of rawModels) {
+    const id = cleanGeminiModelName(item.name || '');
+    if (!id || seen.has(id)) continue;
+    const lowerId = id.toLowerCase();
+    if (!lowerId.startsWith('gemini-')) continue;
+    if (EXCLUDED_TRANSCRIBE_KEYWORDS.some((kw) => lowerId.includes(kw))) continue;
+
+    const methods = item.supportedGenerationMethods;
+    if (
+      Array.isArray(methods) &&
+      methods.length > 0 &&
+      !methods.includes('generateContent') &&
+      !methods.includes('createInteraction')
+    ) {
+      continue;
+    }
+
+    seen.add(id);
+    filtered.push({
+      id,
+      displayName: (item.displayName || id).trim(),
+    });
+  }
+
+  // Dedicated transcribe models first (newest at top), then multimodal Gemini models (newest at top)
+  filtered.sort((a, b) => {
+    const aTranscribe = a.id.toLowerCase().includes('transcribe') ? 1 : 0;
+    const bTranscribe = b.id.toLowerCase().includes('transcribe') ? 1 : 0;
+    if (aTranscribe !== bTranscribe) return bTranscribe - aTranscribe;
+    return b.id.localeCompare(a.id, undefined, { numeric: true });
+  });
 
   return filtered;
 }
