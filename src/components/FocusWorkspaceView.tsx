@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  DollarSign,
   Keyboard,
   MousePointer2,
   MousePointerClick,
@@ -54,6 +55,7 @@ interface FocusWorkspaceViewProps {
 }
 
 const ESTIMATE_OPTIONS = [
+  { label: '0h', minutes: 0 },
   { label: '0.5h', minutes: 30 },
   { label: '1h', minutes: 60 },
   { label: '2h', minutes: 120 },
@@ -93,6 +95,7 @@ export function FocusWorkspaceView({
     createTask,
     updateTaskTitle,
     updateTaskEstimate,
+    updateTaskBillable,
     setTaskStatus,
     reorderTasks,
     deleteTask,
@@ -103,9 +106,10 @@ export function FocusWorkspaceView({
   const todayKey = toDateKey(new Date());
   const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
 
-  // Task composer state (presets + custom hours)
+  // Task composer state (presets + custom hours + billable toggle)
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskHours, setNewTaskHours] = useState('1');
+  const [newTaskBillable, setNewTaskBillable] = useState(true);
 
   // Inline task edit state (title + estimated hours)
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
@@ -371,6 +375,7 @@ export function FocusWorkspaceView({
       priority: 'medium',
       status: 'todo',
       estimatedMinutes,
+      billable: newTaskBillable,
       dueDate: todayKey,
     });
     setNewTaskTitle('');
@@ -424,7 +429,7 @@ export function FocusWorkspaceView({
       taskId: task.id,
       description: task.title,
       workType: 'deep_work',
-      billable: true,
+      billable: task.billable !== false,
       mode: draftMode,
     });
   };
@@ -455,7 +460,7 @@ export function FocusWorkspaceView({
         nextTask?.title ||
         (targetProject ? `${targetProject.name} session` : 'Focus session'),
       workType: 'deep_work',
-      billable: true,
+      billable: nextTask ? nextTask.billable !== false : newTaskBillable,
       mode: draftMode,
     });
   };
@@ -1549,7 +1554,7 @@ export function FocusWorkspaceView({
                 className="flex-1 min-w-0 h-9 px-3 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
               />
 
-              <div className="flex items-center justify-between sm:justify-end gap-2 px-1 sm:px-0">
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 px-1 sm:px-0">
                 <div
                   className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-200/60 dark:bg-white/[0.05]"
                   role="group"
@@ -1557,7 +1562,10 @@ export function FocusWorkspaceView({
                 >
                   {ESTIMATE_OPTIONS.map((opt) => {
                     const presetHours = String(opt.minutes / 60);
-                    const isSelected = parseFloat(newTaskHours) === opt.minutes / 60;
+                    const parsed =
+                      newTaskHours.trim() === '' ? NaN : parseFloat(newTaskHours);
+                    const isSelected =
+                      Number.isFinite(parsed) && parsed === opt.minutes / 60;
                     return (
                       <button
                         key={opt.label}
@@ -1599,6 +1607,37 @@ export function FocusWorkspaceView({
                     </span>
                   </div>
                 </div>
+
+                <label
+                  className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-xs font-medium cursor-pointer select-none transition-colors shrink-0 ${
+                    newTaskBillable
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-white dark:bg-[#0D1016] border-slate-200/80 dark:border-white/[0.08] text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                  title={
+                    newTaskBillable
+                      ? 'Billable task (click to uncheck)'
+                      : 'Non-billable task (click to mark billable)'
+                  }
+                >
+                  <input
+                    type="checkbox"
+                    checked={newTaskBillable}
+                    onChange={(e) => setNewTaskBillable(e.target.checked)}
+                    className="sr-only"
+                    aria-label="Billable task"
+                  />
+                  <span
+                    className={`w-3.5 h-3.5 rounded-[4px] inline-flex items-center justify-center border transition-colors ${
+                      newTaskBillable
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'border-slate-300 dark:border-slate-600 bg-transparent text-transparent'
+                    }`}
+                  >
+                    <Check className="w-2.5 h-2.5 stroke-[3]" />
+                  </span>
+                  <span>Billable</span>
+                </label>
 
                 <button
                   type="submit"
@@ -1779,6 +1818,46 @@ export function FocusWorkspaceView({
                                 formatMinutesAsDuration(task.estimatedMinutes)
                               ) : null}
                             </span>
+
+                            {/* Per-task Billable check mark toggle */}
+                            {(() => {
+                              const isTaskBillable = task.billable !== false;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateTaskBillable(task.id, !isTaskBillable)
+                                  }
+                                  aria-pressed={isTaskBillable}
+                                  aria-label={
+                                    isTaskBillable
+                                      ? `Mark "${task.title}" non-billable`
+                                      : `Mark "${task.title}" billable`
+                                  }
+                                  title={
+                                    isTaskBillable
+                                      ? 'Billable (click to mark non-billable)'
+                                      : 'Non-billable (click to mark billable)'
+                                  }
+                                  className={`h-7 px-1.5 inline-flex items-center gap-1 rounded-md border text-[11px] font-medium transition-colors shrink-0 ${
+                                    isTaskBillable
+                                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                                      : 'bg-transparent border-slate-200/80 dark:border-white/[0.08] text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-3 h-3 rounded-[3px] inline-flex items-center justify-center border transition-colors ${
+                                      isTaskBillable
+                                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                                        : 'border-slate-300 dark:border-slate-600 bg-transparent text-transparent'
+                                    }`}
+                                  >
+                                    <Check className="w-2 h-2 stroke-[3]" />
+                                  </span>
+                                  <DollarSign className="w-3 h-3 -ml-0.5" />
+                                </button>
+                              );
+                            })()}
 
                             {/* Single Play / Pause trigger */}
                             <button

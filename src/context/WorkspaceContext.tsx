@@ -102,6 +102,7 @@ interface WorkspaceContextValue {
   createTask: (input: TaskInput) => Promise<string>;
   updateTask: (taskId: string, input: TaskInput, existingCompletedAt: string) => Promise<void>;
   updateTaskEstimate: (taskId: string, estimatedMinutes: number) => Promise<void>;
+  updateTaskBillable: (taskId: string, billable: boolean) => Promise<void>;
   updateTaskTitle: (taskId: string, title: string) => Promise<void>;
   updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
   setTaskStatus: (taskId: string, status: TaskStatus) => Promise<void>;
@@ -989,6 +990,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         0,
         FIELD_LIMITS.MAX_ESTIMATED_MINUTES
       ),
+      billable: input.billable !== false,
       dueDate: cleanOptionalDateKey(input.dueDate),
       completedAt: input.status === 'done' ? nowIso : '',
       createdAt: nowIso,
@@ -1034,6 +1036,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                   0,
                   FIELD_LIMITS.MAX_ESTIMATED_MINUTES
                 ),
+                billable:
+                  input.billable !== undefined ? input.billable : t.billable !== false,
                 dueDate: cleanOptionalDateKey(input.dueDate),
                 completedAt,
                 updatedAt: nowIso,
@@ -1057,6 +1061,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       tasks: prev.tasks.map((t) =>
         t.id === taskId ? { ...t, estimatedMinutes: clamped, updatedAt: nowIso } : t
       ),
+    }));
+  }, []);
+
+  const updateTaskBillable = useCallback(async (taskId: string, billable: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, billable, updatedAt: nowIso } : t
+      ),
+      activeTimer:
+        prev.activeTimer && prev.activeTimer.taskId === taskId
+          ? { ...prev.activeTimer, billable, updatedAt: nowIso }
+          : prev.activeTimer,
     }));
   }, []);
 
@@ -1727,6 +1745,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       createTask,
       updateTask,
       updateTaskEstimate,
+      updateTaskBillable,
       updateTaskTitle,
       updateTaskDueDate,
       setTaskStatus,
@@ -1768,6 +1787,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       createTask,
       updateTask,
       updateTaskEstimate,
+      updateTaskBillable,
       updateTaskTitle,
       updateTaskDueDate,
       setTaskStatus,

@@ -42,6 +42,7 @@ export interface TaskInput {
   priority: TaskPriority;
   status: TaskStatus;
   estimatedMinutes: number;
+  billable?: boolean;
   dueDate: string;
 }
 
@@ -398,11 +399,13 @@ export function normalizeWorkspaceData(
   const tasks: Task[] = Array.isArray(parsed.tasks)
     ? parsed.tasks
         .filter((t): t is Task => Boolean(t && t.id && t.title))
-        .map((t) =>
-          typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
-            ? { ...t, sortOrder: Math.round(t.sortOrder) }
-            : t
-        )
+        .map((t) => ({
+          ...t,
+          billable: t.billable !== false,
+          ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
+            ? { sortOrder: Math.round(t.sortOrder) }
+            : {}),
+        }))
     : [];
 
   const timeEntries: TimeEntry[] = Array.isArray(parsed.timeEntries)

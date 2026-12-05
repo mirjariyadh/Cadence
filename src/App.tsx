@@ -52,10 +52,7 @@ function WorkspaceShell() {
   } = useWorkspace();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>(() => {
-    const firstActive = projects.find((p) => p.status === 'active');
-    return firstActive ? firstActive.id : 'all';
-  });
+  const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
@@ -91,7 +88,7 @@ function WorkspaceShell() {
       taskId: task.id,
       description: task.title,
       workType: 'deep_work',
-      billable: true,
+      billable: task.billable !== false,
       mode: 'stopwatch',
     });
     setActiveTab('focus');

@@ -106,6 +106,7 @@ export interface Task {
   priority: TaskPriority;
   status: TaskStatus;
   estimatedMinutes: number;
+  billable?: boolean;
   dueDate: string; // YYYY-MM-DD or ''
   completedAt: string; // ISO string or ''
   sortOrder?: number;
