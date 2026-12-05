@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronRight,
+  ClipboardPaste,
   Copy,
   KeyRound,
   Loader2,
@@ -47,7 +48,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
   const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [signature, setSignature] = useState<string>(() => getStoredEmailSignature());
 
-  const customInputRef = useRef<HTMLInputElement | null>(null);
+  const customInputRef = useRef<HTMLTextAreaElement | null>(null);
   const outputRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Sync local API key / signature state when Settings modal saves or another tab updates storage
@@ -132,7 +133,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
 
     if (selectedIntent === 'custom' && !customInstruction.trim()) {
       setErrorBanner({
-        message: 'Add your custom instruction below so Gemini knows what to reply.',
+        message: 'Add your custom instruction or rough draft below so Gemini knows what to reply.',
       });
       customInputRef.current?.focus();
       return;
@@ -186,6 +187,28 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
         document.execCommand('copy');
         setCopied(true);
       }
+    }
+  };
+
+  const handlePasteClientMessage = async () => {
+    setErrorBanner(null);
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      setErrorBanner({
+        message: 'Clipboard paste is not supported in this browser. Press Ctrl+V / Cmd+V inside the box instead.',
+      });
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setErrorBanner({ message: 'Your clipboard is empty.' });
+        return;
+      }
+      setClientMessage(text);
+    } catch {
+      setErrorBanner({
+        message: 'Clipboard access was blocked by the browser. Click inside the box and press Ctrl+V / Cmd+V.',
+      });
     }
   };
 
@@ -264,25 +287,35 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
       <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl p-5 sm:p-6 space-y-5">
         {/* Incoming Client Message */}
         <div>
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between mb-2 gap-2">
             <label
               htmlFor="client-email-input"
               className="text-xs font-medium text-slate-700 dark:text-slate-300"
             >
               Paste Client Email / Message
             </label>
-            {clientMessage && (
+            <div className="flex items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => {
-                  setClientMessage('');
-                  setErrorBanner(null);
-                }}
-                className="text-[11px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                onClick={() => void handlePasteClientMessage()}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
               >
-                Clear
+                <ClipboardPaste className="w-3 h-3 shrink-0" />
+                <span>Paste</span>
               </button>
-            )}
+              {clientMessage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClientMessage('');
+                    setErrorBanner(null);
+                  }}
+                  className="text-[11px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
           <textarea
             id="client-email-input"
@@ -319,21 +352,17 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
             })}
           </div>
 
-          {/* Compact Single-Line Custom Instruction Input */}
+          {/* Expandable Multi-Line Custom Instruction / Rough Draft Box */}
           <div>
-            <input
+            <textarea
               ref={customInputRef}
-              type="text"
+              rows={3}
               value={customInstruction}
               onChange={(e) => setCustomInstruction(e.target.value)}
               onKeyDown={handleKeyDownShortcut}
-              aria-label="Custom reply instructions"
-              placeholder={
-                selectedIntent === 'custom'
-                  ? 'Write your instruction (e.g., "Tell him I will send the updated model by Monday")'
-                  : 'Optional specific note (e.g., "Mention I will send the updated model by Monday")'
-              }
-              className={`w-full h-10 px-3.5 text-sm bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors ${
+              aria-label="Custom reply instructions or rough draft"
+              placeholder="Type your instruction OR write/paste a rough reply draft to rewrite and polish..."
+              className={`w-full px-3.5 py-2.5 text-sm leading-relaxed bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors ${
                 selectedIntent === 'custom'
                   ? 'border-blue-500/60 dark:border-blue-500/50'
                   : 'border-slate-200 dark:border-white/[0.08]'

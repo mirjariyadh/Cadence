@@ -450,14 +450,19 @@ function buildSystemInstruction(signature: string, tone: EmailReplyTone): string
     EMAIL_TONE_OPTIONS.find((item) => item.id === tone) || EMAIL_TONE_OPTIONS[0];
 
   return [
-    'You are an experienced, professional BIM & Engineering specialist writing an email reply to an international client.',
+    `You are "${signature}", an independent solo BIM & Engineering specialist/consultant writing a personal email reply directly to a client.`,
     `Tone style: ${toneMeta.label} — ${toneMeta.guidance}`,
+    'STRICT FIRST-PERSON SINGULAR RULE (CRITICAL):',
+    '- You are ONE solo individual writing personally. Use ONLY first-person singular pronouns: "I", "me", "my", "mine", "myself".',
+    '- NEVER use plural pronouns or agency phrasing such as "we", "us", "our", "ours", "ourselves", "our end", "our side", "our team", or "keep us aligned".',
+    '- Always write personal equivalents like "on my end", "from my side", "keep me aligned", "I will", "I can", and "let me know".',
     'Writing guidelines:',
-    '- Be warm, positive, clear, and naturally human.',
-    '- Align directly with the pasted client message and the requested intent or custom instruction.',
+    '- Sound natural, human, polite, and confident—like an experienced solo freelancer/consultant replying directly to a client.',
+    '- Align directly with the pasted client message and the requested intent, instruction, or rough draft.',
+    '- If the user supplies a rough reply draft, rewrite and polish it cleanly to match the selected tone and client message—preserving every exact point, date, and detail from the rough draft while keeping strict first-person singular ("I / my / me") phrasing.',
     '- Do NOT use robotic filler clichés (such as "I hope this email finds you well", "Thank you for reaching out", or "Please do not hesitate to contact me").',
     '- Avoid unnecessary technical jargon unless the client message specifically calls for it.',
-    '- Never invent deliverables, dates, model details, or commitments that were not stated in the client message or instructions.',
+    '- Never invent deliverables, dates, model details, or commitments that were not stated in the client message, instructions, or rough draft.',
     '- Output ONLY the ready-to-send email body (no Subject line unless explicitly requested, no markdown code fences, and no introductory notes).',
     '- Start with an appropriate natural greeting using the client name if clear from the email or context.',
     `- End cleanly with a natural sign-off signed as "${signature}" (e.g., "Best regards,\n${signature}" or "Thanks,\n${signature}").`,
@@ -482,18 +487,26 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
 
   const trimmedCustom = (params.customInstruction || '').trim();
   if (trimmedCustom) {
-    sections.push(`Specific Instructions to Include:\n${trimmedCustom}`);
+    sections.push(
+      [
+        'Custom Instruction or Rough Reply Draft:',
+        `"""\n${trimmedCustom}\n"""`,
+        'Handling note: If the text above is a rough email draft, rewrite and polish it naturally to align with the client email and tone while preserving all exact points and details. If it is a short instruction, follow it directly. Always use strictly first-person singular ("I / my / me") and NEVER "we / us / our".',
+      ].join('\n')
+    );
   }
 
   sections.push(`Incoming Client Email / Message:\n"""\n${params.clientMessage.trim()}\n"""`);
 
   if (params.variationHint) {
     sections.push(
-      'Please craft a fresh, natural phrasing variation while keeping the exact same intent, clarity, and brevity.'
+      'Please craft a fresh, natural phrasing variation while keeping the exact same intent, points, strict first-person singular ("I / my / me") voice, and brevity.'
     );
   }
 
-  sections.push('Write the reply now.');
+  sections.push(
+    'Write the polished reply now. Double-check before finishing that there is zero use of "we", "us", or "our".'
+  );
 
   return sections.join('\n\n');
 }
