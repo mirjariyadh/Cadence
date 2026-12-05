@@ -204,31 +204,31 @@ function createRecordingTrayImage(glowStrength) {
     for (let x = 0; x < size; x++) {
       const d = Math.hypot(x - cx, y - cy);
 
-      // Soft pulsing red radial glow halo
+      // Soft pulsing green radial glow halo
       if (d < outerGlowRadius) {
         const norm = Math.max(0, 1 - d / outerGlowRadius);
         const haloAlpha = Math.pow(norm, 1.45) * (0.58 + glowStrength * 0.36);
-        blendPixel(rgba, size, x, y, 239, 35, 60, haloAlpha);
+        blendPixel(rgba, size, x, y, 34, 197, 94, haloAlpha);
       }
 
       // Outer luminous ring that brightens on peak pulse
       const ringDist = Math.abs(d - (11.8 + glowStrength * 0.6));
       if (ringDist < 2.0) {
         const ringAlpha = Math.min(1, Math.max(0, 1.7 - ringDist)) * (0.45 + glowStrength * 0.45);
-        blendPixel(rgba, size, x, y, 255, 77, 79, ringAlpha);
+        blendPixel(rgba, size, x, y, 74, 222, 128, ringAlpha);
       }
 
-      // Vivid red recording beacon core
+      // Vivid green active beacon core
       if (d < coreRadius + 1.0) {
         const coreAlpha = Math.min(1, Math.max(0, coreRadius + 0.6 - d));
-        blendPixel(rgba, size, x, y, 239, 32, 32, coreAlpha);
+        blendPixel(rgba, size, x, y, 22, 196, 88, coreAlpha);
       }
 
       // Bright inner glowing center highlight
       const hlDist = Math.hypot(x - (cx - 2.0), y - (cy - 2.0));
       if (hlDist < 5.2 && d < coreRadius) {
         const hlAlpha = Math.pow(Math.max(0, 1 - hlDist / 5.2), 1.7) * (0.45 + glowStrength * 0.25);
-        blendPixel(rgba, size, x, y, 255, 196, 196, hlAlpha);
+        blendPixel(rgba, size, x, y, 209, 250, 229, hlAlpha);
       }
     }
   }

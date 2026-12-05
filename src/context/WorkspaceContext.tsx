@@ -384,7 +384,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (iconLink) {
       const svg = store.activeTimer.isPaused
         ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#0F172A" stroke="#F59E0B" stroke-width="5"/><rect x="22" y="20" width="7" height="24" rx="2" fill="#FBBF24"/><rect x="35" y="20" width="7" height="24" rx="2" fill="#FBBF24"/></svg>`
-        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#FF5A5F" stop-opacity="1"/><stop offset="55%" stop-color="#EF4444" stop-opacity="0.95"/><stop offset="100%" stop-color="#EF4444" stop-opacity="0"/></radialGradient></defs><circle cx="32" cy="32" r="31" fill="url(#g)"/><circle cx="32" cy="32" r="18" fill="#EF2020"/><circle cx="26" cy="26" r="5" fill="#FFC4C4" fill-opacity="0.7"/></svg>`;
+        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#4ADE80" stop-opacity="1"/><stop offset="55%" stop-color="#22C55E" stop-opacity="0.95"/><stop offset="100%" stop-color="#22C55E" stop-opacity="0"/></radialGradient></defs><circle cx="32" cy="32" r="31" fill="url(#g)"/><circle cx="32" cy="32" r="18" fill="#16C458"/><circle cx="26" cy="26" r="5" fill="#DCFCE7" fill-opacity="0.75"/></svg>`;
       iconLink.type = 'image/svg+xml';
       iconLink.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
     }
