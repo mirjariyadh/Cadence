@@ -21,7 +21,8 @@ export type EmailReplyIntent =
   | 'decline'
   | 'need_info'
   | 'project_update'
-  | 'custom';
+  | 'custom'
+  | 'rewrite_polish';
 
 export type EmailReplyTone = 'professional_polite' | 'brief_direct';
 
@@ -83,6 +84,12 @@ export const EMAIL_INTENT_OPTIONS: EmailIntentOption[] = [
     label: 'Custom',
     guidance:
       'Follow the custom instruction directly and naturally while staying grounded in the client message.',
+  },
+  {
+    id: 'rewrite_polish',
+    label: 'Rewrite & Polish',
+    guidance:
+      'Strictly rewrite and polish the user draft for grammar, clarity, and natural tone—preserving exact meaning, facts, and points without adding unrequested sentences.',
   },
 ];
 
@@ -961,6 +968,8 @@ function buildSystemInstruction(params: {
 function buildUserPrompt(params: GenerateEmailReplyParams): string {
   const intentMeta =
     EMAIL_INTENT_OPTIONS.find((item) => item.id === params.intent) || EMAIL_INTENT_OPTIONS[0];
+  const trimmedClientMessage = (params.clientMessage || '').trim();
+  const trimmedCustom = (params.customInstruction || '').trim();
 
   const sections: string[] = [];
 
@@ -989,9 +998,46 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
     );
   }
 
+  if (params.intent === 'rewrite_polish') {
+    sections.push(
+      [
+        'Mode: STRICT REWRITE & POLISH ONLY',
+        'Instructions:',
+        '- Strictly rewrite and polish the user draft below to fix grammar, spelling, clarity, flow, and tone.',
+        '- Preserve the user\'s EXACT meaning, facts, dates, numbers, and points.',
+        '- Do NOT add new unrequested sentences, filler remarks, invented updates, or extra questions.',
+        '- Use strict first-person singular ("I", "me", "my") ONLY — NEVER "we", "us", or "our".',
+        params.chatMode
+          ? '- Chat Mode is ON: omit any greeting and omit any sign-off.'
+          : '- Keep a clean, natural greeting (if appropriate) and sign-off without adding extra fluff.',
+      ].join('\n')
+    );
+
+    if (trimmedClientMessage) {
+      sections.push(
+        `Optional Incoming Client Message (Reference Context Only — Do Not Add Extra Unrequested Replies Beyond the User Draft):\n"""\n${trimmedClientMessage}\n"""`
+      );
+    }
+
+    sections.push(`User Draft to Rewrite & Polish:\n"""\n${trimmedCustom}\n"""`);
+
+    if (params.variationHint) {
+      sections.push(
+        'Provide a fresh, natural phrasing variation while strictly preserving every exact point and adding zero unrequested sentences.'
+      );
+    }
+
+    sections.push(
+      params.chatMode
+        ? 'Output ONLY the rewritten and polished message (NO greeting, NO sign-off). Double-check zero use of "we", "us", or "our".'
+        : 'Output ONLY the rewritten and polished email. Double-check zero use of "we", "us", or "our".'
+    );
+
+    return sections.join('\n\n');
+  }
+
   sections.push(`Selected Intent: ${intentMeta.label}\nIntent Guidance: ${intentMeta.guidance}`);
 
-  const trimmedCustom = (params.customInstruction || '').trim();
   if (trimmedCustom) {
     sections.push(
       [
@@ -1002,7 +1048,9 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
     );
   }
 
-  sections.push(`Incoming Client Email / Message:\n"""\n${params.clientMessage.trim()}\n"""`);
+  if (trimmedClientMessage) {
+    sections.push(`Incoming Client Email / Message:\n"""\n${trimmedClientMessage}\n"""`);
+  }
 
   if (params.variationHint) {
     sections.push(

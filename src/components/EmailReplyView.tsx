@@ -194,7 +194,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
 
   const handleSelectIntent = (intentId: EmailReplyIntent) => {
     setSelectedIntent(intentId);
-    if (intentId === 'custom') {
+    if (intentId === 'custom' || intentId === 'rewrite_polish') {
       window.requestAnimationFrame(() => customInputRef.current?.focus());
     }
   };
@@ -202,17 +202,27 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
   const runGeneration = async (isRegenerate = false) => {
     setErrorBanner(null);
 
-    if (!clientMessage.trim()) {
-      setErrorBanner({ message: 'Paste the client email or message first.' });
-      return;
-    }
+    if (selectedIntent === 'rewrite_polish') {
+      if (!customInstruction.trim()) {
+        setErrorBanner({
+          message: 'Paste or type your rough draft below so Gemini can rewrite and polish it.',
+        });
+        customInputRef.current?.focus();
+        return;
+      }
+    } else {
+      if (!clientMessage.trim()) {
+        setErrorBanner({ message: 'Paste the client email or message first.' });
+        return;
+      }
 
-    if (selectedIntent === 'custom' && !customInstruction.trim()) {
-      setErrorBanner({
-        message: 'Add your custom instruction or rough draft below so Gemini knows what to reply.',
-      });
-      customInputRef.current?.focus();
-      return;
+      if (selectedIntent === 'custom' && !customInstruction.trim()) {
+        setErrorBanner({
+          message: 'Add your custom instruction or rough notes below so Gemini knows what to reply.',
+        });
+        customInputRef.current?.focus();
+        return;
+      }
     }
 
     setGenerating(true);
@@ -362,7 +372,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
     }
   };
 
-  const handlePasteClientMessage = async () => {
+  const handlePasteIntoField = async (setter: (value: string) => void) => {
     setErrorBanner(null);
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
       setErrorBanner({
@@ -376,13 +386,16 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
         setErrorBanner({ message: 'Your clipboard is empty.' });
         return;
       }
-      setClientMessage(text);
+      setter(text);
     } catch {
       setErrorBanner({
         message: 'Clipboard access was blocked by the browser. Click inside the box and press Ctrl+V / Cmd+V.',
       });
     }
   };
+
+  const handlePasteClientMessage = () => handlePasteIntoField(setClientMessage);
+  const handlePasteCustomInstruction = () => handlePasteIntoField(setCustomInstruction);
 
   const handleKeyDownShortcut = (
     e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>
@@ -540,7 +553,9 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
               htmlFor="client-email-input"
               className="text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              Paste Client Email / Message
+              {selectedIntent === 'rewrite_polish'
+                ? 'Paste Client Email / Message (Optional)'
+                : 'Paste Client Email / Message'}
             </label>
             <div className="flex items-center gap-2.5 shrink-0">
               <button
@@ -604,18 +619,57 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
             })}
           </div>
 
-          {/* Expandable Multi-Line Custom Instruction / Rough Draft Box */}
+          {/* Expandable Multi-Line Custom Instruction / Rewrite & Polish Draft Box */}
           <div>
+            <div className="flex items-center justify-between mb-1.5 gap-2">
+              <label
+                htmlFor="custom-draft-input"
+                className="text-xs font-medium text-slate-600 dark:text-slate-400"
+              >
+                {selectedIntent === 'rewrite_polish'
+                  ? 'Rough Draft to Rewrite & Polish'
+                  : selectedIntent === 'custom'
+                    ? 'Custom Instruction / Rough Notes'
+                    : 'Additional Instructions (Optional)'}
+              </label>
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handlePasteCustomInstruction()}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+                >
+                  <ClipboardPaste className="w-3 h-3 shrink-0" />
+                  <span>Paste</span>
+                </button>
+                {customInstruction && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomInstruction('');
+                      setErrorBanner(null);
+                    }}
+                    className="text-[11px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
             <textarea
+              id="custom-draft-input"
               ref={customInputRef}
-              rows={2}
+              rows={3}
               value={customInstruction}
               onChange={(e) => setCustomInstruction(e.target.value)}
               onKeyDown={handleKeyDownShortcut}
               aria-label="Custom reply instructions or rough draft"
-              placeholder="Type your instruction OR write/paste a rough reply draft to rewrite and polish..."
+              placeholder={
+                selectedIntent === 'rewrite_polish'
+                  ? 'Paste or type your rough email/message draft here to fix grammar, clarity, and tone...'
+                  : 'Type your instruction or rough notes for how to reply...'
+              }
               className={`w-full px-3.5 py-2.5 text-sm leading-relaxed bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors ${
-                selectedIntent === 'custom'
+                selectedIntent === 'custom' || selectedIntent === 'rewrite_polish'
                   ? 'border-blue-500/60 dark:border-blue-500/50'
                   : 'border-slate-200 dark:border-white/[0.08]'
               }`}
@@ -748,7 +802,12 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              disabled={isBusy || !clientMessage.trim()}
+              disabled={
+                isBusy ||
+                (selectedIntent === 'rewrite_polish'
+                  ? !customInstruction.trim()
+                  : !clientMessage.trim())
+              }
               onClick={() => void runGeneration(true)}
               title="Regenerate reply"
               aria-label="Regenerate reply"
