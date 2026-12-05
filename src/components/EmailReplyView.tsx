@@ -7,20 +7,39 @@ import {
   Copy,
   KeyRound,
   Loader2,
+  Plus,
   RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  analyzeAndLearnUserStyle,
+  AUTO_LEARN_EVERY_N_COPIES,
   EMAIL_INTENT_OPTIONS,
+  EMAIL_REFINE_OPTIONS,
   EMAIL_TONE_OPTIONS,
   GeminiEmailError,
   generateEmailReply,
+  getClientRecentReplies,
+  getStoredChatMode,
   getStoredEmailSignature,
   getStoredGeminiApiKey,
+  getStoredUserStyleProfile,
+  MAX_STYLE_RULES,
+  recordClientCopiedReply,
+  recordFinalizedReplyForStyle,
+  refineEmailReply,
+  resetStoredUserStyleProfile,
+  saveStoredChatMode,
+  saveStoredUserStyleProfile,
+  type EmailRefineAction,
   type EmailReplyIntent,
   type EmailReplyTone,
+  type UserStyleProfile,
 } from '../lib/geminiEmailService';
 
 interface EmailReplyViewProps {
@@ -36,9 +55,11 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
   const [selectedIntent, setSelectedIntent] = useState<EmailReplyIntent>('agree');
   const [customInstruction, setCustomInstruction] = useState('');
   const [tone, setTone] = useState<EmailReplyTone>('professional_polite');
+  const [chatMode, setChatMode] = useState<boolean>(() => getStoredChatMode());
 
   const [generatedReply, setGeneratedReply] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [refiningAction, setRefiningAction] = useState<EmailRefineAction | null>(null);
   const [copied, setCopied] = useState(false);
   const [errorBanner, setErrorBanner] = useState<{
     message: string;
@@ -48,15 +69,30 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
   const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [signature, setSignature] = useState<string>(() => getStoredEmailSignature());
 
+  // Self-learning style profile & editor modal state
+  const [styleProfile, setStyleProfile] = useState<UserStyleProfile>(() =>
+    getStoredUserStyleProfile()
+  );
+  const [styleModalOpen, setStyleModalOpen] = useState(false);
+  const [draftRules, setDraftRules] = useState<string[]>([]);
+  const [newRuleInput, setNewRuleInput] = useState('');
+  const [analyzingStyle, setAnalyzingStyle] = useState(false);
+  const [styleModalError, setStyleModalError] = useState<string | null>(null);
+  const [confirmResetStyle, setConfirmResetStyle] = useState(false);
+
   const customInputRef = useRef<HTMLTextAreaElement | null>(null);
   const outputRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastGeneratedBaselineRef = useRef<string>('');
+  const lastRecordedCopyTextRef = useRef<string>('');
+  const backgroundLearnInFlightRef = useRef<boolean>(false);
 
-  // Sync local API key / signature state when Settings modal saves or another tab updates storage
+  // Sync local API key / signature / style state when Settings modal saves or another tab updates storage
   useEffect(() => {
     const syncLocalEmailSettings = () => {
       const keyExists = Boolean(getStoredGeminiApiKey());
       setHasApiKey(keyExists);
       setSignature(getStoredEmailSignature());
+      setStyleProfile(getStoredUserStyleProfile());
       if (keyExists) {
         setErrorBanner((prev) => (prev?.needsApiKey ? null : prev));
       }
@@ -86,10 +122,31 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
     }
   }, [projects, manualContextProjectId]);
 
+  // Close style modal on Escape
+  useEffect(() => {
+    if (!styleModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStyleModalOpen(false);
+        setConfirmResetStyle(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [styleModalOpen]);
+
   const clientNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const c of clients) {
       map.set(c.id, c.name);
+    }
+    return map;
+  }, [clients]);
+
+  const clientIdByNameLower = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of clients) {
+      map.set(c.name.trim().toLowerCase(), c.id);
     }
     return map;
   }, [clients]);
@@ -110,11 +167,30 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
     return activeContextProject.client || '';
   }, [activeContextProject, clientNameById]);
 
+  // Stable Client ID for per-client continuity memory
+  const activeClientId = useMemo(() => {
+    if (!activeContextProject) return '';
+    if (activeContextProject.clientId) return activeContextProject.clientId;
+    const lowerName = (activeContextProject.client || '').trim().toLowerCase();
+    if (!lowerName) return '';
+    return clientIdByNameLower.get(lowerName) || `client_name:${lowerName}`;
+  }, [activeContextProject, clientIdByNameLower]);
+
   const selectableProjects = useMemo(() => {
     const active = projects.filter((p) => p.status === 'active');
     const archived = projects.filter((p) => p.status === 'archived');
     return [...active, ...archived];
   }, [projects]);
+
+  const isBusy = generating || refiningAction !== null;
+
+  const handleToggleChatMode = () => {
+    setChatMode((prev) => {
+      const next = !prev;
+      saveStoredChatMode(next);
+      return next;
+    });
+  };
 
   const handleSelectIntent = (intentId: EmailReplyIntent) => {
     setSelectedIntent(intentId);
@@ -143,18 +219,29 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
     setCopied(false);
 
     try {
+      const latestStyle = getStoredUserStyleProfile();
+      const clientRecentReplies = activeClientId ? getClientRecentReplies(activeClientId) : [];
+
       const reply = await generateEmailReply({
         clientMessage,
         intent: selectedIntent,
         customInstruction,
         tone,
+        chatMode,
+        clientId: activeClientId || undefined,
         clientName: activeClientName || undefined,
         projectName: activeContextProject?.name || undefined,
         projectDeadline: activeContextProject?.deadline || undefined,
         signature,
         variationHint: isRegenerate,
+        styleProfile: latestStyle,
+        clientRecentReplies,
       });
+
       setGeneratedReply(reply);
+      lastGeneratedBaselineRef.current = reply;
+      lastRecordedCopyTextRef.current = '';
+
       window.requestAnimationFrame(() => {
         outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
@@ -174,19 +261,104 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
     }
   };
 
+  const handleRefine = async (action: EmailRefineAction) => {
+    if (!generatedReply.trim() || isBusy) return;
+    setErrorBanner(null);
+    setRefiningAction(action);
+    setCopied(false);
+
+    try {
+      const refined = await refineEmailReply({
+        currentReply: generatedReply,
+        action,
+        tone,
+        chatMode,
+        signature,
+        clientMessage,
+        styleProfile: getStoredUserStyleProfile(),
+      });
+      setGeneratedReply(refined);
+      lastGeneratedBaselineRef.current = refined;
+      lastRecordedCopyTextRef.current = '';
+    } catch (err) {
+      if (err instanceof GeminiEmailError) {
+        setErrorBanner({
+          message: err.message,
+          needsApiKey: err.code === 'MISSING_API_KEY' || err.code === 'INVALID_KEY',
+        });
+      } else {
+        setErrorBanner({
+          message: 'Could not refine the reply right now. Please try again.',
+        });
+      }
+    } finally {
+      setRefiningAction(null);
+    }
+  };
+
+  const triggerSilentBackgroundLearning = (profileSnapshot: UserStyleProfile) => {
+    if (backgroundLearnInFlightRef.current || !getStoredGeminiApiKey()) return;
+    backgroundLearnInFlightRef.current = true;
+    void analyzeAndLearnUserStyle(profileSnapshot)
+      .then((updated) => {
+        setStyleProfile(updated);
+      })
+      .catch(() => {
+        // Silent background call: never interrupt the user on transient errors
+      })
+      .finally(() => {
+        backgroundLearnInFlightRef.current = false;
+      });
+  };
+
   const handleCopy = async () => {
-    if (!generatedReply.trim()) return;
+    const finalizedText = generatedReply.trim();
+    if (!finalizedText) return;
+
+    let copySucceeded = false;
     try {
       await navigator.clipboard.writeText(generatedReply);
-      setCopied(true);
+      copySucceeded = true;
     } catch {
       // Fallback copy when Clipboard API is restricted
       const el = outputRef.current;
       if (el) {
         el.select();
         document.execCommand('copy');
-        setCopied(true);
+        copySucceeded = true;
       }
+    }
+
+    if (!copySucceeded) return;
+    setCopied(true);
+
+    // Prevent double-counting if user clicks Copy multiple times on identical text
+    const normalizedFinal = finalizedText.replace(/\s+/g, ' ').trim();
+    if (normalizedFinal === lastRecordedCopyTextRef.current) return;
+    lastRecordedCopyTextRef.current = normalizedFinal;
+
+    // 1. Save to client-specific continuity memory (last 2 copied replies per Client ID)
+    if (activeClientId) {
+      recordClientCopiedReply({
+        clientId: activeClientId,
+        projectName: activeContextProject?.name || undefined,
+        text: finalizedText,
+      });
+    }
+
+    // 2. Save to self-learning writing style profile and silently analyze every 3rd copy
+    const normalizedBaseline = lastGeneratedBaselineRef.current.replace(/\s+/g, ' ').trim();
+    const wasEdited = Boolean(normalizedBaseline) && normalizedFinal !== normalizedBaseline;
+
+    const { profile: updatedProfile, shouldAutoLearn } = recordFinalizedReplyForStyle({
+      text: finalizedText,
+      chatMode,
+      wasEdited,
+    });
+    setStyleProfile(updatedProfile);
+
+    if (shouldAutoLearn) {
+      triggerSilentBackgroundLearning(updatedProfile);
     }
   };
 
@@ -215,11 +387,71 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
   const handleKeyDownShortcut = (
     e: React.KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>
   ) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !generating) {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !isBusy) {
       e.preventDefault();
       void runGeneration(false);
     }
   };
+
+  // Style modal handlers
+  const openStyleModal = () => {
+    const latest = getStoredUserStyleProfile();
+    setStyleProfile(latest);
+    setDraftRules([...latest.rules]);
+    setNewRuleInput('');
+    setStyleModalError(null);
+    setConfirmResetStyle(false);
+    setStyleModalOpen(true);
+  };
+
+  const handleAddDraftRule = () => {
+    const cleaned = newRuleInput.trim();
+    if (!cleaned || draftRules.length >= MAX_STYLE_RULES) return;
+    setDraftRules((prev) => [...prev, cleaned]);
+    setNewRuleInput('');
+  };
+
+  const handleSaveStyleRules = () => {
+    const cleanedRules = draftRules.map((r) => r.trim()).filter(Boolean).slice(0, MAX_STYLE_RULES);
+    const updated = saveStoredUserStyleProfile({
+      ...styleProfile,
+      rules: cleanedRules,
+    });
+    setStyleProfile(updated);
+    setStyleModalOpen(false);
+    setConfirmResetStyle(false);
+  };
+
+  const handleManualAnalyzeStyle = async () => {
+    if (analyzingStyle) return;
+    setStyleModalError(null);
+    setAnalyzingStyle(true);
+    try {
+      const updated = await analyzeAndLearnUserStyle(styleProfile);
+      setStyleProfile(updated);
+      setDraftRules([...updated.rules]);
+    } catch (err) {
+      if (err instanceof GeminiEmailError) {
+        setStyleModalError(err.message);
+      } else {
+        setStyleModalError('Could not analyze saved replies right now. Please try again.');
+      }
+    } finally {
+      setAnalyzingStyle(false);
+    }
+  };
+
+  const handleConfirmResetStyle = () => {
+    const cleared = resetStoredUserStyleProfile();
+    setStyleProfile(cleared);
+    setDraftRules([]);
+    setNewRuleInput('');
+    setStyleModalError(null);
+    setConfirmResetStyle(false);
+  };
+
+  const copiesUntilNextLearn =
+    AUTO_LEARN_EVERY_N_COPIES - (styleProfile.totalCopiedCount % AUTO_LEARN_EVERY_N_COPIES);
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -271,16 +503,32 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
           </div>
         </div>
 
-        {!hasApiKey && (
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={onOpenSettings}
-            className="self-start sm:self-auto inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
+            onClick={openStyleModal}
+            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#141720] hover:bg-slate-100 dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-slate-100 border border-slate-200/90 dark:border-white/[0.09] rounded-lg transition-colors whitespace-nowrap"
           >
-            <KeyRound className="w-3.5 h-3.5 shrink-0" />
-            <span>Add Gemini API Key</span>
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+            <span>View / Edit Learned Style</span>
+            {styleProfile.rules.length > 0 && (
+              <span className="ml-0.5 text-[11px] font-mono tabular-nums text-blue-600 dark:text-blue-400">
+                ({styleProfile.rules.length})
+              </span>
+            )}
           </button>
-        )}
+
+          {!hasApiKey && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>Add Gemini API Key</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Composer Card */}
@@ -319,7 +567,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
           </div>
           <textarea
             id="client-email-input"
-            rows={6}
+            rows={4}
             value={clientMessage}
             onChange={(e) => setClientMessage(e.target.value)}
             onKeyDown={handleKeyDownShortcut}
@@ -330,7 +578,11 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
 
         {/* Quick Instruction Pills */}
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Quick reply intent">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="radiogroup"
+            aria-label="Quick reply intent"
+          >
             {EMAIL_INTENT_OPTIONS.map((opt) => {
               const isSelected = selectedIntent === opt.id;
               return (
@@ -356,7 +608,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
           <div>
             <textarea
               ref={customInputRef}
-              rows={3}
+              rows={2}
               value={customInstruction}
               onChange={(e) => setCustomInstruction(e.target.value)}
               onKeyDown={handleKeyDownShortcut}
@@ -371,39 +623,68 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
           </div>
         </div>
 
-        {/* Bottom Controls: Subtle Tone Toggle + Primary Generate Button */}
-        <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div
-            className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07] rounded-lg self-start"
-            role="radiogroup"
-            aria-label="Reply tone"
-          >
-            {EMAIL_TONE_OPTIONS.map((opt) => {
-              const active = tone === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => setTone(opt.id)}
-                  className={`h-8 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-white dark:bg-[#1B202C] text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+        {/* Bottom Controls: Subtle Tone Toggle + Chat Mode Switch + Primary Generate Button */}
+        <div className="pt-1 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07] rounded-lg"
+              role="radiogroup"
+              aria-label="Reply tone"
+            >
+              {EMAIL_TONE_OPTIONS.map((opt) => {
+                const active = tone === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setTone(opt.id)}
+                    className={`h-8 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white dark:bg-[#1B202C] text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Subtle Chat Mode Toggle Switch */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={chatMode}
+              onClick={handleToggleChatMode}
+              className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 transition-colors select-none"
+              title="Omit greeting and sign-off for Fiverr, Upwork, or Teams chats"
+            >
+              <span
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                  chatMode
+                    ? 'bg-blue-600 border-blue-600'
+                    : 'bg-slate-200 dark:bg-[#1B202C] border-slate-300/80 dark:border-white/[0.1]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                    chatMode ? 'translate-x-[18px]' : 'translate-x-[2px]'
                   }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+                />
+              </span>
+              <span className={chatMode ? 'text-slate-900 dark:text-slate-100 font-medium' : ''}>
+                Chat Mode (No Greeting/Sign-off)
+              </span>
+            </button>
           </div>
 
           <button
             type="button"
-            disabled={generating}
+            disabled={isBusy}
             onClick={() => void runGeneration(false)}
-            className="h-10 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+            className="h-10 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             {generating ? (
               <>
@@ -452,72 +733,347 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
         )}
       </div>
 
-      {/* Generated Output Card */}
-      {(generatedReply || generating) && (
-        <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                Generated Reply
-              </span>
-              <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
-                · Sign-off: {signature}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={generating || !clientMessage.trim()}
-                onClick={() => void runGeneration(true)}
-                title="Regenerate reply"
-                aria-label="Regenerate reply"
-                className="h-8 w-8 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40 rounded-lg transition-colors"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
-              </button>
-
-              <button
-                type="button"
-                disabled={generating || !generatedReply.trim()}
-                onClick={() => void handleCopy()}
-                className={`h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap disabled:opacity-40 ${
-                  copied
-                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                    : 'bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/[0.09] hover:bg-slate-100 dark:hover:bg-white/[0.06]'
-                }`}
-              >
-                {copied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 shrink-0" />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 shrink-0" />
-                    <span>Copy to Clipboard</span>
-                  </>
-                )}
-              </button>
-            </div>
+      {/* Generated Output Card (always visible with quick refine pills below) */}
+      <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
+        <div className="px-5 py-3 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Generated Reply
+            </span>
+            <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+              {chatMode ? '· Chat Mode' : `· Sign-off: ${signature}`}
+            </span>
           </div>
 
-          <div className="p-4 sm:p-5">
-            {generating && !generatedReply ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-400 dark:text-slate-500">
-                <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
-                <span>Drafting reply...</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={isBusy || !clientMessage.trim()}
+              onClick={() => void runGeneration(true)}
+              title="Regenerate reply"
+              aria-label="Regenerate reply"
+              className="h-8 w-8 inline-flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-40 rounded-lg transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${generating ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              disabled={isBusy || !generatedReply.trim()}
+              onClick={() => void handleCopy()}
+              className={`h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap disabled:opacity-40 ${
+                copied
+                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                  : 'bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/[0.09] hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+              }`}
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copied!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copy to Clipboard</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-3">
+          {generating && !generatedReply ? (
+            <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-400 dark:text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+              <span>Drafting reply...</span>
+            </div>
+          ) : (
+            <textarea
+              ref={outputRef}
+              rows={5}
+              value={generatedReply}
+              onChange={(e) => setGeneratedReply(e.target.value)}
+              disabled={refiningAction !== null}
+              placeholder="Your generated reply will appear here — or paste any draft to refine it directly..."
+              aria-label="Generated email reply"
+              className="w-full px-3.5 py-3 text-sm leading-relaxed bg-slate-50/50 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 border border-slate-200/80 dark:border-white/[0.07] rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:opacity-65 transition-colors"
+            />
+          )}
+
+          {/* Quick Tone & Length Adjuster Pills */}
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 mr-0.5">
+              Quick refine:
+            </span>
+            {EMAIL_REFINE_OPTIONS.map((opt) => {
+              const isThisRefining = refiningAction === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={isBusy || !generatedReply.trim()}
+                  onClick={() => void handleRefine(opt.id)}
+                  className={`h-7 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                    isThisRefining
+                      ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-500/35'
+                      : 'bg-slate-50 dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/[0.09] hover:border-slate-300 dark:hover:border-white/[0.2] hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {isThisRefining && (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  )}
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* View / Edit Learned Style Modal */}
+      {styleModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setStyleModalOpen(false);
+              setConfirmResetStyle(false);
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="learned-style-modal-title"
+            className="w-full max-w-xl max-h-[85vh] flex flex-col bg-white dark:bg-[#11141C] border border-slate-200 dark:border-white/[0.09] rounded-2xl shadow-2xl overflow-hidden"
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <h2
+                  id="learned-style-modal-title"
+                  className="text-sm font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Learned Writing Style
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Automatically learns from your edited &amp; copied replies every {AUTO_LEARN_EVERY_N_COPIES} copies
+                  {styleProfile.totalCopiedCount > 0
+                    ? ` · ${copiesUntilNextLearn} ${copiesUntilNextLearn === 1 ? 'copy' : 'copies'} until next update`
+                    : ''}
+                  .
+                </p>
               </div>
-            ) : (
-              <textarea
-                ref={outputRef}
-                rows={8}
-                value={generatedReply}
-                onChange={(e) => setGeneratedReply(e.target.value)}
-                aria-label="Generated email reply"
-                className="w-full px-3.5 py-3 text-sm leading-relaxed bg-slate-50/50 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-white/[0.07] rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors"
-              />
-            )}
+              <button
+                type="button"
+                onClick={() => {
+                  setStyleModalOpen(false);
+                  setConfirmResetStyle(false);
+                }}
+                aria-label="Close learned style editor"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-lg transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-5 overflow-y-auto space-y-5">
+              {styleModalError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50/80 dark:bg-red-500/10 border border-red-200/80 dark:border-red-500/25 text-xs text-red-700 dark:text-red-300"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{styleModalError}</span>
+                </div>
+              )}
+
+              {/* Editable Style Rules */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Personal Style Rules ({draftRules.length}/{MAX_STYLE_RULES})
+                  </span>
+                  {styleProfile.recentExamples.length > 0 && hasApiKey && (
+                    <button
+                      type="button"
+                      disabled={analyzingStyle}
+                      onClick={() => void handleManualAnalyzeStyle()}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-50 transition-colors"
+                    >
+                      {analyzingStyle ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3 h-3" />
+                      )}
+                      <span>{analyzingStyle ? 'Analyzing...' : 'Refresh from Examples'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {draftRules.length === 0 ? (
+                  <div className="px-3.5 py-4 rounded-lg bg-slate-50/70 dark:bg-[#0B0D12] border border-dashed border-slate-200 dark:border-white/[0.08] text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    No style rules learned yet. Edit and copy a few replies—Cadence will silently
+                    extract your personal rules, or add your own below.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {draftRules.map((rule, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <span className="w-5 text-right text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <input
+                          type="text"
+                          maxLength={220}
+                          value={rule}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraftRules((prev) =>
+                              prev.map((item, i) => (i === idx ? val : item))
+                            );
+                          }}
+                          aria-label={`Style rule ${idx + 1}`}
+                          className="flex-1 min-w-0 h-8 px-2.5 text-xs bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftRules((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label={`Remove rule ${idx + 1}`}
+                          className="h-8 w-8 inline-flex items-center justify-center text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-md transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {draftRules.length < MAX_STYLE_RULES && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      maxLength={220}
+                      value={newRuleInput}
+                      onChange={(e) => setNewRuleInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddDraftRule();
+                        }
+                      }}
+                      placeholder="Add a rule (e.g., Keep paragraphs to 1–2 short sentences)..."
+                      className="flex-1 min-w-0 h-8 px-3 text-xs bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    />
+                    <button
+                      type="button"
+                      disabled={!newRuleInput.trim()}
+                      onClick={handleAddDraftRule}
+                      className="h-8 px-2.5 inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200/80 dark:hover:bg-white/[0.1] disabled:opacity-40 rounded-md transition-colors shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Finalized Examples Preview */}
+              <div className="space-y-2">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Recent Finalized Examples ({styleProfile.recentExamples.length}/3)
+                </span>
+                {styleProfile.recentExamples.length === 0 ? (
+                  <p className="text-xs text-slate-400 dark:text-slate-500">
+                    Your last 3 copied replies will be saved here locally to match your exact voice.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {styleProfile.recentExamples.map((ex, idx) => (
+                      <div
+                        key={`${ex.copiedAt}-${idx}`}
+                        className="p-3 rounded-lg bg-slate-50/70 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07] space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 dark:text-slate-500">
+                          <span>
+                            Example {idx + 1}
+                            {ex.wasEdited ? ' · Edited by you' : ''}
+                            {ex.chatMode ? ' · Chat Mode' : ''}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-line line-clamp-4 leading-relaxed">
+                          {ex.text}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-5 py-3.5 border-t border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3 shrink-0 bg-slate-50/50 dark:bg-[#0D1017]">
+              {!confirmResetStyle ? (
+                <button
+                  type="button"
+                  disabled={
+                    styleProfile.rules.length === 0 &&
+                    styleProfile.recentExamples.length === 0 &&
+                    draftRules.length === 0
+                  }
+                  onClick={() => setConfirmResetStyle(true)}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-35 rounded-md transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Style</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    Clear all learned rules &amp; examples?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleConfirmResetStyle}
+                    className="h-7 px-2.5 text-xs font-medium text-white bg-red-600 hover:bg-red-500 rounded-md transition-colors"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetStyle(false)}
+                    className="h-7 px-2 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStyleModalOpen(false);
+                    setConfirmResetStyle(false);
+                  }}
+                  className="h-8 px-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg transition-colors"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveStyleRules}
+                  className="h-8 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save Changes</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

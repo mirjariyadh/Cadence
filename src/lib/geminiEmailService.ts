@@ -2,10 +2,19 @@ export const GEMINI_API_KEY_STORAGE_KEY = 'cadence_gemini_api_key_v1';
 export const GEMINI_MODEL_STORAGE_KEY = 'cadence_gemini_model_v1';
 export const GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY = 'cadence_gemini_transcribe_model_v1';
 export const EMAIL_SIGNATURE_STORAGE_KEY = 'cadence_email_signature_v1';
+export const EMAIL_CHAT_MODE_STORAGE_KEY = 'cadence_email_chat_mode_v1';
+export const USER_STYLE_PROFILE_STORAGE_KEY = 'userStyleProfile';
+export const CLIENT_REPLY_HISTORY_STORAGE_KEY = 'cadence_client_reply_history_v1';
+
 export const DEFAULT_EMAIL_SIGNATURE = 'Riyadh';
 export const DEFAULT_GEMINI_EMAIL_MODEL = 'gemini-3.5-flash-lite';
 export const DEFAULT_GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 export const GEMINI_EMAIL_MODEL = DEFAULT_GEMINI_EMAIL_MODEL;
+
+export const MAX_STYLE_EXAMPLES = 3;
+export const MAX_STYLE_RULES = 7;
+export const MAX_CLIENT_HISTORY_PER_CLIENT = 2;
+export const AUTO_LEARN_EVERY_N_COPIES = 3;
 
 export type EmailReplyIntent =
   | 'agree'
@@ -16,10 +25,32 @@ export type EmailReplyIntent =
 
 export type EmailReplyTone = 'professional_polite' | 'brief_direct';
 
+export type EmailRefineAction = 'shorter' | 'more_polite' | 'fix_grammar';
+
 export interface EmailIntentOption {
   id: EmailReplyIntent;
   label: string;
   guidance: string;
+}
+
+export interface FinalizedEmailExample {
+  text: string;
+  chatMode: boolean;
+  wasEdited: boolean;
+  copiedAt: string;
+}
+
+export interface UserStyleProfile {
+  rules: string[];
+  recentExamples: FinalizedEmailExample[];
+  totalCopiedCount: number;
+  lastLearnedAt: string | null;
+}
+
+export interface ClientReplyMemoryItem {
+  text: string;
+  projectName?: string;
+  copiedAt: string;
 }
 
 export const EMAIL_INTENT_OPTIONS: EmailIntentOption[] = [
@@ -71,6 +102,31 @@ export const EMAIL_TONE_OPTIONS: Array<{
     label: 'Brief & Direct',
     guidance:
       'Short, crisp, and straight to the point (typically 2 to 4 concise sentences). Polite and positive without filler.',
+  },
+];
+
+export const EMAIL_REFINE_OPTIONS: Array<{
+  id: EmailRefineAction;
+  label: string;
+  instruction: string;
+}> = [
+  {
+    id: 'shorter',
+    label: 'Make Shorter',
+    instruction:
+      'Make this reply noticeably shorter, tighter, and more concise while preserving every key fact, date, commitment, and the exact original meaning.',
+  },
+  {
+    id: 'more_polite',
+    label: 'More Polite',
+    instruction:
+      'Make this reply warmer, more courteous, and more polite while sounding completely natural and human—without adding robotic clichés or losing any key details.',
+  },
+  {
+    id: 'fix_grammar',
+    label: 'Fix Grammar Only',
+    instruction:
+      'Fix ONLY grammar, spelling, punctuation, and awkward phrasing errors. Keep the original wording, structure, length, and meaning as close to the input as possible.',
   },
 ];
 
@@ -168,6 +224,262 @@ export function saveStoredEmailSignature(signature: string): void {
   } catch {
     // Ignore storage quota / privacy mode errors
   }
+}
+
+export function getStoredChatMode(): boolean {
+  try {
+    return window.localStorage.getItem(EMAIL_CHAT_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveStoredChatMode(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(EMAIL_CHAT_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function createEmptyUserStyleProfile(): UserStyleProfile {
+  return {
+    rules: [],
+    recentExamples: [],
+    totalCopiedCount: 0,
+    lastLearnedAt: null,
+  };
+}
+
+export function getStoredUserStyleProfile(): UserStyleProfile {
+  try {
+    const raw = window.localStorage.getItem(USER_STYLE_PROFILE_STORAGE_KEY);
+    if (!raw) return createEmptyUserStyleProfile();
+    const parsed = JSON.parse(raw) as Partial<UserStyleProfile> | null;
+    if (!parsed || typeof parsed !== 'object') return createEmptyUserStyleProfile();
+
+    const rules = Array.isArray(parsed.rules)
+      ? parsed.rules
+          .map((item) => (typeof item === 'string' ? item.trim().slice(0, 220) : ''))
+          .filter(Boolean)
+          .slice(0, MAX_STYLE_RULES)
+      : [];
+
+    const recentExamples: FinalizedEmailExample[] = Array.isArray(parsed.recentExamples)
+      ? parsed.recentExamples
+          .filter(
+            (ex): ex is FinalizedEmailExample =>
+              Boolean(ex && typeof ex === 'object' && typeof ex.text === 'string' && ex.text.trim())
+          )
+          .map((ex) => ({
+            text: ex.text.trim().slice(0, 2000),
+            chatMode: Boolean(ex.chatMode),
+            wasEdited: Boolean(ex.wasEdited),
+            copiedAt:
+              typeof ex.copiedAt === 'string' && ex.copiedAt
+                ? ex.copiedAt
+                : new Date().toISOString(),
+          }))
+          .slice(0, MAX_STYLE_EXAMPLES)
+      : [];
+
+    const totalCopiedCount =
+      typeof parsed.totalCopiedCount === 'number' &&
+      Number.isFinite(parsed.totalCopiedCount) &&
+      parsed.totalCopiedCount >= 0
+        ? Math.floor(parsed.totalCopiedCount)
+        : recentExamples.length;
+
+    const lastLearnedAt =
+      typeof parsed.lastLearnedAt === 'string' && parsed.lastLearnedAt
+        ? parsed.lastLearnedAt
+        : null;
+
+    return {
+      rules,
+      recentExamples,
+      totalCopiedCount,
+      lastLearnedAt,
+    };
+  } catch {
+    return createEmptyUserStyleProfile();
+  }
+}
+
+export function saveStoredUserStyleProfile(profile: UserStyleProfile): UserStyleProfile {
+  const sanitized: UserStyleProfile = {
+    rules: profile.rules
+      .map((r) => r.trim().slice(0, 220))
+      .filter(Boolean)
+      .slice(0, MAX_STYLE_RULES),
+    recentExamples: profile.recentExamples
+      .filter((ex) => ex.text.trim().length > 0)
+      .map((ex) => ({
+        text: ex.text.trim().slice(0, 2000),
+        chatMode: Boolean(ex.chatMode),
+        wasEdited: Boolean(ex.wasEdited),
+        copiedAt: ex.copiedAt || new Date().toISOString(),
+      }))
+      .slice(0, MAX_STYLE_EXAMPLES),
+    totalCopiedCount: Math.max(0, Math.floor(profile.totalCopiedCount || 0)),
+    lastLearnedAt: profile.lastLearnedAt || null,
+  };
+
+  try {
+    window.localStorage.setItem(USER_STYLE_PROFILE_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+
+  return sanitized;
+}
+
+export function resetStoredUserStyleProfile(): UserStyleProfile {
+  const empty = createEmptyUserStyleProfile();
+  try {
+    window.localStorage.removeItem(USER_STYLE_PROFILE_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  return empty;
+}
+
+/**
+ * Records a finalized reply on "Copy to Clipboard".
+ * Always stores the latest finalized example (up to 3) and increments totalCopiedCount.
+ * Returns { profile, shouldAutoLearn } where shouldAutoLearn is true every 3rd copied reply.
+ */
+export function recordFinalizedReplyForStyle(params: {
+  text: string;
+  chatMode: boolean;
+  wasEdited: boolean;
+}): { profile: UserStyleProfile; shouldAutoLearn: boolean } {
+  const cleaned = params.text.trim();
+  const current = getStoredUserStyleProfile();
+  if (!cleaned) {
+    return { profile: current, shouldAutoLearn: false };
+  }
+
+  const nextCopiedCount = current.totalCopiedCount + 1;
+  const normalizedIncoming = cleaned.replace(/\s+/g, ' ').trim();
+  const dedupedExisting = current.recentExamples.filter(
+    (ex) => ex.text.replace(/\s+/g, ' ').trim() !== normalizedIncoming
+  );
+
+  // Save edited finalized versions and recent copied replies as positive examples (latest 3)
+  const shouldStoreExample =
+    params.wasEdited || dedupedExisting.length < MAX_STYLE_EXAMPLES || true;
+
+  const nextExamples: FinalizedEmailExample[] = shouldStoreExample
+    ? [
+        {
+          text: cleaned.slice(0, 2000),
+          chatMode: params.chatMode,
+          wasEdited: params.wasEdited,
+          copiedAt: new Date().toISOString(),
+        },
+        ...dedupedExisting,
+      ].slice(0, MAX_STYLE_EXAMPLES)
+    : current.recentExamples;
+
+  const updated = saveStoredUserStyleProfile({
+    ...current,
+    recentExamples: nextExamples,
+    totalCopiedCount: nextCopiedCount,
+  });
+
+  const shouldAutoLearn =
+    nextCopiedCount > 0 &&
+    nextCopiedCount % AUTO_LEARN_EVERY_N_COPIES === 0 &&
+    updated.recentExamples.length > 0;
+
+  return { profile: updated, shouldAutoLearn };
+}
+
+function readAllClientReplyHistory(): Record<string, ClientReplyMemoryItem[]> {
+  try {
+    const raw = window.localStorage.getItem(CLIENT_REPLY_HISTORY_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    const result: Record<string, ClientReplyMemoryItem[]> = {};
+    for (const [clientId, items] of Object.entries(parsed)) {
+      if (!clientId || !Array.isArray(items)) continue;
+      const valid = items
+        .filter(
+          (item): item is ClientReplyMemoryItem =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof (item as ClientReplyMemoryItem).text === 'string' &&
+                (item as ClientReplyMemoryItem).text.trim()
+            )
+        )
+        .map((item) => ({
+          text: item.text.trim().slice(0, 1500),
+          projectName:
+            typeof item.projectName === 'string' && item.projectName.trim()
+              ? item.projectName.trim().slice(0, 120)
+              : undefined,
+          copiedAt:
+            typeof item.copiedAt === 'string' && item.copiedAt
+              ? item.copiedAt
+              : new Date().toISOString(),
+        }))
+        .slice(0, MAX_CLIENT_HISTORY_PER_CLIENT);
+
+      if (valid.length > 0) {
+        result[clientId] = valid;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function getClientRecentReplies(clientId?: string): ClientReplyMemoryItem[] {
+  const key = (clientId || '').trim();
+  if (!key) return [];
+  const all = readAllClientReplyHistory();
+  return all[key] || [];
+}
+
+export function recordClientCopiedReply(params: {
+  clientId?: string;
+  projectName?: string;
+  text: string;
+}): ClientReplyMemoryItem[] {
+  const key = (params.clientId || '').trim();
+  const cleaned = params.text.trim();
+  if (!key || !cleaned) return [];
+
+  const all = readAllClientReplyHistory();
+  const existing = all[key] || [];
+  const normalizedIncoming = cleaned.replace(/\s+/g, ' ').trim();
+  const deduped = existing.filter(
+    (item) => item.text.replace(/\s+/g, ' ').trim() !== normalizedIncoming
+  );
+
+  const updatedList: ClientReplyMemoryItem[] = [
+    {
+      text: cleaned.slice(0, 1500),
+      projectName: params.projectName?.trim() || undefined,
+      copiedAt: new Date().toISOString(),
+    },
+    ...deduped,
+  ].slice(0, MAX_CLIENT_HISTORY_PER_CLIENT);
+
+  all[key] = updatedList;
+
+  try {
+    window.localStorage.setItem(CLIENT_REPLY_HISTORY_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+
+  return updatedList;
 }
 
 export interface GeminiModelInfo {
@@ -382,11 +694,25 @@ export interface GenerateEmailReplyParams {
   intent: EmailReplyIntent;
   customInstruction?: string;
   tone: EmailReplyTone;
+  chatMode?: boolean;
+  clientId?: string;
   clientName?: string;
   projectName?: string;
   projectDeadline?: string;
   signature?: string;
   variationHint?: boolean;
+  styleProfile?: UserStyleProfile;
+  clientRecentReplies?: ClientReplyMemoryItem[];
+}
+
+export interface RefineEmailReplyParams {
+  currentReply: string;
+  action: EmailRefineAction;
+  tone: EmailReplyTone;
+  chatMode?: boolean;
+  signature?: string;
+  clientMessage?: string;
+  styleProfile?: UserStyleProfile;
 }
 
 interface GeminiInteractionContentPart {
@@ -445,73 +771,11 @@ function extractInteractionText(data: GeminiInteractionResponse | null): string 
   return '';
 }
 
-function buildSystemInstruction(signature: string, tone: EmailReplyTone): string {
-  const toneMeta =
-    EMAIL_TONE_OPTIONS.find((item) => item.id === tone) || EMAIL_TONE_OPTIONS[0];
-
-  return [
-    `You are "${signature}", an independent solo BIM & Engineering specialist/consultant writing a personal email reply directly to a client.`,
-    `Tone style: ${toneMeta.label} — ${toneMeta.guidance}`,
-    'STRICT FIRST-PERSON SINGULAR RULE (CRITICAL):',
-    '- You are ONE solo individual writing personally. Use ONLY first-person singular pronouns: "I", "me", "my", "mine", "myself".',
-    '- NEVER use plural pronouns or agency phrasing such as "we", "us", "our", "ours", "ourselves", "our end", "our side", "our team", or "keep us aligned".',
-    '- Always write personal equivalents like "on my end", "from my side", "keep me aligned", "I will", "I can", and "let me know".',
-    'Writing guidelines:',
-    '- Sound natural, human, polite, and confident—like an experienced solo freelancer/consultant replying directly to a client.',
-    '- Align directly with the pasted client message and the requested intent, instruction, or rough draft.',
-    '- If the user supplies a rough reply draft, rewrite and polish it cleanly to match the selected tone and client message—preserving every exact point, date, and detail from the rough draft while keeping strict first-person singular ("I / my / me") phrasing.',
-    '- Do NOT use robotic filler clichés (such as "I hope this email finds you well", "Thank you for reaching out", or "Please do not hesitate to contact me").',
-    '- Avoid unnecessary technical jargon unless the client message specifically calls for it.',
-    '- Never invent deliverables, dates, model details, or commitments that were not stated in the client message, instructions, or rough draft.',
-    '- Output ONLY the ready-to-send email body (no Subject line unless explicitly requested, no markdown code fences, and no introductory notes).',
-    '- Start with an appropriate natural greeting using the client name if clear from the email or context.',
-    `- End cleanly with a natural sign-off signed as "${signature}" (e.g., "Best regards,\n${signature}" or "Thanks,\n${signature}").`,
-  ].join('\n');
-}
-
-function buildUserPrompt(params: GenerateEmailReplyParams): string {
-  const intentMeta =
-    EMAIL_INTENT_OPTIONS.find((item) => item.id === params.intent) || EMAIL_INTENT_OPTIONS[0];
-
-  const sections: string[] = [];
-
-  if (params.clientName || params.projectName) {
-    const contextParts: string[] = [];
-    if (params.clientName) contextParts.push(`Client: ${params.clientName}`);
-    if (params.projectName) contextParts.push(`Project: ${params.projectName}`);
-    if (params.projectDeadline) contextParts.push(`Project Deadline: ${params.projectDeadline}`);
-    sections.push(`Workspace Context:\n${contextParts.join('\n')}`);
-  }
-
-  sections.push(`Selected Intent: ${intentMeta.label}\nIntent Guidance: ${intentMeta.guidance}`);
-
-  const trimmedCustom = (params.customInstruction || '').trim();
-  if (trimmedCustom) {
-    sections.push(
-      [
-        'Custom Instruction or Rough Reply Draft:',
-        `"""\n${trimmedCustom}\n"""`,
-        'Handling note: If the text above is a rough email draft, rewrite and polish it naturally to align with the client email and tone while preserving all exact points and details. If it is a short instruction, follow it directly. Always use strictly first-person singular ("I / my / me") and NEVER "we / us / our".',
-      ].join('\n')
-    );
-  }
-
-  sections.push(`Incoming Client Email / Message:\n"""\n${params.clientMessage.trim()}\n"""`);
-
-  if (params.variationHint) {
-    sections.push(
-      'Please craft a fresh, natural phrasing variation while keeping the exact same intent, points, strict first-person singular ("I / my / me") voice, and brevity.'
-    );
-  }
-
-  sections.push(
-    'Write the polished reply now. Double-check before finishing that there is zero use of "we", "us", or "our".'
-  );
-
-  return sections.join('\n\n');
-}
-
-export async function generateEmailReply(params: GenerateEmailReplyParams): Promise<string> {
+async function callGeminiInteraction(params: {
+  systemInstruction: string;
+  input: string;
+  model?: string;
+}): Promise<string> {
   const apiKey = getStoredGeminiApiKey();
   if (!apiKey) {
     throw new GeminiEmailError(
@@ -520,14 +784,13 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
     );
   }
 
-  const signature = (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
-  const activeModel = getStoredGeminiModel();
+  const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
   const requestBody = {
     model: activeModel,
-    system_instruction: buildSystemInstruction(signature, params.tone),
-    input: buildUserPrompt(params),
+    system_instruction: params.systemInstruction,
+    input: params.input,
     store: false,
   };
 
@@ -612,4 +875,302 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
     lastError ||
     new GeminiEmailError('Unable to generate email reply right now. Please try again.', 'API_ERROR')
   );
+}
+
+function buildLearnedStyleBlock(styleProfile?: UserStyleProfile): string {
+  if (!styleProfile) return '';
+  const blocks: string[] = [];
+
+  if (styleProfile.rules.length > 0) {
+    blocks.push(
+      [
+        'PERSONAL WRITING STYLE RULES (LEARNED FROM USER — FOLLOW CLOSELY):',
+        ...styleProfile.rules.map((rule, idx) => `${idx + 1}. ${rule}`),
+      ].join('\n')
+    );
+  }
+
+  if (styleProfile.recentExamples.length > 0) {
+    const formattedExamples = styleProfile.recentExamples
+      .slice(0, MAX_STYLE_EXAMPLES)
+      .map((ex, idx) => {
+        const snippet = ex.text.trim().slice(0, 650);
+        return `Example ${idx + 1}${ex.wasEdited ? ' (User-edited)' : ''}:\n"""\n${snippet}\n"""`;
+      })
+      .join('\n\n');
+
+    blocks.push(
+      [
+        'RECENT FINALIZED REPLIES BY THIS USER (MATCH THIS EXACT PERSONAL VOICE & CADENCE):',
+        formattedExamples,
+      ].join('\n')
+    );
+  }
+
+  return blocks.join('\n\n');
+}
+
+function buildSystemInstruction(params: {
+  signature: string;
+  tone: EmailReplyTone;
+  chatMode: boolean;
+  styleProfile?: UserStyleProfile;
+}): string {
+  const toneMeta =
+    EMAIL_TONE_OPTIONS.find((item) => item.id === params.tone) || EMAIL_TONE_OPTIONS[0];
+
+  const formattingLines = params.chatMode
+    ? [
+        'CHAT MODE (CRITICAL — NO GREETING, NO SIGN-OFF):',
+        '- Output ONLY the direct message body ready to paste into Fiverr, Upwork, Microsoft Teams, or Slack chat.',
+        '- Do NOT include ANY greeting line (no "Hi [Name],", "Hello,", "Hey,", or "Dear...").',
+        `- Do NOT include ANY closing or sign-off (no "Best regards,", "Thanks,", or "${params.signature}").`,
+        '- Jump straight into the reply naturally in clean, conversational sentences.',
+      ]
+    : [
+        '- Output ONLY the ready-to-send email body (no Subject line unless explicitly requested, no markdown code fences, and no introductory notes).',
+        '- Start with an appropriate natural greeting using the client name if clear from the email or context.',
+        `- End cleanly with a natural sign-off signed as "${params.signature}" (e.g., "Best regards,\n${params.signature}" or "Thanks,\n${params.signature}").`,
+      ];
+
+  const lines = [
+    `You are "${params.signature}", an independent solo BIM & Engineering specialist/consultant writing a personal ${params.chatMode ? 'chat message' : 'email reply'} directly to a client.`,
+    `Tone style: ${toneMeta.label} — ${toneMeta.guidance}`,
+    'STRICT FIRST-PERSON SINGULAR RULE (CRITICAL):',
+    '- You are ONE solo individual writing personally. Use ONLY first-person singular pronouns: "I", "me", "my", "mine", "myself".',
+    '- NEVER use plural pronouns or agency phrasing such as "we", "us", "our", "ours", "ourselves", "our end", "our side", "our team", or "keep us aligned".',
+    '- Always write personal equivalents like "on my end", "from my side", "keep me aligned", "I will", "I can", and "let me know".',
+    'Writing guidelines:',
+    '- Sound natural, human, polite, and confident—like an experienced solo freelancer/consultant replying directly to a client.',
+    '- Align directly with the pasted client message and the requested intent, instruction, or rough draft.',
+    '- If the user supplies a rough reply draft, rewrite and polish it cleanly to match the selected tone and client message—preserving every exact point, date, and detail from the rough draft while keeping strict first-person singular ("I / my / me") phrasing.',
+    '- Do NOT use robotic filler clichés (such as "I hope this email finds you well", "Thank you for reaching out", or "Please do not hesitate to contact me").',
+    '- Avoid unnecessary technical jargon unless the client message specifically calls for it.',
+    '- Never invent deliverables, dates, model details, or commitments that were not stated in the client message, instructions, or rough draft.',
+    ...formattingLines,
+  ];
+
+  const learnedBlock = buildLearnedStyleBlock(params.styleProfile);
+  if (learnedBlock) {
+    lines.push('', learnedBlock);
+  }
+
+  return lines.join('\n');
+}
+
+function buildUserPrompt(params: GenerateEmailReplyParams): string {
+  const intentMeta =
+    EMAIL_INTENT_OPTIONS.find((item) => item.id === params.intent) || EMAIL_INTENT_OPTIONS[0];
+
+  const sections: string[] = [];
+
+  if (params.clientName || params.projectName) {
+    const contextParts: string[] = [];
+    if (params.clientName) contextParts.push(`Client: ${params.clientName}`);
+    if (params.projectName) contextParts.push(`Project: ${params.projectName}`);
+    if (params.projectDeadline) contextParts.push(`Project Deadline: ${params.projectDeadline}`);
+    sections.push(`Workspace Context:\n${contextParts.join('\n')}`);
+  }
+
+  if (params.clientRecentReplies && params.clientRecentReplies.length > 0) {
+    const recentBlock = params.clientRecentReplies
+      .slice(0, MAX_CLIENT_HISTORY_PER_CLIENT)
+      .map((item, idx) => {
+        const meta = item.projectName ? ` (${item.projectName})` : '';
+        return `Previous Reply ${idx + 1}${meta}:\n"""\n${item.text.trim().slice(0, 650)}\n"""`;
+      })
+      .join('\n\n');
+
+    sections.push(
+      [
+        'Recent Replies Sent to This Same Client (For Tone & Project Continuity — Do Not Repeat Verbatim):',
+        recentBlock,
+      ].join('\n')
+    );
+  }
+
+  sections.push(`Selected Intent: ${intentMeta.label}\nIntent Guidance: ${intentMeta.guidance}`);
+
+  const trimmedCustom = (params.customInstruction || '').trim();
+  if (trimmedCustom) {
+    sections.push(
+      [
+        'Custom Instruction or Rough Reply Draft:',
+        `"""\n${trimmedCustom}\n"""`,
+        'Handling note: If the text above is a rough email draft, rewrite and polish it naturally to align with the client email and tone while preserving all exact points and details. If it is a short instruction, follow it directly. Always use strictly first-person singular ("I / my / me") and NEVER "we / us / our".',
+      ].join('\n')
+    );
+  }
+
+  sections.push(`Incoming Client Email / Message:\n"""\n${params.clientMessage.trim()}\n"""`);
+
+  if (params.variationHint) {
+    sections.push(
+      'Please craft a fresh, natural phrasing variation while keeping the exact same intent, points, strict first-person singular ("I / my / me") voice, and brevity.'
+    );
+  }
+
+  sections.push(
+    params.chatMode
+      ? 'Write the polished chat reply now (NO greeting and NO sign-off). Double-check before finishing that there is zero use of "we", "us", or "our".'
+      : 'Write the polished email reply now. Double-check before finishing that there is zero use of "we", "us", or "our".'
+  );
+
+  return sections.join('\n\n');
+}
+
+export async function generateEmailReply(params: GenerateEmailReplyParams): Promise<string> {
+  const signature =
+    (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
+  const chatMode = Boolean(params.chatMode);
+  const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
+  const clientRecentReplies =
+    params.clientRecentReplies ??
+    (params.clientId ? getClientRecentReplies(params.clientId) : []);
+
+  return callGeminiInteraction({
+    systemInstruction: buildSystemInstruction({
+      signature,
+      tone: params.tone,
+      chatMode,
+      styleProfile,
+    }),
+    input: buildUserPrompt({
+      ...params,
+      chatMode,
+      clientRecentReplies,
+    }),
+  });
+}
+
+export async function refineEmailReply(params: RefineEmailReplyParams): Promise<string> {
+  const current = params.currentReply.trim();
+  if (!current) {
+    throw new GeminiEmailError('Generate or enter a reply first before refining it.', 'API_ERROR');
+  }
+
+  const signature =
+    (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
+  const chatMode = Boolean(params.chatMode);
+  const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
+  const actionMeta =
+    EMAIL_REFINE_OPTIONS.find((item) => item.id === params.action) || EMAIL_REFINE_OPTIONS[0];
+
+  const systemInstruction = buildSystemInstruction({
+    signature,
+    tone: params.tone,
+    chatMode,
+    styleProfile,
+  });
+
+  const inputParts: string[] = [
+    `Refinement Task: ${actionMeta.label}`,
+    `Refinement Instruction: ${actionMeta.instruction}`,
+    'Rules:',
+    '- Preserve the original meaning, dates, commitments, and facts completely.',
+    '- Keep strict first-person singular ("I / my / me") ONLY — NEVER "we / us / our".',
+    chatMode
+      ? '- Chat Mode is ON: ensure there is NO greeting and NO sign-off.'
+      : `- Preserve a clean greeting and sign-off as "${signature}".`,
+    '- Return ONLY the refined reply text with no commentary or markdown fences.',
+  ];
+
+  if (params.clientMessage?.trim()) {
+    inputParts.push(
+      `Original Client Message (reference context only):\n"""\n${params.clientMessage.trim().slice(0, 1200)}\n"""`
+    );
+  }
+
+  inputParts.push(`Current Draft to Refine:\n"""\n${current}\n"""`);
+
+  return callGeminiInteraction({
+    systemInstruction,
+    input: inputParts.join('\n\n'),
+  });
+}
+
+function parseLearnedRulesOutput(rawText: string): string[] {
+  const cleaned = rawText
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  // Try JSON array first
+  const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
+  if (arrayMatch) {
+    try {
+      const parsed = JSON.parse(arrayMatch[0]) as unknown;
+      if (Array.isArray(parsed)) {
+        const extracted = parsed
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean)
+          .slice(0, MAX_STYLE_RULES);
+        if (extracted.length > 0) return extracted;
+      }
+    } catch {
+      // Fall through to line parsing
+    }
+  }
+
+  // Fallback: bullet / numbered lines
+  return cleaned
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim())
+    .filter((line) => line.length >= 6 && !/^here (are|is)/i.test(line))
+    .slice(0, MAX_STYLE_RULES);
+}
+
+/**
+ * Analyzes the user's finalized replies using Gemini (defaults to gemini-3.5-flash-lite)
+ * and extracts 5-7 concise personal writing rules, saving them to `userStyleProfile`.
+ */
+export async function analyzeAndLearnUserStyle(
+  existingProfile?: UserStyleProfile
+): Promise<UserStyleProfile> {
+  const current = existingProfile ?? getStoredUserStyleProfile();
+  if (current.recentExamples.length === 0) {
+    return current;
+  }
+
+  const examplesText = current.recentExamples
+    .slice(0, MAX_STYLE_EXAMPLES)
+    .map(
+      (ex, idx) =>
+        `Finalized Reply ${idx + 1}${ex.wasEdited ? ' (User-edited)' : ''}${ex.chatMode ? ' [Chat Mode]' : ''}:\n"""\n${ex.text.trim().slice(0, 1000)}\n"""`
+    )
+    .join('\n\n');
+
+  const existingRulesText =
+    current.rules.length > 0
+      ? `Current Saved Rules (refine/merge while keeping accurate user preferences):\n${current.rules
+          .map((r, i) => `${i + 1}. ${r}`)
+          .join('\n')}\n\n`
+      : '';
+
+  const systemInstruction = [
+    'You are a personal writing style analyst.',
+    'Analyze finalized client replies written by a solo consultant and distill 5 to 7 concise, concrete personal writing rules.',
+    'Focus on: typical sentence length, structure/pacing, preferred phrasing or transitions, level of formality/warmth, sign-off or greeting habits, and strict first-person singular ("I / my / me") usage.',
+    'Each rule must be short (under 18 words), actionable, and specific to how this person actually writes.',
+    'Return ONLY a valid JSON array of 5 to 7 strings (e.g. ["Rule 1", "Rule 2", ...]). No extra text or markdown.',
+  ].join('\n');
+
+  const input = `${existingRulesText}User's Recent Finalized Replies:\n\n${examplesText}\n\nReturn the updated JSON array of 5 to 7 personal writing style rules.`;
+
+  const rawOutput = await callGeminiInteraction({
+    systemInstruction,
+    input,
+    model: getStoredGeminiModel() || DEFAULT_GEMINI_EMAIL_MODEL,
+  });
+
+  const parsedRules = parseLearnedRulesOutput(rawOutput);
+  if (parsedRules.length === 0) {
+    return current;
+  }
+
+  return saveStoredUserStyleProfile({
+    ...current,
+    rules: parsedRules.slice(0, MAX_STYLE_RULES),
+    lastLearnedAt: new Date().toISOString(),
+  });
 }
