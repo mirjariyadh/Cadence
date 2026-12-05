@@ -1006,22 +1006,22 @@ function createTray() {
 function createMainWindow() {
   const windowIcon = fs.existsSync(ICON_PATH) ? ICON_PATH : ensureTrayIcons().idle;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const maxW = Math.max(960, Math.floor(workArea.width * 0.88));
-  const maxH = Math.max(540, Math.floor(workArea.height * 0.88));
-  // Default to an exact 16:9 window (1280x720), scaled proportionally in 16:9 on smaller displays
-  let width = 1280;
+  const maxW = Math.max(980, Math.floor(workArea.width * 0.9));
+  const maxH = Math.max(420, Math.floor(workArea.height * 0.9));
+  // Default to an exact 21:9 window (1680x720), scaled proportionally in 21:9 on smaller displays
+  let width = 1680;
   let height = 720;
   if (width > maxW || height > maxH) {
-    const scale = Math.min(maxW / 16, maxH / 9);
-    width = Math.max(960, Math.round(scale * 16));
-    height = Math.max(540, Math.round(scale * 9));
+    const scale = Math.min(maxW / 21, maxH / 9);
+    width = Math.max(980, Math.round(scale * 21));
+    height = Math.max(420, Math.round(scale * 9));
   }
 
   mainWindow = new BrowserWindow({
     width,
     height,
-    minWidth: 960,
-    minHeight: 540,
+    minWidth: 980,
+    minHeight: 420,
     center: true,
     title: 'Cadence',
     icon: windowIcon,
