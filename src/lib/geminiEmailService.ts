@@ -5,6 +5,15 @@ export const EMAIL_SIGNATURE_STORAGE_KEY = 'cadence_email_signature_v1';
 export const EMAIL_CHAT_MODE_STORAGE_KEY = 'cadence_email_chat_mode_v1';
 export const USER_STYLE_PROFILE_STORAGE_KEY = 'userStyleProfile';
 export const CLIENT_REPLY_HISTORY_STORAGE_KEY = 'cadence_client_reply_history_v1';
+export const AI_MEMORY_UPDATED_EVENT = 'cadence:ai-memory-updated';
+
+export function notifyAiMemoryUpdated(): void {
+  try {
+    window.dispatchEvent(new Event(AI_MEMORY_UPDATED_EVENT));
+  } catch {
+    // Ignore non-DOM environment errors
+  }
+}
 
 export const DEFAULT_EMAIL_SIGNATURE = 'Riyadh';
 export const DEFAULT_GEMINI_EMAIL_MODEL = 'gemini-3.5-flash-lite';
@@ -46,6 +55,7 @@ export interface UserStyleProfile {
   recentExamples: FinalizedEmailExample[];
   totalCopiedCount: number;
   lastLearnedAt: string | null;
+  updatedAt?: string;
 }
 
 export interface ClientReplyMemoryItem {
@@ -258,62 +268,77 @@ export function createEmptyUserStyleProfile(): UserStyleProfile {
   };
 }
 
+export function sanitizeUserStyleProfile(raw: unknown): UserStyleProfile | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const parsed = raw as Partial<UserStyleProfile>;
+
+  const rules = Array.isArray(parsed.rules)
+    ? parsed.rules
+        .map((item) => (typeof item === 'string' ? item.trim().slice(0, 220) : ''))
+        .filter(Boolean)
+        .slice(0, MAX_STYLE_RULES)
+    : [];
+
+  const recentExamples: FinalizedEmailExample[] = Array.isArray(parsed.recentExamples)
+    ? parsed.recentExamples
+        .filter(
+          (ex): ex is FinalizedEmailExample =>
+            Boolean(ex && typeof ex === 'object' && typeof ex.text === 'string' && ex.text.trim())
+        )
+        .map((ex) => ({
+          text: ex.text.trim().slice(0, 2000),
+          chatMode: Boolean(ex.chatMode),
+          wasEdited: Boolean(ex.wasEdited),
+          copiedAt:
+            typeof ex.copiedAt === 'string' && ex.copiedAt
+              ? ex.copiedAt
+              : new Date().toISOString(),
+        }))
+        .slice(0, MAX_STYLE_EXAMPLES)
+    : [];
+
+  const totalCopiedCount =
+    typeof parsed.totalCopiedCount === 'number' &&
+    Number.isFinite(parsed.totalCopiedCount) &&
+    parsed.totalCopiedCount >= 0
+      ? Math.floor(parsed.totalCopiedCount)
+      : recentExamples.length;
+
+  const lastLearnedAt =
+    typeof parsed.lastLearnedAt === 'string' && parsed.lastLearnedAt
+      ? parsed.lastLearnedAt
+      : null;
+
+  const updatedAt =
+    typeof parsed.updatedAt === 'string' && parsed.updatedAt
+      ? parsed.updatedAt
+      : lastLearnedAt || recentExamples[0]?.copiedAt || undefined;
+
+  return {
+    rules,
+    recentExamples,
+    totalCopiedCount,
+    lastLearnedAt,
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
 export function getStoredUserStyleProfile(): UserStyleProfile {
   try {
     const raw = window.localStorage.getItem(USER_STYLE_PROFILE_STORAGE_KEY);
     if (!raw) return createEmptyUserStyleProfile();
-    const parsed = JSON.parse(raw) as Partial<UserStyleProfile> | null;
-    if (!parsed || typeof parsed !== 'object') return createEmptyUserStyleProfile();
-
-    const rules = Array.isArray(parsed.rules)
-      ? parsed.rules
-          .map((item) => (typeof item === 'string' ? item.trim().slice(0, 220) : ''))
-          .filter(Boolean)
-          .slice(0, MAX_STYLE_RULES)
-      : [];
-
-    const recentExamples: FinalizedEmailExample[] = Array.isArray(parsed.recentExamples)
-      ? parsed.recentExamples
-          .filter(
-            (ex): ex is FinalizedEmailExample =>
-              Boolean(ex && typeof ex === 'object' && typeof ex.text === 'string' && ex.text.trim())
-          )
-          .map((ex) => ({
-            text: ex.text.trim().slice(0, 2000),
-            chatMode: Boolean(ex.chatMode),
-            wasEdited: Boolean(ex.wasEdited),
-            copiedAt:
-              typeof ex.copiedAt === 'string' && ex.copiedAt
-                ? ex.copiedAt
-                : new Date().toISOString(),
-          }))
-          .slice(0, MAX_STYLE_EXAMPLES)
-      : [];
-
-    const totalCopiedCount =
-      typeof parsed.totalCopiedCount === 'number' &&
-      Number.isFinite(parsed.totalCopiedCount) &&
-      parsed.totalCopiedCount >= 0
-        ? Math.floor(parsed.totalCopiedCount)
-        : recentExamples.length;
-
-    const lastLearnedAt =
-      typeof parsed.lastLearnedAt === 'string' && parsed.lastLearnedAt
-        ? parsed.lastLearnedAt
-        : null;
-
-    return {
-      rules,
-      recentExamples,
-      totalCopiedCount,
-      lastLearnedAt,
-    };
+    const parsed = JSON.parse(raw) as unknown;
+    return sanitizeUserStyleProfile(parsed) || createEmptyUserStyleProfile();
   } catch {
     return createEmptyUserStyleProfile();
   }
 }
 
-export function saveStoredUserStyleProfile(profile: UserStyleProfile): UserStyleProfile {
+export function saveStoredUserStyleProfile(
+  profile: UserStyleProfile,
+  options?: { silent?: boolean }
+): UserStyleProfile {
+  const nowIso = new Date().toISOString();
   const sanitized: UserStyleProfile = {
     rules: profile.rules
       .map((r) => r.trim().slice(0, 220))
@@ -325,11 +350,12 @@ export function saveStoredUserStyleProfile(profile: UserStyleProfile): UserStyle
         text: ex.text.trim().slice(0, 2000),
         chatMode: Boolean(ex.chatMode),
         wasEdited: Boolean(ex.wasEdited),
-        copiedAt: ex.copiedAt || new Date().toISOString(),
+        copiedAt: ex.copiedAt || nowIso,
       }))
       .slice(0, MAX_STYLE_EXAMPLES),
     totalCopiedCount: Math.max(0, Math.floor(profile.totalCopiedCount || 0)),
     lastLearnedAt: profile.lastLearnedAt || null,
+    updatedAt: options?.silent && profile.updatedAt ? profile.updatedAt : nowIso,
   };
 
   try {
@@ -338,17 +364,25 @@ export function saveStoredUserStyleProfile(profile: UserStyleProfile): UserStyle
     // Ignore storage quota / privacy mode errors
   }
 
+  if (!options?.silent) {
+    notifyAiMemoryUpdated();
+  }
+
   return sanitized;
 }
 
 export function resetStoredUserStyleProfile(): UserStyleProfile {
-  const empty = createEmptyUserStyleProfile();
+  const cleared: UserStyleProfile = {
+    ...createEmptyUserStyleProfile(),
+    updatedAt: new Date().toISOString(),
+  };
   try {
-    window.localStorage.removeItem(USER_STYLE_PROFILE_STORAGE_KEY);
+    window.localStorage.setItem(USER_STYLE_PROFILE_STORAGE_KEY, JSON.stringify(cleared));
   } catch {
     // Ignore storage errors
   }
-  return empty;
+  notifyAiMemoryUpdated();
+  return cleared;
 }
 
 /**
@@ -373,21 +407,15 @@ export function recordFinalizedReplyForStyle(params: {
     (ex) => ex.text.replace(/\s+/g, ' ').trim() !== normalizedIncoming
   );
 
-  // Save edited finalized versions and recent copied replies as positive examples (latest 3)
-  const shouldStoreExample =
-    params.wasEdited || dedupedExisting.length < MAX_STYLE_EXAMPLES || true;
-
-  const nextExamples: FinalizedEmailExample[] = shouldStoreExample
-    ? [
-        {
-          text: cleaned.slice(0, 2000),
-          chatMode: params.chatMode,
-          wasEdited: params.wasEdited,
-          copiedAt: new Date().toISOString(),
-        },
-        ...dedupedExisting,
-      ].slice(0, MAX_STYLE_EXAMPLES)
-    : current.recentExamples;
+  const nextExamples: FinalizedEmailExample[] = [
+    {
+      text: cleaned.slice(0, 2000),
+      chatMode: params.chatMode,
+      wasEdited: params.wasEdited,
+      copiedAt: new Date().toISOString(),
+    },
+    ...dedupedExisting,
+  ].slice(0, MAX_STYLE_EXAMPLES);
 
   const updated = saveStoredUserStyleProfile({
     ...current,
@@ -403,53 +431,81 @@ export function recordFinalizedReplyForStyle(params: {
   return { profile: updated, shouldAutoLearn };
 }
 
-function readAllClientReplyHistory(): Record<string, ClientReplyMemoryItem[]> {
+export function sanitizeClientReplyHistory(
+  raw: unknown
+): Record<string, ClientReplyMemoryItem[]> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const parsed = raw as Record<string, unknown>;
+  const result: Record<string, ClientReplyMemoryItem[]> = {};
+
+  for (const [clientId, items] of Object.entries(parsed)) {
+    const cleanClientId = clientId.trim();
+    if (!cleanClientId || !Array.isArray(items)) continue;
+    const valid = items
+      .filter(
+        (item): item is ClientReplyMemoryItem =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as ClientReplyMemoryItem).text === 'string' &&
+              (item as ClientReplyMemoryItem).text.trim()
+          )
+      )
+      .map((item) => ({
+        text: item.text.trim().slice(0, 1500),
+        projectName:
+          typeof item.projectName === 'string' && item.projectName.trim()
+            ? item.projectName.trim().slice(0, 120)
+            : undefined,
+        copiedAt:
+          typeof item.copiedAt === 'string' && item.copiedAt
+            ? item.copiedAt
+            : new Date().toISOString(),
+      }))
+      .sort((a, b) => b.copiedAt.localeCompare(a.copiedAt))
+      .slice(0, MAX_CLIENT_HISTORY_PER_CLIENT);
+
+    if (valid.length > 0) {
+      result[cleanClientId] = valid;
+    }
+  }
+
+  return result;
+}
+
+export function getAllClientReplyHistory(): Record<string, ClientReplyMemoryItem[]> {
   try {
     const raw = window.localStorage.getItem(CLIENT_REPLY_HISTORY_STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== 'object') return {};
-
-    const result: Record<string, ClientReplyMemoryItem[]> = {};
-    for (const [clientId, items] of Object.entries(parsed)) {
-      if (!clientId || !Array.isArray(items)) continue;
-      const valid = items
-        .filter(
-          (item): item is ClientReplyMemoryItem =>
-            Boolean(
-              item &&
-                typeof item === 'object' &&
-                typeof (item as ClientReplyMemoryItem).text === 'string' &&
-                (item as ClientReplyMemoryItem).text.trim()
-            )
-        )
-        .map((item) => ({
-          text: item.text.trim().slice(0, 1500),
-          projectName:
-            typeof item.projectName === 'string' && item.projectName.trim()
-              ? item.projectName.trim().slice(0, 120)
-              : undefined,
-          copiedAt:
-            typeof item.copiedAt === 'string' && item.copiedAt
-              ? item.copiedAt
-              : new Date().toISOString(),
-        }))
-        .slice(0, MAX_CLIENT_HISTORY_PER_CLIENT);
-
-      if (valid.length > 0) {
-        result[clientId] = valid;
-      }
-    }
-    return result;
+    const parsed = JSON.parse(raw) as unknown;
+    return sanitizeClientReplyHistory(parsed) || {};
   } catch {
     return {};
   }
 }
 
+export function saveAllClientReplyHistory(
+  history: Record<string, ClientReplyMemoryItem[]>,
+  options?: { silent?: boolean }
+): Record<string, ClientReplyMemoryItem[]> {
+  const sanitized = sanitizeClientReplyHistory(history) || {};
+  try {
+    window.localStorage.setItem(CLIENT_REPLY_HISTORY_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+
+  if (!options?.silent) {
+    notifyAiMemoryUpdated();
+  }
+
+  return sanitized;
+}
+
 export function getClientRecentReplies(clientId?: string): ClientReplyMemoryItem[] {
   const key = (clientId || '').trim();
   if (!key) return [];
-  const all = readAllClientReplyHistory();
+  const all = getAllClientReplyHistory();
   return all[key] || [];
 }
 
@@ -462,7 +518,7 @@ export function recordClientCopiedReply(params: {
   const cleaned = params.text.trim();
   if (!key || !cleaned) return [];
 
-  const all = readAllClientReplyHistory();
+  const all = getAllClientReplyHistory();
   const existing = all[key] || [];
   const normalizedIncoming = cleaned.replace(/\s+/g, ' ').trim();
   const deduped = existing.filter(
@@ -479,12 +535,7 @@ export function recordClientCopiedReply(params: {
   ].slice(0, MAX_CLIENT_HISTORY_PER_CLIENT);
 
   all[key] = updatedList;
-
-  try {
-    window.localStorage.setItem(CLIENT_REPLY_HISTORY_STORAGE_KEY, JSON.stringify(all));
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
+  saveAllClientReplyHistory(all);
 
   return updatedList;
 }

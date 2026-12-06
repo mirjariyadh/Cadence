@@ -172,6 +172,29 @@ export interface WeeklyReportSnapshot {
   createdAt?: string;
 }
 
+export interface MeetingActionItemRecord {
+  id: string;
+  title: string;
+  owner?: string;
+  dueDate?: string;
+  priority: TaskPriority;
+}
+
+export interface SavedMeetingMinutesRecord {
+  id: string;
+  projectId: string; // '' when general / unlinked
+  clientName?: string;
+  projectName?: string;
+  title: string;
+  transcript: string;
+  executiveSummary: string;
+  keyDecisions: string[];
+  actionItems: MeetingActionItemRecord[];
+  nextSteps: string[];
+  generatedAt: string;
+  updatedAt: string;
+}
+
 export interface WorkspaceStoreData {
   version: number;
   settings: UserSettings;

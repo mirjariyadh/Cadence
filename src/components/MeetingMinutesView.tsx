@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   ChevronRight,
+  Clock,
   Copy,
   KeyRound,
   Loader2,
@@ -10,18 +11,24 @@ import {
   Plus,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { formatTimerClock } from '../lib/formatters';
 import { GeminiEmailError, getStoredGeminiApiKey } from '../lib/geminiEmailService';
 import {
+  deleteMeetingMinutesRecord,
   formatTranscriptAndMinutesForCopy,
   generateMeetingMinutes,
+  getStoredMeetingMinutes,
+  MEETING_MINUTES_UPDATED_EVENT,
+  saveMeetingMinutesRecord,
   transcribeAudioChunk,
   type GeneratedMeetingMinutes,
   type MeetingActionItem,
 } from '../lib/geminiMeetingService';
+import type { SavedMeetingMinutesRecord } from '../types/models';
 import {
   startLiveAudioCapture,
   type AudioCaptureSourceMode,
@@ -63,6 +70,10 @@ export function MeetingMinutesView({
   // Transcript & structured output state
   const [transcript, setTranscript] = useState('');
   const [minutes, setMinutes] = useState<GeneratedMeetingMinutes | null>(null);
+  const [activeRecordId, setActiveRecordId] = useState<string | null>(null);
+  const [savedMinutesList, setSavedMinutesList] = useState<SavedMeetingMinutesRecord[]>(() =>
+    getStoredMeetingMinutes()
+  );
   const [addedActionIds, setAddedActionIds] = useState<Record<string, boolean>>({});
   const [copiedAll, setCopiedAll] = useState(false);
 
@@ -81,7 +92,7 @@ export function MeetingMinutesView({
   const transcriptScrollRef = useRef<HTMLTextAreaElement | null>(null);
   const minutesSectionRef = useRef<HTMLDivElement | null>(null);
 
-  // Sync API key presence when Settings modal updates localStorage
+  // Sync API key and saved meeting minutes when Settings/backup restores or updates localStorage
   useEffect(() => {
     const syncKey = () => {
       const exists = Boolean(getStoredGeminiApiKey());
@@ -90,11 +101,18 @@ export function MeetingMinutesView({
         setErrorBanner((prev) => (prev?.needsApiKey ? null : prev));
       }
     };
+    const syncSavedMinutes = () => {
+      setSavedMinutesList(getStoredMeetingMinutes());
+    };
     window.addEventListener('cadence:email-settings-updated', syncKey);
+    window.addEventListener(MEETING_MINUTES_UPDATED_EVENT, syncSavedMinutes);
     window.addEventListener('storage', syncKey);
+    window.addEventListener('storage', syncSavedMinutes);
     return () => {
       window.removeEventListener('cadence:email-settings-updated', syncKey);
+      window.removeEventListener(MEETING_MINUTES_UPDATED_EVENT, syncSavedMinutes);
       window.removeEventListener('storage', syncKey);
+      window.removeEventListener('storage', syncSavedMinutes);
     };
   }, []);
 
@@ -167,6 +185,11 @@ export function MeetingMinutesView({
     const archived = projects.filter((p) => p.status === 'archived');
     return [...active, ...archived];
   }, [projects]);
+
+  const scopedSavedMinutes = useMemo(() => {
+    if (!activeProject) return savedMinutesList;
+    return savedMinutesList.filter((item) => item.projectId === activeProject.id);
+  }, [savedMinutesList, activeProject]);
 
   const enqueueAudioChunkTranscription = (blob: Blob) => {
     setInFlightChunks((n) => n + 1);
@@ -278,6 +301,15 @@ export function MeetingMinutesView({
       });
       setMinutes(result);
       setAddedActionIds({});
+      const saved = saveMeetingMinutesRecord({
+        projectId: activeProject?.id || '',
+        clientName: activeClientName || undefined,
+        projectName: activeProject?.name || undefined,
+        transcript: finalTranscript,
+        minutes: result,
+      });
+      setActiveRecordId(saved.id);
+      setSavedMinutesList(getStoredMeetingMinutes());
       window.requestAnimationFrame(() => {
         minutesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
@@ -369,6 +401,36 @@ export function MeetingMinutesView({
       document.execCommand('copy');
       document.body.removeChild(temp);
       setCopiedAll(true);
+    }
+  };
+
+  const handleOpenSavedMinutes = (record: SavedMeetingMinutesRecord) => {
+    setTranscript(record.transcript);
+    transcriptRef.current = record.transcript;
+    setMinutes({
+      title: record.title,
+      executiveSummary: record.executiveSummary,
+      keyDecisions: record.keyDecisions,
+      actionItems: record.actionItems,
+      nextSteps: record.nextSteps,
+      generatedAt: record.generatedAt,
+    });
+    setActiveRecordId(record.id);
+    setAddedActionIds({});
+    setErrorBanner(null);
+    if (selectedProjectId === 'all' && record.projectId && projects.some((p) => p.id === record.projectId)) {
+      setManualProjectId(record.projectId);
+    }
+    window.requestAnimationFrame(() => {
+      minutesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+  };
+
+  const handleDeleteSavedMinutes = (recordId: string) => {
+    const next = deleteMeetingMinutesRecord(recordId);
+    setSavedMinutesList(next);
+    if (activeRecordId === recordId) {
+      setActiveRecordId(null);
     }
   };
 
@@ -630,6 +692,7 @@ export function MeetingMinutesView({
                   setTranscript('');
                   transcriptRef.current = '';
                   setMinutes(null);
+                  setActiveRecordId(null);
                   setAddedActionIds({});
                   setErrorBanner(null);
                 }}
@@ -849,6 +912,95 @@ export function MeetingMinutesView({
               )
             )}
           </div>
+        </div>
+      )}
+
+      {/* Saved Meeting Minutes History (synced in cadence-backup.json) */}
+      {scopedSavedMinutes.length > 0 && (
+        <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Saved Meeting Minutes ({scopedSavedMinutes.length})
+            </h2>
+            {activeProject && (
+              <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                {activeProject.name}
+              </span>
+            )}
+          </div>
+
+          <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            {scopedSavedMinutes.map((rec) => {
+              const isSelected = activeRecordId === rec.id;
+              const dateLabel = (() => {
+                const parsed = new Date(rec.generatedAt);
+                if (Number.isNaN(parsed.getTime())) return '';
+                return parsed.toLocaleString(undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                });
+              })();
+
+              return (
+                <li
+                  key={rec.id}
+                  className={`px-5 py-3 flex items-center justify-between gap-3 transition-colors ${
+                    isSelected
+                      ? 'bg-blue-50/50 dark:bg-blue-500/[0.07]'
+                      : 'hover:bg-slate-50 dark:hover:bg-white/[0.025]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSavedMinutes(rec)}
+                    className="flex-1 min-w-0 text-left"
+                  >
+                    <p
+                      className={`text-sm truncate ${
+                        isSelected
+                          ? 'font-medium text-blue-700 dark:text-blue-300'
+                          : 'text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      {rec.title}
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                      {dateLabel && (
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>{dateLabel}</span>
+                        </span>
+                      )}
+                      {!activeProject && rec.projectName && (
+                        <span className="truncate">
+                          · {rec.clientName ? `${rec.clientName} › ` : ''}
+                          {rec.projectName}
+                        </span>
+                      )}
+                      {rec.actionItems.length > 0 && (
+                        <span>
+                          · {rec.actionItems.length} action{' '}
+                          {rec.actionItems.length === 1 ? 'item' : 'items'}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSavedMinutes(rec.id)}
+                    aria-label={`Delete saved meeting "${rec.title}"`}
+                    title="Delete saved meeting minutes"
+                    className="h-7 w-7 inline-flex items-center justify-center text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
     </div>

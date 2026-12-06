@@ -1,5 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildWorkspaceBackupJson,
+  mergeAiMemoryFromBackup,
+  restoreAiMemoryFromBackup,
+} from '../lib/aiBackupSync';
 import { toDateKey } from '../lib/formatters';
+import { AI_MEMORY_UPDATED_EVENT } from '../lib/geminiEmailService';
 import {
   buildSampleWorkspaceData,
   clampNumber,
@@ -163,6 +169,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const desktopGlobalClicksKeysRef = useRef<boolean>(false);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const [syncingJson, setSyncingJson] = useState(false);
+  const [aiMemoryRevision, setAiMemoryRevision] = useState(0);
   const storeRef = useRef<WorkspaceStoreData>(store);
   storeRef.current = store;
   const syncInFlightRef = useRef(false);
@@ -1339,12 +1346,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const exportWorkspaceJson = useCallback(() => {
-    return JSON.stringify(store, null, 2);
+    return buildWorkspaceBackupJson(store);
   }, [store]);
 
   const importWorkspaceJson = useCallback((jsonText: string) => {
-    const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData>;
+    const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData> & Record<string, unknown>;
     const normalized = normalizeWorkspaceData(parsed);
+    restoreAiMemoryFromBackup(parsed);
     suppressAutoSyncRef.current = true;
     setStore((prev) => ({
       ...normalized,
@@ -1436,9 +1444,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           let pulledChanges = 0;
 
           if (readRes.exists && typeof readRes.jsonText === 'string' && readRes.jsonText.trim()) {
-            let parsed: Partial<WorkspaceStoreData>;
+            let parsed: Partial<WorkspaceStoreData> & Record<string, unknown>;
             try {
-              parsed = JSON.parse(readRes.jsonText) as Partial<WorkspaceStoreData>;
+              parsed = JSON.parse(readRes.jsonText) as Partial<WorkspaceStoreData> &
+                Record<string, unknown>;
             } catch {
               return {
                 ok: false,
@@ -1447,17 +1456,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               };
             }
             const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
+            const aiMergeResult = mergeAiMemoryFromBackup(parsed, mergeResult.merged.deletedIds);
             mergedStore = mergeResult.merged;
-            pulledChanges = mergeResult.pulledChanges;
+            pulledChanges = mergeResult.pulledChanges + aiMergeResult.pulledChanges;
 
-            if (pulledChanges > 0) {
+            if (mergeResult.pulledChanges > 0) {
               suppressAutoSyncRef.current = true;
               storeRef.current = mergedStore;
               setStore(mergedStore);
             }
           }
 
-          const nextJson = JSON.stringify(mergedStore, null, 2);
+          const nextJson = buildWorkspaceBackupJson(mergedStore);
           const needsPush = !readRes.exists || nextJson !== readRes.jsonText;
 
           if (needsPush) {
@@ -1504,9 +1514,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           let pulledChanges = 0;
 
           if (existingText.trim()) {
-            let parsed: Partial<WorkspaceStoreData>;
+            let parsed: Partial<WorkspaceStoreData> & Record<string, unknown>;
             try {
-              parsed = JSON.parse(existingText) as Partial<WorkspaceStoreData>;
+              parsed = JSON.parse(existingText) as Partial<WorkspaceStoreData> &
+                Record<string, unknown>;
             } catch {
               return {
                 ok: false,
@@ -1515,17 +1526,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               };
             }
             const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
+            const aiMergeResult = mergeAiMemoryFromBackup(parsed, mergeResult.merged.deletedIds);
             mergedStore = mergeResult.merged;
-            pulledChanges = mergeResult.pulledChanges;
+            pulledChanges = mergeResult.pulledChanges + aiMergeResult.pulledChanges;
 
-            if (pulledChanges > 0) {
+            if (mergeResult.pulledChanges > 0) {
               suppressAutoSyncRef.current = true;
               storeRef.current = mergedStore;
               setStore(mergedStore);
             }
           }
 
-          const nextJson = JSON.stringify(mergedStore, null, 2);
+          const nextJson = buildWorkspaceBackupJson(mergedStore);
           if (nextJson !== existingText) {
             const writable = await handle.createWritable();
             await writable.write(nextJson);
@@ -1596,7 +1608,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
 
         // Fallback for browsers without direct file-handle access (or iframe preview)
-        const json = JSON.stringify(storeRef.current, null, 2);
+        const json = buildWorkspaceBackupJson(storeRef.current);
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1626,6 +1638,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  // Listen for AI learning / client tone memory / meeting minutes updates to trigger Auto Sync JSON
+  useEffect(() => {
+    const handleAiMemoryUpdate = () => {
+      setAiMemoryRevision((rev) => rev + 1);
+    };
+    window.addEventListener(AI_MEMORY_UPDATED_EVENT, handleAiMemoryUpdate);
+    return () => {
+      window.removeEventListener(AI_MEMORY_UPDATED_EVENT, handleAiMemoryUpdate);
+    };
+  }, []);
+
   // Stable fingerprint of syncable workspace data (excludes live timer ticks & local path prefs)
   const syncDataFingerprint = useMemo(
     () =>
@@ -1636,6 +1659,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         timeEntries: store.timeEntries,
         weeklySnapshots: store.weeklySnapshots,
         deletedIds: store.deletedIds || {},
+        aiMemoryRevision,
         settings: {
           displayName: store.settings.displayName,
           weeklyTargetHours: store.settings.weeklyTargetHours,
@@ -1655,6 +1679,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.timeEntries,
       store.weeklySnapshots,
       store.deletedIds,
+      aiMemoryRevision,
       store.settings.displayName,
       store.settings.weeklyTargetHours,
       store.settings.dailyTargetHours,

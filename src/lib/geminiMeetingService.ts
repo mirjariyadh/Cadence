@@ -4,10 +4,14 @@ import {
   getStoredGeminiApiKey,
   getStoredGeminiModel,
   getStoredGeminiTranscribeModel,
+  notifyAiMemoryUpdated,
 } from './geminiEmailService';
-import type { TaskPriority } from '../types/models';
+import type { SavedMeetingMinutesRecord, TaskPriority } from '../types/models';
 
 export const GEMINI_TRANSCRIBE_MODEL = DEFAULT_GEMINI_TRANSCRIBE_MODEL;
+export const MEETING_MINUTES_STORAGE_KEY = 'cadence_meeting_minutes_v1';
+export const MEETING_MINUTES_UPDATED_EVENT = 'cadence:meeting-minutes-updated';
+export const MAX_SAVED_MEETING_MINUTES = 100;
 
 export interface MeetingActionItem {
   id: string;
@@ -485,4 +489,140 @@ export function formatTranscriptAndMinutesForCopy(params: {
   }
 
   return lines.join('\n').trim();
+}
+
+function notifyMeetingMinutesUiUpdated(): void {
+  try {
+    window.dispatchEvent(new Event(MEETING_MINUTES_UPDATED_EVENT));
+  } catch {
+    // Ignore non-DOM environment errors
+  }
+}
+
+export function sanitizeMeetingMinutesList(raw: unknown): SavedMeetingMinutesRecord[] | null {
+  if (!Array.isArray(raw)) return null;
+  const nowIso = new Date().toISOString();
+  const seen = new Set<string>();
+  const sanitized: SavedMeetingMinutesRecord[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<SavedMeetingMinutesRecord>;
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 80) : '';
+    const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 180) : '';
+    const transcript = typeof obj.transcript === 'string' ? obj.transcript.trim().slice(0, 50000) : '';
+    const executiveSummary =
+      typeof obj.executiveSummary === 'string' ? obj.executiveSummary.trim().slice(0, 4000) : '';
+
+    if (!id || seen.has(id) || (!title && !transcript && !executiveSummary)) continue;
+    seen.add(id);
+
+    const actionItems: MeetingActionItem[] = Array.isArray(obj.actionItems)
+      ? obj.actionItems
+          .filter((a): a is MeetingActionItem => Boolean(a && typeof a === 'object' && typeof a.title === 'string' && a.title.trim()))
+          .map((a, idx) => ({
+            id: typeof a.id === 'string' && a.id.trim() ? a.id.trim() : `action_${id}_${idx}`,
+            title: a.title.trim().slice(0, 240),
+            ...(typeof a.owner === 'string' && a.owner.trim() ? { owner: a.owner.trim().slice(0, 80) } : {}),
+            ...(normalizeOptionalDate(a.dueDate) ? { dueDate: normalizeOptionalDate(a.dueDate) } : {}),
+            priority: normalizePriority(a.priority),
+          }))
+          .slice(0, 25)
+      : [];
+
+    const generatedAt =
+      typeof obj.generatedAt === 'string' && obj.generatedAt ? obj.generatedAt : nowIso;
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : generatedAt;
+
+    sanitized.push({
+      id,
+      projectId: typeof obj.projectId === 'string' ? obj.projectId.trim() : '',
+      ...(typeof obj.clientName === 'string' && obj.clientName.trim()
+        ? { clientName: obj.clientName.trim().slice(0, 120) }
+        : {}),
+      ...(typeof obj.projectName === 'string' && obj.projectName.trim()
+        ? { projectName: obj.projectName.trim().slice(0, 120) }
+        : {}),
+      title: title || 'Meeting Minutes',
+      transcript,
+      executiveSummary,
+      keyDecisions: normalizeStringArray(obj.keyDecisions),
+      actionItems,
+      nextSteps: normalizeStringArray(obj.nextSteps),
+      generatedAt,
+      updatedAt,
+    });
+  }
+
+  return sanitized
+    .sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))
+    .slice(0, MAX_SAVED_MEETING_MINUTES);
+}
+
+export function getStoredMeetingMinutes(): SavedMeetingMinutesRecord[] {
+  try {
+    const raw = window.localStorage.getItem(MEETING_MINUTES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return sanitizeMeetingMinutesList(parsed) || [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredMeetingMinutesList(
+  records: SavedMeetingMinutesRecord[],
+  options?: { silent?: boolean }
+): SavedMeetingMinutesRecord[] {
+  const sanitized = sanitizeMeetingMinutesList(records) || [];
+  try {
+    window.localStorage.setItem(MEETING_MINUTES_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+  notifyMeetingMinutesUiUpdated();
+  if (!options?.silent) {
+    notifyAiMemoryUpdated();
+  }
+  return sanitized;
+}
+
+export function saveMeetingMinutesRecord(params: {
+  id?: string;
+  projectId: string;
+  clientName?: string;
+  projectName?: string;
+  transcript: string;
+  minutes: GeneratedMeetingMinutes;
+}): SavedMeetingMinutesRecord {
+  const nowIso = new Date().toISOString();
+  const id =
+    params.id?.trim() ||
+    `meeting_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const record: SavedMeetingMinutesRecord = {
+    id,
+    projectId: params.projectId || '',
+    ...(params.clientName?.trim() ? { clientName: params.clientName.trim() } : {}),
+    ...(params.projectName?.trim() ? { projectName: params.projectName.trim() } : {}),
+    title: params.minutes.title || 'Meeting Minutes',
+    transcript: params.transcript.trim(),
+    executiveSummary: params.minutes.executiveSummary,
+    keyDecisions: params.minutes.keyDecisions,
+    actionItems: params.minutes.actionItems,
+    nextSteps: params.minutes.nextSteps,
+    generatedAt: params.minutes.generatedAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  const existing = getStoredMeetingMinutes().filter((item) => item.id !== id);
+  saveStoredMeetingMinutesList([record, ...existing]);
+  return record;
+}
+
+export function deleteMeetingMinutesRecord(recordId: string): SavedMeetingMinutesRecord[] {
+  const existing = getStoredMeetingMinutes();
+  const next = existing.filter((item) => item.id !== recordId);
+  return saveStoredMeetingMinutesList(next);
 }
