@@ -1,5 +1,4 @@
 import {
-  DEFAULT_GEMINI_EMAIL_MODEL,
   getStoredGeminiApiKey,
   getStoredGeminiModel,
   notifyAiMemoryUpdated,
@@ -780,40 +779,30 @@ async function callGeminiBankParser(
     email.text.slice(0, 4000),
   ].join('\n');
 
-  const modelsToTry = Array.from(
-    new Set([DEFAULT_GEMINI_EMAIL_MODEL, getStoredGeminiModel()].filter(Boolean))
-  );
+  const selectedModel = getStoredGeminiModel();
 
-  let rawOutput = '';
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      model: selectedModel,
+      system_instruction: BANK_PARSER_SYSTEM_INSTRUCTION,
+      input: prompt,
+      store: false,
+    }),
+  });
 
-  for (let i = 0; i < modelsToTry.length; i += 1) {
-    const model = modelsToTry[i];
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        model,
-        system_instruction: BANK_PARSER_SYSTEM_INSTRUCTION,
-        input: prompt,
-        store: false,
-      }),
-    });
+  let data: GeminiInteractionResponse | null = null;
+  try {
+    data = (await response.json()) as GeminiInteractionResponse;
+  } catch {
+    data = null;
+  }
 
-    let data: GeminiInteractionResponse | null = null;
-    try {
-      data = (await response.json()) as GeminiInteractionResponse;
-    } catch {
-      data = null;
-    }
-
-    if (response.ok) {
-      rawOutput = extractInteractionText(data);
-      break;
-    }
-
+  if (!response.ok) {
     const msg = data?.error?.message || '';
     const isKeyErr =
       response.status === 401 ||
@@ -824,14 +813,12 @@ async function callGeminiBankParser(
         'Your Google AI Studio API Key was rejected while parsing bank emails. Check it in Settings.'
       );
     }
-
-    // Try fallback model only if model not found / unsupported
-    if (i < modelsToTry.length - 1 && (response.status === 404 || response.status === 400)) {
-      continue;
-    }
-
-    throw new Error(msg || `Gemini API returned HTTP ${response.status} while parsing bank emails.`);
+    throw new Error(
+      msg || `Gemini API (${selectedModel}) returned HTTP ${response.status} while parsing bank emails.`
+    );
   }
+
+  const rawOutput = extractInteractionText(data);
 
   const parsed = extractJsonObject(rawOutput);
   if (!parsed || parsed.ignore === true) {

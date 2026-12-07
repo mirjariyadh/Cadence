@@ -1220,7 +1220,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   htmlFor="settings-gemini-model"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
-                  Gemini Model (Email Reply &amp; Minutes Summary)
+                  Gemini Model (Email Reply, Minutes &amp; Finance Analysis)
                 </label>
                 <div className="flex items-center gap-1.5">
                   <input
