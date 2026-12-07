@@ -11,6 +11,13 @@ export type BdtEmailBankName = 'Prime Bank' | 'UCB' | 'DBBL';
 export type BdtTransactionType = 'Credit' | 'Debit' | 'Transfer';
 export type FinanceTimeframe = 'daily' | 'monthly' | 'yearly';
 
+export interface BdtTransactionSplit {
+  id: string;
+  description: string;
+  category: string;
+  amount: number; // Always positive BDT amount
+}
+
 export interface BdtTransaction {
   id: string;
   transactionId: string;
@@ -22,6 +29,7 @@ export interface BdtTransaction {
   category: string;
   source: 'imap' | 'manual';
   imapMessageId?: string;
+  splits?: BdtTransactionSplit[];
   createdAt: string;
   updatedAt: string;
 }
@@ -305,6 +313,26 @@ export function sanitizeBdtTransactionsList(raw: unknown): BdtTransaction[] | nu
     seenIds.add(id);
     if (normTx) seenTxIds.add(normTx);
 
+    const rawSplits = Array.isArray(rec.splits) ? rec.splits : [];
+    const sanitizedSplits: BdtTransactionSplit[] = [];
+    const seenSplitIds = new Set<string>();
+    for (const sp of rawSplits) {
+      if (!sp || typeof sp !== 'object') continue;
+      const sRec = sp as Partial<BdtTransactionSplit>;
+      const spAmount = Number(sRec.amount);
+      if (!Number.isFinite(spAmount) || spAmount <= 0) continue;
+      const spId =
+        typeof sRec.id === 'string' && sRec.id.trim() ? sRec.id.trim() : createFinanceId('spl');
+      if (seenSplitIds.has(spId)) continue;
+      seenSplitIds.add(spId);
+      sanitizedSplits.push({
+        id: spId,
+        description: String(sRec.description || '').trim().slice(0, 160) || 'Breakdown item',
+        category: normalizeCategory(sRec.category, type),
+        amount: Math.round(spAmount * 100) / 100,
+      });
+    }
+
     const nowIso = new Date().toISOString();
     out.push({
       id,
@@ -319,6 +347,7 @@ export function sanitizeBdtTransactionsList(raw: unknown): BdtTransaction[] | nu
       ...(typeof rec.imapMessageId === 'string' && rec.imapMessageId.trim()
         ? { imapMessageId: rec.imapMessageId.trim() }
         : {}),
+      ...(sanitizedSplits.length > 0 ? { splits: sanitizedSplits } : {}),
       createdAt:
         typeof rec.createdAt === 'string' && rec.createdAt.trim() ? rec.createdAt : nowIso,
       updatedAt:
@@ -507,6 +536,112 @@ export function updateBdtTransactionCategory(id: string, category: string): BdtT
   return next;
 }
 
+export function updateBdtTransactionType(
+  id: string,
+  type: BdtTransactionType
+): BdtTransaction[] {
+  const existing = getStoredBdtTransactions();
+  const nowIso = new Date().toISOString();
+  const next = existing.map((tx) =>
+    tx.id === id
+      ? {
+          ...tx,
+          type,
+          updatedAt: nowIso,
+        }
+      : tx
+  );
+  saveStoredBdtTransactions(next);
+  return next;
+}
+
+export function addBdtTransactionSplit(
+  txId: string,
+  split: { description: string; category: string; amount: number }
+): BdtTransaction[] {
+  const amount = Number(split.amount);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return getStoredBdtTransactions();
+  }
+  const existing = getStoredBdtTransactions();
+  const nowIso = new Date().toISOString();
+  const next = existing.map((tx) => {
+    if (tx.id !== txId) return tx;
+    const newSplit: BdtTransactionSplit = {
+      id: createFinanceId('spl'),
+      description: split.description.trim().slice(0, 160) || 'Expense item',
+      category: normalizeCategory(split.category, tx.type),
+      amount: Math.round(amount * 100) / 100,
+    };
+    return {
+      ...tx,
+      splits: [...(tx.splits || []), newSplit],
+      updatedAt: nowIso,
+    };
+  });
+  saveStoredBdtTransactions(next);
+  return next;
+}
+
+export function updateBdtTransactionSplit(
+  txId: string,
+  splitId: string,
+  patch: Partial<Pick<BdtTransactionSplit, 'description' | 'category' | 'amount'>>
+): BdtTransaction[] {
+  const existing = getStoredBdtTransactions();
+  const nowIso = new Date().toISOString();
+  const next = existing.map((tx) => {
+    if (tx.id !== txId || !tx.splits?.length) return tx;
+    const nextSplits = tx.splits.map((sp) => {
+      if (sp.id !== splitId) return sp;
+      const nextAmt =
+        patch.amount !== undefined && Number.isFinite(Number(patch.amount)) && Number(patch.amount) > 0
+          ? Math.round(Number(patch.amount) * 100) / 100
+          : sp.amount;
+      return {
+        ...sp,
+        description:
+          patch.description !== undefined
+            ? patch.description.trim().slice(0, 160) || sp.description
+            : sp.description,
+        category:
+          patch.category !== undefined
+            ? normalizeCategory(patch.category, tx.type)
+            : sp.category,
+        amount: nextAmt,
+      };
+    });
+    return {
+      ...tx,
+      splits: nextSplits,
+      updatedAt: nowIso,
+    };
+  });
+  saveStoredBdtTransactions(next);
+  return next;
+}
+
+export function deleteBdtTransactionSplit(txId: string, splitId: string): BdtTransaction[] {
+  const existing = getStoredBdtTransactions();
+  const nowIso = new Date().toISOString();
+  const next = existing.map((tx) => {
+    if (tx.id !== txId || !tx.splits?.length) return tx;
+    const remainingSplits = tx.splits.filter((sp) => sp.id !== splitId);
+    const updated: BdtTransaction = {
+      ...tx,
+      updatedAt: nowIso,
+    };
+    if (remainingSplits.length > 0) {
+      updated.splits = remainingSplits;
+    } else {
+      delete updated.splits;
+    }
+    return updated;
+  });
+  saveStoredBdtTransactions(next);
+  return next;
+}
+
 export function deleteBdtTransaction(id: string): BdtTransaction[] {
   const existing = getStoredBdtTransactions();
   const next = existing.filter((tx) => tx.id !== id);
@@ -606,6 +741,11 @@ When it IS a real Prime Bank, UCB, or DBBL transaction, return ONLY raw valid JS
   "category": "Living" | "Bills" | "Food" | "Transport" | "Shopping" | "Equipment" | "Health" | "Family" | "Savings" | "Income" | "Transfer" | "Other"
 }
 
+Type rules (IMPORTANT):
+- If money entered / was credited / deposited into the bank account -> "Credit".
+- If money left / was debited / withdrawn / paid / transferred OUT from the bank account (including bKash, Nagad, Rocket, NPSB, BEFTN, EFT, fund transfers out, ATM, POS, card payments) -> "Debit" (and set category to "Transfer" if it is a fund transfer to bKash/another wallet/account).
+- Use "Transfer" only for neutral/outgoing transfers when debit wording is omitted; never classify an outgoing transfer as "Credit".
+
 Category rules:
 - Rent, utilities, internet, gas, electricity, phone bill -> "Bills" or "Living"
 - Groceries, restaurants, Pathao Food, Foodpanda, dining -> "Food"
@@ -613,7 +753,7 @@ Category rules:
 - Retail, Daraz, clothing, online store -> "Shopping"
 - Laptop, monitor, software, gadgets, desk gear -> "Equipment"
 - Incoming remittance, salary, client deposit, credit -> "Income"
-- Own-account transfer / NPSB / EFT between own accounts -> "Transfer"`;
+- Fund transfer to bKash, Nagad, Rocket, or another account (NPSB / EFT / BEFTN) -> "Transfer"`;
 
 interface ParsedBankEmailTx {
   transactionId: string;
