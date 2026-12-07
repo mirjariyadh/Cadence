@@ -173,8 +173,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const storeRef = useRef<WorkspaceStoreData>(store);
   storeRef.current = store;
   const syncInFlightRef = useRef(false);
+  const pendingAutoSyncRef = useRef(false);
   const suppressAutoSyncRef = useRef(false);
   const hasMountedAutoSyncRef = useRef(false);
+  const lastHandledAiRevRef = useRef(0);
   const webFileHandleRef = useRef<WebFileSystemFileHandle | null>(null);
   const focusNotifiedSessionRef = useRef<string | null>(null);
   const lastIntervalMarkerRef = useRef<{ sessionId: string; step: number }>({
@@ -1346,8 +1348,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const exportWorkspaceJson = useCallback(() => {
-    return buildWorkspaceBackupJson(store);
-  }, [store]);
+    return buildWorkspaceBackupJson(storeRef.current);
+  }, []);
 
   const importWorkspaceJson = useCallback((jsonText: string) => {
     const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData> & Record<string, unknown>;
@@ -1383,10 +1385,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const promptFolderIfMissing = options?.promptFolderIfMissing ?? !silent;
 
       if (syncInFlightRef.current) {
+        if (silent) {
+          pendingAutoSyncRef.current = true;
+        }
         return { ok: false, mode: 'canceled', message: 'Sync already in progress.' };
       }
 
       syncInFlightRef.current = true;
+      pendingAutoSyncRef.current = false;
       if (!silent) setSyncingJson(true);
 
       try {
@@ -1633,6 +1639,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       } finally {
         syncInFlightRef.current = false;
         if (!silent) setSyncingJson(false);
+        if (pendingAutoSyncRef.current && storeRef.current.settings.jsonAutoSyncEnabled) {
+          pendingAutoSyncRef.current = false;
+          window.setTimeout(() => {
+            void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+          }, 250);
+        }
       }
     },
     []
@@ -1718,24 +1730,47 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     syncJsonBackup,
   ]);
 
-  // Debounced auto-sync whenever local workspace data changes
+  // Debounced auto-sync whenever local workspace or finance/AI data changes
   useEffect(() => {
+    const aiRevisionChanged = aiMemoryRevision !== lastHandledAiRevRef.current;
+    if (aiRevisionChanged) {
+      lastHandledAiRevRef.current = aiMemoryRevision;
+    }
+
     if (!hasMountedAutoSyncRef.current) {
       hasMountedAutoSyncRef.current = true;
       return;
     }
-    if (suppressAutoSyncRef.current) {
+
+    // Never let suppressAutoSyncRef (from a store import/pull) swallow a fresh Finance/AI edit
+    if (suppressAutoSyncRef.current && !aiRevisionChanged) {
       suppressAutoSyncRef.current = false;
       return;
     }
+    if (aiRevisionChanged) {
+      suppressAutoSyncRef.current = false;
+    }
+
     if (!store.settings.jsonAutoSyncEnabled) return;
 
+    const delayMs = aiRevisionChanged ? 600 : 2000;
     const timeout = window.setTimeout(() => {
       void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
-    }, 3000);
+    }, delayMs);
 
-    return () => window.clearTimeout(timeout);
-  }, [syncDataFingerprint, store.settings.jsonAutoSyncEnabled, syncJsonBackup]);
+    const flushOnHide = () => {
+      if (document.visibilityState === 'hidden') {
+        window.clearTimeout(timeout);
+        void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+      }
+    };
+    document.addEventListener('visibilitychange', flushOnHide);
+
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', flushOnHide);
+    };
+  }, [syncDataFingerprint, aiMemoryRevision, store.settings.jsonAutoSyncEnabled, syncJsonBackup]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({

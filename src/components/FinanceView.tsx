@@ -1684,8 +1684,14 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                           className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-lg bg-white dark:bg-[#12151E] border border-slate-200/70 dark:border-white/[0.07]"
                                         >
                                           <input
+                                            key={`${sp.id}-desc-${sp.description}`}
                                             type="text"
                                             defaultValue={sp.description}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.currentTarget.blur();
+                                              }
+                                            }}
                                             onBlur={(e) => {
                                               const val = e.target.value.trim();
                                               if (val && val !== sp.description) {
@@ -1722,10 +1728,16 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                               ৳
                                             </span>
                                             <input
+                                              key={`${sp.id}-amt-${sp.amount}`}
                                               type="number"
                                               min="0.01"
                                               step="any"
                                               defaultValue={sp.amount}
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  e.currentTarget.blur();
+                                                }
+                                              }}
                                               onBlur={(e) => {
                                                 const num = Number(e.target.value);
                                                 if (

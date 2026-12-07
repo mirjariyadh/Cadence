@@ -414,6 +414,10 @@ export function sanitizeBdtTransactionsList(raw: unknown): BdtTransaction[] | nu
     }
 
     const nowIso = new Date().toISOString();
+    const createdAt =
+      typeof rec.createdAt === 'string' && rec.createdAt.trim() ? rec.createdAt.trim() : nowIso;
+    const updatedAt =
+      typeof rec.updatedAt === 'string' && rec.updatedAt.trim() ? rec.updatedAt.trim() : createdAt;
     out.push({
       id,
       transactionId: rawTxId || id,
@@ -428,10 +432,8 @@ export function sanitizeBdtTransactionsList(raw: unknown): BdtTransaction[] | nu
         ? { imapMessageId: rec.imapMessageId.trim() }
         : {}),
       ...(sanitizedSplits.length > 0 ? { splits: sanitizedSplits } : {}),
-      createdAt:
-        typeof rec.createdAt === 'string' && rec.createdAt.trim() ? rec.createdAt : nowIso,
-      updatedAt:
-        typeof rec.updatedAt === 'string' && rec.updatedAt.trim() ? rec.updatedAt : nowIso,
+      createdAt,
+      updatedAt,
     });
   }
 

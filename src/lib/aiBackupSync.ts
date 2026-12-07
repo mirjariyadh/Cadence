@@ -494,7 +494,15 @@ function mergeBdtTransactions(
       }
     } else {
       const locTs = existing.updatedAt || existing.createdAt || '';
+      const locSplitsCount = existing.splits?.length || 0;
+      const remSplitsCount = tx.splits?.length || 0;
+      const splitsDiffer =
+        JSON.stringify(existing.splits || []) !== JSON.stringify(tx.splits || []);
+
       if (remTs > locTs) {
+        byKey.set(key, tx);
+        pulledChanges += 1;
+      } else if (remTs === locTs && splitsDiffer && remSplitsCount > locSplitsCount) {
         byKey.set(key, tx);
         pulledChanges += 1;
       }
