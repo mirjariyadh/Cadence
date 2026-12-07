@@ -7,7 +7,15 @@ export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';
 export type WorkweekStart = 'monday' | 'sunday';
 export type NotificationSoundPreset = 'chime' | 'bell' | 'pulse' | 'soft' | 'none';
 
-export type WorkspaceTab = 'focus' | 'overview' | 'timer' | 'projects' | 'reports' | 'email' | 'meetings';
+export type WorkspaceTab =
+  | 'focus'
+  | 'overview'
+  | 'timer'
+  | 'projects'
+  | 'reports'
+  | 'email'
+  | 'meetings'
+  | 'finance';
 
 export const FIELD_LIMITS = {
   DISPLAY_NAME_MAX: 80,

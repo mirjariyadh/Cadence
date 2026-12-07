@@ -55,4 +55,8 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
   readDefaultJsonBackup(payload) {
     return ipcRenderer.invoke('cadence:read-default-json-backup', payload);
   },
+
+  syncGmailBankEmails(payload) {
+    return ipcRenderer.invoke('cadence:sync-gmail-bank-emails', payload);
+  },
 });

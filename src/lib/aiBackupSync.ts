@@ -18,11 +18,31 @@ import {
   sanitizeMeetingMinutesList,
   saveStoredMeetingMinutesList,
 } from './geminiMeetingService';
+import {
+  getStoredBdtTransactions,
+  getStoredCategoryBudgets,
+  getStoredProcessedImapIds,
+  MAX_BDT_TRANSACTIONS,
+  MAX_PROCESSED_IMAP_IDS,
+  normalizeTransactionId,
+  notifyFinanceDataUpdated,
+  sanitizeBdtTransactionsList,
+  sanitizeCategoryBudgets,
+  sanitizeProcessedImapIds,
+  saveStoredBdtTransactions,
+  saveStoredCategoryBudgets,
+  saveStoredProcessedImapIds,
+  type BdtTransaction,
+  type CategoryBudgets,
+} from './financeService';
 
 export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   userStyleProfile: UserStyleProfile;
   clientToneMemory: Record<string, ClientReplyMemoryItem[]>;
   meetingMinutes: SavedMeetingMinutesRecord[];
+  bdtTransactions: BdtTransaction[];
+  processedImapIds: string[];
+  categoryBudgets: CategoryBudgets;
 }
 
 function notifyEmailUiRefresh(): void {
@@ -36,7 +56,7 @@ function notifyEmailUiRefresh(): void {
 /**
  * Serializes the full workspace backup payload for `cadence-backup.json`
  * (Auto Sync JSON, Export JSON, and Google Drive Backup).
- * Explicitly NEVER includes the Google AI Studio API Key.
+ * Explicitly NEVER includes the Google AI Studio API Key or Gmail App Password.
  */
 export function buildWorkspaceBackupJson(store: WorkspaceStoreData): string {
   const payload: WorkspaceBackupPayload = {
@@ -44,17 +64,21 @@ export function buildWorkspaceBackupJson(store: WorkspaceStoreData): string {
     userStyleProfile: getStoredUserStyleProfile(),
     clientToneMemory: getAllClientReplyHistory(),
     meetingMinutes: getStoredMeetingMinutes(),
+    bdtTransactions: getStoredBdtTransactions(),
+    processedImapIds: getStoredProcessedImapIds(),
+    categoryBudgets: getStoredCategoryBudgets(),
   };
   return JSON.stringify(payload, null, 2);
 }
 
 /**
- * Safely restores AI learning & meeting minutes from an imported backup JSON
+ * Safely restores AI learning, meeting minutes, and BDT finance data from an imported backup JSON
  * (Import JSON / Google Drive restore).
  * If an older backup file does not include these keys, existing local data is preserved.
  */
 export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void {
   let emailUpdated = false;
+  let financeUpdated = false;
 
   if (parsed.userStyleProfile !== undefined) {
     const sanitizedStyle = sanitizeUserStyleProfile(parsed.userStyleProfile);
@@ -79,8 +103,35 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     }
   }
 
+  if (parsed.bdtTransactions !== undefined) {
+    const sanitizedTxs = sanitizeBdtTransactionsList(parsed.bdtTransactions);
+    if (sanitizedTxs) {
+      saveStoredBdtTransactions(sanitizedTxs, { silent: true });
+      financeUpdated = true;
+    }
+  }
+
+  if (parsed.processedImapIds !== undefined) {
+    const sanitizedIds = sanitizeProcessedImapIds(parsed.processedImapIds);
+    if (sanitizedIds) {
+      saveStoredProcessedImapIds(sanitizedIds, { silent: true });
+      financeUpdated = true;
+    }
+  }
+
+  if (parsed.categoryBudgets !== undefined) {
+    const sanitizedBudgets = sanitizeCategoryBudgets(parsed.categoryBudgets);
+    if (sanitizedBudgets) {
+      saveStoredCategoryBudgets(sanitizedBudgets, { silent: true });
+      financeUpdated = true;
+    }
+  }
+
   if (emailUpdated) {
     notifyEmailUiRefresh();
+  }
+  if (financeUpdated) {
+    notifyFinanceDataUpdated();
   }
 }
 
@@ -217,9 +268,94 @@ function mergeMeetingMinutesLists(
   };
 }
 
+function mergeBdtTransactions(
+  local: BdtTransaction[],
+  remote: BdtTransaction[],
+  deletedIds?: Record<string, string>
+): { merged: BdtTransaction[]; pulledChanges: number } {
+  const byKey = new Map<string, BdtTransaction>();
+  const localTxIds = new Set<string>(
+    local.map((t) => normalizeTransactionId(t.transactionId) || t.id)
+  );
+  let pulledChanges = 0;
+
+  for (const tx of local) {
+    const deletedAt = deletedIds?.[tx.id] || '';
+    const ts = tx.updatedAt || tx.createdAt || '';
+    if (deletedAt && (!ts || deletedAt >= ts)) {
+      pulledChanges += 1;
+      continue;
+    }
+    const key = normalizeTransactionId(tx.transactionId) || tx.id;
+    byKey.set(key, tx);
+  }
+
+  for (const tx of remote) {
+    const deletedAt = deletedIds?.[tx.id] || '';
+    const remTs = tx.updatedAt || tx.createdAt || '';
+    if (deletedAt && (!remTs || deletedAt >= remTs)) {
+      continue;
+    }
+    const key = normalizeTransactionId(tx.transactionId) || tx.id;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, tx);
+      if (!localTxIds.has(key)) {
+        pulledChanges += 1;
+      }
+    } else {
+      const locTs = existing.updatedAt || existing.createdAt || '';
+      if (remTs > locTs) {
+        byKey.set(key, tx);
+        pulledChanges += 1;
+      }
+    }
+  }
+
+  const merged = Array.from(byKey.values())
+    .sort((a, b) => {
+      const diff = b.date.localeCompare(a.date);
+      if (diff !== 0) return diff;
+      return b.createdAt.localeCompare(a.createdAt);
+    })
+    .slice(0, MAX_BDT_TRANSACTIONS);
+
+  return { merged, pulledChanges };
+}
+
+function mergeProcessedImapIds(
+  local: string[],
+  remote: string[]
+): { merged: string[]; pulledChanges: number } {
+  const localSet = new Set(local);
+  let pulledChanges = 0;
+  for (const id of remote) {
+    if (!localSet.has(id)) {
+      pulledChanges += 1;
+    }
+  }
+  const merged = Array.from(new Set([...local, ...remote])).slice(-MAX_PROCESSED_IMAP_IDS);
+  return { merged, pulledChanges };
+}
+
+function mergeCategoryBudgets(
+  local: CategoryBudgets,
+  remote: CategoryBudgets
+): { merged: CategoryBudgets; pulledChanges: number } {
+  const merged: CategoryBudgets = { ...local };
+  let pulledChanges = 0;
+  for (const [cat, amount] of Object.entries(remote)) {
+    if (merged[cat] === undefined && amount > 0) {
+      merged[cat] = amount;
+      pulledChanges += 1;
+    }
+  }
+  return { merged, pulledChanges };
+}
+
 /**
- * Two-way smart merge of AI learning & meeting minutes during Auto Sync / Sync JSON.
- * Never overwrites local AI memory with empty defaults if an older backup lacks these keys.
+ * Two-way smart merge of AI learning, meeting minutes, and BDT finance data during Auto Sync / Sync JSON.
+ * Never overwrites local data with empty defaults if an older backup lacks these keys.
  */
 export function mergeAiMemoryFromBackup(
   parsed: Record<string, unknown>,
@@ -227,6 +363,7 @@ export function mergeAiMemoryFromBackup(
 ): { pulledChanges: number } {
   let totalPulled = 0;
   let emailUpdated = false;
+  let financeUpdated = false;
 
   if (parsed.userStyleProfile !== undefined) {
     const remoteStyle = sanitizeUserStyleProfile(parsed.userStyleProfile);
@@ -270,8 +407,49 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
+  if (parsed.bdtTransactions !== undefined) {
+    const remoteTxs = sanitizeBdtTransactionsList(parsed.bdtTransactions);
+    if (remoteTxs) {
+      const localTxs = getStoredBdtTransactions();
+      const { merged, pulledChanges } = mergeBdtTransactions(localTxs, remoteTxs, deletedIds);
+      if (pulledChanges > 0) {
+        saveStoredBdtTransactions(merged, { silent: true });
+        totalPulled += pulledChanges;
+        financeUpdated = true;
+      }
+    }
+  }
+
+  if (parsed.processedImapIds !== undefined) {
+    const remoteIds = sanitizeProcessedImapIds(parsed.processedImapIds);
+    if (remoteIds) {
+      const localIds = getStoredProcessedImapIds();
+      const { merged, pulledChanges } = mergeProcessedImapIds(localIds, remoteIds);
+      if (pulledChanges > 0) {
+        saveStoredProcessedImapIds(merged, { silent: true });
+        totalPulled += pulledChanges;
+      }
+    }
+  }
+
+  if (parsed.categoryBudgets !== undefined) {
+    const remoteBudgets = sanitizeCategoryBudgets(parsed.categoryBudgets);
+    if (remoteBudgets) {
+      const localBudgets = getStoredCategoryBudgets();
+      const { merged, pulledChanges } = mergeCategoryBudgets(localBudgets, remoteBudgets);
+      if (pulledChanges > 0) {
+        saveStoredCategoryBudgets(merged, { silent: true });
+        totalPulled += pulledChanges;
+        financeUpdated = true;
+      }
+    }
+  }
+
   if (emailUpdated) {
     notifyEmailUiRefresh();
+  }
+  if (financeUpdated) {
+    notifyFinanceDataUpdated();
   }
 
   return { pulledChanges: totalPulled };

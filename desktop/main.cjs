@@ -1248,6 +1248,12 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
   }
 });
 
+const { syncGmailBankEmails } = require('./gmailImap.cjs');
+
+ipcMain.handle('cadence:sync-gmail-bank-emails', async (_event, payload) => {
+  return syncGmailBankEmails(payload);
+});
+
 // Single-instance lock so double-clicking Cadence focuses the existing app
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

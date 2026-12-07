@@ -7,11 +7,13 @@ import {
   Mail,
   Menu,
   Mic,
+  Wallet,
   Watch,
   X,
 } from 'lucide-react';
 import { EmailReplyView } from './components/EmailReplyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { FinanceView } from './components/FinanceView';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { ManualEntryModal } from './components/ManualEntryModal';
@@ -26,6 +28,12 @@ import { WeeklyReportView } from './components/WeeklyReportView';
 import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
+import {
+  FINANCE_SETTINGS_UPDATED_EVENT,
+  getStoredGmailImapSettings,
+  runGmailBankEmailSync,
+} from './lib/financeService';
+import { getStoredGeminiApiKey } from './lib/geminiEmailService';
 import type { Task, TimeEntry, WorkspaceTab } from './types/models';
 
 const TOP_WORKSPACE_TABS: Array<{
@@ -39,6 +47,7 @@ const TOP_WORKSPACE_TABS: Array<{
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   { id: 'email', label: 'Email Reply', icon: Mail },
   { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
+  { id: 'finance', label: 'Finance', icon: Wallet },
 ];
 
 function WorkspaceShell() {
@@ -67,6 +76,43 @@ function WorkspaceShell() {
       setSelectedProjectId('all');
     }
   }, [projects, selectedProjectId]);
+
+  // Optional 15-minute background Gmail IMAP bank email auto-sync (Electron desktop only)
+  useEffect(() => {
+    if (!window.cadenceDesktop?.syncGmailBankEmails) return;
+
+    let timerId: number | null = null;
+
+    const triggerIfEnabled = () => {
+      const imap = getStoredGmailImapSettings();
+      if (!imap.autoSyncEnabled || !imap.email || !imap.appPassword) return;
+      if (!getStoredGeminiApiKey()) return;
+      void runGmailBankEmailSync().catch(() => {
+        // Silent background sync — errors surface on manual sync in Finance tab
+      });
+    };
+
+    const schedule = () => {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+      const imap = getStoredGmailImapSettings();
+      if (imap.autoSyncEnabled && imap.email && imap.appPassword) {
+        timerId = window.setInterval(triggerIfEnabled, 15 * 60 * 1000);
+      }
+    };
+
+    schedule();
+    window.addEventListener(FINANCE_SETTINGS_UPDATED_EVENT, schedule);
+    window.addEventListener('cadence:email-settings-updated', schedule);
+
+    return () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      window.removeEventListener(FINANCE_SETTINGS_UPDATED_EVENT, schedule);
+      window.removeEventListener('cadence:email-settings-updated', schedule);
+    };
+  }, []);
 
   const selectedProject = useMemo(
     () =>
@@ -243,6 +289,9 @@ function WorkspaceShell() {
                   selectedProjectId={selectedProjectId}
                   onOpenSettings={() => setSettingsOpen(true)}
                 />
+              )}
+              {activeTab === 'finance' && (
+                <FinanceView onOpenSettings={() => setSettingsOpen(true)} />
               )}
             </div>
           )}

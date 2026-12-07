@@ -45,6 +45,24 @@ export interface CadenceDesktopReadDefaultJsonResult {
   error?: string;
 }
 
+export interface CadenceGmailBankEmailItem {
+  uid: string;
+  messageId: string;
+  from: string;
+  subject: string;
+  date: string;
+  bankHint: 'Prime Bank' | 'UCB' | 'DBBL';
+  text: string;
+}
+
+export interface CadenceSyncGmailBankEmailsResult {
+  ok: boolean;
+  emails?: CadenceGmailBankEmailItem[];
+  checkedIds?: string[];
+  totalMatchedInboxCount?: number;
+  error?: string;
+}
+
 export interface CadenceDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -71,6 +89,11 @@ export interface CadenceDesktopBridge {
     defaultDir?: string;
     fileName?: string;
   }) => Promise<CadenceDesktopReadDefaultJsonResult>;
+  syncGmailBankEmails?: (payload: {
+    email: string;
+    appPassword: string;
+    processedIds: string[];
+  }) => Promise<CadenceSyncGmailBankEmailsResult>;
 }
 
 declare global {
