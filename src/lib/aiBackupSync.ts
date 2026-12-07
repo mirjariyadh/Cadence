@@ -1,12 +1,28 @@
 import type { SavedMeetingMinutesRecord, WorkspaceStoreData } from '../types/models';
 import {
+  getStoredThemePreference,
+  saveStoredThemePreference,
+  type ThemePreference,
+} from '../context/ThemeContext';
+import {
+  cleanGeminiModelName,
   getAllClientReplyHistory,
+  getStoredAppPreferencesUpdatedAt,
+  getStoredChatMode,
+  getStoredEmailSignature,
+  getStoredGeminiModel,
+  getStoredGeminiTranscribeModel,
   getStoredUserStyleProfile,
+  markAppPreferencesUpdated,
   MAX_CLIENT_HISTORY_PER_CLIENT,
   MAX_STYLE_EXAMPLES,
   sanitizeClientReplyHistory,
   sanitizeUserStyleProfile,
   saveAllClientReplyHistory,
+  saveStoredChatMode,
+  saveStoredEmailSignature,
+  saveStoredGeminiModel,
+  saveStoredGeminiTranscribeModel,
   saveStoredUserStyleProfile,
   type ClientReplyMemoryItem,
   type FinalizedEmailExample,
@@ -19,30 +35,54 @@ import {
   saveStoredMeetingMinutesList,
 } from './geminiMeetingService';
 import {
+  getLastBankEmailSyncAt,
+  getStoredBdtDeletedIds,
   getStoredBdtTransactions,
   getStoredCategoryBudgets,
+  getStoredCategoryBudgetsUpdatedAt,
+  getStoredGmailImapSettings,
   getStoredProcessedImapIds,
   MAX_BDT_TRANSACTIONS,
   MAX_PROCESSED_IMAP_IDS,
   normalizeTransactionId,
   notifyFinanceDataUpdated,
+  notifyFinanceSettingsUpdated,
+  sanitizeBdtDeletedIds,
   sanitizeBdtTransactionsList,
   sanitizeCategoryBudgets,
   sanitizeProcessedImapIds,
+  saveLastBankEmailSyncAt,
+  saveStoredBdtDeletedIds,
   saveStoredBdtTransactions,
   saveStoredCategoryBudgets,
+  saveStoredCategoryBudgetsUpdatedAt,
+  saveStoredGmailImapSettings,
   saveStoredProcessedImapIds,
   type BdtTransaction,
   type CategoryBudgets,
 } from './financeService';
+
+export interface SyncedAppPreferences {
+  theme: ThemePreference;
+  geminiModel: string;
+  geminiTranscribeModel: string;
+  emailSignature: string;
+  emailChatMode: boolean;
+  gmailImapAutoSyncEnabled: boolean;
+  lastBankEmailSyncAt: string | null;
+  updatedAt?: string;
+}
 
 export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   userStyleProfile: UserStyleProfile;
   clientToneMemory: Record<string, ClientReplyMemoryItem[]>;
   meetingMinutes: SavedMeetingMinutesRecord[];
   bdtTransactions: BdtTransaction[];
+  bdtDeletedIds: Record<string, string>;
   processedImapIds: string[];
   categoryBudgets: CategoryBudgets;
+  categoryBudgetsUpdatedAt?: string;
+  appPreferences: SyncedAppPreferences;
 }
 
 function notifyEmailUiRefresh(): void {
@@ -53,28 +93,135 @@ function notifyEmailUiRefresh(): void {
   }
 }
 
+function getLocalSyncedAppPreferences(): SyncedAppPreferences {
+  const updatedAt = getStoredAppPreferencesUpdatedAt();
+  return {
+    theme: getStoredThemePreference(),
+    geminiModel: getStoredGeminiModel(),
+    geminiTranscribeModel: getStoredGeminiTranscribeModel(),
+    emailSignature: getStoredEmailSignature(),
+    emailChatMode: getStoredChatMode(),
+    gmailImapAutoSyncEnabled: getStoredGmailImapSettings().autoSyncEnabled,
+    lastBankEmailSyncAt: getLastBankEmailSyncAt(),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
+function sanitizeSyncedAppPreferences(raw: unknown): Partial<SyncedAppPreferences> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const out: Partial<SyncedAppPreferences> = {};
+
+  if (rec.theme === 'light' || rec.theme === 'dark' || rec.theme === 'system') {
+    out.theme = rec.theme;
+  }
+  if (typeof rec.geminiModel === 'string' && cleanGeminiModelName(rec.geminiModel)) {
+    out.geminiModel = cleanGeminiModelName(rec.geminiModel);
+  }
+  if (
+    typeof rec.geminiTranscribeModel === 'string' &&
+    cleanGeminiModelName(rec.geminiTranscribeModel)
+  ) {
+    out.geminiTranscribeModel = cleanGeminiModelName(rec.geminiTranscribeModel);
+  }
+  if (typeof rec.emailSignature === 'string' && rec.emailSignature.trim()) {
+    out.emailSignature = rec.emailSignature.trim().slice(0, 80);
+  }
+  if (typeof rec.emailChatMode === 'boolean') {
+    out.emailChatMode = rec.emailChatMode;
+  }
+  if (typeof rec.gmailImapAutoSyncEnabled === 'boolean') {
+    out.gmailImapAutoSyncEnabled = rec.gmailImapAutoSyncEnabled;
+  }
+  if (rec.lastBankEmailSyncAt === null || typeof rec.lastBankEmailSyncAt === 'string') {
+    out.lastBankEmailSyncAt =
+      typeof rec.lastBankEmailSyncAt === 'string' && rec.lastBankEmailSyncAt.trim()
+        ? rec.lastBankEmailSyncAt.trim()
+        : null;
+  }
+  if (typeof rec.updatedAt === 'string' && rec.updatedAt.trim()) {
+    out.updatedAt = rec.updatedAt.trim();
+  }
+
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function applySyncedAppPreferences(prefs: Partial<SyncedAppPreferences>): {
+  emailChanged: boolean;
+  financeChanged: boolean;
+} {
+  let emailChanged = false;
+  let financeChanged = false;
+
+  if (prefs.theme !== undefined) {
+    saveStoredThemePreference(prefs.theme, { silent: true });
+  }
+  if (prefs.geminiModel !== undefined) {
+    saveStoredGeminiModel(prefs.geminiModel, { silent: true });
+    emailChanged = true;
+  }
+  if (prefs.geminiTranscribeModel !== undefined) {
+    saveStoredGeminiTranscribeModel(prefs.geminiTranscribeModel, { silent: true });
+    emailChanged = true;
+  }
+  if (prefs.emailSignature !== undefined) {
+    saveStoredEmailSignature(prefs.emailSignature, { silent: true });
+    emailChanged = true;
+  }
+  if (prefs.emailChatMode !== undefined) {
+    saveStoredChatMode(prefs.emailChatMode, { silent: true });
+    emailChanged = true;
+  }
+  if (prefs.gmailImapAutoSyncEnabled !== undefined) {
+    // Strictly updates ONLY autoSyncEnabled; NEVER touches local Gmail address or App Password
+    saveStoredGmailImapSettings(
+      { autoSyncEnabled: prefs.gmailImapAutoSyncEnabled },
+      { silent: true }
+    );
+    financeChanged = true;
+  }
+  if (prefs.lastBankEmailSyncAt !== undefined) {
+    const localLast = getLastBankEmailSyncAt() || '';
+    const incomingLast = prefs.lastBankEmailSyncAt || '';
+    if (incomingLast && incomingLast >= localLast) {
+      saveLastBankEmailSyncAt(incomingLast, { silent: true });
+      financeChanged = true;
+    }
+  }
+  if (prefs.updatedAt) {
+    markAppPreferencesUpdated(prefs.updatedAt);
+  }
+
+  return { emailChanged, financeChanged };
+}
+
 /**
  * Serializes the full workspace backup payload for `cadence-backup.json`
  * (Auto Sync JSON, Export JSON, and Google Drive Backup).
- * Explicitly NEVER includes the Google AI Studio API Key or Gmail App Password.
+ * Explicitly NEVER includes Gmail Address, Gmail App Password, or Google AI Studio API Key.
  */
 export function buildWorkspaceBackupJson(store: WorkspaceStoreData): string {
+  const categoryBudgetsUpdatedAt = getStoredCategoryBudgetsUpdatedAt();
   const payload: WorkspaceBackupPayload = {
     ...store,
     userStyleProfile: getStoredUserStyleProfile(),
     clientToneMemory: getAllClientReplyHistory(),
     meetingMinutes: getStoredMeetingMinutes(),
     bdtTransactions: getStoredBdtTransactions(),
+    bdtDeletedIds: getStoredBdtDeletedIds(),
     processedImapIds: getStoredProcessedImapIds(),
     categoryBudgets: getStoredCategoryBudgets(),
+    ...(categoryBudgetsUpdatedAt ? { categoryBudgetsUpdatedAt } : {}),
+    appPreferences: getLocalSyncedAppPreferences(),
   };
   return JSON.stringify(payload, null, 2);
 }
 
 /**
- * Safely restores AI learning, meeting minutes, and BDT finance data from an imported backup JSON
- * (Import JSON / Google Drive restore).
+ * Safely restores AI learning, meeting minutes, BDT finance data, and non-secret app preferences
+ * from an imported backup JSON (Import JSON / Google Drive restore).
  * If an older backup file does not include these keys, existing local data is preserved.
+ * NEVER overwrites local Gmail Address, Gmail App Password, or Google AI Studio API Key.
  */
 export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void {
   let emailUpdated = false;
@@ -103,6 +250,13 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     }
   }
 
+  if (parsed.bdtDeletedIds !== undefined) {
+    const sanitizedDeleted = sanitizeBdtDeletedIds(parsed.bdtDeletedIds);
+    if (sanitizedDeleted) {
+      saveStoredBdtDeletedIds(sanitizedDeleted, { silent: true });
+    }
+  }
+
   if (parsed.bdtTransactions !== undefined) {
     const sanitizedTxs = sanitizeBdtTransactionsList(parsed.bdtTransactions);
     if (sanitizedTxs) {
@@ -123,7 +277,19 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     const sanitizedBudgets = sanitizeCategoryBudgets(parsed.categoryBudgets);
     if (sanitizedBudgets) {
       saveStoredCategoryBudgets(sanitizedBudgets, { silent: true });
+      if (typeof parsed.categoryBudgetsUpdatedAt === 'string' && parsed.categoryBudgetsUpdatedAt.trim()) {
+        saveStoredCategoryBudgetsUpdatedAt(parsed.categoryBudgetsUpdatedAt.trim());
+      }
       financeUpdated = true;
+    }
+  }
+
+  if (parsed.appPreferences !== undefined) {
+    const sanitizedPrefs = sanitizeSyncedAppPreferences(parsed.appPreferences);
+    if (sanitizedPrefs) {
+      const applied = applySyncedAppPreferences(sanitizedPrefs);
+      if (applied.emailChanged) emailUpdated = true;
+      if (applied.financeChanged) financeUpdated = true;
     }
   }
 
@@ -132,6 +298,7 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
   }
   if (financeUpdated) {
     notifyFinanceDataUpdated();
+    notifyFinanceSettingsUpdated();
   }
 }
 
@@ -139,7 +306,6 @@ function mergeStyleProfiles(
   local: UserStyleProfile,
   remote: UserStyleProfile
 ): { merged: UserStyleProfile; pulledChanges: number } {
-  // Merge recent finalized examples (deduped by normalized text, newest first, max 3)
   const exampleMap = new Map<string, FinalizedEmailExample>();
   for (const ex of [...local.recentExamples, ...remote.recentExamples]) {
     const key = ex.text.replace(/\s+/g, ' ').trim();
@@ -268,6 +434,29 @@ function mergeMeetingMinutesLists(
   };
 }
 
+function mergeDeletedIdMaps(
+  local: Record<string, string>,
+  remote: Record<string, string>
+): { merged: Record<string, string>; changed: boolean } {
+  const merged: Record<string, string> = { ...local };
+  let changed = false;
+  for (const [k, ts] of Object.entries(remote)) {
+    if (!merged[k] || ts > merged[k]) {
+      merged[k] = ts;
+      changed = true;
+    }
+  }
+  return { merged, changed };
+}
+
+function getBdtDeletionTs(tx: BdtTransaction, deletedIds?: Record<string, string>): string {
+  if (!deletedIds) return '';
+  const byId = deletedIds[tx.id] || '';
+  const normTx = normalizeTransactionId(tx.transactionId);
+  const byTx = normTx ? deletedIds[`tx:${normTx}`] || '' : '';
+  return byId >= byTx ? byId : byTx;
+}
+
 function mergeBdtTransactions(
   local: BdtTransaction[],
   remote: BdtTransaction[],
@@ -280,7 +469,7 @@ function mergeBdtTransactions(
   let pulledChanges = 0;
 
   for (const tx of local) {
-    const deletedAt = deletedIds?.[tx.id] || '';
+    const deletedAt = getBdtDeletionTs(tx, deletedIds);
     const ts = tx.updatedAt || tx.createdAt || '';
     if (deletedAt && (!ts || deletedAt >= ts)) {
       pulledChanges += 1;
@@ -291,7 +480,7 @@ function mergeBdtTransactions(
   }
 
   for (const tx of remote) {
-    const deletedAt = deletedIds?.[tx.id] || '';
+    const deletedAt = getBdtDeletionTs(tx, deletedIds);
     const remTs = tx.updatedAt || tx.createdAt || '';
     if (deletedAt && (!remTs || deletedAt >= remTs)) {
       continue;
@@ -340,8 +529,19 @@ function mergeProcessedImapIds(
 
 function mergeCategoryBudgets(
   local: CategoryBudgets,
-  remote: CategoryBudgets
-): { merged: CategoryBudgets; pulledChanges: number } {
+  remote: CategoryBudgets,
+  localUpdatedAt: string,
+  remoteUpdatedAt: string
+): { merged: CategoryBudgets; pulledChanges: number; chosenUpdatedAt: string } {
+  if (remoteUpdatedAt && remoteUpdatedAt > localUpdatedAt) {
+    const changed = JSON.stringify(remote) !== JSON.stringify(local);
+    return {
+      merged: { ...remote },
+      pulledChanges: changed ? 1 : 0,
+      chosenUpdatedAt: remoteUpdatedAt,
+    };
+  }
+
   const merged: CategoryBudgets = { ...local };
   let pulledChanges = 0;
   for (const [cat, amount] of Object.entries(remote)) {
@@ -350,12 +550,18 @@ function mergeCategoryBudgets(
       pulledChanges += 1;
     }
   }
-  return { merged, pulledChanges };
+  return {
+    merged,
+    pulledChanges,
+    chosenUpdatedAt: localUpdatedAt || remoteUpdatedAt,
+  };
 }
 
 /**
- * Two-way smart merge of AI learning, meeting minutes, and BDT finance data during Auto Sync / Sync JSON.
+ * Two-way smart merge of AI learning, meeting minutes, BDT finance data, and app preferences
+ * during Auto Sync / Sync JSON.
  * Never overwrites local data with empty defaults if an older backup lacks these keys.
+ * NEVER touches local Gmail Address, Gmail App Password, or Google AI Studio API Key.
  */
 export function mergeAiMemoryFromBackup(
   parsed: Record<string, unknown>,
@@ -407,11 +613,30 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
+  // Merge BDT deletion tombstones first so deleted BDT transactions stay deleted across devices
+  const localBdtDeleted = getStoredBdtDeletedIds();
+  const remoteBdtDeleted =
+    parsed.bdtDeletedIds !== undefined
+      ? sanitizeBdtDeletedIds(parsed.bdtDeletedIds) || {}
+      : {};
+  const mergedBdtDeletedRes = mergeDeletedIdMaps(localBdtDeleted, remoteBdtDeleted);
+  if (mergedBdtDeletedRes.changed) {
+    saveStoredBdtDeletedIds(mergedBdtDeletedRes.merged, { silent: true });
+  }
+  const combinedBdtDeletedIds: Record<string, string> = {
+    ...(deletedIds || {}),
+    ...mergedBdtDeletedRes.merged,
+  };
+
   if (parsed.bdtTransactions !== undefined) {
     const remoteTxs = sanitizeBdtTransactionsList(parsed.bdtTransactions);
     if (remoteTxs) {
       const localTxs = getStoredBdtTransactions();
-      const { merged, pulledChanges } = mergeBdtTransactions(localTxs, remoteTxs, deletedIds);
+      const { merged, pulledChanges } = mergeBdtTransactions(
+        localTxs,
+        remoteTxs,
+        combinedBdtDeletedIds
+      );
       if (pulledChanges > 0) {
         saveStoredBdtTransactions(merged, { silent: true });
         totalPulled += pulledChanges;
@@ -436,11 +661,45 @@ export function mergeAiMemoryFromBackup(
     const remoteBudgets = sanitizeCategoryBudgets(parsed.categoryBudgets);
     if (remoteBudgets) {
       const localBudgets = getStoredCategoryBudgets();
-      const { merged, pulledChanges } = mergeCategoryBudgets(localBudgets, remoteBudgets);
+      const localBudgetsTs = getStoredCategoryBudgetsUpdatedAt();
+      const remoteBudgetsTs =
+        typeof parsed.categoryBudgetsUpdatedAt === 'string'
+          ? parsed.categoryBudgetsUpdatedAt.trim()
+          : '';
+      const { merged, pulledChanges, chosenUpdatedAt } = mergeCategoryBudgets(
+        localBudgets,
+        remoteBudgets,
+        localBudgetsTs,
+        remoteBudgetsTs
+      );
       if (pulledChanges > 0) {
         saveStoredCategoryBudgets(merged, { silent: true });
+        if (chosenUpdatedAt) saveStoredCategoryBudgetsUpdatedAt(chosenUpdatedAt);
         totalPulled += pulledChanges;
         financeUpdated = true;
+      }
+    }
+  }
+
+  if (parsed.appPreferences !== undefined) {
+    const remotePrefs = sanitizeSyncedAppPreferences(parsed.appPreferences);
+    if (remotePrefs) {
+      const localTs = getStoredAppPreferencesUpdatedAt();
+      const remoteTs = remotePrefs.updatedAt || '';
+
+      if (remoteTs && remoteTs > localTs) {
+        const applied = applySyncedAppPreferences(remotePrefs);
+        if (applied.emailChanged) emailUpdated = true;
+        if (applied.financeChanged) financeUpdated = true;
+        totalPulled += 1;
+      } else if (remotePrefs.lastBankEmailSyncAt) {
+        // Always pull newer lastBankEmailSyncAt even if other preferences didn't change
+        const localLast = getLastBankEmailSyncAt() || '';
+        if (remotePrefs.lastBankEmailSyncAt > localLast) {
+          saveLastBankEmailSyncAt(remotePrefs.lastBankEmailSyncAt, { silent: true });
+          financeUpdated = true;
+          totalPulled += 1;
+        }
       }
     }
   }
@@ -450,6 +709,7 @@ export function mergeAiMemoryFromBackup(
   }
   if (financeUpdated) {
     notifyFinanceDataUpdated();
+    notifyFinanceSettingsUpdated();
   }
 
   return { pulledChanges: totalPulled };

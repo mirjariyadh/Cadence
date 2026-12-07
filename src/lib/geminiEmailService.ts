@@ -155,6 +155,27 @@ export function getStoredGeminiApiKey(): string {
   }
 }
 
+export const APP_PREFERENCES_UPDATED_AT_STORAGE_KEY = 'cadence_app_preferences_updated_at_v1';
+
+export function getStoredAppPreferencesUpdatedAt(): string {
+  try {
+    return (window.localStorage.getItem(APP_PREFERENCES_UPDATED_AT_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function markAppPreferencesUpdated(iso?: string): void {
+  try {
+    window.localStorage.setItem(
+      APP_PREFERENCES_UPDATED_AT_STORAGE_KEY,
+      iso || new Date().toISOString()
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function saveStoredGeminiApiKey(apiKey: string): void {
   try {
     const cleaned = apiKey.trim();
@@ -184,13 +205,18 @@ export function getStoredGeminiModel(): string {
   }
 }
 
-export function saveStoredGeminiModel(model: string): void {
+export function saveStoredGeminiModel(model: string, options?: { silent?: boolean }): void {
   try {
+    const prev = getStoredGeminiModel();
     const cleaned = cleanGeminiModelName(model);
     if (cleaned) {
       window.localStorage.setItem(GEMINI_MODEL_STORAGE_KEY, cleaned);
     } else {
       window.localStorage.removeItem(GEMINI_MODEL_STORAGE_KEY);
+    }
+    if (!options?.silent && getStoredGeminiModel() !== prev) {
+      markAppPreferencesUpdated();
+      notifyAiMemoryUpdated();
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -208,13 +234,21 @@ export function getStoredGeminiTranscribeModel(): string {
   }
 }
 
-export function saveStoredGeminiTranscribeModel(model: string): void {
+export function saveStoredGeminiTranscribeModel(
+  model: string,
+  options?: { silent?: boolean }
+): void {
   try {
+    const prev = getStoredGeminiTranscribeModel();
     const cleaned = cleanGeminiModelName(model);
     if (cleaned) {
       window.localStorage.setItem(GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY, cleaned);
     } else {
       window.localStorage.removeItem(GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY);
+    }
+    if (!options?.silent && getStoredGeminiTranscribeModel() !== prev) {
+      markAppPreferencesUpdated();
+      notifyAiMemoryUpdated();
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -230,13 +264,21 @@ export function getStoredEmailSignature(): string {
   }
 }
 
-export function saveStoredEmailSignature(signature: string): void {
+export function saveStoredEmailSignature(
+  signature: string,
+  options?: { silent?: boolean }
+): void {
   try {
+    const prev = getStoredEmailSignature();
     const cleaned = signature.trim().slice(0, 80);
     if (cleaned) {
       window.localStorage.setItem(EMAIL_SIGNATURE_STORAGE_KEY, cleaned);
     } else {
       window.localStorage.removeItem(EMAIL_SIGNATURE_STORAGE_KEY);
+    }
+    if (!options?.silent && getStoredEmailSignature() !== prev) {
+      markAppPreferencesUpdated();
+      notifyAiMemoryUpdated();
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -251,9 +293,14 @@ export function getStoredChatMode(): boolean {
   }
 }
 
-export function saveStoredChatMode(enabled: boolean): void {
+export function saveStoredChatMode(enabled: boolean, options?: { silent?: boolean }): void {
   try {
+    const prev = getStoredChatMode();
     window.localStorage.setItem(EMAIL_CHAT_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
+    if (!options?.silent && enabled !== prev) {
+      markAppPreferencesUpdated();
+      notifyAiMemoryUpdated();
+    }
   } catch {
     // Ignore storage quota / privacy mode errors
   }

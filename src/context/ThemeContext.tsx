@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { markAppPreferencesUpdated, notifyAiMemoryUpdated } from '../lib/geminiEmailService';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 
@@ -10,13 +11,14 @@ interface ThemeContextValue {
   toggleTheme: () => void;
 }
 
-const STORAGE_KEY = 'cadence_theme';
+export const THEME_STORAGE_KEY = 'cadence_theme';
+export const THEME_UPDATED_EVENT = 'cadence:theme-updated';
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function getStoredTheme(): ThemePreference {
+export function getStoredThemePreference(): ThemePreference {
   try {
-    const val = window.localStorage.getItem(STORAGE_KEY);
+    const val = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (val === 'light' || val === 'dark' || val === 'system') {
       return val;
     }
@@ -26,13 +28,30 @@ function getStoredTheme(): ThemePreference {
   return 'system';
 }
 
+export function saveStoredThemePreference(
+  next: ThemePreference,
+  options?: { silent?: boolean }
+): void {
+  try {
+    const prev = getStoredThemePreference();
+    window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    window.dispatchEvent(new Event(THEME_UPDATED_EVENT));
+    if (!options?.silent && next !== prev) {
+      markAppPreferencesUpdated();
+      notifyAiMemoryUpdated();
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 function getSystemDark(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemePreference>(() => getStoredTheme());
+  const [theme, setThemeState] = useState<ThemePreference>(() => getStoredThemePreference());
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemDark());
 
   const resolvedTheme: 'light' | 'dark' =
@@ -54,21 +73,24 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        setThemeState(getStoredTheme());
+      if (e.key === THEME_STORAGE_KEY) {
+        setThemeState(getStoredThemePreference());
       }
     };
+    const handleThemeSync = () => {
+      setThemeState(getStoredThemePreference());
+    };
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    window.addEventListener(THEME_UPDATED_EVENT, handleThemeSync);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener(THEME_UPDATED_EVENT, handleThemeSync);
+    };
   }, []);
 
   const setTheme = useCallback((next: ThemePreference) => {
     setThemeState(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // Ignore storage write errors
-    }
+    saveStoredThemePreference(next);
   }, []);
 
   const toggleTheme = useCallback(() => {

@@ -1,6 +1,7 @@
 import {
   getStoredGeminiApiKey,
   getStoredGeminiModel,
+  markAppPreferencesUpdated,
   notifyAiMemoryUpdated,
 } from './geminiEmailService';
 import type { CadenceGmailBankEmailItem } from '../types/desktop';
@@ -52,13 +53,17 @@ export interface GmailBankSyncSummary {
 // Local-only device keys — NEVER exported in cadence-backup.json or Google Drive backups
 export const GMAIL_IMAP_EMAIL_STORAGE_KEY = 'cadence_gmail_imap_email_v1';
 export const GMAIL_IMAP_APP_PASSWORD_STORAGE_KEY = 'cadence_gmail_imap_app_password_v1';
+
+// Syncable preference keys — included in cadence-backup.json
 export const GMAIL_IMAP_AUTOSYNC_STORAGE_KEY = 'cadence_gmail_imap_autosync_v1';
 export const GMAIL_IMAP_LAST_SYNC_STORAGE_KEY = 'cadence_gmail_imap_last_sync_v1';
 
 // Backup-synced finance keys — included in cadence-backup.json
 export const BDT_TRANSACTIONS_STORAGE_KEY = 'cadence_bdt_transactions_v1';
+export const BDT_DELETED_IDS_STORAGE_KEY = 'cadence_bdt_deleted_ids_v1';
 export const PROCESSED_IMAP_IDS_STORAGE_KEY = 'cadence_processed_imap_ids_v1';
 export const CATEGORY_BUDGETS_STORAGE_KEY = 'cadence_category_budgets_v1';
+export const CATEGORY_BUDGETS_UPDATED_AT_STORAGE_KEY = 'cadence_category_budgets_updated_at_v1';
 
 export const FINANCE_DATA_UPDATED_EVENT = 'cadence:finance-data-updated';
 export const FINANCE_SETTINGS_UPDATED_EVENT = 'cadence:finance-settings-updated';
@@ -188,8 +193,12 @@ export function getStoredGmailImapSettings(): GmailImapSettings {
   }
 }
 
-export function saveStoredGmailImapSettings(settings: Partial<GmailImapSettings>): void {
+export function saveStoredGmailImapSettings(
+  settings: Partial<GmailImapSettings>,
+  options?: { silent?: boolean }
+): void {
   try {
+    const prevAutoSync = getStoredGmailImapSettings().autoSyncEnabled;
     if (settings.email !== undefined) {
       const cleaned = settings.email.trim();
       if (cleaned) {
@@ -211,6 +220,10 @@ export function saveStoredGmailImapSettings(settings: Partial<GmailImapSettings>
         GMAIL_IMAP_AUTOSYNC_STORAGE_KEY,
         settings.autoSyncEnabled ? 'true' : 'false'
       );
+      if (!options?.silent && settings.autoSyncEnabled !== prevAutoSync) {
+        markAppPreferencesUpdated();
+        notifyAiMemoryUpdated();
+      }
     }
     notifyFinanceSettingsUpdated();
   } catch {
@@ -227,9 +240,77 @@ export function getLastBankEmailSyncAt(): string | null {
   }
 }
 
-export function saveLastBankEmailSyncAt(iso: string): void {
+export function saveLastBankEmailSyncAt(
+  iso: string | null,
+  options?: { silent?: boolean }
+): void {
   try {
-    window.localStorage.setItem(GMAIL_IMAP_LAST_SYNC_STORAGE_KEY, iso);
+    if (iso && iso.trim()) {
+      window.localStorage.setItem(GMAIL_IMAP_LAST_SYNC_STORAGE_KEY, iso.trim());
+    } else {
+      window.localStorage.removeItem(GMAIL_IMAP_LAST_SYNC_STORAGE_KEY);
+    }
+    notifyFinanceDataUpdated();
+    if (!options?.silent) {
+      markAppPreferencesUpdated();
+      notifyAiMemoryUpdated();
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function sanitizeBdtDeletedIds(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    const ts = typeof v === 'string' ? v.trim() : '';
+    if (key && ts) {
+      out[key] = ts;
+    }
+  }
+  return out;
+}
+
+export function getStoredBdtDeletedIds(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(BDT_DELETED_IDS_STORAGE_KEY);
+    if (!raw) return {};
+    return sanitizeBdtDeletedIds(JSON.parse(raw) as unknown) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveStoredBdtDeletedIds(
+  deletedIds: Record<string, string>,
+  options?: { silent?: boolean }
+): void {
+  try {
+    const sanitized = sanitizeBdtDeletedIds(deletedIds) || {};
+    window.localStorage.setItem(BDT_DELETED_IDS_STORAGE_KEY, JSON.stringify(sanitized));
+    if (!options?.silent) {
+      notifyAiMemoryUpdated();
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function getStoredCategoryBudgetsUpdatedAt(): string {
+  try {
+    return (window.localStorage.getItem(CATEGORY_BUDGETS_UPDATED_AT_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveStoredCategoryBudgetsUpdatedAt(iso: string): void {
+  try {
+    if (iso.trim()) {
+      window.localStorage.setItem(CATEGORY_BUDGETS_UPDATED_AT_STORAGE_KEY, iso.trim());
+    }
   } catch {
     // Ignore
   }
@@ -643,7 +724,17 @@ export function deleteBdtTransactionSplit(txId: string, splitId: string): BdtTra
 
 export function deleteBdtTransaction(id: string): BdtTransaction[] {
   const existing = getStoredBdtTransactions();
+  const target = existing.find((tx) => tx.id === id);
   const next = existing.filter((tx) => tx.id !== id);
+  if (target) {
+    const nowIso = new Date().toISOString();
+    const deletedIds = { ...getStoredBdtDeletedIds(), [target.id]: nowIso };
+    const normTxId = normalizeTransactionId(target.transactionId);
+    if (normTxId) {
+      deletedIds[`tx:${normTxId}`] = nowIso;
+    }
+    saveStoredBdtDeletedIds(deletedIds, { silent: true });
+  }
   saveStoredBdtTransactions(next);
   return next;
 }
@@ -657,6 +748,7 @@ export function updateCategoryBudget(category: string, monthlyLimitBdt: number):
   } else {
     delete next[category];
   }
+  saveStoredCategoryBudgetsUpdatedAt(new Date().toISOString());
   saveStoredCategoryBudgets(next);
   return next;
 }
