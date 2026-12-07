@@ -6,6 +6,7 @@ import {
 } from '../lib/aiBackupSync';
 import { toDateKey } from '../lib/formatters';
 import { AI_MEMORY_UPDATED_EVENT } from '../lib/geminiEmailService';
+import { cleanTimeZone } from '../lib/productivityUtils';
 import {
   buildSampleWorkspaceData,
   clampNumber,
@@ -91,18 +92,28 @@ interface WorkspaceContextValue {
   startTimer: (input: StartTimerInput) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
+  toggleAutoPauseIdle: (enabled?: boolean) => Promise<void>;
   updateLiveTimer: (
     meta: Pick<ActiveTimer, 'projectId' | 'taskId' | 'description' | 'workType' | 'billable' | 'mode'>
   ) => Promise<void>;
   stopAndSaveTimer: (overrideProjectId?: string) => Promise<void>;
   discardTimer: () => Promise<void>;
-  createClient: (name: string) => Promise<string>;
+  createClient: (
+    name: string,
+    options?: { timeZone?: string; weeklyHourCap?: number }
+  ) => Promise<string>;
   renameClient: (clientId: string, name: string) => Promise<void>;
+  updateClient: (
+    clientId: string,
+    updates: { name?: string; timeZone?: string; weeklyHourCap?: number | null }
+  ) => Promise<void>;
   reorderClients: (orderedClientIds: string[]) => Promise<void>;
   deleteClient: (clientId: string) => Promise<void>;
   createProject: (input: ProjectInput) => Promise<string>;
   updateProject: (projectId: string, input: ProjectInput) => Promise<void>;
   updateProjectDeadline: (projectId: string, deadline: string) => Promise<void>;
+  updateProjectWeeklyCap: (projectId: string, weeklyHourCap: number | null) => Promise<void>;
+  touchProjectActivity: (projectId: string, atIso?: string) => void;
   toggleProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   createTask: (input: TaskInput) => Promise<string>;
@@ -369,6 +380,108 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [store.activeTimer?.id, store.activeTimer?.isPaused, consumePendingActivity]);
 
+  // 1-Minute System-Wide Auto-Pause & Auto-Resume Timer (Electron powerMonitor IPC + web fallback)
+  useEffect(() => {
+    const autoPauseEnabled = store.settings.autoPauseIdleEnabled !== false;
+    const hasTimer = Boolean(store.activeTimer);
+    if (!hasTimer || !autoPauseEnabled) return;
+
+    const triggerIdleAutoPause = (subtractSecs = 60) => {
+      const flushedDelta = consumePendingActivity();
+      setStore((prev) => {
+        if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
+        const rawTotal = computeElapsedSeconds(prev.activeTimer);
+        const adjustedTotal = clampNumber(
+          Math.max(0, rawTotal - subtractSecs),
+          0,
+          FIELD_LIMITS.MAX_DURATION_SECONDS
+        );
+        setElapsedSeconds(adjustedTotal);
+        return {
+          ...prev,
+          activeTimer: {
+            ...prev.activeTimer,
+            isPaused: true,
+            autoPausedIdle: true,
+            accumulatedSeconds: adjustedTotal,
+            activity: mergeActivity(prev.activeTimer.activity, flushedDelta),
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    };
+
+    const triggerIdleAutoResume = () => {
+      lastInputAtMsRef.current = Date.now();
+      setStore((prev) => {
+        if (!prev.activeTimer || !prev.activeTimer.isPaused || !prev.activeTimer.autoPausedIdle) {
+          return prev;
+        }
+        return {
+          ...prev,
+          activeTimer: {
+            ...prev.activeTimer,
+            isPaused: false,
+            autoPausedIdle: false,
+            startedAtMs: Date.now(),
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    };
+
+    // Electron desktop path: system-wide idle via powerMonitor.getSystemIdleTime()
+    if (window.cadenceDesktop?.onSystemIdleChange) {
+      const unsubIdle = window.cadenceDesktop.onSystemIdleChange((idleState) => {
+        const currentTimer = storeRef.current.activeTimer;
+        if (!currentTimer) return;
+        const idleSecs = Math.max(0, Math.floor(Number(idleState?.idleSeconds) || 0));
+
+        if (!currentTimer.isPaused && idleSecs >= 60) {
+          triggerIdleAutoPause(60);
+        } else if (currentTimer.isPaused && currentTimer.autoPausedIdle && idleSecs < 2) {
+          triggerIdleAutoResume();
+        }
+      });
+      return () => {
+        unsubIdle();
+      };
+    }
+
+    // Browser fallback path when running outside Electron desktop
+    const handleBrowserActivity = () => {
+      lastInputAtMsRef.current = Date.now();
+      const currentTimer = storeRef.current.activeTimer;
+      if (currentTimer?.isPaused && currentTimer.autoPausedIdle) {
+        triggerIdleAutoResume();
+      }
+    };
+
+    window.addEventListener('mousemove', handleBrowserActivity, { passive: true });
+    window.addEventListener('mousedown', handleBrowserActivity, { passive: true });
+    window.addEventListener('keydown', handleBrowserActivity, { passive: true });
+
+    const webIdleInterval = window.setInterval(() => {
+      const currentTimer = storeRef.current.activeTimer;
+      if (!currentTimer || currentTimer.isPaused) return;
+      if (lastInputAtMsRef.current === 0) {
+        lastInputAtMsRef.current = Date.now();
+        return;
+      }
+      const idleMs = Date.now() - lastInputAtMsRef.current;
+      if (idleMs >= 60_000) {
+        triggerIdleAutoPause(60);
+      }
+    }, 2000);
+
+    return () => {
+      window.removeEventListener('mousemove', handleBrowserActivity);
+      window.removeEventListener('mousedown', handleBrowserActivity);
+      window.removeEventListener('keydown', handleBrowserActivity);
+      window.clearInterval(webIdleInterval);
+    };
+  }, [Boolean(store.activeTimer), store.settings.autoPauseIdleEnabled, consumePendingActivity]);
+
   // Reflect live recording time in browser tab title and dynamic favicon
   useEffect(() => {
     const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -527,6 +640,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         billable: Boolean(input.billable),
         mode: input.mode,
         isPaused: false,
+        autoPausedIdle: false,
         startedAtMs: Date.now(),
         accumulatedSeconds: 0,
         activity: createEmptyActivityMetrics(),
@@ -542,8 +656,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           )
         : prev.tasks;
 
+      const nextProjects = input.projectId
+        ? prev.projects.map((p) =>
+            p.id === input.projectId ? { ...p, lastActivityAt: nowIso } : p
+          )
+        : prev.projects;
+
       return {
         ...prev,
+        projects: nextProjects,
         tasks: nextTasks,
         timeEntries: nextEntries,
         activeTimer: nextTimer,
@@ -561,6 +682,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         activeTimer: {
           ...prev.activeTimer,
           isPaused: true,
+          autoPausedIdle: false,
           accumulatedSeconds: clampNumber(total, 0, FIELD_LIMITS.MAX_DURATION_SECONDS),
           activity: mergeActivity(prev.activeTimer.activity, flushedDelta),
           updatedAt: new Date().toISOString(),
@@ -570,6 +692,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [consumePendingActivity]);
 
   const resumeTimer = useCallback(async () => {
+    lastInputAtMsRef.current = Date.now();
     setStore((prev) => {
       if (!prev.activeTimer || !prev.activeTimer.isPaused) return prev;
       return {
@@ -577,8 +700,25 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         activeTimer: {
           ...prev.activeTimer,
           isPaused: false,
+          autoPausedIdle: false,
           startedAtMs: Date.now(),
           updatedAt: new Date().toISOString(),
+        },
+      };
+    });
+  }, []);
+
+  const toggleAutoPauseIdle = useCallback(async (enabled?: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => {
+      const current = prev.settings.autoPauseIdleEnabled !== false;
+      const next = typeof enabled === 'boolean' ? enabled : !current;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          autoPauseIdleEnabled: next,
+          updatedAt: nowIso,
         },
       };
     });
@@ -698,7 +838,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return {
         ...prev,
         clients: nextClients,
-        projects: nextProjects,
+        projects: nextProjects.map((p) =>
+          p.id === resolvedProjectId ? { ...p, lastActivityAt: nowIso, updatedAt: nowIso } : p
+        ),
         timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
           b.startTime.localeCompare(a.startTime)
         ),
@@ -714,39 +856,50 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [consumePendingActivity]);
 
   // Client actions
-  const createClient = useCallback(async (rawName: string) => {
-    const name = cleanText(rawName, FIELD_LIMITS.PROJECT_CLIENT_MAX);
-    if (!name) throw new Error('Client name is required.');
-    const id = createValidId('client');
-    const nowIso = new Date().toISOString();
+  const createClient = useCallback(
+    async (rawName: string, options?: { timeZone?: string; weeklyHourCap?: number }) => {
+      const name = cleanText(rawName, FIELD_LIMITS.PROJECT_CLIENT_MAX);
+      if (!name) throw new Error('Client name is required.');
+      const id = createValidId('client');
+      const nowIso = new Date().toISOString();
+      const timeZone = cleanTimeZone(options?.timeZone);
+      const capNum = Number(options?.weeklyHourCap);
+      const weeklyHourCap =
+        Number.isFinite(capNum) && capNum > 0
+          ? clampNumber(Math.round(capNum * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
+          : undefined;
 
-    let resolvedId = id;
-    setStore((prev) => {
-      const existing = prev.clients.find(
-        (c) => c.name.toLowerCase() === name.toLowerCase()
-      );
-      if (existing) {
-        resolvedId = existing.id;
-        return prev;
-      }
-      const existingOrders = prev.clients
-        .map((c) => c.sortOrder)
-        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-      const nextClient: Client = {
-        id,
-        userId: LOCAL_USER_ID,
-        name,
-        ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      return {
-        ...prev,
-        clients: sortClients([...prev.clients, nextClient]),
-      };
-    });
-    return resolvedId;
-  }, []);
+      let resolvedId = id;
+      setStore((prev) => {
+        const existing = prev.clients.find(
+          (c) => c.name.toLowerCase() === name.toLowerCase()
+        );
+        if (existing) {
+          resolvedId = existing.id;
+          return prev;
+        }
+        const existingOrders = prev.clients
+          .map((c) => c.sortOrder)
+          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+        const nextClient: Client = {
+          id,
+          userId: LOCAL_USER_ID,
+          name,
+          ...(timeZone ? { timeZone } : {}),
+          ...(weeklyHourCap !== undefined ? { weeklyHourCap } : {}),
+          ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        return {
+          ...prev,
+          clients: sortClients([...prev.clients, nextClient]),
+        };
+      });
+      return resolvedId;
+    },
+    []
+  );
 
   const renameClient = useCallback(async (clientId: string, rawName: string) => {
     const name = cleanText(rawName, FIELD_LIMITS.PROJECT_CLIENT_MAX);
@@ -762,6 +915,59 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       ),
     }));
   }, []);
+
+  const updateClient = useCallback(
+    async (
+      clientId: string,
+      updates: { name?: string; timeZone?: string; weeklyHourCap?: number | null }
+    ) => {
+      const nowIso = new Date().toISOString();
+      setStore((prev) => {
+        let nextName: string | undefined;
+        if (updates.name !== undefined) {
+          const cleaned = cleanText(updates.name, FIELD_LIMITS.PROJECT_CLIENT_MAX);
+          if (cleaned) nextName = cleaned;
+        }
+        const hasTzUpdate = updates.timeZone !== undefined;
+        const cleanedTz = hasTzUpdate ? cleanTimeZone(updates.timeZone) : '';
+        const hasCapUpdate = updates.weeklyHourCap !== undefined;
+        const capNum = Number(updates.weeklyHourCap);
+        const cleanedCap =
+          hasCapUpdate && updates.weeklyHourCap !== null && Number.isFinite(capNum) && capNum > 0
+            ? clampNumber(Math.round(capNum * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
+            : undefined;
+
+        return {
+          ...prev,
+          clients: sortClients(
+            prev.clients.map((c) => {
+              if (c.id !== clientId) return c;
+              const updated: Client = {
+                ...c,
+                ...(nextName ? { name: nextName } : {}),
+                updatedAt: nowIso,
+              };
+              if (hasTzUpdate) {
+                if (cleanedTz) updated.timeZone = cleanedTz;
+                else delete updated.timeZone;
+              }
+              if (hasCapUpdate) {
+                if (cleanedCap !== undefined) updated.weeklyHourCap = cleanedCap;
+                else delete updated.weeklyHourCap;
+              }
+              return updated;
+            })
+          ),
+          projects: nextName
+            ? prev.projects.map((p) =>
+                p.clientId === clientId ? { ...p, client: nextName!, updatedAt: nowIso } : p
+              )
+            : prev.projects,
+        };
+      });
+    },
+    []
+  );
 
   const reorderClients = useCallback(async (orderedClientIds: string[]) => {
     if (!orderedClientIds.length) return;
@@ -836,6 +1042,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         nextClients = sortClients([...prev.clients, resolvedClient]);
       }
 
+      const rawCap = Number(input.weeklyHourCap);
+      const weeklyHourCap =
+        Number.isFinite(rawCap) && rawCap > 0
+          ? clampNumber(Math.round(rawCap * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
+          : undefined;
+
       const newProj: Project = {
         id,
         userId: LOCAL_USER_ID,
@@ -853,6 +1065,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             ? clampNumber(Number(input.fixedAmount ?? 0), 0, FIELD_LIMITS.MAX_FIXED_AMOUNT)
             : 0,
         budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
+        ...(weeklyHourCap !== undefined ? { weeklyHourCap } : {}),
+        lastActivityAt: nowIso,
         deadline: cleanOptionalDateKey(input.deadline || ''),
         status: 'active',
         createdAt: nowIso,
@@ -936,6 +1150,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                     0,
                     FIELD_LIMITS.MAX_BUDGET_HOURS
                   ),
+                  weeklyHourCap:
+                    input.weeklyHourCap !== undefined
+                      ? Number.isFinite(Number(input.weeklyHourCap)) && Number(input.weeklyHourCap) > 0
+                        ? clampNumber(
+                            Math.round(Number(input.weeklyHourCap) * 100) / 100,
+                            0.5,
+                            FIELD_LIMITS.MAX_WEEKLY_HOURS
+                          )
+                        : undefined
+                      : p.weeklyHourCap,
                   deadline:
                     input.deadline !== undefined
                       ? cleanOptionalDateKey(input.deadline)
@@ -957,6 +1181,41 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       projects: prev.projects.map((p) =>
         p.id === projectId ? { ...p, deadline: cleaned, updatedAt: nowIso } : p
       ),
+    }));
+  }, []);
+
+  const updateProjectWeeklyCap = useCallback(
+    async (projectId: string, weeklyHourCap: number | null) => {
+      const nowIso = new Date().toISOString();
+      const num = Number(weeklyHourCap);
+      const validCap =
+        weeklyHourCap !== null && Number.isFinite(num) && num > 0
+          ? clampNumber(Math.round(num * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
+          : undefined;
+      setStore((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) => {
+          if (p.id !== projectId) return p;
+          const nextProj: Project = { ...p, updatedAt: nowIso };
+          if (validCap !== undefined) nextProj.weeklyHourCap = validCap;
+          else delete nextProj.weeklyHourCap;
+          return nextProj;
+        }),
+      }));
+    },
+    []
+  );
+
+  const touchProjectActivity = useCallback((projectId: string, atIso?: string) => {
+    if (!projectId) return;
+    const stamp = atIso && atIso.trim() ? atIso.trim() : new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        if (p.lastActivityAt && p.lastActivityAt >= stamp) return p;
+        return { ...p, lastActivityAt: stamp, updatedAt: stamp };
+      }),
     }));
   }, []);
 
@@ -1186,6 +1445,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
     setStore((prev) => ({
       ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === input.projectId
+          ? {
+              ...p,
+              lastActivityAt:
+                p.lastActivityAt && p.lastActivityAt >= newEntry.endTime
+                  ? p.lastActivityAt
+                  : newEntry.endTime,
+              updatedAt: nowIso,
+            }
+          : p
+      ),
       timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
         b.startTime.localeCompare(a.startTime)
       ),
@@ -1682,6 +1953,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           notificationSoundPreset: store.settings.notificationSoundPreset,
           notificationVolume: store.settings.notificationVolume,
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
+          autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
         },
       }),
     [
@@ -1701,6 +1973,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.notificationSoundPreset,
       store.settings.notificationVolume,
       store.settings.reminderIntervalMinutes,
+      store.settings.autoPauseIdleEnabled,
     ]
   );
 
@@ -1790,16 +2063,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       startTimer,
       pauseTimer,
       resumeTimer,
+      toggleAutoPauseIdle,
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
       createClient,
       renameClient,
+      updateClient,
       reorderClients,
       deleteClient,
       createProject,
       updateProject,
       updateProjectDeadline,
+      updateProjectWeeklyCap,
+      touchProjectActivity,
       toggleProjectStatus,
       deleteProject,
       createTask,
@@ -1832,16 +2109,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       startTimer,
       pauseTimer,
       resumeTimer,
+      toggleAutoPauseIdle,
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
       createClient,
       renameClient,
+      updateClient,
       reorderClients,
       deleteClient,
       createProject,
       updateProject,
       updateProjectDeadline,
+      updateProjectWeeklyCap,
+      touchProjectActivity,
       toggleProjectStatus,
       deleteProject,
       createTask,

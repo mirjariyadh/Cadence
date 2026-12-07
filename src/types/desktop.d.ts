@@ -19,6 +19,11 @@ export interface CadenceDesktopActivityDelta {
   displayCount?: number;
 }
 
+export interface CadenceDesktopIdleState {
+  idleSeconds: number;
+  isIdle: boolean;
+}
+
 export interface CadenceDesktopFolderPickResult {
   canceled: boolean;
   path?: string;
@@ -73,6 +78,7 @@ export interface CadenceDesktopBridge {
   onMiniTimerVisibility: (callback: (isOpen: boolean) => void) => () => void;
   onTimerCommand: (callback: (command: CadenceDesktopCommand) => void) => () => void;
   onActivityDelta?: (callback: (delta: CadenceDesktopActivityDelta) => void) => () => void;
+  onSystemIdleChange?: (callback: (idleState: CadenceDesktopIdleState) => void) => () => void;
   pickBackupFolder?: (currentPath?: string) => Promise<CadenceDesktopFolderPickResult>;
   exportJsonBackup?: (payload: {
     jsonText: string;

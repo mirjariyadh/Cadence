@@ -32,6 +32,7 @@ export interface ProjectInput {
   hourlyRate: number;
   fixedAmount?: number;
   budgetHours: number;
+  weeklyHourCap?: number;
   deadline?: string;
 }
 
@@ -199,6 +200,7 @@ export function createDefaultSettings(): UserSettings {
     jsonBackupPath: '',
     jsonBackupFileName: DEFAULT_JSON_BACKUP_FILENAME,
     jsonAutoSyncEnabled: false,
+    autoPauseIdleEnabled: true,
     createdAt: now,
     updatedAt: now,
   };
@@ -312,6 +314,10 @@ export function normalizeWorkspaceData(
       typeof parsed.settings?.jsonAutoSyncEnabled === 'boolean'
         ? parsed.settings.jsonAutoSyncEnabled
         : defaults.jsonAutoSyncEnabled,
+    autoPauseIdleEnabled:
+      typeof parsed.settings?.autoPauseIdleEnabled === 'boolean'
+        ? parsed.settings.autoPauseIdleEnabled
+        : true,
     createdAt: parsed.settings?.createdAt || defaults.createdAt,
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
   };
@@ -325,10 +331,18 @@ export function normalizeWorkspaceData(
       if (!rawClient || !rawClient.id || !rawClient.name) continue;
       const cleanedName = cleanText(rawClient.name, FIELD_LIMITS.PROJECT_CLIENT_MAX);
       if (!cleanedName) continue;
+      const rawTz = typeof rawClient.timeZone === 'string' ? rawClient.timeZone.trim().slice(0, 64) : '';
+      const rawClientCap = Number(rawClient.weeklyHourCap);
+      const validClientCap =
+        Number.isFinite(rawClientCap) && rawClientCap > 0
+          ? clampNumber(Math.round(rawClientCap * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
+          : undefined;
       const c: Client = {
         id: rawClient.id,
         userId: LOCAL_USER_ID,
         name: cleanedName,
+        ...(rawTz ? { timeZone: rawTz } : {}),
+        ...(validClientCap !== undefined ? { weeklyHourCap: validClientCap } : {}),
         ...(typeof rawClient.sortOrder === 'number' && Number.isFinite(rawClient.sortOrder)
           ? { sortOrder: Math.round(rawClient.sortOrder) }
           : {}),
@@ -368,6 +382,15 @@ export function normalizeWorkspaceData(
           const linkedClient = ensureClient(p.clientId, p.client || 'Personal');
           const billingType: BillingType =
             p.billingType === 'fixed' ? 'fixed' : 'hourly';
+          const rawWeeklyCap = Number(p.weeklyHourCap);
+          const weeklyHourCap =
+            Number.isFinite(rawWeeklyCap) && rawWeeklyCap > 0
+              ? clampNumber(Math.round(rawWeeklyCap * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
+              : undefined;
+          const lastActivityAt =
+            typeof p.lastActivityAt === 'string' && p.lastActivityAt.trim()
+              ? p.lastActivityAt.trim()
+              : undefined;
           return {
             ...p,
             clientId: linkedClient.id,
@@ -388,6 +411,8 @@ export function normalizeWorkspaceData(
               0,
               FIELD_LIMITS.MAX_BUDGET_HOURS
             ),
+            weeklyHourCap,
+            lastActivityAt,
             deadline: cleanOptionalDateKey(p.deadline || ''),
             status: p.status === 'archived' ? 'archived' : 'active',
           };
@@ -421,6 +446,7 @@ export function normalizeWorkspaceData(
     parsed.activeTimer && typeof parsed.activeTimer === 'object'
       ? {
           ...parsed.activeTimer,
+          autoPausedIdle: Boolean(parsed.activeTimer.autoPausedIdle),
           activity:
             cleanActivityMetrics(parsed.activeTimer.activity) ??
             createEmptyActivityMetrics(),

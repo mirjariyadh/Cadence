@@ -11,6 +11,7 @@ import {
   Watch,
   X,
 } from 'lucide-react';
+import { DailyWrapUpModal } from './components/DailyWrapUpModal';
 import { EmailReplyView } from './components/EmailReplyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FinanceView } from './components/FinanceView';
@@ -34,7 +35,8 @@ import {
   runGmailBankEmailSync,
 } from './lib/financeService';
 import { getStoredGeminiApiKey } from './lib/geminiEmailService';
-import type { Task, TimeEntry, WorkspaceTab } from './types/models';
+import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
+import type { CheckInDraftRequest, Task, TimeEntry, WorkspaceTab } from './types/models';
 
 const TOP_WORKSPACE_TABS: Array<{
   id: WorkspaceTab;
@@ -52,6 +54,7 @@ const TOP_WORKSPACE_TABS: Array<{
 
 function WorkspaceShell() {
   const {
+    clients,
     projects,
     activeTimer,
     elapsedSeconds,
@@ -62,12 +65,22 @@ function WorkspaceShell() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
   const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>('all');
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
   const [popoutTriggerNonce, setPopoutTriggerNonce] = useState(0);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
+  const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
+  const [clockTick, setClockTick] = useState(() => Date.now());
+
+  // Tick every 30s so client local time in top header stays live
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTick(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   // Preserve 'all' explicitly; only fall back to 'all' if a specific selected project was deleted
   useEffect(() => {
@@ -122,6 +135,22 @@ function WorkspaceShell() {
     [projects, selectedProjectId]
   );
 
+  // Resolve client for top-header Time-Zone & Business-Hours indicator
+  const headerClient = useMemo(() => {
+    if (selectedProject) {
+      return resolveClientForProject(selectedProject, clients);
+    }
+    if (selectedClientId && selectedClientId !== '__unassigned__') {
+      return clients.find((c) => c.id === selectedClientId) || null;
+    }
+    return null;
+  }, [selectedProject, selectedClientId, clients]);
+
+  const headerClientLocalTime = useMemo(
+    () => getClientLocalTimeInfo(headerClient?.timeZone, new Date(clockTick)),
+    [headerClient?.timeZone, clockTick]
+  );
+
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
     setEditingEntry(entry);
     setManualModalOpen(true);
@@ -140,10 +169,21 @@ function WorkspaceShell() {
     setActiveTab('focus');
   };
 
+  const handleDraftCheckIn = (req: Omit<CheckInDraftRequest, 'nonce'>) => {
+    setSelectedProjectId(req.projectId);
+    setCheckInRequest({
+      ...req,
+      nonce: Date.now(),
+    });
+    setActiveTab('email');
+  };
+
   return (
     <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-slate-100 transition-colors">
       <Sidebar
         selectedProjectId={selectedProjectId}
+        selectedClientId={selectedClientId}
+        onSelectClient={setSelectedClientId}
         onSelectTab={setActiveTab}
         onSelectProject={setSelectedProjectId}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -203,9 +243,9 @@ function WorkspaceShell() {
             </nav>
           </div>
 
-          {/* Right Context Indicator: Selected Project or All Projects + Live Timer */}
+          {/* Right Context Indicator: Selected Project/Client + Live Client Local Time + Live Timer */}
           <div className="hidden sm:flex items-center gap-3 shrink-0 text-xs">
-            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 max-w-[240px]">
+            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 max-w-[340px]">
               {selectedProject ? (
                 <>
                   <span
@@ -214,12 +254,31 @@ function WorkspaceShell() {
                     aria-hidden="true"
                   />
                   <span className="truncate font-medium text-slate-700 dark:text-slate-200">
-                    {selectedProject.name}
+                    {headerClient ? `${headerClient.name} · ${selectedProject.name}` : selectedProject.name}
                   </span>
                 </>
+              ) : headerClient ? (
+                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                  {headerClient.name}
+                </span>
               ) : (
                 <span className="truncate font-medium text-slate-600 dark:text-slate-300">
                   All Projects
+                </span>
+              )}
+
+              {headerClientLocalTime && (
+                <span
+                  title={headerClientLocalTime.statusLabel}
+                  className="inline-flex items-center gap-1.5 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      headerClientLocalTime.isBusinessHours ? 'bg-emerald-500' : 'bg-amber-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{headerClientLocalTime.formattedTime}</span>
                 </span>
               )}
             </div>
@@ -237,6 +296,11 @@ function WorkspaceShell() {
                   aria-hidden="true"
                 />
                 {formatTimerClock(elapsedSeconds)}
+                {activeTimer.autoPausedIdle && (
+                  <span className="text-[10px] font-sans font-medium text-amber-500">
+                    · Idle
+                  </span>
+                )}
               </button>
             )}
           </div>
@@ -251,6 +315,8 @@ function WorkspaceShell() {
               onOpenManualEntry={handleOpenManualEntry}
               onOpenPopoutOverlay={() => setPopoutTriggerNonce((n) => n + 1)}
               isPopoutOpen={isPopoutOpen}
+              onOpenWrapUp={() => setWrapUpOpen(true)}
+              onDraftCheckIn={handleDraftCheckIn}
             />
           )}
 
@@ -262,6 +328,8 @@ function WorkspaceShell() {
                   onNavigate={setActiveTab}
                   onOpenManualEntry={handleOpenManualEntry}
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                  onOpenWrapUp={() => setWrapUpOpen(true)}
+                  onDraftCheckIn={handleDraftCheckIn}
                 />
               )}
               {activeTab === 'timer' && (
@@ -282,6 +350,7 @@ function WorkspaceShell() {
                 <EmailReplyView
                   selectedProjectId={selectedProjectId}
                   onOpenSettings={() => setSettingsOpen(true)}
+                  checkInRequest={checkInRequest}
                 />
               )}
               {activeTab === 'meetings' && (
@@ -342,6 +411,8 @@ function WorkspaceShell() {
           setEditingEntry(null);
         }}
       />
+
+      <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>

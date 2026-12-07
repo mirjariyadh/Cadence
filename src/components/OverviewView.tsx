@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRight,
+  BookOpen,
   Calendar,
   CheckCircle2,
   Circle,
   Keyboard,
+  Mail,
   MousePointer2,
   MousePointerClick,
   Pause,
@@ -44,8 +46,14 @@ import {
   toDateKey,
 } from '../lib/formatters';
 import {
+  computeWeeklyCapProgress,
+  getProjectStalenessInfo,
+  resolveClientForProject,
+} from '../lib/productivityUtils';
+import {
   FIELD_LIMITS,
   WORK_TYPE_META,
+  type CheckInDraftRequest,
   type Task,
   type TimeEntry,
   type WorkspaceTab,
@@ -57,6 +65,8 @@ interface OverviewViewProps {
   onNavigate: (tab: WorkspaceTab) => void;
   onOpenManualEntry: (entry?: TimeEntry | null) => void;
   onStartTaskTimer: (task: Task) => void;
+  onOpenWrapUp: () => void;
+  onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
 }
 
 export function OverviewView({
@@ -64,6 +74,8 @@ export function OverviewView({
   onNavigate,
   onOpenManualEntry,
   onStartTaskTimer,
+  onOpenWrapUp,
+  onDraftCheckIn,
 }: OverviewViewProps) {
   const { isDark } = useTheme();
   const {
@@ -96,6 +108,52 @@ export function OverviewView({
 
   const isAllScope = selectedProjectId === 'all';
   const scopedProject = !isAllScope ? projectMap.get(selectedProjectId) || null : null;
+  const scopedClient = useMemo(
+    () => resolveClientForProject(scopedProject, clients),
+    [scopedProject, clients]
+  );
+
+  const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setReplyHistoryVersion((v) => v + 1);
+    window.addEventListener('cadence:email-settings-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('cadence:email-settings-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
+  const scopedWeeklyCap = useMemo(() => {
+    if (!scopedProject) return null;
+    return computeWeeklyCapProgress({
+      project: scopedProject,
+      client: scopedClient,
+      projects,
+      timeEntries,
+      activeTimer,
+      elapsedSeconds,
+      workweekStart: settings.workweekStart,
+    });
+  }, [
+    scopedProject,
+    scopedClient,
+    projects,
+    timeEntries,
+    activeTimer,
+    elapsedSeconds,
+    settings.workweekStart,
+  ]);
+
+  const scopedStaleness = useMemo(() => {
+    void replyHistoryVersion;
+    if (!scopedProject) return null;
+    return getProjectStalenessInfo({
+      project: scopedProject,
+      timeEntries,
+      activeTimer,
+    });
+  }, [scopedProject, timeEntries, activeTimer, replyHistoryVersion]);
 
   // All-scope dynamic filters (Client, Project, Date Range)
   const [clientFilter, setClientFilter] = useState<string>('all');
@@ -448,6 +506,15 @@ export function OverviewView({
                 <span>Reset</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={onOpenWrapUp}
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>Daily Wrap-Up</span>
+            </button>
           </div>
         </section>
       ) : (
@@ -473,25 +540,87 @@ export function OverviewView({
                   </p>
                 </div>
               </div>
-              {deadlineMeta && (
-                <div
-                  className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
-                    deadlineMeta.tone === 'overdue'
-                      ? 'text-red-600 dark:text-red-400'
-                      : deadlineMeta.tone === 'soon'
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : deadlineMeta.tone === 'archived'
-                          ? 'text-slate-400 dark:text-slate-500'
-                          : 'text-slate-600 dark:text-slate-300'
-                  }`}
+
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                {scopedWeeklyCap && (
+                  <div
+                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800"
+                    title={`Weekly cap: ${scopedWeeklyCap.loggedHours.toFixed(1)}h / ${scopedWeeklyCap.capHours}h`}
+                  >
+                    <span
+                      className={`font-mono tabular-nums text-xs font-medium ${
+                        scopedWeeklyCap.tone === 'red'
+                          ? 'text-red-600 dark:text-red-400'
+                          : scopedWeeklyCap.tone === 'amber'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {scopedWeeklyCap.loggedHours.toFixed(1)}h / {scopedWeeklyCap.capHours}h
+                    </span>
+                    <span className="w-16 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden shrink-0">
+                      <span
+                        className={`block h-full rounded-full ${
+                          scopedWeeklyCap.tone === 'red'
+                            ? 'bg-red-500'
+                            : scopedWeeklyCap.tone === 'amber'
+                              ? 'bg-amber-400'
+                              : 'bg-blue-500'
+                        }`}
+                        style={{ width: `${Math.min(100, scopedWeeklyCap.percent)}%` }}
+                      />
+                    </span>
+                  </div>
+                )}
+
+                {scopedStaleness?.isStale && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onDraftCheckIn({
+                        projectId: scopedProject.id,
+                        projectName: scopedProject.name,
+                        clientName: scopedClient?.name || scopedProject.client || '',
+                        daysSinceActivity: scopedStaleness.daysSinceActivity,
+                      })
+                    }
+                    title={`No activity or reply for ${scopedStaleness.daysSinceActivity} days`}
+                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span>Draft Check-In</span>
+                  </button>
+                )}
+
+                {deadlineMeta && (
+                  <div
+                    className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
+                      deadlineMeta.tone === 'overdue'
+                        ? 'text-red-600 dark:text-red-400'
+                        : deadlineMeta.tone === 'soon'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : deadlineMeta.tone === 'archived'
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Calendar className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-mono tabular-nums">
+                      Due {deadlineMeta.formattedDate}
+                    </span>
+                    <span className="opacity-80">({deadlineMeta.relativeLabel})</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onOpenWrapUp}
+                  className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <Calendar className="w-3.5 h-3.5 shrink-0" />
-                  <span className="font-mono tabular-nums">
-                    Due {deadlineMeta.formattedDate}
-                  </span>
-                  <span className="opacity-80">({deadlineMeta.relativeLabel})</span>
-                </div>
-              )}
+                  <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span>Daily Wrap-Up</span>
+                </button>
+              </div>
             </section>
           );
         })()
@@ -502,10 +631,16 @@ export function OverviewView({
         {activeTimer ? (
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
                 <span className="font-medium text-blue-700 dark:text-blue-400">
                   {activeTimer.isPaused ? 'Paused Session' : 'Tracking Live'}
                 </span>
+                {activeTimer.autoPausedIdle && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                    <span>Auto-Paused · Idle</span>
+                  </span>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{projectMap.get(activeTimer.projectId)?.name ?? 'General Work'}</span>
                 <span aria-hidden="true">·</span>

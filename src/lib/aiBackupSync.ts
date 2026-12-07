@@ -1,4 +1,8 @@
-import type { SavedMeetingMinutesRecord, WorkspaceStoreData } from '../types/models';
+import type {
+  DailyWrapUpEntry,
+  SavedMeetingMinutesRecord,
+  WorkspaceStoreData,
+} from '../types/models';
 import {
   getStoredThemePreference,
   saveStoredThemePreference,
@@ -61,6 +65,16 @@ import {
   type BdtTransaction,
   type CategoryBudgets,
 } from './financeService';
+import {
+  getStoredDailyWrapUpDeletedIds,
+  getStoredDailyWrapUps,
+  MAX_DAILY_WRAPUPS,
+  notifyDailyWrapUpsUpdated,
+  sanitizeDailyWrapUpDeletedIds,
+  sanitizeDailyWrapUpsList,
+  saveStoredDailyWrapUpDeletedIds,
+  saveStoredDailyWrapUps,
+} from './productivityUtils';
 
 export interface SyncedAppPreferences {
   theme: ThemePreference;
@@ -82,6 +96,8 @@ export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   processedImapIds: string[];
   categoryBudgets: CategoryBudgets;
   categoryBudgetsUpdatedAt?: string;
+  dailyWrapUps: DailyWrapUpEntry[];
+  dailyWrapUpDeletedIds: Record<string, string>;
   appPreferences: SyncedAppPreferences;
 }
 
@@ -212,6 +228,8 @@ export function buildWorkspaceBackupJson(store: WorkspaceStoreData): string {
     processedImapIds: getStoredProcessedImapIds(),
     categoryBudgets: getStoredCategoryBudgets(),
     ...(categoryBudgetsUpdatedAt ? { categoryBudgetsUpdatedAt } : {}),
+    dailyWrapUps: getStoredDailyWrapUps(),
+    dailyWrapUpDeletedIds: getStoredDailyWrapUpDeletedIds(),
     appPreferences: getLocalSyncedAppPreferences(),
   };
   return JSON.stringify(payload, null, 2);
@@ -281,6 +299,21 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
         saveStoredCategoryBudgetsUpdatedAt(parsed.categoryBudgetsUpdatedAt.trim());
       }
       financeUpdated = true;
+    }
+  }
+
+  if (parsed.dailyWrapUpDeletedIds !== undefined) {
+    const sanitizedDeletedWrapUps = sanitizeDailyWrapUpDeletedIds(parsed.dailyWrapUpDeletedIds);
+    if (sanitizedDeletedWrapUps) {
+      saveStoredDailyWrapUpDeletedIds(sanitizedDeletedWrapUps, { silent: true });
+    }
+  }
+
+  if (parsed.dailyWrapUps !== undefined) {
+    const sanitizedWrapUps = sanitizeDailyWrapUpsList(parsed.dailyWrapUps);
+    if (sanitizedWrapUps) {
+      saveStoredDailyWrapUps(sanitizedWrapUps, { silent: true });
+      notifyDailyWrapUpsUpdated();
     }
   }
 
@@ -565,6 +598,52 @@ function mergeCategoryBudgets(
   };
 }
 
+function mergeDailyWrapUps(
+  local: DailyWrapUpEntry[],
+  remote: DailyWrapUpEntry[],
+  deletedIds?: Record<string, string>
+): { merged: DailyWrapUpEntry[]; pulledChanges: number } {
+  const localMap = new Map(local.map((item) => [item.dateKey, item]));
+  const remoteMap = new Map(remote.map((item) => [item.dateKey, item]));
+  const allKeys = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
+  const merged: DailyWrapUpEntry[] = [];
+  let pulledChanges = 0;
+
+  for (const dateKey of allKeys) {
+    const loc = localMap.get(dateKey);
+    const rem = remoteMap.get(dateKey);
+    const deletedAt = deletedIds?.[dateKey] || '';
+    const locTs = loc ? loc.updatedAt || loc.savedAt || '' : '';
+    const remTs = rem ? rem.updatedAt || rem.savedAt || '' : '';
+    const newestTs = locTs >= remTs ? locTs : remTs;
+
+    if (deletedAt && (!newestTs || deletedAt >= newestTs)) {
+      if (loc) pulledChanges += 1;
+      continue;
+    }
+
+    if (loc && !rem) {
+      merged.push(loc);
+    } else if (!loc && rem) {
+      merged.push(rem);
+      pulledChanges += 1;
+    } else if (loc && rem) {
+      if (remTs > locTs) {
+        merged.push(rem);
+        pulledChanges += 1;
+      } else {
+        merged.push(loc);
+      }
+    }
+  }
+
+  merged.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+  return {
+    merged: merged.slice(0, MAX_DAILY_WRAPUPS),
+    pulledChanges,
+  };
+}
+
 /**
  * Two-way smart merge of AI learning, meeting minutes, BDT finance data, and app preferences
  * during Auto Sync / Sync JSON.
@@ -685,6 +764,33 @@ export function mergeAiMemoryFromBackup(
         if (chosenUpdatedAt) saveStoredCategoryBudgetsUpdatedAt(chosenUpdatedAt);
         totalPulled += pulledChanges;
         financeUpdated = true;
+      }
+    }
+  }
+
+  // Merge Daily Wrap-Up Journal entries & deletion tombstones
+  const localWrapUpDeleted = getStoredDailyWrapUpDeletedIds();
+  const remoteWrapUpDeleted =
+    parsed.dailyWrapUpDeletedIds !== undefined
+      ? sanitizeDailyWrapUpDeletedIds(parsed.dailyWrapUpDeletedIds) || {}
+      : {};
+  const mergedWrapUpDeletedRes = mergeDeletedIdMaps(localWrapUpDeleted, remoteWrapUpDeleted);
+  if (mergedWrapUpDeletedRes.changed) {
+    saveStoredDailyWrapUpDeletedIds(mergedWrapUpDeletedRes.merged, { silent: true });
+  }
+
+  if (parsed.dailyWrapUps !== undefined) {
+    const remoteWrapUps = sanitizeDailyWrapUpsList(parsed.dailyWrapUps);
+    if (remoteWrapUps) {
+      const localWrapUps = getStoredDailyWrapUps();
+      const { merged, pulledChanges } = mergeDailyWrapUps(
+        localWrapUps,
+        remoteWrapUps,
+        mergedWrapUpDeletedRes.merged
+      );
+      if (pulledChanges > 0) {
+        saveStoredDailyWrapUps(merged, { silent: true });
+        totalPulled += pulledChanges;
       }
     }
   }

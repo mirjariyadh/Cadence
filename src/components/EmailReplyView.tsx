@@ -42,13 +42,21 @@ import {
   type UserStyleProfile,
 } from '../lib/geminiEmailService';
 
+import { buildCheckInInstruction } from '../lib/productivityUtils';
+import type { CheckInDraftRequest } from '../types/models';
+
 interface EmailReplyViewProps {
   selectedProjectId: string | 'all';
   onOpenSettings: () => void;
+  checkInRequest?: CheckInDraftRequest | null;
 }
 
-export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReplyViewProps) {
-  const { clients, projects } = useWorkspace();
+export function EmailReplyView({
+  selectedProjectId,
+  onOpenSettings,
+  checkInRequest,
+}: EmailReplyViewProps) {
+  const { clients, projects, touchProjectActivity } = useWorkspace();
 
   const [manualContextProjectId, setManualContextProjectId] = useState<string>('');
   const [clientMessage, setClientMessage] = useState('');
@@ -85,6 +93,28 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
   const lastGeneratedBaselineRef = useRef<string>('');
   const lastRecordedCopyTextRef = useRef<string>('');
   const backgroundLearnInFlightRef = useRef<boolean>(false);
+  const lastHandledCheckInNonceRef = useRef<number>(0);
+
+  // Pre-load brief first-person check-in draft when triggered from a stale project header
+  useEffect(() => {
+    if (!checkInRequest || checkInRequest.nonce === lastHandledCheckInNonceRef.current) return;
+    lastHandledCheckInNonceRef.current = checkInRequest.nonce;
+    setSelectedIntent('custom');
+    setClientMessage('');
+    setCustomInstruction(
+      buildCheckInInstruction({
+        clientName: checkInRequest.clientName,
+        projectName: checkInRequest.projectName,
+        daysSinceActivity: checkInRequest.daysSinceActivity,
+      })
+    );
+    setGeneratedReply('');
+    setErrorBanner(null);
+    setCopied(false);
+    window.requestAnimationFrame(() => {
+      customInputRef.current?.focus();
+    });
+  }, [checkInRequest]);
 
   // Sync local API key / signature / style state when Settings modal saves or another tab updates storage
   useEffect(() => {
@@ -210,17 +240,17 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
         customInputRef.current?.focus();
         return;
       }
+    } else if (selectedIntent === 'custom') {
+      if (!customInstruction.trim()) {
+        setErrorBanner({
+          message: 'Add your custom instruction or rough notes below so Gemini knows what to write.',
+        });
+        customInputRef.current?.focus();
+        return;
+      }
     } else {
       if (!clientMessage.trim()) {
         setErrorBanner({ message: 'Paste the client email or message first.' });
-        return;
-      }
-
-      if (selectedIntent === 'custom' && !customInstruction.trim()) {
-        setErrorBanner({
-          message: 'Add your custom instruction or rough notes below so Gemini knows what to reply.',
-        });
-        customInputRef.current?.focus();
         return;
       }
     }
@@ -251,6 +281,10 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
       setGeneratedReply(reply);
       lastGeneratedBaselineRef.current = reply;
       lastRecordedCopyTextRef.current = '';
+
+      if (activeContextProject) {
+        touchProjectActivity(activeContextProject.id);
+      }
 
       window.requestAnimationFrame(() => {
         outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -354,6 +388,10 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
         projectName: activeContextProject?.name || undefined,
         text: finalizedText,
       });
+    }
+
+    if (activeContextProject) {
+      touchProjectActivity(activeContextProject.id);
     }
 
     // 2. Save to self-learning writing style profile and silently analyze every 3rd copy
@@ -553,7 +591,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
               htmlFor="client-email-input"
               className="text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              {selectedIntent === 'rewrite_polish'
+              {selectedIntent === 'rewrite_polish' || selectedIntent === 'custom'
                 ? 'Paste Client Email / Message (Optional)'
                 : 'Paste Client Email / Message'}
             </label>
@@ -804,7 +842,7 @@ export function EmailReplyView({ selectedProjectId, onOpenSettings }: EmailReply
               type="button"
               disabled={
                 isBusy ||
-                (selectedIntent === 'rewrite_polish'
+                (selectedIntent === 'rewrite_polish' || selectedIntent === 'custom'
                   ? !customInstruction.trim()
                   : !clientMessage.trim())
               }

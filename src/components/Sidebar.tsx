@@ -8,6 +8,7 @@ import {
   Check,
   ChevronRight,
   Layers,
+  Minus,
   Moon,
   Pencil,
   Plus,
@@ -20,7 +21,14 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { formatDecimalHours, getDeadlineMeta } from '../lib/formatters';
+import { getAllClientReplyHistory } from '../lib/geminiEmailService';
 import { resolveBackupFileName } from '../lib/localStorageService';
+import {
+  CLIENT_TIME_ZONE_OPTIONS,
+  getClientLocalTimeInfo,
+  getProjectStalenessInfo,
+  stepTimeZoneByHours,
+} from '../lib/productivityUtils';
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
@@ -31,6 +39,8 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   selectedProjectId: string | 'all';
+  selectedClientId: string | null;
+  onSelectClient: (clientId: string | null) => void;
   onSelectTab: (tab: WorkspaceTab) => void;
   onSelectProject: (projectId: string | 'all') => void;
   onOpenSettings: () => void;
@@ -40,6 +50,8 @@ interface SidebarProps {
 
 export function Sidebar({
   selectedProjectId,
+  selectedClientId,
+  onSelectClient,
   onSelectTab,
   onSelectProject,
   onOpenSettings,
@@ -56,7 +68,7 @@ export function Sidebar({
     elapsedSeconds,
     syncingJson,
     createClient,
-    renameClient,
+    updateClient,
     reorderClients,
     deleteClient,
     createProject,
@@ -92,23 +104,28 @@ export function Sidebar({
     });
   };
 
-  // Drill-down navigation state: null = Clients list, string = Active Client's Projects view
-  const [activeClientId, setActiveClientId] = useState<string | null>(null);
+  // Drill-down navigation state synced with App.tsx so header shows live client local time
+  const activeClientId = selectedClientId;
+  const setActiveClientId = onSelectClient;
   const [viewingArchived, setViewingArchived] = useState(false);
 
   // Inline delete confirmation state (no browser confirm popups)
   const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
 
-  // Inline rename state for clients & projects
+  // Inline edit state for clients (name + timeZone + weeklyHourCap) & projects
   const [editingClientId, setEditingClientId] = useState<string | null>(null);
   const [editingClientName, setEditingClientName] = useState('');
+  const [editingClientTimeZone, setEditingClientTimeZone] = useState('');
+  const [editingClientWeeklyCap, setEditingClientWeeklyCap] = useState('');
   const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
   const [editingProjectName, setEditingProjectName] = useState('');
 
   // Inline client creation state
   const [addingClient, setAddingClient] = useState(false);
   const [newClientName, setNewClientName] = useState('');
+  const [newClientTimeZone, setNewClientTimeZone] = useState('');
+  const [newClientWeeklyCap, setNewClientWeeklyCap] = useState('');
 
   // Inline project creation state (inside Active Client view)
   const [addingProject, setAddingProject] = useState(false);
@@ -117,6 +134,19 @@ export function Sidebar({
   const [newProjBillingType, setNewProjBillingType] = useState<BillingType>('fixed');
   const [newProjAmount, setNewProjAmount] = useState('1500');
   const [newProjDeadline, setNewProjDeadline] = useState('');
+  const [newProjWeeklyCap, setNewProjWeeklyCap] = useState('');
+
+  // Refresh stale-project indicators when email replies or storage updates
+  const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setReplyHistoryVersion((v) => v + 1);
+    window.addEventListener('cadence:email-settings-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('cadence:email-settings-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -176,6 +206,8 @@ export function Sidebar({
     const groups = clients.map((client) => ({
       id: client.id,
       name: client.name,
+      timeZone: client.timeZone || '',
+      weeklyHourCap: client.weeklyHourCap,
       projects: activeByClientId.get(client.id) || [],
       archivedProjects: archivedByClientId.get(client.id) || [],
     }));
@@ -184,6 +216,8 @@ export function Sidebar({
       groups.push({
         id: '__unassigned__',
         name: 'Personal',
+        timeZone: '',
+        weeklyHourCap: undefined,
         projects: unassignedActive,
         archivedProjects: unassignedArchived,
       });
@@ -191,6 +225,27 @@ export function Sidebar({
 
     return groups;
   }, [clients, projects]);
+
+  // Compute stale active projects (no logged activity or email reply for 3+ days)
+  const staleProjectMap = useMemo(() => {
+    void replyHistoryVersion;
+    const replyHistory = getAllClientReplyHistory();
+    const map = new Map<string, number>();
+    const nowMs = Date.now();
+    for (const proj of activeProjects) {
+      const info = getProjectStalenessInfo({
+        project: proj,
+        timeEntries,
+        activeTimer,
+        clientReplyHistory: replyHistory,
+        nowMs,
+      });
+      if (info.isStale) {
+        map.set(proj.id, info.daysSinceActivity);
+      }
+    }
+    return map;
+  }, [activeProjects, timeEntries, activeTimer, replyHistoryVersion]);
 
   const activeClientGroup = useMemo(
     () => clientGroups.find((g) => g.id === activeClientId) || null,
@@ -203,7 +258,7 @@ export function Sidebar({
       setActiveClientId(null);
       setAddingProject(false);
     }
-  }, [activeClientId, clientGroups]);
+  }, [activeClientId, clientGroups, setActiveClientId]);
 
   // Return to Clients list automatically if all archived projects are restored or deleted
   useEffect(() => {
@@ -216,8 +271,16 @@ export function Sidebar({
     e.preventDefault();
     const cleaned = newClientName.trim();
     if (!cleaned) return;
-    const clientId = await createClient(cleaned);
+    const parsedCap = parseFloat(newClientWeeklyCap);
+    const weeklyHourCap =
+      Number.isFinite(parsedCap) && parsedCap > 0 ? Math.min(168, parsedCap) : undefined;
+    const clientId = await createClient(cleaned, {
+      timeZone: newClientTimeZone || undefined,
+      weeklyHourCap,
+    });
     setNewClientName('');
+    setNewClientTimeZone('');
+    setNewClientWeeklyCap('');
     setAddingClient(false);
     // Drill straight into the new client so the user can add its first project immediately
     setActiveClientId(clientId);
@@ -226,6 +289,7 @@ export function Sidebar({
     setNewProjBillingType('fixed');
     setNewProjAmount('1500');
     setNewProjDeadline('');
+    setNewProjWeeklyCap('');
   };
 
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -236,6 +300,9 @@ export function Sidebar({
 
     const color = PROJECT_PALETTE[newProjColorIndex % PROJECT_PALETTE.length];
     const parsedAmount = Math.max(0, parseFloat(newProjAmount) || 0);
+    const parsedCap = parseFloat(newProjWeeklyCap);
+    const weeklyHourCap =
+      Number.isFinite(parsedCap) && parsedCap > 0 ? Math.min(168, parsedCap) : undefined;
 
     const id = await createProject({
       name: cleaned,
@@ -246,11 +313,13 @@ export function Sidebar({
       hourlyRate: newProjBillingType === 'hourly' ? parsedAmount : 0,
       fixedAmount: newProjBillingType === 'fixed' ? parsedAmount : 0,
       budgetHours: 0,
+      weeklyHourCap,
       deadline: newProjDeadline,
     });
 
     setNewProjName('');
     setNewProjDeadline('');
+    setNewProjWeeklyCap('');
     setNewProjColorIndex((i) => (i + 1) % PROJECT_PALETTE.length);
     setAddingProject(false);
     onSelectProject(id);
@@ -262,9 +331,22 @@ export function Sidebar({
     e.preventDefault();
     const cleaned = editingClientName.trim();
     if (!cleaned) return;
-    await renameClient(clientId, cleaned);
+    const parsedCap = parseFloat(editingClientWeeklyCap);
+    const weeklyHourCap =
+      editingClientWeeklyCap.trim() === ''
+        ? null
+        : Number.isFinite(parsedCap) && parsedCap > 0
+          ? Math.min(168, parsedCap)
+          : null;
+    await updateClient(clientId, {
+      name: cleaned,
+      timeZone: editingClientTimeZone,
+      weeklyHourCap,
+    });
     setEditingClientId(null);
     setEditingClientName('');
+    setEditingClientTimeZone('');
+    setEditingClientWeeklyCap('');
   };
 
   const managedClientIds = useMemo(
@@ -301,6 +383,75 @@ export function Sidebar({
     });
     setEditingProjectId(null);
     setEditingProjectName('');
+  };
+
+  const renderTimeZonePicker = (
+    value: string,
+    onChange: (next: string) => void,
+    ariaLabel: string
+  ) => {
+    const hasCustomLegacyValue =
+      Boolean(value) && !CLIENT_TIME_ZONE_OPTIONS.some((tz) => tz.value === value);
+    const preview = value ? getClientLocalTimeInfo(value) : null;
+
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onChange(stepTimeZoneByHours(value, -1))}
+            title="Decrease by 1 hour"
+            aria-label="Decrease time zone by 1 hour"
+            className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-slate-50 dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] transition-colors shrink-0"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <select
+            aria-label={ariaLabel}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="flex-1 min-w-0 h-7 px-1.5 text-[11px] font-mono bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+          >
+            <option value="">Time Zone (UTC ±h)</option>
+            {hasCustomLegacyValue && <option value={value}>{value}</option>}
+            {CLIENT_TIME_ZONE_OPTIONS.map((tz) => (
+              <option key={tz.value} value={tz.value}>
+                {tz.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => onChange(stepTimeZoneByHours(value, 1))}
+            title="Increase by 1 hour"
+            aria-label="Increase time zone by 1 hour"
+            className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-slate-50 dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] transition-colors shrink-0"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
+        {preview && (
+          <div className="flex items-center justify-between px-1 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  preview.isBusinessHours ? 'bg-emerald-500' : 'bg-amber-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{preview.formattedTime}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              className="font-sans text-[10px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const content = (
@@ -531,12 +682,41 @@ export function Sidebar({
                   placeholder="Client name..."
                   className="w-full text-xs bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
                 />
+                {renderTimeZonePicker(
+                  newClientTimeZone,
+                  setNewClientTimeZone,
+                  'Client time zone (UTC +/- hour)'
+                )}
+                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
+                  <label
+                    htmlFor="sidebar-new-client-cap"
+                    className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                  >
+                    Weekly Cap <span className="opacity-65">(opt)</span>
+                  </label>
+                  <div className="inline-flex items-center gap-0.5">
+                    <input
+                      id="sidebar-new-client-cap"
+                      type="number"
+                      min="0"
+                      max="168"
+                      step="0.5"
+                      value={newClientWeeklyCap}
+                      onChange={(e) => setNewClientWeeklyCap(e.target.value)}
+                      placeholder="—"
+                      className="w-12 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="text-[10px] text-slate-400">h/w</span>
+                  </div>
+                </div>
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setAddingClient(false);
                       setNewClientName('');
+                      setNewClientTimeZone('');
+                      setNewClientWeeklyCap('');
                     }}
                     className="px-2 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
                   >
@@ -566,6 +746,7 @@ export function Sidebar({
                   const hasActiveTimer = group.projects.some(
                     (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
                   );
+                  const hasStaleProject = group.projects.some((p) => staleProjectMap.has(p.id));
                   const isConfirmingDelete = confirmDeleteClientId === group.id;
                   const isEditingThisClient = editingClientId === group.id;
                   const canManageClient = group.id !== '__unassigned__';
@@ -579,42 +760,65 @@ export function Sidebar({
                       {isEditingThisClient ? (
                         <form
                           onSubmit={(e) => void handleSaveClientRename(e, group.id)}
-                          className="p-1.5 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] flex items-center gap-1"
+                          className="p-2 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] space-y-1.5"
                         >
-                          <input
-                            type="text"
-                            autoFocus
-                            maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                            value={editingClientName}
-                            onChange={(e) => setEditingClientName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Escape') {
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                              value={editingClientName}
+                              onChange={(e) => setEditingClientName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  setEditingClientId(null);
+                                  setEditingClientName('');
+                                }
+                              }}
+                              aria-label="Edit client name"
+                              className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={!editingClientName.trim()}
+                              aria-label="Save client settings"
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
                                 setEditingClientId(null);
                                 setEditingClientName('');
-                              }
-                            }}
-                            aria-label="Edit client name"
-                            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
-                          />
-                          <button
-                            type="submit"
-                            disabled={!editingClientName.trim()}
-                            aria-label="Save client name"
-                            className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingClientId(null);
-                              setEditingClientName('');
-                            }}
-                            aria-label="Cancel client rename"
-                            className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
+                              }}
+                              aria-label="Cancel client edit"
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {renderTimeZonePicker(
+                            editingClientTimeZone,
+                            setEditingClientTimeZone,
+                            'Edit client time zone (UTC +/- hour)'
+                          )}
+                          <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded px-1.5 py-0.5">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Weekly Cap (h)
+                            </span>
+                            <input
+                              type="number"
+                              min="0"
+                              max="168"
+                              step="0.5"
+                              value={editingClientWeeklyCap}
+                              onChange={(e) => setEditingClientWeeklyCap(e.target.value)}
+                              placeholder="None"
+                              aria-label="Edit client weekly hour cap"
+                              className="w-14 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                          </div>
                         </form>
                       ) : (
                         <div
@@ -641,10 +845,17 @@ export function Sidebar({
                                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                   hasActiveTimer
                                     ? 'bg-blue-500'
-                                    : hasSelectedProject
-                                    ? 'bg-slate-400 dark:bg-slate-400'
-                                    : 'bg-slate-300 dark:bg-slate-700'
+                                    : hasStaleProject
+                                      ? 'bg-amber-400'
+                                      : hasSelectedProject
+                                        ? 'bg-slate-400 dark:bg-slate-400'
+                                        : 'bg-slate-300 dark:bg-slate-700'
                                 }`}
+                                title={
+                                  hasStaleProject && !hasActiveTimer
+                                    ? 'Has an active project with 3+ days no activity'
+                                    : undefined
+                                }
                                 aria-hidden="true"
                               />
                               <span className="text-[13px] font-medium truncate">
@@ -697,9 +908,13 @@ export function Sidebar({
                                     setConfirmDeleteClientId(null);
                                     setEditingClientId(group.id);
                                     setEditingClientName(group.name);
+                                    setEditingClientTimeZone(group.timeZone || '');
+                                    setEditingClientWeeklyCap(
+                                      group.weeklyHourCap ? String(group.weeklyHourCap) : ''
+                                    );
                                   }}
-                                  aria-label={`Rename client ${group.name}`}
-                                  title={`Rename ${group.name}`}
+                                  aria-label={`Edit client ${group.name}`}
+                                  title={`Edit ${group.name} (Name, Time Zone, Cap)`}
                                   className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
                                 >
                                   <Pencil className="w-3 h-3" />
@@ -805,42 +1020,65 @@ export function Sidebar({
             {editingClientId === activeClientGroup.id ? (
               <form
                 onSubmit={(e) => void handleSaveClientRename(e, activeClientGroup.id)}
-                className="mb-3 p-1.5 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] flex items-center gap-1"
+                className="mb-3 p-2 rounded-md bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] space-y-1.5"
               >
-                <input
-                  type="text"
-                  autoFocus
-                  maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                  value={editingClientName}
-                  onChange={(e) => setEditingClientName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    autoFocus
+                    maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
+                    value={editingClientName}
+                    onChange={(e) => setEditingClientName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setEditingClientId(null);
+                        setEditingClientName('');
+                      }
+                    }}
+                    aria-label="Edit client name"
+                    className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!editingClientName.trim()}
+                    aria-label="Save client settings"
+                    className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
                       setEditingClientId(null);
                       setEditingClientName('');
-                    }
-                  }}
-                  aria-label="Edit client name"
-                  className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={!editingClientName.trim()}
-                  aria-label="Save client name"
-                  className="w-6 h-6 inline-flex items-center justify-center rounded text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 disabled:opacity-40 shrink-0"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingClientId(null);
-                    setEditingClientName('');
-                  }}
-                  aria-label="Cancel client rename"
-                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                    }}
+                    aria-label="Cancel client edit"
+                    className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {renderTimeZonePicker(
+                  editingClientTimeZone,
+                  setEditingClientTimeZone,
+                  'Edit client time zone (UTC +/- hour)'
+                )}
+                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded px-1.5 py-0.5">
+                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                    Weekly Cap (h)
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="168"
+                    step="0.5"
+                    value={editingClientWeeklyCap}
+                    onChange={(e) => setEditingClientWeeklyCap(e.target.value)}
+                    placeholder="None"
+                    aria-label="Edit client weekly hour cap"
+                    className="w-14 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                </div>
               </form>
             ) : (
               <div className="px-2.5 mb-2.5 flex items-center justify-between gap-1">
@@ -856,6 +1094,7 @@ export function Sidebar({
                       setNewProjBillingType('fixed');
                       setNewProjAmount('1500');
                       setNewProjDeadline('');
+                      setNewProjWeeklyCap('');
                     }}
                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
                   >
@@ -870,9 +1109,15 @@ export function Sidebar({
                           setConfirmDeleteClientId(null);
                           setEditingClientId(activeClientGroup.id);
                           setEditingClientName(activeClientGroup.name);
+                          setEditingClientTimeZone(activeClientGroup.timeZone || '');
+                          setEditingClientWeeklyCap(
+                            activeClientGroup.weeklyHourCap
+                              ? String(activeClientGroup.weeklyHourCap)
+                              : ''
+                          );
                         }}
-                        aria-label={`Rename client ${activeClientGroup.name}`}
-                        title={`Rename ${activeClientGroup.name}`}
+                        aria-label={`Edit client ${activeClientGroup.name}`}
+                        title={`Edit ${activeClientGroup.name} (Name, Time Zone, Cap)`}
                         className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors"
                       >
                         <Pencil className="w-3 h-3" />
@@ -1025,6 +1270,29 @@ export function Sidebar({
                   />
                 </div>
 
+                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
+                  <label
+                    htmlFor="sidebar-new-proj-cap"
+                    className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                  >
+                    Weekly Cap <span className="opacity-65">(opt)</span>
+                  </label>
+                  <div className="inline-flex items-center gap-0.5">
+                    <input
+                      id="sidebar-new-proj-cap"
+                      type="number"
+                      min="0"
+                      max="168"
+                      step="0.5"
+                      value={newProjWeeklyCap}
+                      onChange={(e) => setNewProjWeeklyCap(e.target.value)}
+                      placeholder="—"
+                      className="w-12 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="text-[10px] text-slate-400">h/w</span>
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-end gap-1.5">
                   <button
                     type="button"
@@ -1065,6 +1333,7 @@ export function Sidebar({
                   const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
                   const isEditingThisProject = editingProjectId === project.id;
                   const deadlineMeta = getDeadlineMeta(project.deadline, false);
+                  const staleDays = staleProjectMap.get(project.id) || 0;
 
                   return (
                     <li key={project.id}>
@@ -1133,8 +1402,17 @@ export function Sidebar({
                                 aria-hidden="true"
                               />
                               <span className="min-w-0">
-                                <span className="block text-[13px] font-medium truncate">
-                                  {project.name}
+                                <span className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-[13px] font-medium truncate">
+                                    {project.name}
+                                  </span>
+                                  {staleDays > 0 && (
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                                      title={`No activity or reply for ${staleDays} days`}
+                                      aria-label={`No activity or reply for ${staleDays} days`}
+                                    />
+                                  )}
                                 </span>
                                 {deadlineMeta && (
                                   <span

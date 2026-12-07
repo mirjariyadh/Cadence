@@ -4,13 +4,16 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Calendar,
   Check,
   CheckCircle2,
   ChevronRight,
   Circle,
   DollarSign,
+  Gauge,
   Keyboard,
+  Mail,
   MousePointer2,
   MousePointerClick,
   Pause,
@@ -20,6 +23,7 @@ import {
   Plus,
   RotateCcw,
   Square,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
@@ -38,9 +42,15 @@ import {
   toDateKey,
 } from '../lib/formatters';
 import {
+  computeWeeklyCapProgress,
+  getProjectStalenessInfo,
+  resolveClientForProject,
+} from '../lib/productivityUtils';
+import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
   type BillingType,
+  type CheckInDraftRequest,
   type Task,
   type TimeEntry,
   type TimerMode,
@@ -52,6 +62,8 @@ interface FocusWorkspaceViewProps {
   onOpenManualEntry: (entry?: TimeEntry | null) => void;
   onOpenPopoutOverlay: () => void;
   isPopoutOpen: boolean;
+  onOpenWrapUp: () => void;
+  onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
 }
 
 const ESTIMATE_OPTIONS = [
@@ -70,6 +82,8 @@ export function FocusWorkspaceView({
   onOpenManualEntry,
   onOpenPopoutOverlay,
   isPopoutOpen,
+  onOpenWrapUp,
+  onDraftCheckIn,
 }: FocusWorkspaceViewProps) {
   const {
     settings,
@@ -83,6 +97,7 @@ export function FocusWorkspaceView({
     startTimer,
     pauseTimer,
     resumeTimer,
+    toggleAutoPauseIdle,
     updateLiveTimer,
     stopAndSaveTimer,
     discardTimer,
@@ -90,6 +105,7 @@ export function FocusWorkspaceView({
     createProject,
     updateProject,
     updateProjectDeadline,
+    updateProjectWeeklyCap,
     toggleProjectStatus,
     deleteProject,
     createTask,
@@ -129,7 +145,20 @@ export function FocusWorkspaceView({
   const [editClientTitleValue, setEditClientTitleValue] = useState('');
   const [editingDeadline, setEditingDeadline] = useState(false);
   const [editDeadlineValue, setEditDeadlineValue] = useState('');
+  const [editingWeeklyCap, setEditingWeeklyCap] = useState(false);
+  const [editWeeklyCapValue, setEditWeeklyCapValue] = useState('');
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
+  const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setReplyHistoryVersion((v) => v + 1);
+    window.addEventListener('cadence:email-settings-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('cadence:email-settings-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
 
   // Filters when viewing "All Projects"
   const [allClientFilter, setAllClientFilter] = useState<string>('all');
@@ -214,9 +243,46 @@ export function FocusWorkspaceView({
     setEditingProjectTitle(false);
     setEditingClientTitle(false);
     setEditingDeadline(false);
+    setEditingWeeklyCap(false);
     setEditingTaskId(null);
     setConfirmDeleteProject(false);
   }, [selectedProject?.id]);
+
+  const selectedProjectClient = useMemo(
+    () => resolveClientForProject(selectedProject, clients),
+    [selectedProject, clients]
+  );
+
+  const weeklyCapProgress = useMemo(() => {
+    if (!selectedProject) return null;
+    return computeWeeklyCapProgress({
+      project: selectedProject,
+      client: selectedProjectClient,
+      projects,
+      timeEntries,
+      activeTimer,
+      elapsedSeconds,
+      workweekStart: settings.workweekStart,
+    });
+  }, [
+    selectedProject,
+    selectedProjectClient,
+    projects,
+    timeEntries,
+    activeTimer,
+    elapsedSeconds,
+    settings.workweekStart,
+  ]);
+
+  const selectedProjectStaleness = useMemo(() => {
+    void replyHistoryVersion;
+    if (!selectedProject) return null;
+    return getProjectStalenessInfo({
+      project: selectedProject,
+      timeEntries,
+      activeTimer,
+    });
+  }, [selectedProject, timeEntries, activeTimer, replyHistoryVersion]);
 
   // Keep local mode toggle synced with active timer
   const currentMode: 'stopwatch' | 'focus_25' =
@@ -549,6 +615,23 @@ export function FocusWorkspaceView({
     setEditingDeadline(false);
   };
 
+  const handleSaveWeeklyCap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProject) return;
+    const trimmed = editWeeklyCapValue.trim();
+    const parsed = parseFloat(trimmed);
+    const nextCap = trimmed === '' || !Number.isFinite(parsed) || parsed <= 0 ? null : Math.min(168, parsed);
+    await updateProjectWeeklyCap(selectedProject.id, nextCap);
+    setEditingWeeklyCap(false);
+  };
+
+  const handleClearWeeklyCap = async () => {
+    if (!selectedProject) return;
+    await updateProjectWeeklyCap(selectedProject.id, null);
+    setEditWeeklyCapValue('');
+    setEditingWeeklyCap(false);
+  };
+
   const handleCreateFirstProject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firstProjName.trim()) return;
@@ -614,19 +697,43 @@ export function FocusWorkspaceView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenPopoutOverlay}
-            title={isPopoutOpen ? 'Mini timer open' : 'Float mini timer'}
-            aria-label="Float mini timer"
-            className={`p-1.5 rounded-md transition-colors ${
-              isPopoutOpen
-                ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10'
-                : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.05]'
-            }`}
-          >
-            <PictureInPicture2 className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => void toggleAutoPauseIdle()}
+              title={
+                settings.autoPauseIdleEnabled
+                  ? 'Auto-Pause 1m: ON (pauses timer after 1m system idle; click to disable during renders/exports)'
+                  : 'Auto-Pause 1m: OFF (click to enable 1m system idle auto-pause)'
+              }
+              aria-pressed={settings.autoPauseIdleEnabled}
+              aria-label={`Auto-Pause 1m: ${settings.autoPauseIdleEnabled ? 'ON' : 'OFF'}`}
+              className={`h-7 px-1.5 inline-flex items-center gap-1 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                settings.autoPauseIdleEnabled
+                  ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 border-blue-200/70 dark:border-blue-500/25'
+                  : 'text-slate-400 dark:text-slate-500 bg-transparent border-transparent hover:text-slate-700 dark:hover:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              <Timer className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono tabular-nums">
+                1m {settings.autoPauseIdleEnabled ? 'ON' : 'OFF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenPopoutOverlay}
+              title={isPopoutOpen ? 'Mini timer open' : 'Float mini timer'}
+              aria-label="Float mini timer"
+              className={`p-1.5 rounded-md transition-colors ${
+                isPopoutOpen
+                  ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10'
+                  : 'text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Crisp Digital Timer Display */}
@@ -640,6 +747,15 @@ export function FocusWorkspaceView({
           >
             {displayedClock}
           </div>
+
+          {activeTimer?.autoPausedIdle && (
+            <div className="mt-2.5 flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                <span>Auto-Paused · Idle</span>
+              </span>
+            </div>
+          )}
 
           {currentMode === 'focus_25' && activeTimer && (
             <div className="mt-4 h-1 w-full bg-slate-200/80 dark:bg-white/[0.07] rounded-full overflow-hidden">
@@ -1042,13 +1158,23 @@ export function FocusWorkspaceView({
                     All Projects
                   </h1>
                 </div>
-                <div className="text-right shrink-0">
-                  <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
-                    {formatDecimalHours(selectedProjectTotalSeconds, 2)}
-                  </span>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {openTasks.length} open {openTasks.length === 1 ? 'task' : 'tasks'}
-                  </p>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onOpenWrapUp}
+                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#12151D] hover:bg-slate-100 dark:hover:bg-white/[0.07] border border-slate-200/90 dark:border-white/[0.09] rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>Daily Wrap-Up</span>
+                  </button>
+                  <div className="text-right">
+                    <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+                      {formatDecimalHours(selectedProjectTotalSeconds, 2)}
+                    </span>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {openTasks.length} open {openTasks.length === 1 ? 'task' : 'tasks'}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -1219,7 +1345,35 @@ export function FocusWorkspaceView({
 
               {!editingProjectTitle &&
                 (!confirmDeleteProject ? (
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {selectedProjectStaleness?.isStale && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDraftCheckIn({
+                            projectId: selectedProject.id,
+                            projectName: selectedProject.name,
+                            clientName:
+                              selectedProjectClient?.name || selectedProject.client || '',
+                            daysSinceActivity: selectedProjectStaleness.daysSinceActivity,
+                          })
+                        }
+                        title={`No activity or reply for ${selectedProjectStaleness.daysSinceActivity} days — draft a quick check-in`}
+                        className="inline-flex items-center gap-1.5 h-7 px-2.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <Mail className="w-3.5 h-3.5 shrink-0" />
+                        <span>Draft Check-In</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenWrapUp}
+                      title="Open today's end-of-day digest"
+                      className="inline-flex items-center gap-1.5 h-7 px-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <span className="hidden sm:inline">Daily Wrap-Up</span>
+                    </button>
                     {selectedProject.status === 'active' ? (
                       <button
                         type="button"
@@ -1446,6 +1600,112 @@ export function FocusWorkspaceView({
                     </button>
                   );
                 })()}
+
+                <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
+                  |
+                </span>
+
+                {/* Compact Weekly Hour Cap Progress Bar & Inline Editor */}
+                {editingWeeklyCap ? (
+                  <form
+                    onSubmit={(e) => void handleSaveWeeklyCap(e)}
+                    className="inline-flex flex-wrap items-center gap-1.5"
+                  >
+                    <div className="inline-flex items-center h-7 px-2 bg-white dark:bg-[#12151D] border border-slate-300 dark:border-white/[0.15] rounded-md">
+                      <input
+                        type="number"
+                        min="0"
+                        max="168"
+                        step="0.5"
+                        autoFocus
+                        aria-label="Weekly hour cap"
+                        placeholder="20"
+                        value={editWeeklyCapValue}
+                        onChange={(e) => setEditWeeklyCapValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') setEditingWeeklyCap(false);
+                        }}
+                        className="w-12 text-right font-mono tabular-nums text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="ml-1 text-[11px] text-slate-400">h/wk</span>
+                    </div>
+                    <button
+                      type="submit"
+                      className="h-7 inline-flex items-center gap-1 px-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>Save</span>
+                    </button>
+                    {selectedProject.weeklyHourCap && (
+                      <button
+                        type="button"
+                        onClick={() => void handleClearWeeklyCap()}
+                        className="h-7 px-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-md transition-colors"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditingWeeklyCap(false)}
+                      aria-label="Cancel weekly cap edit"
+                      className="h-7 px-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : weeklyCapProgress ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditWeeklyCapValue(
+                        selectedProject.weeklyHourCap
+                          ? String(selectedProject.weeklyHourCap)
+                          : String(weeklyCapProgress.capHours)
+                      );
+                      setEditingWeeklyCap(true);
+                    }}
+                    title={`This week: ${weeklyCapProgress.loggedHours.toFixed(1)}h / ${weeklyCapProgress.capHours}h (${Math.round(weeklyCapProgress.percent)}%)${weeklyCapProgress.scope === 'client' ? ' · Client cap' : ''} — click to adjust`}
+                    className="group/cap inline-flex items-center gap-2 hover:opacity-90 transition-opacity"
+                  >
+                    <span
+                      className={`font-mono tabular-nums text-xs font-medium ${
+                        weeklyCapProgress.tone === 'red'
+                          ? 'text-red-600 dark:text-red-400'
+                          : weeklyCapProgress.tone === 'amber'
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {weeklyCapProgress.loggedHours.toFixed(1)}h / {weeklyCapProgress.capHours}h
+                    </span>
+                    <span className="w-20 h-1.5 rounded-full bg-slate-200 dark:bg-white/[0.08] overflow-hidden shrink-0">
+                      <span
+                        className={`block h-full rounded-full transition-all ${
+                          weeklyCapProgress.tone === 'red'
+                            ? 'bg-red-500'
+                            : weeklyCapProgress.tone === 'amber'
+                              ? 'bg-amber-400'
+                              : 'bg-blue-500'
+                        }`}
+                        style={{ width: `${Math.min(100, weeklyCapProgress.percent)}%` }}
+                      />
+                    </span>
+                    <Pencil className="w-3 h-3 opacity-0 group-hover/cap:opacity-100 transition-opacity text-slate-400 dark:text-slate-500" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditWeeklyCapValue('');
+                      setEditingWeeklyCap(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+                  >
+                    <Gauge className="w-3.5 h-3.5" />
+                    <span>Weekly cap</span>
+                  </button>
+                )}
               </div>
             ) : (
               <form

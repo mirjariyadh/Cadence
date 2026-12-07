@@ -75,6 +75,7 @@ export interface UserSettings {
   jsonBackupPath: string; // Optional default folder path for JSON import/export
   jsonBackupFileName: string; // Default JSON backup filename (supports {date})
   jsonAutoSyncEnabled: boolean; // Automatically pull/push JSON backup changes
+  autoPauseIdleEnabled?: boolean; // 1-minute system-wide idle auto-pause (default true)
   createdAt?: string;
   updatedAt?: string;
 }
@@ -83,6 +84,8 @@ export interface Client {
   id: string;
   userId: string;
   name: string;
+  timeZone?: string; // Optional IANA time zone (e.g., America/Chicago)
+  weeklyHourCap?: number; // Optional weekly cap in hours across client projects
   sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -99,6 +102,8 @@ export interface Project {
   hourlyRate: number;
   fixedAmount: number;
   budgetHours: number;
+  weeklyHourCap?: number; // Optional weekly cap in hours (e.g., 20)
+  lastActivityAt?: string; // ISO timestamp of latest logged session or email reply
   deadline?: string; // YYYY-MM-DD or ''
   status: ProjectStatus;
   createdAt?: string;
@@ -157,6 +162,7 @@ export interface ActiveTimer {
   billable: boolean;
   mode: TimerMode;
   isPaused: boolean;
+  autoPausedIdle?: boolean; // True only when paused automatically by 1m idle detection
   startedAtMs: number;
   accumulatedSeconds: number;
   activity?: ActivityMetrics;
@@ -201,6 +207,41 @@ export interface SavedMeetingMinutesRecord {
   nextSteps: string[];
   generatedAt: string;
   updatedAt: string;
+}
+
+export interface DailyWrapUpProjectBreakdown {
+  projectId: string;
+  projectName: string;
+  color: string;
+  seconds: number;
+}
+
+export interface DailyWrapUpCompletedTask {
+  id: string;
+  title: string;
+  projectName: string;
+}
+
+export interface DailyWrapUpEntry {
+  dateKey: string; // YYYY-MM-DD
+  totalActiveSeconds: number;
+  projectBreakdown: DailyWrapUpProjectBreakdown[];
+  completedTasks: DailyWrapUpCompletedTask[];
+  bdtDebitTotal: number;
+  bdtCreditTotal: number;
+  bdtTxCount: number;
+  summaryLines: string[];
+  note?: string;
+  savedAt: string;
+  updatedAt: string;
+}
+
+export interface CheckInDraftRequest {
+  nonce: number;
+  projectId: string;
+  clientName: string;
+  projectName: string;
+  daysSinceActivity: number;
 }
 
 export interface WorkspaceStoreData {
