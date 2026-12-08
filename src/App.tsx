@@ -196,10 +196,28 @@ function WorkspaceShell() {
         tooltip: 'Full-display auto-tracking is off. Click the monitor toggle to enable.',
       };
     }
-    const pendingSuffix =
-      autoTrackerStatus.pendingProjectName && autoTrackerStatus.pendingSwitchRemainingSec > 0
-        ? ` · → ${autoTrackerStatus.pendingProjectName} (${autoTrackerStatus.pendingSwitchRemainingSec}s)`
+
+    // Show a clear live countdown during the 30-second switch buffer so the user sees the detected task change
+    if (
+      autoTrackerStatus.pendingProjectName &&
+      autoTrackerStatus.pendingSwitchRemainingSec > 0
+    ) {
+      const currentDesc = autoTrackerStatus.projectName
+        ? `Currently recording: ${autoTrackerStatus.projectName}${
+            autoTrackerStatus.taskTitle ? ` › ${autoTrackerStatus.taskTitle}` : ''
+          }\n`
         : '';
+      const windowHint = autoTrackerStatus.matchedWindowTitle
+        ? `Detected window: "${autoTrackerStatus.matchedWindowTitle}"`
+        : '30-second switch buffer active';
+      return {
+        dotClass: 'bg-amber-400 animate-pulse',
+        badgeClass:
+          'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+        label: `Switching to ${autoTrackerStatus.pendingProjectName} in ${autoTrackerStatus.pendingSwitchRemainingSec}s...`,
+        tooltip: `${currentDesc}${windowHint}`,
+      };
+    }
 
     if (autoTrackerStatus.mode === 'tracking_project') {
       const target = autoTrackerStatus.taskTitle
@@ -214,36 +232,35 @@ function WorkspaceShell() {
         dotClass: 'bg-emerald-500 animate-pulse',
         badgeClass:
           'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-        label: `Auto-Tracking: ${target}${pendingSuffix}`,
-        tooltip: `${matchHint}${pendingSuffix ? `\n30s switch buffer active${pendingSuffix}` : ''}`,
+        label: `Auto-Tracking: ${target}`,
+        tooltip: matchHint,
       };
     }
     if (autoTrackerStatus.mode === 'tracking_misc') {
       return {
         dotClass: 'bg-sky-500 animate-pulse',
         badgeClass: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-        label: `Auto-Tracking: Misc${pendingSuffix}`,
-        tooltip: `No active project or keyword detected on screen. Logging active PC time under Misc.${
-          pendingSuffix ? `\n30s switch buffer active${pendingSuffix}` : ''
-        }`,
+        label: 'Auto-Tracking: Misc',
+        tooltip:
+          'No active project or keyword detected on screen. Logging active PC time under Misc.',
       };
     }
     if (autoTrackerStatus.mode === 'manual') {
       return {
         dotClass: 'bg-blue-500',
         badgeClass: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300',
-        label: `Manual Timer${pendingSuffix}`,
+        label: 'Manual Timer',
         tooltip:
-          'Manual Focus Watch timer is running. Auto-display tracking will resume once stopped.',
+          'Manual Focus Watch timer is paused. Resume or stop it for auto-display tracking.',
       };
     }
     return {
       dotClass: 'bg-blue-400',
       badgeClass:
         'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141720] text-slate-600 dark:text-[#CBD5E1]',
-      label: `Auto-Track: Watching${pendingSuffix}`,
+      label: 'Auto-Track: Watching',
       tooltip:
-        'Scanning visible display windows every 2 seconds (30s switch buffer, 1m idle guard).',
+        'Scanning visible display windows every 4 seconds (foreground priority, 30s switch buffer, 1m idle guard).',
     };
   }, [autoTrackerStatus, autoDisplayEnabled, activeTimer?.autoPausedIdle]);
 
@@ -348,7 +365,7 @@ function WorkspaceShell() {
                 type="button"
                 onClick={() => setActiveTab('focus')}
                 title={autoStatusMeta.tooltip}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[260px] transition-colors ${autoStatusMeta.badgeClass}`}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}

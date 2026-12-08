@@ -41,8 +41,12 @@ function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
 function haystackMatchesToken(haystack: string, token: string): boolean {
-  const cleanToken = token.trim().toLowerCase();
+  const cleanToken = normalizeWhitespace(token).toLowerCase();
   if (!cleanToken) return false;
 
   // Short tokens (<= 3 chars, like "BIM" or "MEP") require word-boundary matching
@@ -99,8 +103,9 @@ function matchSingleWindow(
   win: CadenceDesktopWindowInfo,
   candidates: MatchCandidate[]
 ): { project: Project; token: string } | null {
-  const title = String(win.title || '').trim();
-  const appName = String(win.appName || '').trim();
+  if (win.isMinimized) return null;
+  const title = normalizeWhitespace(String(win.title || ''));
+  const appName = normalizeWhitespace(String(win.appName || ''));
   if (!title && !appName) return null;
 
   const combined = `${title} ${appName}`.toLowerCase();
@@ -131,23 +136,33 @@ export function matchDisplayToProject(
   clients: Client[]
 ): DisplayProjectMatch {
   const candidates = buildCandidates(projects, clients);
+  const visible = Array.isArray(ctx.visibleWindows)
+    ? ctx.visibleWindows.filter((w) => w && !w.isMinimized)
+    : [];
 
-  // 1) Prioritize currently focused window if it matches any active project
-  if (ctx.focusedWindow) {
-    const focusedMatch = matchSingleWindow(ctx.focusedWindow, candidates);
+  // 1) STRICT FOREGROUND PRIORITY: Check the active focused window FIRST.
+  // If it matches an active project's name or matchKeywords, immediately return it
+  // even if another project's window is still open in the background or on another monitor.
+  const activeFocusedWindow =
+    ctx.focusedWindow && !ctx.focusedWindow.isMinimized
+      ? ctx.focusedWindow
+      : visible.find((w) => w.isFocused) || null;
+
+  if (activeFocusedWindow) {
+    const focusedMatch = matchSingleWindow(activeFocusedWindow, candidates);
     if (focusedMatch) {
       return {
         projectId: focusedMatch.project.id,
         isMiscFallback: false,
-        matchedWindowTitle: ctx.focusedWindow.title || ctx.focusedWindow.appName,
+        matchedWindowTitle: activeFocusedWindow.title || activeFocusedWindow.appName,
         matchedKeyword: focusedMatch.token,
         matchedFromFocused: true,
       };
     }
   }
 
-  // 2) Scan ALL visible windows across the entire display (multi-monitor & split-screen)
-  const visible = Array.isArray(ctx.visibleWindows) ? ctx.visibleWindows : [];
+  // 2) Only fall back to scanning other visible non-minimized windows (in Z-order)
+  // if the foreground window did not match any active project.
   for (const win of visible) {
     if (win.isFocused) continue; // Already checked above
     const match = matchSingleWindow(win, candidates);
@@ -164,8 +179,8 @@ export function matchDisplayToProject(
 
   // 3) No active project matched anywhere on display -> fallback to system Misc
   const fallbackTitle =
-    ctx.focusedWindow?.title ||
-    ctx.focusedWindow?.appName ||
+    activeFocusedWindow?.title ||
+    activeFocusedWindow?.appName ||
     visible[0]?.title ||
     'Desktop Activity';
 

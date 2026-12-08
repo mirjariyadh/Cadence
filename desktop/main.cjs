@@ -12,7 +12,7 @@ const {
   shell,
   Tray,
 } = require('electron');
-const { spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -74,10 +74,14 @@ let pendingDesktopActivity = {
 let lastActivityFlushMs = 0;
 let lastActiveTickSec = 0;
 let autoDisplayTrackingEnabled = true;
-let displayScannerChild = null;
-let displayScannerStdoutBuf = '';
 let displayContextInterval = null;
+let isDisplayScanInFlight = false;
+let isScannerHelperCompiling = false;
+let scannerHelperExePath = null;
+let scannerHelperCompileFailed = false;
 let latestDisplaySnapshot = { focusedWindow: null, visibleWindows: [] };
+let lastTrayMenuSignature = '';
+let backupWriteChain = Promise.resolve();
 let lastDesktopInputMs = 0;
 let systemIdlePollInterval = null;
 let lastRealSystemActivityMs = 0;
@@ -801,65 +805,83 @@ function startSystemIdleMonitor(resetClock = false) {
 }
 
 // ============================================================================
-// FULL-DISPLAY MULTI-MONITOR WINDOW SCANNER (2s POLL FOR AUTO-TIME TRACKER)
+// FULL-DISPLAY MULTI-MONITOR WINDOW SCANNER (NON-BLOCKING ASYNC 4s POLL)
 // ============================================================================
+const DISPLAY_SCAN_INTERVAL_MS = 4000;
+const DISPLAY_SCAN_TIMEOUT_MS = 1500;
+const DISPLAY_SCAN_MAX_BUFFER = 512 * 1024;
 
-function handleDisplayScannerLine(rawLine) {
-  const line = String(rawLine || '').trim();
-  if (!line || !line.startsWith('{')) return;
-  try {
-    const parsed = JSON.parse(line);
-    if (!parsed || !Array.isArray(parsed.visibleWindows)) return;
-    const visibleWindows = parsed.visibleWindows
-      .filter((w) => w && typeof w.title === 'string' && w.title.trim())
-      .slice(0, 60)
-      .map((w) => ({
-        title: String(w.title || '').trim().slice(0, 220),
-        appName: String(w.appName || '').trim().slice(0, 80),
-        isFocused: Boolean(w.isFocused),
-      }));
-    const focusedWindow =
-      parsed.focusedWindow && typeof parsed.focusedWindow.title === 'string' && parsed.focusedWindow.title.trim()
-        ? {
-            title: String(parsed.focusedWindow.title || '').trim().slice(0, 220),
-            appName: String(parsed.focusedWindow.appName || '').trim().slice(0, 80),
-            isFocused: true,
-          }
-        : visibleWindows.find((w) => w.isFocused) || null;
-    latestDisplaySnapshot = { focusedWindow, visibleWindows };
-  } catch {
-    // Ignore malformed helper output
-  }
-}
-
-function stopDisplayScannerHelper() {
-  if (displayScannerChild) {
+function parseDisplayScannerOutput(rawOutput) {
+  const text = String(rawOutput || '').trim();
+  if (!text) return null;
+  // Scan lines from bottom in case PowerShell printed any benign preamble
+  const lines = text.split(/\r?\n/).reverse();
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || !line.startsWith('{')) continue;
     try {
-      displayScannerChild.kill();
+      const parsed = JSON.parse(line);
+      if (!parsed || !Array.isArray(parsed.visibleWindows)) continue;
+      const visibleWindows = parsed.visibleWindows
+        .filter((w) => w && typeof w.title === 'string' && w.title.trim())
+        .slice(0, 60)
+        .map((w) => ({
+          title: String(w.title || '').trim().slice(0, 220),
+          appName: String(w.appName || '').trim().slice(0, 80),
+          isFocused: Boolean(w.isFocused),
+        }));
+      const focusedWindow =
+        parsed.focusedWindow &&
+        typeof parsed.focusedWindow.title === 'string' &&
+        parsed.focusedWindow.title.trim()
+          ? {
+              title: String(parsed.focusedWindow.title || '').trim().slice(0, 220),
+              appName: String(parsed.focusedWindow.appName || '').trim().slice(0, 80),
+              isFocused: true,
+            }
+          : visibleWindows.find((w) => w.isFocused) || null;
+      return { focusedWindow, visibleWindows };
     } catch {
-      // Ignore kill errors
+      // Keep scanning previous lines
     }
-    displayScannerChild = null;
   }
-  displayScannerStdoutBuf = '';
+  return null;
 }
 
-function startDisplayScannerHelper() {
-  if (displayScannerChild) return;
+function getWindowsScannerExePath() {
+  if (scannerHelperExePath) return scannerHelperExePath;
+  try {
+    scannerHelperExePath = path.join(app.getPath('userData'), 'cadence-display-scan-v2.exe');
+  } catch {
+    scannerHelperExePath = path.join(app.getPath('temp'), 'cadence-display-scan-v2.exe');
+  }
+  return scannerHelperExePath;
+}
 
-  if (process.platform === 'win32') {
-    // Scans ALL visible, non-minimized, non-cloaked top-level windows across ALL monitors
-    // every 2 seconds, skipping Cadence itself so viewing Cadence never masks work windows.
-    const psScript = `
-$code = @"
+function ensureWindowsScannerHelperCompiled() {
+  if (process.platform !== 'win32') return;
+  if (isScannerHelperCompiling || scannerHelperCompileFailed) return;
+
+  const exePath = getWindowsScannerExePath();
+  fs.promises
+    .access(exePath, fs.constants.F_OK)
+    .then(() => {
+      // Already compiled and cached on disk
+    })
+    .catch(() => {
+      if (isScannerHelperCompiling || scannerHelperCompileFailed) return;
+      isScannerHelperCompiling = true;
+
+      // Tiny standalone .NET console helper compiled ONCE asynchronously so every 4s scan
+      // finishes in ~25ms via async execFile with strict 1500ms timeout and zero PowerShell lag.
+      const csharpSource = `
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 
-public static class CadenceDisplayScanner {
+public static class Program {
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -868,6 +890,22 @@ public static class CadenceDisplayScanner {
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWPLACEMENT {
+        public int length;
+        public int flags;
+        public int showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
     }
 
     [DllImport("user32.dll")]
@@ -881,6 +919,12 @@ public static class CadenceDisplayScanner {
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
@@ -898,6 +942,8 @@ public static class CadenceDisplayScanner {
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
     private const int DWMWA_CLOAKED = 14;
+    private const int SW_SHOWMINIMIZED = 2;
+    private const uint GA_ROOTOWNER = 3;
 
     private static string Esc(string s) {
         if (string.IsNullOrEmpty(s)) return "";
@@ -910,6 +956,15 @@ public static class CadenceDisplayScanner {
             else if (c >= 32) sb.Append(c);
         }
         return sb.ToString();
+    }
+
+    private static string ReadTitle(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return "";
+        int len = GetWindowTextLength(hWnd);
+        if (len <= 0) return "";
+        StringBuilder sb = new StringBuilder(len + 1);
+        GetWindowText(hWnd, sb, sb.Capacity);
+        return sb.ToString().Trim();
     }
 
     private static string GetProcName(uint pid, Dictionary<uint, string> cache) {
@@ -926,75 +981,110 @@ public static class CadenceDisplayScanner {
         return name;
     }
 
-    public static void Run(int parentPid) {
-        while (true) {
-            try {
-                using (Process parent = Process.GetProcessById(parentPid)) {
-                    if (parent.HasExited) break;
-                }
-            } catch {
-                break;
-            }
+    private static bool IsMinimizedOrHidden(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return true;
+        if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
 
-            IntPtr fg = GetForegroundWindow();
-            Dictionary<uint, string> procCache = new Dictionary<uint, string>();
-            List<string> items = new List<string>();
-            string focusedJson = "null";
-
-            EnumWindows((hWnd, lParam) => {
-                if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
-
-                int cloaked = 0;
-                try {
-                    if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0) {
-                        return true;
-                    }
-                } catch { }
-
-                RECT rect;
-                if (!GetWindowRect(hWnd, out rect)) return true;
-                if ((rect.Right - rect.Left) < 60 || (rect.Bottom - rect.Top) < 40) return true;
-
-                int len = GetWindowTextLength(hWnd);
-                if (len <= 0) return true;
-                StringBuilder sb = new StringBuilder(len + 1);
-                GetWindowText(hWnd, sb, sb.Capacity);
-                string title = sb.ToString().Trim();
-                if (string.IsNullOrEmpty(title)) return true;
-                if (title == "Program Manager" || title == "Windows Input Experience") return true;
-
-                uint pid = 0;
-                GetWindowThreadProcessId(hWnd, out pid);
-                if ((int)pid == parentPid) return true;
-
-                string appName = GetProcName(pid, procCache);
-                string lowerApp = appName.ToLowerInvariant();
-                if (lowerApp == "cadence" || lowerApp == "applicationframehost" && title == "Settings") {
-                    if (lowerApp == "cadence") return true;
-                }
-
-                bool isFocused = (hWnd == fg);
-                string entryJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":" + (isFocused ? "true" : "false") + "}";
-                items.Add(entryJson);
-                if (isFocused) {
-                    focusedJson = entryJson;
-                }
-                return items.Count < 60;
-            }, IntPtr.Zero);
-
-            Console.Out.WriteLine("{\\"focusedWindow\\":" + focusedJson + ",\\"visibleWindows\\":[" + string.Join(",", items) + "]}");
-            Console.Out.Flush();
-            Thread.Sleep(2000);
+        WINDOWPLACEMENT wp = new WINDOWPLACEMENT();
+        wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+        if (GetWindowPlacement(hWnd, ref wp) && wp.showCmd == SW_SHOWMINIMIZED) {
+            return true;
         }
+
+        int cloaked = 0;
+        try {
+            if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0) {
+                return true;
+            }
+        } catch { }
+
+        RECT rect;
+        if (!GetWindowRect(hWnd, out rect)) return true;
+        if ((rect.Right - rect.Left) < 60 || (rect.Bottom - rect.Top) < 40) return true;
+        if (rect.Left <= -30000 && rect.Top <= -30000) return true;
+        return false;
+    }
+
+    private static bool IsIgnoredSystemWindow(string title, string lowerApp, uint pid, int parentPid) {
+        if ((int)pid == parentPid) return true;
+        if (lowerApp == "cadence") return true;
+        if (string.IsNullOrEmpty(title)) return true;
+        if (title == "Program Manager" || title == "Windows Input Experience" || title == "Task Switching") return true;
+        return false;
+    }
+
+    public static void Main(string[] args) {
+        int parentPid = 0;
+        if (args != null && args.Length > 0) {
+            int.TryParse(args[0], out parentPid);
+        }
+
+        Dictionary<uint, string> procCache = new Dictionary<uint, string>();
+        List<string> items = new List<string>();
+        string focusedJson = "null";
+
+        // 1) Inspect the active foreground window FIRST (including root owner title for CAD/BIM dialogs)
+        IntPtr fg = GetForegroundWindow();
+        IntPtr fgRoot = fg != IntPtr.Zero ? GetAncestor(fg, GA_ROOTOWNER) : IntPtr.Zero;
+        if (fg != IntPtr.Zero && !IsMinimizedOrHidden(fg)) {
+            uint fgPid = 0;
+            GetWindowThreadProcessId(fg, out fgPid);
+            string fgApp = GetProcName(fgPid, procCache);
+            string fgLowerApp = fgApp.ToLowerInvariant();
+            string fgTitle = ReadTitle(fg);
+            string rootTitle = (fgRoot != IntPtr.Zero && fgRoot != fg && !IsMinimizedOrHidden(fgRoot))
+                ? ReadTitle(fgRoot)
+                : "";
+            string combinedFgTitle = fgTitle;
+            if (!string.IsNullOrEmpty(rootTitle)) {
+                if (string.IsNullOrEmpty(combinedFgTitle)) {
+                    combinedFgTitle = rootTitle;
+                } else if (combinedFgTitle.IndexOf(rootTitle, StringComparison.OrdinalIgnoreCase) < 0 &&
+                           rootTitle.IndexOf(combinedFgTitle, StringComparison.OrdinalIgnoreCase) < 0) {
+                    combinedFgTitle = combinedFgTitle + " - " + rootTitle;
+                } else if (rootTitle.Length > combinedFgTitle.Length) {
+                    combinedFgTitle = rootTitle;
+                }
+            }
+            if (!IsIgnoredSystemWindow(combinedFgTitle, fgLowerApp, fgPid, parentPid)) {
+                focusedJson = "{\\"title\\":\\"" + Esc(combinedFgTitle) + "\\",\\"appName\\":\\"" + Esc(fgApp) + "\\",\\"isFocused\\":true}";
+            }
+        }
+
+        // 2) Enumerate all visible, non-minimized, non-cloaked top-level windows in Z-order
+        EnumWindows((hWnd, lParam) => {
+            if (IsMinimizedOrHidden(hWnd)) return true;
+
+            string title = ReadTitle(hWnd);
+            uint pid = 0;
+            GetWindowThreadProcessId(hWnd, out pid);
+            string appName = GetProcName(pid, procCache);
+            string lowerApp = appName.ToLowerInvariant();
+            if (IsIgnoredSystemWindow(title, lowerApp, pid, parentPid)) return true;
+
+            bool isFocused = (hWnd == fg || (fgRoot != IntPtr.Zero && hWnd == fgRoot));
+            string entryJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":" + (isFocused ? "true" : "false") + "}";
+            items.Add(entryJson);
+            if (isFocused && focusedJson == "null") {
+                focusedJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":true}";
+            }
+            return items.Count < 60;
+        }, IntPtr.Zero);
+
+        Console.Out.WriteLine("{\\"focusedWindow\\":" + focusedJson + ",\\"visibleWindows\\":[" + string.Join(",", items) + "]}");
     }
 }
-"@
-Add-Type -TypeDefinition $code -Language CSharp
-[CadenceDisplayScanner]::Run(${process.pid})
 `;
-    try {
-      const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-      displayScannerChild = spawn(
+      const escapedOutPath = exePath.replace(/'/g, "''");
+      const psCompileScript = `
+$ErrorActionPreference = 'Stop'
+$code = @'
+${csharpSource}
+'@
+Add-Type -TypeDefinition $code -Language CSharp -OutputAssembly '${escapedOutPath}' -OutputType ConsoleApplication
+`;
+      const encoded = Buffer.from(psCompileScript, 'utf16le').toString('base64');
+      execFile(
         'powershell.exe',
         [
           '-NoProfile',
@@ -1008,101 +1098,80 @@ Add-Type -TypeDefinition $code -Language CSharp
         ],
         {
           windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: 15000,
+          maxBuffer: 256 * 1024,
+        },
+        (err) => {
+          isScannerHelperCompiling = false;
+          if (err) {
+            scannerHelperCompileFailed = true;
+          }
         }
       );
-    } catch {
-      displayScannerChild = null;
-      return;
-    }
-  } else if (process.platform === 'darwin') {
-    const jxaScript = `
+    });
+}
+
+function buildWindowsFallbackPsArgs(parentPid) {
+  // Lightweight pure-.NET fallback if cached exe is not ready yet (no Add-Type compilation)
+  const script = `$p=[System.Diagnostics.Process]::GetProcesses()|Where-Object{$_.Id -ne ${parentPid} -and $_.ProcessName -ne 'Cadence' -and $_.MainWindowHandle -ne 0 -and -not [string]::IsNullOrWhiteSpace($_.MainWindowTitle)}|Select-Object -First 40 @{N='title';E={$_.MainWindowTitle.Trim()}},@{N='appName';E={$_.ProcessName}},@{N='isFocused';E={$false}};@{focusedWindow=$null;visibleWindows=@($p)}|ConvertTo-Json -Compress -Depth 3`;
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  return [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-WindowStyle',
+    'Hidden',
+    '-EncodedCommand',
+    encoded,
+  ];
+}
+
+function buildMacOsScanScript(parentPid) {
+  return `
 ObjC.import('CoreGraphics');
 ObjC.import('Foundation');
 ObjC.import('AppKit');
 
-var stdout = $.NSFileHandle.fileHandleWithStandardOutput;
-function writeLine(str) {
-  var nsStr = $.NSString.stringWithString(str + '\\n');
-  var data = nsStr.dataUsingEncoding($.NSUTF8StringEncoding);
-  stdout.writeData(data);
-}
-
-var parentPid = ${process.pid};
-var OPTS = (1 << 0) | (1 << 4); // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
-
-while (true) {
-  try {
-    var parentApp = $.NSRunningApplication.runningApplicationWithProcessIdentifier(parentPid);
-    if (!parentApp || parentApp.isNil()) break;
-  } catch (e) {
-    break;
+var parentPid = ${parentPid};
+var OPTS = (1 << 0) | (1 << 4);
+var frontPid = -1;
+try {
+  var frontApp = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+  if (frontApp && !frontApp.isNil()) {
+    frontPid = Number(frontApp.processIdentifier);
   }
+} catch (e) {}
 
-  var frontPid = -1;
-  try {
-    var frontApp = $.NSWorkspace.sharedWorkspace.frontmostApplication;
-    if (frontApp && !frontApp.isNil()) {
-      frontPid = Number(frontApp.processIdentifier);
-    }
-  } catch (e) {}
+var visibleWindows = [];
+var focusedWindow = null;
 
-  var visibleWindows = [];
-  var focusedWindow = null;
+try {
+  var rawList = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(OPTS, 0)) || [];
+  for (var i = 0; i < rawList.length; i++) {
+    var w = rawList[i];
+    if (!w) continue;
+    if (Number(w.kCGWindowLayer || 0) !== 0) continue;
+    if (w.kCGWindowIsOnscreen === false || Number(w.kCGWindowIsOnscreen) === 0) continue;
+    var bounds = w.kCGWindowBounds;
+    if (bounds && (Number(bounds.Width || 0) < 60 || Number(bounds.Height || 0) < 40)) continue;
+    var pid = Number(w.kCGWindowOwnerPID || 0);
+    if (pid === parentPid) continue;
+    var appName = String(w.kCGWindowOwnerName || '').trim();
+    var title = String(w.kCGWindowName || '').trim() || appName;
+    if (!title) continue;
+    var lowerApp = appName.toLowerCase();
+    if (lowerApp === 'cadence' || lowerApp === 'electron') continue;
+    var isFocused = (pid === frontPid && !focusedWindow);
+    var item = { title: title, appName: appName, isFocused: isFocused };
+    visibleWindows.push(item);
+    if (isFocused) focusedWindow = item;
+    if (visibleWindows.length >= 60) break;
+  }
+} catch (e) {}
 
-  try {
-    var rawList = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(OPTS, 0)) || [];
-    for (var i = 0; i < rawList.length; i++) {
-      var w = rawList[i];
-      if (!w) continue;
-      if (Number(w.kCGWindowLayer || 0) !== 0) continue;
-      var pid = Number(w.kCGWindowOwnerPID || 0);
-      if (pid === parentPid) continue;
-      var appName = String(w.kCGWindowOwnerName || '').trim();
-      var title = String(w.kCGWindowName || '').trim() || appName;
-      if (!title) continue;
-      if (appName.toLowerCase() === 'cadence' || appName.toLowerCase() === 'electron') continue;
-      var isFocused = (pid === frontPid && !focusedWindow);
-      var item = { title: title, appName: appName, isFocused: isFocused };
-      visibleWindows.push(item);
-      if (isFocused) focusedWindow = item;
-      if (visibleWindows.length >= 60) break;
-    }
-  } catch (e) {}
-
-  writeLine(JSON.stringify({ focusedWindow: focusedWindow, visibleWindows: visibleWindows }));
-  $.NSThread.sleepForTimeInterval(2.0);
-}
+JSON.stringify({ focusedWindow: focusedWindow, visibleWindows: visibleWindows });
 `;
-    try {
-      displayScannerChild = spawn('osascript', ['-l', 'JavaScript', '-e', jxaScript], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch {
-      displayScannerChild = null;
-      return;
-    }
-  } else {
-    return;
-  }
-
-  displayScannerStdoutBuf = '';
-  displayScannerChild.stdout.on('data', (chunk) => {
-    displayScannerStdoutBuf += chunk.toString('utf8');
-    const lines = displayScannerStdoutBuf.split(/\r?\n/);
-    displayScannerStdoutBuf = lines.pop() || '';
-    for (const line of lines) {
-      handleDisplayScannerLine(line);
-    }
-  });
-
-  displayScannerChild.on('error', () => {
-    stopDisplayScannerHelper();
-  });
-
-  displayScannerChild.on('exit', () => {
-    displayScannerChild = null;
-  });
 }
 
 function emitDisplayContext(overrideIdleSeconds) {
@@ -1120,12 +1189,104 @@ function emitDisplayContext(overrideIdleSeconds) {
   });
 }
 
+function runAsyncDisplayScan() {
+  if (!autoDisplayTrackingEnabled) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  // Strict overlap lock: never launch a new scan while a previous scan is still running
+  if (isDisplayScanInFlight) return;
+
+  if (process.platform === 'win32') {
+    isDisplayScanInFlight = true;
+    const exePath = getWindowsScannerExePath();
+
+    fs.promises
+      .access(exePath, fs.constants.F_OK)
+      .then(() => {
+        execFile(
+          exePath,
+          [String(process.pid)],
+          {
+            windowsHide: true,
+            timeout: DISPLAY_SCAN_TIMEOUT_MS,
+            maxBuffer: DISPLAY_SCAN_MAX_BUFFER,
+          },
+          (err, stdout) => {
+            isDisplayScanInFlight = false;
+            if (!err && stdout) {
+              const parsed = parseDisplayScannerOutput(stdout);
+              if (parsed) {
+                latestDisplaySnapshot = parsed;
+              }
+            }
+            if (autoDisplayTrackingEnabled) {
+              emitDisplayContext();
+            }
+          }
+        );
+      })
+      .catch(() => {
+        // Trigger one-time async compile if not started yet, and run lightweight async fallback
+        ensureWindowsScannerHelperCompiled();
+        execFile(
+          'powershell.exe',
+          buildWindowsFallbackPsArgs(process.pid),
+          {
+            windowsHide: true,
+            timeout: DISPLAY_SCAN_TIMEOUT_MS,
+            maxBuffer: DISPLAY_SCAN_MAX_BUFFER,
+          },
+          (err, stdout) => {
+            isDisplayScanInFlight = false;
+            if (!err && stdout) {
+              const parsed = parseDisplayScannerOutput(stdout);
+              if (parsed) {
+                latestDisplaySnapshot = parsed;
+              }
+            }
+            if (autoDisplayTrackingEnabled) {
+              emitDisplayContext();
+            }
+          }
+        );
+      });
+    return;
+  }
+
+  if (process.platform === 'darwin') {
+    isDisplayScanInFlight = true;
+    execFile(
+      'osascript',
+      ['-l', 'JavaScript', '-e', buildMacOsScanScript(process.pid)],
+      {
+        timeout: DISPLAY_SCAN_TIMEOUT_MS,
+        maxBuffer: DISPLAY_SCAN_MAX_BUFFER,
+      },
+      (err, stdout) => {
+        isDisplayScanInFlight = false;
+        if (!err && stdout) {
+          const parsed = parseDisplayScannerOutput(stdout);
+          if (parsed) {
+            latestDisplaySnapshot = parsed;
+          }
+        }
+        if (autoDisplayTrackingEnabled) {
+          emitDisplayContext();
+        }
+      }
+    );
+    return;
+  }
+
+  // Unsupported OS fallback: emit idle status without spawning child processes
+  emitDisplayContext();
+}
+
 function stopDisplayContextMonitor() {
   if (displayContextInterval) {
     clearInterval(displayContextInterval);
     displayContextInterval = null;
   }
-  stopDisplayScannerHelper();
+  isDisplayScanInFlight = false;
   latestDisplaySnapshot = { focusedWindow: null, visibleWindows: [] };
 }
 
@@ -1135,16 +1296,18 @@ function startDisplayContextMonitor() {
     return;
   }
 
-  startDisplayScannerHelper();
+  ensureWindowsScannerHelperCompiled();
   if (displayContextInterval) return;
 
+  // Kick off an immediate non-blocking scan, then poll every 4 seconds
+  runAsyncDisplayScan();
   displayContextInterval = setInterval(() => {
     if (!autoDisplayTrackingEnabled) {
       stopDisplayContextMonitor();
       return;
     }
-    emitDisplayContext();
-  }, 2000);
+    runAsyncDisplayScan();
+  }, DISPLAY_SCAN_INTERVAL_MS);
 }
 
 function updateTrayVisualState() {
@@ -1370,6 +1533,7 @@ function refreshTrayMenu() {
 
   const isRunning = Boolean(latestTimerState.active);
   const isPaused = Boolean(latestTimerState.isPaused);
+  const miniOpen = Boolean(miniWindow && !miniWindow.isDestroyed());
   const clockStr = formatClock(latestTimerState.elapsedSeconds);
   const tooltip = isRunning
     ? `Cadence — ${isPaused ? 'Paused ' : ''}${clockStr} · ${latestTimerState.projectName}`
@@ -1379,6 +1543,12 @@ function refreshTrayMenu() {
   if (process.platform === 'darwin') {
     tray.setTitle(isRunning ? ` ${clockStr}` : '');
   }
+
+  // Throttle native OS context menu rebuilds to state transitions or every 15s (never every 1s)
+  const menuBucket = isRunning ? Math.floor((latestTimerState.elapsedSeconds || 0) / 15) : 0;
+  const menuSignature = `${isRunning}|${isPaused}|${miniOpen}|${latestTimerState.projectName}|${menuBucket}`;
+  if (menuSignature === lastTrayMenuSignature) return;
+  lastTrayMenuSignature = menuSignature;
 
   const menuTemplate = [
     {
@@ -1393,10 +1563,7 @@ function refreshTrayMenu() {
       click: () => showMainWindow(),
     },
     {
-      label:
-        miniWindow && !miniWindow.isDestroyed()
-          ? 'Hide Floating Mini-Timer'
-          : 'Show Floating Mini-Timer',
+      label: miniOpen ? 'Hide Floating Mini-Timer' : 'Show Floating Mini-Timer',
       enabled: isRunning,
       click: () => {
         if (miniWindow && !miniWindow.isDestroyed()) {
@@ -1609,11 +1776,31 @@ function resolveDefaultBackupDir(rawDir) {
   }
 }
 
+async function pathExistsAsync(targetPath) {
+  try {
+    await fs.promises.access(targetPath, fs.constants.F_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function enqueueAsyncBackupWrite(targetPath, jsonText) {
+  const task = backupWriteChain.then(async () => {
+    await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.promises.writeFile(targetPath, jsonText, 'utf8');
+  });
+  // Keep chain alive even if an individual write fails
+  backupWriteChain = task.catch(() => {});
+  return task;
+}
+
 ipcMain.handle('cadence:pick-backup-folder', async (_event, currentPath) => {
   const defaultPath = resolveDefaultBackupDir(currentPath);
+  const exists = await pathExistsAsync(defaultPath);
   const result = await dialog.showOpenDialog(mainWindow || undefined, {
     title: 'Select Default JSON Backup Folder',
-    defaultPath: fs.existsSync(defaultPath) ? defaultPath : undefined,
+    defaultPath: exists ? defaultPath : undefined,
     properties: ['openDirectory', 'createDirectory'],
   });
   if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
@@ -1631,14 +1818,14 @@ ipcMain.handle('cadence:export-json-backup', async (_event, payload) => {
     const directSave = Boolean(payload?.directSave && hasCustomDir);
 
     if (directSave) {
-      fs.mkdirSync(targetDir, { recursive: true });
       const targetPath = path.join(targetDir, fileName);
-      fs.writeFileSync(targetPath, jsonText, 'utf8');
+      await enqueueAsyncBackupWrite(targetPath, jsonText);
       return { canceled: false, savedPath: targetPath };
     }
 
+    const dirExists = await pathExistsAsync(targetDir);
     const dialogDefaultPath = path.join(
-      fs.existsSync(targetDir) ? targetDir : app.getPath('documents'),
+      dirExists ? targetDir : app.getPath('documents'),
       fileName
     );
     const result = await dialog.showSaveDialog(mainWindow || undefined, {
@@ -1649,7 +1836,7 @@ ipcMain.handle('cadence:export-json-backup', async (_event, payload) => {
     if (result.canceled || !result.filePath) {
       return { canceled: true };
     }
-    fs.writeFileSync(result.filePath, jsonText, 'utf8');
+    await enqueueAsyncBackupWrite(result.filePath, jsonText);
     return { canceled: false, savedPath: result.filePath };
   } catch (err) {
     return {
@@ -1665,15 +1852,17 @@ ipcMain.handle('cadence:import-json-backup', async (_event, payload) => {
     const hasCustomDir = Boolean(String(payload?.defaultDir || '').trim());
     const targetDir = resolveDefaultBackupDir(payload?.defaultDir);
     const candidateFile = path.join(targetDir, fileName);
+    const candidateExists = await pathExistsAsync(candidateFile);
 
-    if (payload?.directLoad && hasCustomDir && fs.existsSync(candidateFile)) {
-      const jsonText = fs.readFileSync(candidateFile, 'utf8');
+    if (payload?.directLoad && hasCustomDir && candidateExists) {
+      const jsonText = await fs.promises.readFile(candidateFile, 'utf8');
       return { canceled: false, jsonText, filePath: candidateFile };
     }
 
-    const dialogDefaultPath = fs.existsSync(candidateFile)
+    const dirExists = candidateExists ? true : await pathExistsAsync(targetDir);
+    const dialogDefaultPath = candidateExists
       ? candidateFile
-      : fs.existsSync(targetDir)
+      : dirExists
         ? targetDir
         : app.getPath('documents');
 
@@ -1687,7 +1876,7 @@ ipcMain.handle('cadence:import-json-backup', async (_event, payload) => {
       return { canceled: true };
     }
     const chosenPath = result.filePaths[0];
-    const jsonText = fs.readFileSync(chosenPath, 'utf8');
+    const jsonText = await fs.promises.readFile(chosenPath, 'utf8');
     return { canceled: false, jsonText, filePath: chosenPath };
   } catch (err) {
     return {
@@ -1703,12 +1892,14 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
     const targetDir = resolveDefaultBackupDir(payload?.defaultDir);
     const targetPath = path.join(targetDir, fileName);
 
-    if (!fs.existsSync(targetPath)) {
+    if (!(await pathExistsAsync(targetPath))) {
       return { exists: false, filePath: targetPath };
     }
 
-    const stat = fs.statSync(targetPath);
-    const jsonText = fs.readFileSync(targetPath, 'utf8');
+    const [stat, jsonText] = await Promise.all([
+      fs.promises.stat(targetPath),
+      fs.promises.readFile(targetPath, 'utf8'),
+    ]);
     return {
       exists: true,
       jsonText,

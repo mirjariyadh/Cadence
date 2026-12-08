@@ -29,6 +29,7 @@ export interface CadenceDesktopWindowInfo {
   title: string;
   appName: string;
   isFocused?: boolean;
+  isMinimized?: boolean;
 }
 
 export interface CadenceDesktopDisplayContext {

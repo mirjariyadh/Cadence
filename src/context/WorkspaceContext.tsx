@@ -218,12 +218,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     idleSeconds: 0,
   }));
   const pendingSwitchRef = useRef<{
-    targetProjectId: string;
-    startedAtMs: number;
+    pendingTarget: string;
+    pendingSinceTimestamp: number;
+    targetDisplayName: string;
     matchedWindowTitle: string;
     matchedKeyword: string;
     isMiscFallback: boolean;
   } | null>(null);
+  const autoTrackerIsIdleRef = useRef(false);
   const storeRef = useRef<WorkspaceStoreData>(store);
   storeRef.current = store;
   const syncInFlightRef = useRef(false);
@@ -851,8 +853,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
       // 1-Minute (60s) Idle Guard
       if (ctx.isIdle || idleSecs >= 60) {
+        autoTrackerIsIdleRef.current = true;
         pendingSwitchRef.current = null;
-        if (activeTimer && !activeTimer.isPaused && currentStore.settings.autoPauseIdleEnabled !== false) {
+        if (
+          activeTimer &&
+          !activeTimer.isPaused &&
+          currentStore.settings.autoPauseIdleEnabled !== false
+        ) {
           const msSinceLocalInput =
             lastInputAtMsRef.current > 0 ? nowMs - lastInputAtMsRef.current : 60_000;
           const msSinceStarted = nowMs - activeTimer.startedAtMs;
@@ -901,6 +908,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      autoTrackerIsIdleRef.current = false;
+
       // Immediately resume if paused by 1m idle detection and activity returned
       if (activeTimer?.isPaused && activeTimer.autoPausedIdle && idleSecs < 2) {
         lastInputAtMsRef.current = nowMs;
@@ -943,29 +952,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Match visible windows across ALL displays against active projects & keywords
+      // Match active foreground window FIRST, then fallback to visible non-minimized windows
       const match = matchDisplayToProject(ctx, currentStore.projects, currentStore.clients);
+      const newTarget = match.projectId;
+      const currentTarget = activeTimer?.projectId || null;
       const matchedProjectObj = match.isMiscFallback
         ? null
-        : currentStore.projects.find((p) => p.id === match.projectId) || null;
+        : currentStore.projects.find((p) => p.id === newTarget) || null;
       const targetDisplayName = match.isMiscFallback
         ? 'Misc'
         : matchedProjectObj?.name || 'Project';
 
-      // Case A: Already tracking the exact matched target project -> cancel any switch buffer
-      if (activeTimer && activeTimer.projectId === match.projectId) {
+      // Case A: Already tracking the exact detected target -> reset pendingTarget cleanly
+      if (currentTarget !== null && newTarget === currentTarget) {
         pendingSwitchRef.current = null;
-        const currentProj = currentStore.projects.find((p) => p.id === activeTimer.projectId);
-        const currentTask = activeTimer.taskId
+        const currentProj = currentStore.projects.find((p) => p.id === currentTarget);
+        const currentTask = activeTimer?.taskId
           ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
           : undefined;
 
         setAutoTrackerStatus({
           enabled: true,
           mode: match.isMiscFallback ? 'tracking_misc' : 'tracking_project',
-          projectId: activeTimer.projectId,
+          projectId: currentTarget,
           projectName: currentProj?.name || targetDisplayName,
-          taskTitle: currentTask?.title || (match.isMiscFallback ? '' : activeTimer.description),
+          taskTitle:
+            currentTask?.title || (match.isMiscFallback ? '' : activeTimer?.description || ''),
           matchedWindowTitle: match.matchedWindowTitle,
           matchedKeyword: match.matchedKeyword,
           pendingProjectName: null,
@@ -975,110 +987,131 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Case B: No active timer yet
-      if (!activeTimer) {
-        if (!match.isMiscFallback) {
-          // Immediately start tracking a matched active project on first active detection
-          pendingSwitchRef.current = null;
-          switchOrStartAutoTimer({
-            targetProjectId: match.projectId,
-            isMiscFallback: false,
-            matchedWindowTitle: match.matchedWindowTitle,
-            matchedKeyword: match.matchedKeyword,
-          });
-          return;
-        }
-
-        // For Misc when no timer is running, wait the 30-second buffer continuously before starting Misc
-        if (
-          !pendingSwitchRef.current ||
-          pendingSwitchRef.current.targetProjectId !== SYSTEM_MISC_PROJECT_ID
-        ) {
-          pendingSwitchRef.current = {
-            targetProjectId: SYSTEM_MISC_PROJECT_ID,
-            startedAtMs: nowMs,
-            matchedWindowTitle: match.matchedWindowTitle,
-            matchedKeyword: '',
-            isMiscFallback: true,
-          };
-        }
-        const elapsedBufferMs = nowMs - pendingSwitchRef.current.startedAtMs;
-        if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
-          pendingSwitchRef.current = null;
-          switchOrStartAutoTimer({
-            targetProjectId: SYSTEM_MISC_PROJECT_ID,
-            isMiscFallback: true,
-            matchedWindowTitle: match.matchedWindowTitle,
-            matchedKeyword: '',
-          });
-        } else {
-          setAutoTrackerStatus({
-            enabled: true,
-            mode: 'waiting',
-            projectId: null,
-            projectName: '',
-            taskTitle: '',
-            matchedWindowTitle: match.matchedWindowTitle,
-            matchedKeyword: '',
-            pendingProjectName: 'Misc',
-            pendingSwitchRemainingSec: Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000),
-            idleSeconds: idleSecs,
-          });
-        }
+      // Case B: No active timer yet and an active project matched -> start immediately
+      if (currentTarget === null && !match.isMiscFallback) {
+        pendingSwitchRef.current = null;
+        switchOrStartAutoTimer({
+          targetProjectId: newTarget,
+          isMiscFallback: false,
+          matchedWindowTitle: match.matchedWindowTitle,
+          matchedKeyword: match.matchedKeyword,
+        });
         return;
       }
 
-      // Case C: Active timer is on Project A, display now shows Project B (or Misc)
-      // Enforce continuous 30-second buffer before switching to prevent log fragmentation!
+      // Case C: newTarget differs from currentTarget -> clean 30-second switch buffer state machine
       if (
         !pendingSwitchRef.current ||
-        pendingSwitchRef.current.targetProjectId !== match.projectId
+        pendingSwitchRef.current.pendingTarget !== newTarget
       ) {
         pendingSwitchRef.current = {
-          targetProjectId: match.projectId,
-          startedAtMs: nowMs,
+          pendingTarget: newTarget,
+          pendingSinceTimestamp: nowMs,
+          targetDisplayName,
           matchedWindowTitle: match.matchedWindowTitle,
           matchedKeyword: match.matchedKeyword,
           isMiscFallback: match.isMiscFallback,
         };
       } else {
+        // Continuously on the same pendingTarget: keep pendingSinceTimestamp intact
+        pendingSwitchRef.current.targetDisplayName = targetDisplayName;
         pendingSwitchRef.current.matchedWindowTitle = match.matchedWindowTitle;
         pendingSwitchRef.current.matchedKeyword = match.matchedKeyword;
       }
 
-      const elapsedBufferMs = nowMs - pendingSwitchRef.current.startedAtMs;
+      const elapsedBufferMs = nowMs - pendingSwitchRef.current.pendingSinceTimestamp;
       if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
         const ready = pendingSwitchRef.current;
         pendingSwitchRef.current = null;
         switchOrStartAutoTimer({
-          targetProjectId: ready.targetProjectId,
+          targetProjectId: ready.pendingTarget,
           isMiscFallback: ready.isMiscFallback,
           matchedWindowTitle: ready.matchedWindowTitle,
           matchedKeyword: ready.matchedKeyword,
         });
       } else {
-        const currentProj = currentStore.projects.find((p) => p.id === activeTimer.projectId);
-        const currentTask = activeTimer.taskId
+        const remainingSec = Math.max(
+          1,
+          Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000)
+        );
+        const currentProj = currentTarget
+          ? currentStore.projects.find((p) => p.id === currentTarget)
+          : undefined;
+        const currentTask = activeTimer?.taskId
           ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
           : undefined;
         setAutoTrackerStatus({
           enabled: true,
-          mode: currentProj?.isSystemMisc ? 'tracking_misc' : 'tracking_project',
-          projectId: activeTimer.projectId,
-          projectName: currentProj?.name || 'Project',
-          taskTitle: currentTask?.title || (currentProj?.isSystemMisc ? '' : activeTimer.description),
+          mode:
+            currentTarget === null
+              ? 'waiting'
+              : currentProj?.isSystemMisc
+                ? 'tracking_misc'
+                : 'tracking_project',
+          projectId: currentTarget,
+          projectName: currentProj?.name || '',
+          taskTitle:
+            currentTask?.title ||
+            (currentTarget === null || currentProj?.isSystemMisc
+              ? ''
+              : activeTimer?.description || ''),
           matchedWindowTitle: match.matchedWindowTitle,
           matchedKeyword: match.matchedKeyword,
-          pendingProjectName: targetDisplayName,
-          pendingSwitchRemainingSec: Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000),
+          pendingProjectName: pendingSwitchRef.current.targetDisplayName,
+          pendingSwitchRemainingSec: remainingSec,
           idleSeconds: idleSecs,
         });
       }
     });
 
+    // Smooth 1-second countdown & exact 30s commit ticker while a switch buffer is active
+    const switchCountdownInterval = window.setInterval(() => {
+      const pending = pendingSwitchRef.current;
+      if (!pending || autoTrackerIsIdleRef.current) return;
+
+      const currentStore = storeRef.current;
+      const activeTimer = currentStore.activeTimer;
+      if (activeTimer?.isPaused && !activeTimer.autoPausedIdle) {
+        pendingSwitchRef.current = null;
+        return;
+      }
+      if (activeTimer && activeTimer.projectId === pending.pendingTarget) {
+        pendingSwitchRef.current = null;
+        return;
+      }
+
+      const elapsedBufferMs = Date.now() - pending.pendingSinceTimestamp;
+      if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
+        pendingSwitchRef.current = null;
+        switchOrStartAutoTimer({
+          targetProjectId: pending.pendingTarget,
+          isMiscFallback: pending.isMiscFallback,
+          matchedWindowTitle: pending.matchedWindowTitle,
+          matchedKeyword: pending.matchedKeyword,
+        });
+      } else {
+        const remainingSec = Math.max(
+          1,
+          Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000)
+        );
+        setAutoTrackerStatus((prev) =>
+          prev.pendingProjectName === pending.targetDisplayName &&
+          prev.pendingSwitchRemainingSec === remainingSec
+            ? prev
+            : {
+                ...prev,
+                pendingProjectName: pending.targetDisplayName,
+                pendingSwitchRemainingSec: remainingSec,
+              }
+        );
+      }
+    }, 1000);
+
     return () => {
       unsubDisplay();
+      window.clearInterval(switchCountdownInterval);
       pendingSwitchRef.current = null;
+      autoTrackerIsIdleRef.current = false;
     };
   }, [store.settings.autoDisplayTrackingEnabled, consumePendingActivity]);
 
@@ -2603,7 +2636,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           pendingAutoSyncRef.current = false;
           window.setTimeout(() => {
             void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
-          }, 250);
+          }, 5000);
         }
       }
     },
@@ -2717,7 +2750,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
     if (!store.settings.jsonAutoSyncEnabled) return;
 
-    const delayMs = aiRevisionChanged ? 600 : 2000;
+    // Debounce disk backup writes by at least 5 seconds so disk I/O stays quiet and never stalls UI
+    const delayMs = 5000;
     const timeout = window.setTimeout(() => {
       void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
     }, delayMs);
