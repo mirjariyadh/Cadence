@@ -41,10 +41,10 @@ export class ErrorBoundary extends React.Component<
             <AlertTriangle className="w-5 h-5 shrink-0" />
             <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Something went wrong</h1>
           </div>
-          <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed mb-4">
+          <p className="text-sm text-slate-600 dark:text-slate-400 leading-[1.55] mb-4">
             The workspace encountered an unexpected error. Reload to recover cleanly.
           </p>
-          <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg p-3 text-xs font-mono text-slate-700 dark:text-slate-300 break-words mb-6">
+          <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg p-3 text-[12.5px] font-mono text-slate-700 dark:text-slate-300 break-words mb-6">
             {this.state.errorMessage}
           </div>
           <button

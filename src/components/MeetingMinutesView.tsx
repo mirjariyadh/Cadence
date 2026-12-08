@@ -449,42 +449,54 @@ export function MeetingMinutesView({
             Meeting Minutes
           </h1>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>Linked project:</span>
-
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-[#CBD5E1]">
             {selectedProjectId !== 'all' && activeProject ? (
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+              <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-900 dark:text-[#F1F5F9]">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: activeProject.color }}
                   aria-hidden="true"
                 />
-                {activeClientName && (
+                {activeClientName ? (
                   <>
-                    <span>{activeClientName}</span>
-                    <ChevronRight className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                    <span>
+                      <span className="font-normal text-slate-500 dark:text-[#94A3B8]">Client: </span>
+                      {activeClientName}
+                    </span>
+                    <span className="text-slate-400 dark:text-[#94A3B8]" aria-hidden="true">·</span>
+                    <span>
+                      <span className="font-normal text-slate-500 dark:text-[#94A3B8]">Project: </span>
+                      {activeProject.name}
+                    </span>
                   </>
+                ) : (
+                  <span>
+                    <span className="font-normal text-slate-500 dark:text-[#94A3B8]">Project: </span>
+                    {activeProject.name}
+                  </span>
                 )}
-                <span>{activeProject.name}</span>
               </span>
             ) : (
-              <select
-                aria-label="Select project for meeting minutes"
-                value={manualProjectId}
-                onChange={(e) => setManualProjectId(e.target.value)}
-                className="h-7 px-2.5 text-xs font-medium bg-slate-50 dark:bg-[#141720] text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              >
-                <option value="">General (select project to sync tasks)</option>
-                {selectableProjects.map((proj) => {
-                  const cName =
-                    (proj.clientId && clientNameById.get(proj.clientId)) || proj.client;
-                  return (
-                    <option key={proj.id} value={proj.id}>
-                      {cName ? `${cName} › ${proj.name}` : proj.name}
-                    </option>
-                  );
-                })}
-              </select>
+              <>
+                <span className="text-slate-500 dark:text-[#94A3B8]">Project:</span>
+                <select
+                  aria-label="Select project for meeting minutes"
+                  value={manualProjectId}
+                  onChange={(e) => setManualProjectId(e.target.value)}
+                  className="h-9 px-3 text-sm font-medium bg-slate-50 dark:bg-[#141720] text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                >
+                  <option value="">General (select project to sync tasks)</option>
+                  {selectableProjects.map((proj) => {
+                    const cName =
+                      (proj.clientId && clientNameById.get(proj.clientId)) || proj.client;
+                    return (
+                      <option key={proj.id} value={proj.id}>
+                        {cName ? `Client: ${cName}  ·  Project: ${proj.name}` : `Project: ${proj.name}`}
+                      </option>
+                    );
+                  })}
+                </select>
+              </>
             )}
           </div>
         </div>
@@ -493,7 +505,7 @@ export function MeetingMinutesView({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="self-start sm:self-auto inline-flex items-center gap-1.5 h-8 px-3 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
+            className="self-start sm:self-auto inline-flex items-center gap-1.5 h-8 px-3 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span>Add Gemini API Key</span>
@@ -542,7 +554,7 @@ export function MeetingMinutesView({
                 type="button"
                 disabled={isBusySummarizing || inFlightChunks > 0}
                 onClick={() => void runMinutesGeneration()}
-                className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-[#0B0D12] hover:bg-slate-200/70 dark:hover:bg-white/[0.07] border border-slate-200 dark:border-white/[0.09] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-transparent border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
               >
                 {isBusySummarizing ? (
                   <>
@@ -561,7 +573,7 @@ export function MeetingMinutesView({
 
           {/* Live Session Readout (Visible only while listening or finalizing) */}
           {isListening && (
-            <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-3 text-[12.5px] text-slate-600 dark:text-slate-300">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
                 <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
@@ -581,7 +593,7 @@ export function MeetingMinutesView({
               </div>
 
               {sourceMode && (
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <span className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                   {SOURCE_MODE_LABEL[sourceMode]}
                 </span>
               )}
@@ -589,7 +601,7 @@ export function MeetingMinutesView({
           )}
 
           {!isListening && isBusySummarizing && (
-            <div className="flex items-center gap-2 text-xs text-blue-600 dark:text-blue-400">
+            <div className="flex items-center gap-2 text-[12.5px] text-blue-600 dark:text-blue-400">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>
                 {inFlightChunks > 0
@@ -609,7 +621,7 @@ export function MeetingMinutesView({
                 style={{ width: `${sliceProgressPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+            <div className="flex items-center justify-between text-[12.5px] text-slate-400 dark:text-slate-400">
               <span>
                 Next 20s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately after transcription
               </span>
@@ -625,13 +637,13 @@ export function MeetingMinutesView({
 
         {/* Info Notice (e.g., mic-only fallback notice) */}
         {infoNotice && (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/[0.08] text-xs text-slate-600 dark:text-slate-300">
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300">
             <span>{infoNotice}</span>
             <button
               type="button"
               onClick={() => setInfoNotice(null)}
               aria-label="Dismiss notice"
-              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded shrink-0"
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -642,12 +654,12 @@ export function MeetingMinutesView({
         {errorBanner && (
           <div
             role="alert"
-            className="flex items-start justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-red-50/80 dark:bg-red-500/10 border border-red-200/80 dark:border-red-500/25 text-xs text-red-700 dark:text-red-300"
+            className="flex items-start justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-red-50/80 dark:bg-red-500/10 border border-red-200/80 dark:border-red-500/25 text-[12.5px] text-red-700 dark:text-red-300"
           >
             <div className="flex items-start gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
-                <p className="leading-relaxed">{errorBanner.message}</p>
+                <p className="leading-[1.55]">{errorBanner.message}</p>
                 {errorBanner.needsApiKey && (
                   <button
                     type="button"
@@ -676,11 +688,11 @@ export function MeetingMinutesView({
             <div className="flex items-center gap-2 min-w-0">
               <label
                 htmlFor="live-transcript-feed"
-                className="text-xs font-medium text-slate-700 dark:text-slate-300"
+                className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9]"
               >
                 Live Transcript
               </label>
-              <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
+              <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
                 · In-memory only (no audio saved)
               </span>
             </div>
@@ -696,7 +708,7 @@ export function MeetingMinutesView({
                   setAddedActionIds({});
                   setErrorBanner(null);
                 }}
-                className="text-[11px] font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors shrink-0"
+                className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors shrink-0"
               >
                 Clear
               </button>
@@ -718,7 +730,7 @@ export function MeetingMinutesView({
                 ? 'Listening... Spoken dialogue with Speaker 1 / Speaker 2 labels will appear here every 20 seconds.'
                 : 'Click "Start Live Transcript" to capture PC audio & microphone in real time, or paste a transcript here to generate minutes.'
             }
-            className="w-full px-3.5 py-3 text-sm leading-relaxed bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 border border-slate-200 dark:border-white/[0.08] rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors"
+            className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors"
           />
         </div>
       </div>
@@ -735,9 +747,10 @@ export function MeetingMinutesView({
                 {minutes?.title || 'Generating Meeting Minutes...'}
               </h2>
               {activeProject && (
-                <p className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
-                  {activeClientName ? `${activeClientName} › ` : ''}
-                  {activeProject.name}
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate mt-0.5">
+                  {activeClientName
+                    ? `Client: ${activeClientName}  ·  Project: ${activeProject.name}`
+                    : `Project: ${activeProject.name}`}
                 </p>
               )}
             </div>
@@ -746,10 +759,10 @@ export function MeetingMinutesView({
               <button
                 type="button"
                 onClick={() => void handleCopyAll()}
-                className={`h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                className={`h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   copiedAll
                     ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                    : 'bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/[0.09] hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                    : 'text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
                 }`}
               >
                 {copiedAll ? (
@@ -769,7 +782,7 @@ export function MeetingMinutesView({
 
           <div className="p-5 sm:p-6 space-y-6">
             {isBusySummarizing && !minutes ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-400 dark:text-slate-500">
+              <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-slate-400 dark:text-slate-400">
                 <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
                 <span>
                   {inFlightChunks > 0
@@ -782,11 +795,11 @@ export function MeetingMinutesView({
                 <>
                   {/* 1) Executive Summary */}
                   {minutes.executiveSummary && (
-                    <section className="space-y-1.5">
-                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <section className="space-y-2">
+                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
                         Executive Summary
                       </h3>
-                      <p className="text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                      <p className="text-sm leading-[1.55] text-slate-700 dark:text-[#CBD5E1]">
                         {minutes.executiveSummary}
                       </p>
                     </section>
@@ -795,14 +808,14 @@ export function MeetingMinutesView({
                   {/* 2) Key Decisions */}
                   {minutes.keyDecisions.length > 0 && (
                     <section className="space-y-2">
-                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
                         Key Decisions
                       </h3>
-                      <ul className="space-y-1.5">
+                      <ul className="space-y-2">
                         {minutes.keyDecisions.map((decision, idx) => (
                           <li
                             key={`dec_${idx}`}
-                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed"
+                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-[#CBD5E1] leading-[1.55]"
                           >
                             <span
                               className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-2 shrink-0"
@@ -818,35 +831,35 @@ export function MeetingMinutesView({
                   {/* 3) Action Items with "+ Add to Project To-Do" sync */}
                   <section className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
                         Action Items
                       </h3>
                       {!activeProject && minutes.actionItems.length > 0 && (
-                        <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                        <span className="text-[12.5px] text-amber-600 dark:text-amber-400">
                           Select a project above to push tasks to Focus Watch
                         </span>
                       )}
                     </div>
 
                     {minutes.actionItems.length === 0 ? (
-                      <p className="text-xs text-slate-400 dark:text-slate-500">
+                      <p className="text-sm text-slate-500 dark:text-[#94A3B8]">
                         No specific action items were identified in this transcript.
                       </p>
                     ) : (
-                      <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06] border border-slate-200/80 dark:border-white/[0.07] rounded-lg bg-slate-50/50 dark:bg-[#0B0D12]">
+                      <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] rounded-lg bg-slate-50/50 dark:bg-[#0B0D12]">
                         {minutes.actionItems.map((item) => {
                           const added = Boolean(addedActionIds[item.id]);
                           return (
                             <li
                               key={item.id}
-                              className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                             >
                               <div className="min-w-0">
-                                <p className="text-sm text-slate-800 dark:text-slate-200 leading-snug">
+                                <p className="text-sm text-slate-900 dark:text-[#F1F5F9] leading-[1.55]">
                                   {item.title}
                                 </p>
                                 {(item.owner || item.dueDate) && (
-                                  <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                                  <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                     {[
                                       item.owner ? `Owner: ${item.owner}` : '',
                                       item.dueDate ? `Due: ${item.dueDate}` : '',
@@ -861,20 +874,20 @@ export function MeetingMinutesView({
                                 type="button"
                                 disabled={added}
                                 onClick={() => void handleAddActionItemToProject(item)}
-                                className={`self-start sm:self-center h-7 px-2.5 inline-flex items-center gap-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                                className={`self-start sm:self-center h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                                   added
-                                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 cursor-default'
-                                    : 'bg-white dark:bg-[#141720] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/[0.1] hover:border-blue-500/50 hover:text-blue-600 dark:hover:text-blue-400'
+                                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/35 cursor-default'
+                                    : 'bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
                                 }`}
                               >
                                 {added ? (
                                   <>
-                                    <Check className="w-3 h-3 shrink-0" />
+                                    <Check className="w-3.5 h-3.5 shrink-0" />
                                     <span>Added to To-Do</span>
                                   </>
                                 ) : (
                                   <>
-                                    <Plus className="w-3 h-3 shrink-0" />
+                                    <Plus className="w-3.5 h-3.5 shrink-0" />
                                     <span>Add to Project To-Do</span>
                                   </>
                                 )}
@@ -889,14 +902,14 @@ export function MeetingMinutesView({
                   {/* 4) Next Steps */}
                   {minutes.nextSteps.length > 0 && (
                     <section className="space-y-2">
-                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
                         Next Steps
                       </h3>
-                      <ul className="space-y-1.5">
+                      <ul className="space-y-2">
                         {minutes.nextSteps.map((step, idx) => (
                           <li
                             key={`step_${idx}`}
-                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-slate-300 leading-relaxed"
+                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-[#CBD5E1] leading-[1.55]"
                           >
                             <span
                               className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-2 shrink-0"
@@ -916,18 +929,23 @@ export function MeetingMinutesView({
       )}
 
       {/* Saved Meeting Minutes History (synced in cadence-backup.json) */}
-      {scopedSavedMinutes.length > 0 && (
-        <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-2">
-            <h2 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-              Saved Meeting Minutes ({scopedSavedMinutes.length})
-            </h2>
-            {activeProject && (
-              <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate">
-                {activeProject.name}
-              </span>
-            )}
-          </div>
+      <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+            Saved Meeting Minutes ({scopedSavedMinutes.length})
+          </h2>
+          {activeProject && (
+            <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+              {activeProject.name}
+            </span>
+          )}
+        </div>
+
+        {scopedSavedMinutes.length === 0 ? (
+          <p className="px-5 sm:px-6 py-6 text-sm text-slate-500 dark:text-[#94A3B8]">
+            No saved meeting minutes yet. Start a live transcript or paste notes above to generate your first summary.
+          </p>
+        ) : (
 
           <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
             {scopedSavedMinutes.map((rec) => {
@@ -961,12 +979,12 @@ export function MeetingMinutesView({
                       className={`text-sm truncate ${
                         isSelected
                           ? 'font-medium text-blue-700 dark:text-blue-300'
-                          : 'text-slate-800 dark:text-slate-200'
+                          : 'text-slate-800 dark:text-slate-100'
                       }`}
                     >
                       {rec.title}
                     </p>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-400 dark:text-slate-400">
                       {dateLabel && (
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3 shrink-0" />
@@ -1001,8 +1019,8 @@ export function MeetingMinutesView({
               );
             })}
           </ul>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

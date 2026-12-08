@@ -217,17 +217,17 @@ function WorkspaceShell() {
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative h-full inline-flex items-center gap-2 px-2.5 sm:px-3 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`relative h-full inline-flex items-center gap-2 px-2.5 sm:px-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'text-slate-900 dark:text-slate-100'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
                     <Icon
                       className={`w-3.5 h-3.5 shrink-0 ${
                         isActive
                           ? 'text-blue-600 dark:text-blue-400'
-                          : 'text-slate-400 dark:text-slate-500'
+                          : 'text-slate-400 dark:text-slate-400'
                       }`}
                     />
                     <span>{tab.label}</span>
@@ -244,7 +244,7 @@ function WorkspaceShell() {
           </div>
 
           {/* Right Context Indicator: Selected Project/Client + Live Client Local Time + Live Timer */}
-          <div className="hidden sm:flex items-center gap-3 shrink-0 text-xs">
+          <div className="hidden sm:flex items-center gap-3 shrink-0 text-[12.5px]">
             <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 max-w-[340px]">
               {selectedProject ? (
                 <>
@@ -253,12 +253,12 @@ function WorkspaceShell() {
                     style={{ backgroundColor: selectedProject.color }}
                     aria-hidden="true"
                   />
-                  <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                  <span className="truncate font-medium text-slate-700 dark:text-slate-100">
                     {headerClient ? `${headerClient.name} · ${selectedProject.name}` : selectedProject.name}
                   </span>
                 </>
               ) : headerClient ? (
-                <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                <span className="truncate font-medium text-slate-700 dark:text-slate-100">
                   {headerClient.name}
                 </span>
               ) : (
@@ -270,7 +270,7 @@ function WorkspaceShell() {
               {headerClientLocalTime && (
                 <span
                   title={headerClientLocalTime.statusLabel}
-                  className="inline-flex items-center gap-1.5 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[12.5px] text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -287,7 +287,7 @@ function WorkspaceShell() {
               <button
                 type="button"
                 onClick={() => setActiveTab('focus')}
-                className="inline-flex items-center gap-1.5 font-mono tabular-nums text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                className="inline-flex items-center gap-1.5 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${
@@ -297,7 +297,7 @@ function WorkspaceShell() {
                 />
                 {formatTimerClock(elapsedSeconds)}
                 {activeTimer.autoPausedIdle && (
-                  <span className="text-[10px] font-sans font-medium text-amber-500">
+                  <span className="text-[12.5px] font-sans font-medium text-amber-500">
                     · Idle
                   </span>
                 )}
@@ -382,10 +382,10 @@ function WorkspaceShell() {
         >
           <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {activeReminder.title}
             </p>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+            <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
               {activeReminder.subtitle}
             </p>
           </div>
@@ -393,7 +393,7 @@ function WorkspaceShell() {
             type="button"
             onClick={dismissReminder}
             aria-label="Dismiss reminder"
-            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded"
           >
             <X className="w-3.5 h-3.5" />
           </button>

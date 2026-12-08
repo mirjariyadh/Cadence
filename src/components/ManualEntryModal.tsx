@@ -140,7 +140,7 @@ export function ManualEntryModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+            className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-lg"
             aria-label="Close modal"
           >
             <X className="w-4 h-4" />
@@ -149,14 +149,14 @@ export function ManualEntryModal({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
           {error && (
-            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[12.5px] text-red-700 dark:text-red-300">
               {error}
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="entry-project" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="entry-project" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Project
               </label>
               <select
@@ -180,7 +180,7 @@ export function ManualEntryModal({
             </div>
 
             <div>
-              <label htmlFor="entry-task" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="entry-task" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Linked Task (Optional)
               </label>
               <select
@@ -188,7 +188,7 @@ export function ManualEntryModal({
                 value={taskId}
                 onChange={(e) => setTaskId(e.target.value)}
                 disabled={!projectId}
-                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50 dark:disabled:bg-slate-800/50 disabled:text-slate-400 dark:disabled:text-slate-500"
+                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50 dark:disabled:bg-slate-800/50 disabled:text-slate-400 dark:disabled:text-slate-400"
               >
                 <option value="">No specific task</option>
                 {projectTasks.map((t) => (
@@ -201,7 +201,7 @@ export function ManualEntryModal({
           </div>
 
           <div>
-            <label htmlFor="entry-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="entry-desc" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Work Description
             </label>
             <input
@@ -211,13 +211,13 @@ export function ManualEntryModal({
               placeholder="What did you work on?"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="entry-date" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="entry-date" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Date
               </label>
               <input
@@ -231,7 +231,7 @@ export function ManualEntryModal({
             </div>
 
             <div>
-              <label htmlFor="entry-start" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="entry-start" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Start Time
               </label>
               <input
@@ -247,7 +247,7 @@ export function ManualEntryModal({
 
           <div>
             <div className="flex items-center justify-between gap-2 mb-1.5">
-              <label htmlFor="entry-duration-hours" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label htmlFor="entry-duration-hours" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300">
                 Duration
               </label>
               <div className="flex items-center gap-1">
@@ -269,10 +269,10 @@ export function ManualEntryModal({
                         setHours(preset.h);
                         setMinutes(preset.m);
                       }}
-                      className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                      className={`px-2 py-0.5 text-sm font-mono tabular-nums rounded border transition-colors ${
                         isSelected
-                          ? 'bg-blue-600 text-white border-blue-600'
-                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                          ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/60'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
                       {preset.label}
@@ -295,7 +295,7 @@ export function ManualEntryModal({
                   onChange={(e) => setHours(e.target.value)}
                   className="w-full pl-3.5 pr-12 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 dark:text-slate-400">
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12.5px] font-medium text-slate-400 dark:text-slate-400">
                   hrs
                 </span>
               </div>
@@ -312,7 +312,7 @@ export function ManualEntryModal({
                   onChange={(e) => setMinutes(e.target.value)}
                   className="w-full pl-3.5 pr-12 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-400 dark:text-slate-400">
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12.5px] font-medium text-slate-400 dark:text-slate-400">
                   min
                 </span>
               </div>
@@ -321,7 +321,7 @@ export function ManualEntryModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <div>
-              <label htmlFor="entry-worktype" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="entry-worktype" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Work Category
               </label>
               <select
@@ -353,7 +353,7 @@ export function ManualEntryModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
             >
               Cancel
             </button>

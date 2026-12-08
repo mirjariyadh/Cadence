@@ -135,7 +135,7 @@ export function WatchFace({
   const bezelStroke = isDark ? '#1E293B' : '#E2E8F0';
   const majorTickColor = isDark ? '#94A3B8' : '#334155';
   const minorTickColor = isDark ? '#334155' : '#CBD5E1';
-  const numeralColor = isDark ? '#64748B' : '#94A3B8';
+  const numeralColor = isDark ? '#94A3B8' : '#64748B';
   const mainHandColor = isDark ? '#F1F5F9' : '#0F172A';
   const subHandColor = isDark ? '#94A3B8' : '#475569';
   const sweepHandColor = isRecording ? '#EF4444' : isPaused ? '#F59E0B' : accentColor;
@@ -154,19 +154,19 @@ export function WatchFace({
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500" />
               </span>
-              <span className="text-xs font-semibold tracking-wide text-red-600 dark:text-red-400 whitespace-nowrap">
+              <span className="text-[12.5px] font-semibold tracking-wide text-red-600 dark:text-red-400 whitespace-nowrap">
                 Recording Hours
               </span>
             </>
           ) : isPaused ? (
             <>
               <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
-              <span className="text-xs font-semibold tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
+              <span className="text-[12.5px] font-semibold tracking-wide text-amber-600 dark:text-amber-400 whitespace-nowrap">
                 Session Paused
               </span>
             </>
           ) : (
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+            <span className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
               Ready to Record
             </span>
           )}
@@ -176,7 +176,7 @@ export function WatchFace({
           <button
             type="button"
             onClick={onOpenPopoutOverlay}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
             title="Float compact timer above all desktop windows"
           >
             <ExternalLink className="w-3.5 h-3.5" />
@@ -396,7 +396,7 @@ export function WatchFace({
         </p>
 
         {remainingFocusSeconds !== null && activeTimer && (
-          <p className="mt-1.5 text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400">
+          <p className="mt-1.5 text-[12.5px] font-mono tabular-nums text-blue-600 dark:text-blue-400">
             {remainingFocusSeconds === 0
               ? 'Focus block complete'
               : `${formatTimerClock(remainingFocusSeconds)} remaining in block`}
@@ -415,16 +415,16 @@ export function WatchFace({
               {displayProjectName}
             </span>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[280px]">
+          <p className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate max-w-[280px]">
             {displayTaskLabel}
           </p>
         </div>
 
         {/* Recorded vs Planned metric line */}
-        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400">
           <span>
             Recorded today:{' '}
-            <strong className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+            <strong className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100">
               {formatHoursMinutes(targetRecordedTodaySeconds)}
             </strong>
           </span>
@@ -433,7 +433,7 @@ export function WatchFace({
               <span aria-hidden="true">·</span>
               <span>
                 Planned:{' '}
-                <strong className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                <strong className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-100">
                   {formatHoursMinutes(targetPlannedSeconds)}
                 </strong>
               </span>
@@ -450,7 +450,7 @@ export function WatchFace({
               key={opt.id}
               type="button"
               onClick={() => onChangeMode(opt.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                 currentMode === opt.id
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -508,7 +508,7 @@ export function WatchFace({
             </div>
 
             {confirmDiscard ? (
-              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-slate-800/70 rounded-lg text-xs">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-slate-800/70 rounded-lg text-[12.5px]">
                 <span className="text-slate-600 dark:text-slate-300">Discard this session?</span>
                 <div className="flex items-center gap-2">
                   <button
@@ -537,7 +537,7 @@ export function WatchFace({
                     setConfirmDiscard(true);
                   }
                 }}
-                className="w-full py-1.5 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                className="w-full py-1.5 inline-flex items-center justify-center gap-1.5 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset session</span>

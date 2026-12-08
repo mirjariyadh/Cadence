@@ -29,7 +29,7 @@ export function PWAInstallButton({ onActionComplete }: PWAInstallButtonProps) {
       <button
         type="button"
         onClick={() => void handleClick()}
-        className="w-full min-h-[36px] flex items-center gap-2.5 px-2.5 py-1.5 text-[13px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors whitespace-nowrap"
+        className="w-full min-h-[36px] flex items-center gap-2.5 px-2.5 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-lg transition-colors whitespace-nowrap"
       >
         <Download className="w-4 h-4 shrink-0" />
         <span>Install App</span>
@@ -53,14 +53,14 @@ export function PWAInstallButton({ onActionComplete }: PWAInstallButtonProps) {
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="p-1 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+                className="p-1 text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-lg"
                 aria-label="Close install instructions"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            <div className="p-5 space-y-3 text-[12.5px] text-slate-600 dark:text-slate-300 leading-[1.55]">
               {isIOS ? (
                 <ol className="list-decimal pl-4 space-y-2">
                   <li>
@@ -105,7 +105,7 @@ export function PWAInstallButton({ onActionComplete }: PWAInstallButtonProps) {
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                className="mt-2 w-full min-h-[38px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium hover:bg-slate-800 dark:hover:bg-white transition-colors"
+                className="mt-2 w-full min-h-[38px] rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm font-medium hover:bg-slate-800 dark:hover:bg-white transition-colors"
               >
                 Got it
               </button>
@@ -126,7 +126,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-4 z-50 no-print inline-flex items-center gap-2 rounded-lg bg-amber-600 text-white px-3 py-1.5 text-xs font-medium shadow-lg"
+      className="fixed bottom-4 left-4 z-50 no-print inline-flex items-center gap-2 rounded-lg bg-amber-600 text-white px-3 py-1.5 text-[12.5px] font-medium shadow-lg"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
       <span>Offline mode — saving locally</span>

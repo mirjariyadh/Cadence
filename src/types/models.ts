@@ -106,6 +106,7 @@ export interface Project {
   lastActivityAt?: string; // ISO timestamp of latest logged session or email reply
   deadline?: string; // YYYY-MM-DD or ''
   status: ProjectStatus;
+  sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
 }

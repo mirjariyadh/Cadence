@@ -183,6 +183,15 @@ export function sortClients(list: Client[]): Client[] {
   });
 }
 
+export function sortProjects(list: Project[]): Project[] {
+  return [...list].sort((a, b) => {
+    const aOrder = typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
+    const bOrder = typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 export function createDefaultSettings(): UserSettings {
   const now = new Date().toISOString();
   return {
@@ -415,6 +424,9 @@ export function normalizeWorkspaceData(
             lastActivityAt,
             deadline: cleanOptionalDateKey(p.deadline || ''),
             status: p.status === 'archived' ? 'archived' : 'active',
+            ...(typeof p.sortOrder === 'number' && Number.isFinite(p.sortOrder)
+              ? { sortOrder: Math.round(p.sortOrder) }
+              : {}),
           };
         })
     : [];
@@ -461,7 +473,7 @@ export function normalizeWorkspaceData(
     version: 2,
     settings,
     clients,
-    projects: projects.sort((a, b) => a.name.localeCompare(b.name)),
+    projects: sortProjects(projects),
     tasks,
     timeEntries: timeEntries.sort((a, b) => b.startTime.localeCompare(a.startTime)),
     activeTimer,
@@ -597,7 +609,7 @@ export function mergeWorkspaceStores(
     version: 2,
     settings: mergedSettings,
     clients: sortClients(mergedClients.items),
-    projects: mergedProjects.items,
+    projects: sortProjects(mergedProjects.items),
     tasks: mergedTasks.items,
     timeEntries: mergedEntries.items,
     activeTimer: local.activeTimer,

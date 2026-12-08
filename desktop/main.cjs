@@ -74,6 +74,10 @@ let pendingDesktopActivity = {
 let lastActivityFlushMs = 0;
 let lastActiveTickSec = 0;
 let lastDesktopInputMs = 0;
+let systemIdlePollInterval = null;
+let lastRealSystemActivityMs = 0;
+let lastIdleCursorPoint = null;
+let lastEmittedIdleState = null;
 
 // Pure-Node RGBA -> PNG encoder so tray icons are always crisp and never blank
 function crc32(buf) {
@@ -694,6 +698,99 @@ function syncDesktopActivityMonitor() {
   }, 200);
 }
 
+function sendSystemIdleState(idleSeconds, reason = 'poll') {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const safeSecs = Math.max(0, Math.floor(Number(idleSeconds) || 0));
+  const isIdle = safeSecs >= 60;
+  // Emit whenever idle status changes, when actively waking up (<2s), or once per second near threshold
+  const prev = lastEmittedIdleState;
+  const shouldEmit =
+    !prev ||
+    prev.isIdle !== isIdle ||
+    reason !== 'poll' ||
+    (isIdle && safeSecs >= 60) ||
+    (!isIdle && safeSecs < 2 && prev.idleSeconds >= 2);
+  if (!shouldEmit) return;
+  lastEmittedIdleState = { idleSeconds: safeSecs, isIdle };
+  mainWindow.webContents.send('cadence:system-idle-change', {
+    idleSeconds: safeSecs,
+    isIdle,
+    reason,
+  });
+}
+
+function stopSystemIdleMonitor() {
+  if (systemIdlePollInterval) {
+    clearInterval(systemIdlePollInterval);
+    systemIdlePollInterval = null;
+  }
+  lastIdleCursorPoint = null;
+  lastEmittedIdleState = null;
+}
+
+function startSystemIdleMonitor(resetClock = false) {
+  const now = Date.now();
+  if (resetClock || lastRealSystemActivityMs === 0) {
+    lastRealSystemActivityMs = now;
+    lastEmittedIdleState = null;
+    try {
+      lastIdleCursorPoint = screen.getCursorScreenPoint();
+    } catch {
+      lastIdleCursorPoint = null;
+    }
+  }
+
+  if (systemIdlePollInterval) return;
+
+  // Poll every 1 second across ALL Windows/macOS apps (including elevated Admin CAD/BIM tools).
+  // Combines 3 independent activity signals:
+  //   1. OS powerMonitor.getSystemIdleTime()
+  //   2. Multi-display cursor position changes (screen.getCursorScreenPoint)
+  //   3. Global keyboard/mouse helper timestamps (lastDesktopInputMs)
+  systemIdlePollInterval = setInterval(() => {
+    if (!latestTimerState.active) {
+      stopSystemIdleMonitor();
+      return;
+    }
+
+    const nowMs = Date.now();
+    let osIdleSecs = 0;
+    try {
+      osIdleSecs = Math.max(0, Math.floor(powerMonitor.getSystemIdleTime()));
+    } catch {
+      osIdleSecs = 0;
+    }
+
+    if (osIdleSecs < 2) {
+      lastRealSystemActivityMs = nowMs;
+    }
+
+    // Detect cursor movement across all monitors even if an elevated window obscures GetLastInputInfo
+    try {
+      const pt = screen.getCursorScreenPoint();
+      if (lastIdleCursorPoint) {
+        const dist = Math.hypot(pt.x - lastIdleCursorPoint.x, pt.y - lastIdleCursorPoint.y);
+        if (dist >= 3 && dist <= 5000) {
+          lastRealSystemActivityMs = nowMs;
+        }
+      }
+      lastIdleCursorPoint = pt;
+    } catch {
+      // Ignore transient display query errors
+    }
+
+    // Incorporate clicks/keypresses from global input helper
+    if (lastDesktopInputMs > lastRealSystemActivityMs) {
+      lastRealSystemActivityMs = lastDesktopInputMs;
+    }
+
+    const trackedIdleSecs = Math.max(0, Math.floor((nowMs - lastRealSystemActivityMs) / 1000));
+    // Taking the minimum ensures that if ANY sensor sees mouse/keyboard activity, we NEVER falsely pause
+    const effectiveIdleSecs = Math.min(osIdleSecs, trackedIdleSecs);
+    sendSystemIdleState(effectiveIdleSecs, 'poll');
+  }, 1000);
+}
+
 function updateTrayVisualState() {
   if (!tray) return;
   const icons = ensureTrayIcons();
@@ -1076,6 +1173,9 @@ function createMainWindow() {
 
 // IPC listeners
 ipcMain.on('cadence:timer-state', (_event, state) => {
+  const prevActive = latestTimerState.active;
+  const prevPaused = latestTimerState.isPaused;
+
   latestTimerState = {
     active: Boolean(state?.active),
     isPaused: Boolean(state?.isPaused),
@@ -1093,6 +1193,15 @@ ipcMain.on('cadence:timer-state', (_event, state) => {
 
   updateTrayVisualState();
   syncDesktopActivityMonitor();
+
+  if (latestTimerState.active) {
+    const justStartedOrResumed =
+      (!prevActive || prevPaused) && !latestTimerState.isPaused;
+    startSystemIdleMonitor(justStartedOrResumed);
+  } else {
+    stopSystemIdleMonitor();
+  }
+
   refreshTrayMenu();
 });
 
@@ -1297,10 +1406,30 @@ if (!gotLock) {
     // Reset cursor reference cleanly when displays are added, removed, or rearranged
     const handleDisplayChange = () => {
       lastCursorPoint = null;
+      lastIdleCursorPoint = null;
     };
     screen.on('display-added', handleDisplayChange);
     screen.on('display-removed', handleDisplayChange);
     screen.on('display-metrics-changed', handleDisplayChange);
+
+    // Pause immediately when PC locks or sleeps; wake cleanly when user returns
+    const handlePowerIdle = () => {
+      if (latestTimerState.active && !latestTimerState.isPaused) {
+        sendSystemIdleState(60, 'lock');
+      }
+    };
+    const handlePowerActive = () => {
+      lastRealSystemActivityMs = Date.now();
+      lastDesktopInputMs = Date.now();
+      lastIdleCursorPoint = null;
+      if (latestTimerState.active) {
+        sendSystemIdleState(0, 'resume');
+      }
+    };
+    powerMonitor.on('suspend', handlePowerIdle);
+    powerMonitor.on('lock-screen', handlePowerIdle);
+    powerMonitor.on('resume', handlePowerActive);
+    powerMonitor.on('unlock-screen', handlePowerActive);
 
     app.on('activate', () => {
       showMainWindow();
@@ -1311,6 +1440,7 @@ if (!gotLock) {
     isQuitting = true;
     stopTrayPulse();
     stopDesktopActivityMonitor();
+    stopSystemIdleMonitor();
     if (localServer) {
       localServer.close();
       localServer = null;

@@ -22,6 +22,7 @@ export interface CadenceDesktopActivityDelta {
 export interface CadenceDesktopIdleState {
   idleSeconds: number;
   isIdle: boolean;
+  reason?: 'poll' | 'lock' | 'resume';
 }
 
 export interface CadenceDesktopFolderPickResult {

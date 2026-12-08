@@ -6,7 +6,10 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
+  ChevronDown,
   ChevronRight,
+  Folder,
+  FolderOpen,
   Layers,
   Minus,
   Moon,
@@ -74,6 +77,7 @@ export function Sidebar({
     createProject,
     updateProject,
     toggleProjectStatus,
+    reorderProjects,
     deleteProject,
     syncJsonBackup,
   } = useWorkspace();
@@ -108,6 +112,12 @@ export function Sidebar({
   const activeClientId = selectedClientId;
   const setActiveClientId = onSelectClient;
   const [viewingArchived, setViewingArchived] = useState(false);
+  const [clientArchivedFolderOpen, setClientArchivedFolderOpen] = useState(false);
+
+  // Reset client archived folder collapse when switching clients
+  useEffect(() => {
+    setClientArchivedFolderOpen(false);
+  }, [activeClientId]);
 
   // Inline delete confirmation state (no browser confirm popups)
   const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
@@ -364,6 +374,20 @@ export function Sidebar({
     await reorderClients(nextIds);
   };
 
+  const handleMoveProject = async (
+    projectIds: string[],
+    projectId: string,
+    direction: 'up' | 'down'
+  ) => {
+    const idx = projectIds.indexOf(projectId);
+    if (idx === -1) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= projectIds.length) return;
+    const nextIds = [...projectIds];
+    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+    await reorderProjects(nextIds);
+  };
+
   const handleSaveProjectRename = async (
     e: React.FormEvent,
     project: (typeof activeProjects)[number]
@@ -410,7 +434,7 @@ export function Sidebar({
             aria-label={ariaLabel}
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            className="flex-1 min-w-0 h-7 px-1.5 text-[11px] font-mono bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+            className="flex-1 min-w-0 h-7 px-1.5 text-sm font-mono bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
           >
             <option value="">Time Zone (UTC ±h)</option>
             {hasCustomLegacyValue && <option value={value}>{value}</option>}
@@ -431,7 +455,7 @@ export function Sidebar({
           </button>
         </div>
         {preview && (
-          <div className="flex items-center justify-between px-1 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between px-1 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
@@ -444,7 +468,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => onChange('')}
-              className="font-sans text-[10px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              className="font-sans text-sm text-slate-400 hover:text-slate-700 dark:hover:text-slate-100"
             >
               Clear
             </button>
@@ -491,7 +515,7 @@ export function Sidebar({
             setAddingProject(false);
             onCloseMobile();
           }}
-          className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-[13px] font-medium transition-colors whitespace-nowrap ${
+          className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
             selectedProjectId === 'all'
               ? 'bg-slate-200/80 dark:bg-white/[0.09] text-slate-900 dark:text-slate-100'
               : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
@@ -502,12 +526,12 @@ export function Sidebar({
               className={`w-4 h-4 shrink-0 ${
                 selectedProjectId === 'all'
                   ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-400 dark:text-slate-500'
+                  : 'text-slate-400 dark:text-slate-400'
               }`}
             />
             <span className="truncate">All Projects</span>
           </span>
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+          <span className="text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0">
             {activeProjects.length}
           </span>
         </button>
@@ -526,17 +550,18 @@ export function Sidebar({
                 setViewingArchived(false);
                 setConfirmDeleteProjectId(null);
               }}
-              className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
+              className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Back to Clients</span>
             </button>
 
             <div className="px-2.5 mb-2.5 flex items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
-                Archived Projects
+              <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
+                <FolderOpen className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="truncate">Archived Projects</span>
               </span>
-              <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+              <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
                 {archivedProjects.length}
               </span>
             </div>
@@ -553,7 +578,7 @@ export function Sidebar({
                       className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                         isSelected
                           ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200'
+                          : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
                       }`}
                     >
                       <button
@@ -571,15 +596,15 @@ export function Sidebar({
                             aria-hidden="true"
                           />
                           <span className="min-w-0">
-                            <span className="block text-[13px] font-medium truncate">
+                            <span className="block text-sm font-medium truncate">
                               {project.name}
                             </span>
-                            <span className="block text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                            <span className="block text-[12.5px] text-slate-400 dark:text-slate-400 truncate">
                               {project.client || 'Personal'}
                             </span>
                           </span>
                         </span>
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                        <span className="text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0">
                           {formatDecimalHours(totalSecs, 1)}
                         </span>
                       </button>
@@ -596,7 +621,7 @@ export function Sidebar({
                           }}
                           aria-label={`Restore project ${project.name}`}
                           title="Restore to active"
-                          className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                          className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
                         >
                           <ArchiveRestore className="w-3 h-3" />
                         </button>
@@ -610,7 +635,7 @@ export function Sidebar({
                           }}
                           aria-label={`Delete project ${project.name}`}
                           title={`Delete ${project.name}`}
-                          className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                          className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -619,14 +644,14 @@ export function Sidebar({
 
                     {isConfirmingProjDelete && (
                       <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        <span className="text-[12.5px] text-slate-600 dark:text-slate-300 truncate">
                           Delete project?
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteProjectId(null)}
-                            className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                            className="px-2 py-0.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                           >
                             Cancel
                           </button>
@@ -636,7 +661,7 @@ export function Sidebar({
                               void deleteProject(project.id);
                               setConfirmDeleteProjectId(null);
                             }}
-                            className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                            className="px-2 py-0.5 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
                           >
                             Delete
                           </button>
@@ -652,7 +677,7 @@ export function Sidebar({
           /* DEFAULT VIEW: Clean list of Clients */
           <div>
             <div className="px-2.5 mb-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium tracking-wide uppercase text-slate-400 dark:text-slate-500">
+              <span className="text-[12.5px] font-medium tracking-wide uppercase text-slate-400 dark:text-slate-400">
                 Clients
               </span>
               <button
@@ -661,7 +686,7 @@ export function Sidebar({
                   setAddingClient((v) => !v);
                   setNewClientName('');
                 }}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3 h-3" />
                 <span>Add Client</span>
@@ -680,7 +705,7 @@ export function Sidebar({
                   value={newClientName}
                   onChange={(e) => setNewClientName(e.target.value)}
                   placeholder="Client name..."
-                  className="w-full text-xs bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
+                  className="w-full text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none"
                 />
                 {renderTimeZonePicker(
                   newClientTimeZone,
@@ -690,7 +715,7 @@ export function Sidebar({
                 <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
                   <label
                     htmlFor="sidebar-new-client-cap"
-                    className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                    className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
                   >
                     Weekly Cap <span className="opacity-65">(opt)</span>
                   </label>
@@ -704,9 +729,9 @@ export function Sidebar({
                       value={newClientWeeklyCap}
                       onChange={(e) => setNewClientWeeklyCap(e.target.value)}
                       placeholder="—"
-                      className="w-12 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      className="w-12 text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
-                    <span className="text-[10px] text-slate-400">h/w</span>
+                    <span className="text-[12.5px] text-slate-400">h/w</span>
                   </div>
                 </div>
                 <div className="flex items-center justify-end gap-1.5">
@@ -718,14 +743,14 @@ export function Sidebar({
                       setNewClientTimeZone('');
                       setNewClientWeeklyCap('');
                     }}
-                    className="px-2 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    className="px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={!newClientName.trim()}
-                    className="px-2.5 py-1 text-[11px] font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded transition-colors"
+                    className="px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded transition-colors"
                   >
                     Add
                   </button>
@@ -734,7 +759,7 @@ export function Sidebar({
             )}
 
             {clientGroups.length === 0 ? (
-              <p className="px-2.5 py-3 text-xs text-slate-400 dark:text-slate-500 leading-relaxed">
+              <p className="px-2.5 py-3 text-[12.5px] text-slate-400 dark:text-slate-400 leading-[1.55]">
                 No clients yet. Click + Add Client to organize your projects.
               </p>
             ) : (
@@ -776,7 +801,7 @@ export function Sidebar({
                                 }
                               }}
                               aria-label="Edit client name"
-                              className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                              className="flex-1 min-w-0 px-1.5 py-0.5 text-sm bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
                             />
                             <button
                               type="submit"
@@ -793,7 +818,7 @@ export function Sidebar({
                                 setEditingClientName('');
                               }}
                               aria-label="Cancel client edit"
-                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 shrink-0"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
@@ -804,7 +829,7 @@ export function Sidebar({
                             'Edit client time zone (UTC +/- hour)'
                           )}
                           <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded px-1.5 py-0.5">
-                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            <span className="text-[12.5px] text-slate-500 dark:text-slate-400">
                               Weekly Cap (h)
                             </span>
                             <input
@@ -816,7 +841,7 @@ export function Sidebar({
                               onChange={(e) => setEditingClientWeeklyCap(e.target.value)}
                               placeholder="None"
                               aria-label="Edit client weekly hour cap"
-                              className="w-14 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              className="w-14 text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
                           </div>
                         </form>
@@ -858,11 +883,11 @@ export function Sidebar({
                                 }
                                 aria-hidden="true"
                               />
-                              <span className="text-[13px] font-medium truncate">
+                              <span className="text-sm font-medium truncate">
                                 {group.name}
                               </span>
                             </span>
-                            <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0 sm:group-hover:hidden">
+                            <span className="flex items-center gap-1 text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0 sm:group-hover:hidden">
                               <span>{group.projects.length}</span>
                               <ChevronRight className="w-3.5 h-3.5 opacity-60" />
                             </span>
@@ -881,7 +906,7 @@ export function Sidebar({
                                     }}
                                     aria-label={`Move client ${group.name} up`}
                                     title="Move up"
-                                    className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                    className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
                                   >
                                     <ArrowUp className="w-3 h-3" />
                                   </button>
@@ -894,7 +919,7 @@ export function Sidebar({
                                     }}
                                     aria-label={`Move client ${group.name} down`}
                                     title="Move down"
-                                    className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                    className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
                                   >
                                     <ArrowDown className="w-3 h-3" />
                                   </button>
@@ -915,7 +940,7 @@ export function Sidebar({
                                   }}
                                   aria-label={`Edit client ${group.name}`}
                                   title={`Edit ${group.name} (Name, Time Zone, Cap)`}
-                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
+                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
                                 >
                                   <Pencil className="w-3 h-3" />
                                 </button>
@@ -930,7 +955,7 @@ export function Sidebar({
                                   }}
                                   aria-label={`Delete client ${group.name}`}
                                   title={`Delete ${group.name}`}
-                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -942,14 +967,14 @@ export function Sidebar({
 
                       {isConfirmingDelete && (
                         <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          <span className="text-[12.5px] text-slate-600 dark:text-slate-300 truncate">
                             Delete client?
                           </span>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteClientId(null)}
-                              className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                              className="px-2 py-0.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                             >
                               Cancel
                             </button>
@@ -959,7 +984,7 @@ export function Sidebar({
                                 void deleteClient(group.id);
                                 setConfirmDeleteClientId(null);
                               }}
-                              className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                              className="px-2 py-0.5 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
                             >
                               Delete
                             </button>
@@ -973,7 +998,7 @@ export function Sidebar({
             )}
 
             {archivedProjects.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.06]">
+              <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => {
@@ -984,15 +1009,15 @@ export function Sidebar({
                     setEditingClientId(null);
                     setEditingProjectId(null);
                   }}
-                  className="group w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 transition-colors text-left"
+                  className="group w-full h-10 flex items-center justify-between gap-2 px-2.5 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-slate-100/60 dark:bg-white/[0.03] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors text-left"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <Archive className="w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
-                    <span className="text-[13px] font-medium truncate">Archived</span>
+                    <Folder className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span className="text-[14px] font-medium truncate">Archived</span>
                   </span>
-                  <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                  <span className="flex items-center gap-1 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
                     <span>{archivedProjects.length}</span>
-                    <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
+                    <ChevronRight className="w-3.5 h-3.5 opacity-80 group-hover:translate-x-0.5 transition-all" />
                   </span>
                 </button>
               </div>
@@ -1011,7 +1036,7 @@ export function Sidebar({
                 setEditingClientId(null);
                 setEditingProjectId(null);
               }}
-              className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
+              className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
               <span>Back to Clients</span>
@@ -1036,7 +1061,7 @@ export function Sidebar({
                       }
                     }}
                     aria-label="Edit client name"
-                    className="flex-1 min-w-0 px-1.5 py-0.5 text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                    className="flex-1 min-w-0 px-1.5 py-0.5 text-sm font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
                   />
                   <button
                     type="submit"
@@ -1053,7 +1078,7 @@ export function Sidebar({
                       setEditingClientName('');
                     }}
                     aria-label="Cancel client edit"
-                    className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                    className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 shrink-0"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1064,7 +1089,7 @@ export function Sidebar({
                   'Edit client time zone (UTC +/- hour)'
                 )}
                 <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded px-1.5 py-0.5">
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[12.5px] text-slate-500 dark:text-slate-400">
                     Weekly Cap (h)
                   </span>
                   <input
@@ -1076,13 +1101,13 @@ export function Sidebar({
                     onChange={(e) => setEditingClientWeeklyCap(e.target.value)}
                     placeholder="None"
                     aria-label="Edit client weekly hour cap"
-                    className="w-14 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    className="w-14 text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                 </div>
               </form>
             ) : (
               <div className="px-2.5 mb-2.5 flex items-center justify-between gap-1">
-                <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                   {activeClientGroup.name}
                 </span>
                 <div className="flex items-center gap-0.5 shrink-0">
@@ -1096,7 +1121,7 @@ export function Sidebar({
                       setNewProjDeadline('');
                       setNewProjWeeklyCap('');
                     }}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
                   >
                     <Plus className="w-3 h-3" />
                     <span>Add Project</span>
@@ -1118,7 +1143,7 @@ export function Sidebar({
                         }}
                         aria-label={`Edit client ${activeClientGroup.name}`}
                         title={`Edit ${activeClientGroup.name} (Name, Time Zone, Cap)`}
-                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors"
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors"
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -1134,7 +1159,7 @@ export function Sidebar({
                         }}
                         aria-label={`Delete client ${activeClientGroup.name}`}
                         title={`Delete ${activeClientGroup.name}`}
-                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -1146,14 +1171,14 @@ export function Sidebar({
 
             {confirmDeleteClientId === activeClientGroup.id && (
               <div className="mb-3 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                <span className="text-[12.5px] text-slate-600 dark:text-slate-300 truncate">
                   Delete {activeClientGroup.name}?
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteClientId(null)}
-                    className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    className="px-2 py-0.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                   >
                     Cancel
                   </button>
@@ -1164,7 +1189,7 @@ export function Sidebar({
                       setConfirmDeleteClientId(null);
                       setActiveClientId(null);
                     }}
-                    className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                    className="px-2 py-0.5 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
                   >
                     Delete
                   </button>
@@ -1198,7 +1223,7 @@ export function Sidebar({
                     value={newProjName}
                     onChange={(e) => setNewProjName(e.target.value)}
                     placeholder="Project name..."
-                    className="flex-1 min-w-0 text-xs bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
+                    className="flex-1 min-w-0 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none"
                   />
                 </div>
 
@@ -1214,7 +1239,7 @@ export function Sidebar({
                         setNewProjAmount('1500');
                       }
                     }}
-                    className={`py-1 text-[11px] font-medium rounded transition-colors ${
+                    className={`py-1 text-sm font-medium rounded transition-colors ${
                       newProjBillingType === 'fixed'
                         ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
                         : 'text-slate-500 dark:text-slate-400'
@@ -1230,7 +1255,7 @@ export function Sidebar({
                         setNewProjAmount(String(settings.defaultHourlyRate));
                       }
                     }}
-                    className={`py-1 text-[11px] font-medium rounded transition-colors ${
+                    className={`py-1 text-sm font-medium rounded transition-colors ${
                       newProjBillingType === 'hourly'
                         ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
                         : 'text-slate-500 dark:text-slate-400'
@@ -1241,7 +1266,7 @@ export function Sidebar({
                 </div>
 
                 <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  <span className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     {newProjBillingType === 'fixed' ? 'Value ($)' : 'Rate ($/h)'}
                   </span>
                   <input
@@ -1250,14 +1275,14 @@ export function Sidebar({
                     step="any"
                     value={newProjAmount}
                     onChange={(e) => setNewProjAmount(e.target.value)}
-                    className="w-20 text-right font-mono tabular-nums text-xs font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    className="w-20 text-right font-mono tabular-nums text-sm font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                   />
                 </div>
 
                 <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
                   <label
                     htmlFor="sidebar-new-proj-deadline"
-                    className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                    className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
                   >
                     Deadline <span className="opacity-65">(opt)</span>
                   </label>
@@ -1266,14 +1291,14 @@ export function Sidebar({
                     type="date"
                     value={newProjDeadline}
                     onChange={(e) => setNewProjDeadline(e.target.value)}
-                    className="w-[112px] text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 focus:outline-none"
+                    className="w-[112px] text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 focus:outline-none"
                   />
                 </div>
 
                 <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
                   <label
                     htmlFor="sidebar-new-proj-cap"
-                    className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
+                    className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
                   >
                     Weekly Cap <span className="opacity-65">(opt)</span>
                   </label>
@@ -1287,9 +1312,9 @@ export function Sidebar({
                       value={newProjWeeklyCap}
                       onChange={(e) => setNewProjWeeklyCap(e.target.value)}
                       placeholder="—"
-                      className="w-12 text-right font-mono tabular-nums text-[11px] bg-transparent text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      className="w-12 text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                     />
-                    <span className="text-[10px] text-slate-400">h/w</span>
+                    <span className="text-[12.5px] text-slate-400">h/w</span>
                   </div>
                 </div>
 
@@ -1297,14 +1322,14 @@ export function Sidebar({
                   <button
                     type="button"
                     onClick={() => setAddingProject(false)}
-                    className="px-2 py-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                    className="px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={!newProjName.trim()}
-                    className="px-2.5 py-1 text-[11px] font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded transition-colors"
+                    className="px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded transition-colors"
                   >
                     Create
                   </button>
@@ -1314,18 +1339,18 @@ export function Sidebar({
 
             {activeClientGroup.projects.length === 0 &&
             activeClientGroup.archivedProjects.length === 0 ? (
-              <p className="px-2.5 py-3 text-xs text-slate-400 dark:text-slate-500 leading-relaxed">
+              <p className="px-2.5 py-3 text-[12.5px] text-slate-400 dark:text-slate-400 leading-[1.55]">
                 No projects under {activeClientGroup.name} yet. Click + Add Project above.
               </p>
             ) : (
               <>
                 {activeClientGroup.projects.length === 0 ? (
-                  <p className="px-2.5 py-2 text-xs text-slate-400 dark:text-slate-500">
+                  <p className="px-2.5 py-2 text-[12.5px] text-slate-400 dark:text-slate-400">
                     No active projects.
                   </p>
                 ) : (
               <ul className="space-y-0.5">
-                {activeClientGroup.projects.map((project) => {
+                {activeClientGroup.projects.map((project, projIdx) => {
                   const isSelected = selectedProjectId === project.id;
                   const totalSecs = projectSecondsMap.get(project.id) || 0;
                   const isTrackingThis =
@@ -1334,6 +1359,10 @@ export function Sidebar({
                   const isEditingThisProject = editingProjectId === project.id;
                   const deadlineMeta = getDeadlineMeta(project.deadline, false);
                   const staleDays = staleProjectMap.get(project.id) || 0;
+                  const clientActiveProjectIds = activeClientGroup.projects.map((p) => p.id);
+                  const canReorderProjects = clientActiveProjectIds.length > 1;
+                  const isFirstProject = projIdx === 0;
+                  const isLastProject = projIdx === clientActiveProjectIds.length - 1;
 
                   return (
                     <li key={project.id}>
@@ -1355,7 +1384,7 @@ export function Sidebar({
                               }
                             }}
                             aria-label="Edit project name"
-                            className="flex-1 min-w-0 px-1.5 py-0.5 text-xs bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
+                            className="flex-1 min-w-0 px-1.5 py-0.5 text-sm bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none"
                           />
                           <button
                             type="submit"
@@ -1372,7 +1401,7 @@ export function Sidebar({
                               setEditingProjectName('');
                             }}
                             aria-label="Cancel project rename"
-                            className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                            className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 shrink-0"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -1382,7 +1411,7 @@ export function Sidebar({
                           className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                             isSelected
                               ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
                           }`}
                         >
                           <button
@@ -1403,7 +1432,7 @@ export function Sidebar({
                               />
                               <span className="min-w-0">
                                 <span className="flex items-center gap-1.5 min-w-0">
-                                  <span className="text-[13px] font-medium truncate">
+                                  <span className="text-sm font-medium truncate">
                                     {project.name}
                                   </span>
                                   {staleDays > 0 && (
@@ -1416,12 +1445,12 @@ export function Sidebar({
                                 </span>
                                 {deadlineMeta && (
                                   <span
-                                    className={`block text-[10px] font-mono tabular-nums truncate ${
+                                    className={`block text-[12.5px] font-mono tabular-nums truncate ${
                                       deadlineMeta.tone === 'overdue'
                                         ? 'text-red-600 dark:text-red-400'
                                         : deadlineMeta.tone === 'soon'
                                           ? 'text-amber-600 dark:text-amber-400'
-                                          : 'text-slate-400 dark:text-slate-500'
+                                          : 'text-slate-400 dark:text-slate-400'
                                     }`}
                                   >
                                     {deadlineMeta.tone === 'overdue'
@@ -1432,74 +1461,114 @@ export function Sidebar({
                               </span>
                             </span>
                             <span
-                              className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                              className={`text-[12.5px] font-mono tabular-nums shrink-0 sm:group-hover:hidden ${
                                 isTrackingThis
                                   ? 'text-blue-600 dark:text-blue-400 font-medium'
-                                  : 'text-slate-400 dark:text-slate-500'
+                                  : 'text-slate-400 dark:text-slate-400'
                               }`}
                             >
                               {formatDecimalHours(totalSecs, 1)}
                             </span>
                           </button>
 
-                          <div className="mr-1 flex items-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmDeleteProjectId(null);
-                                setEditingProjectId(project.id);
-                                setEditingProjectName(project.name);
-                              }}
-                              aria-label={`Rename project ${project.name}`}
-                              title={`Rename ${project.name}`}
-                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
-                            >
-                              <Pencil className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEditingProjectId(null);
-                                setConfirmDeleteProjectId(null);
-                                void toggleProjectStatus(project.id, 'archived');
-                              }}
-                              aria-label={`Archive project ${project.name}`}
-                              title={`Archive ${project.name}`}
-                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors"
-                            >
-                              <Archive className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setEditingProjectId(null);
-                                setConfirmDeleteProjectId(
-                                  isConfirmingProjDelete ? null : project.id
-                                );
-                              }}
-                              aria-label={`Delete project ${project.name}`}
-                              title={`Delete ${project.name}`}
-                              className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                          <div className="mr-1 flex items-center gap-0.5 shrink-0">
+                            {canReorderProjects && (
+                              <div className="inline-flex items-center">
+                                <button
+                                  type="button"
+                                  disabled={isFirstProject}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleMoveProject(
+                                      clientActiveProjectIds,
+                                      project.id,
+                                      'up'
+                                    );
+                                  }}
+                                  aria-label={`Move project ${project.name} up`}
+                                  title="Move up"
+                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isLastProject}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleMoveProject(
+                                      clientActiveProjectIds,
+                                      project.id,
+                                      'down'
+                                    );
+                                  }}
+                                  aria-label={`Move project ${project.name} down`}
+                                  title="Move down"
+                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                              </div>
+                            )}
+                            <div className="inline-flex sm:hidden sm:group-hover:inline-flex items-center">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteProjectId(null);
+                                  setEditingProjectId(project.id);
+                                  setEditingProjectName(project.name);
+                                }}
+                                aria-label={`Rename project ${project.name}`}
+                                title={`Rename ${project.name}`}
+                                className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingProjectId(null);
+                                  setConfirmDeleteProjectId(null);
+                                  void toggleProjectStatus(project.id, 'archived');
+                                }}
+                                aria-label={`Archive project ${project.name}`}
+                                title={`Archive ${project.name}`}
+                                className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors"
+                              >
+                                <Archive className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingProjectId(null);
+                                  setConfirmDeleteProjectId(
+                                    isConfirmingProjDelete ? null : project.id
+                                  );
+                                }}
+                                aria-label={`Delete project ${project.name}`}
+                                title={`Delete ${project.name}`}
+                                className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
                           </div>
                         </div>
                       )}
 
                       {isConfirmingProjDelete && (
                         <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          <span className="text-[12.5px] text-slate-600 dark:text-slate-300 truncate">
                             Delete project?
                           </span>
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteProjectId(null)}
-                              className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                              className="px-2 py-0.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                             >
                               Cancel
                             </button>
@@ -1509,7 +1578,7 @@ export function Sidebar({
                                 void deleteProject(project.id);
                                 setConfirmDeleteProjectId(null);
                               }}
-                              className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                              className="px-2 py-0.5 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
                             >
                               Delete
                             </button>
@@ -1523,12 +1592,34 @@ export function Sidebar({
                 )}
 
                 {activeClientGroup.archivedProjects.length > 0 && (
-                  <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.06]">
-                    <p className="px-2.5 mb-1.5 text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-slate-500">
-                      Archived ({activeClientGroup.archivedProjects.length})
-                    </p>
-                    <ul className="space-y-0.5">
-                      {activeClientGroup.archivedProjects.map((project) => {
+                  <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => setClientArchivedFolderOpen((open) => !open)}
+                      aria-expanded={clientArchivedFolderOpen}
+                      className="w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-slate-100/60 dark:bg-white/[0.03] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors text-left"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        {clientArchivedFolderOpen ? (
+                          <FolderOpen className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        ) : (
+                          <Folder className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        )}
+                        <span className="text-[14px] font-medium truncate">Archived</span>
+                      </span>
+                      <span className="flex items-center gap-1 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
+                        <span>{activeClientGroup.archivedProjects.length}</span>
+                        {clientArchivedFolderOpen ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                    </button>
+
+                    {clientArchivedFolderOpen && (
+                      <ul className="mt-1.5 space-y-0.5 pl-1">
+                        {activeClientGroup.archivedProjects.map((project) => {
                         const isSelected = selectedProjectId === project.id;
                         const totalSecs = projectSecondsMap.get(project.id) || 0;
                         const isConfirmingProjDelete = confirmDeleteProjectId === project.id;
@@ -1539,7 +1630,7 @@ export function Sidebar({
                               className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                                 isSelected
                                   ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                                  : 'text-slate-400 dark:text-slate-500 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-700 dark:hover:text-slate-300'
+                                  : 'text-slate-400 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-700 dark:hover:text-slate-300'
                               }`}
                             >
                               <button
@@ -1556,11 +1647,11 @@ export function Sidebar({
                                     style={{ backgroundColor: project.color }}
                                     aria-hidden="true"
                                   />
-                                  <span className="text-[12px] font-medium truncate">
+                                  <span className="text-[12.5px] font-medium truncate">
                                     {project.name}
                                   </span>
                                 </span>
-                                <span className="text-[11px] font-mono tabular-nums shrink-0 opacity-75">
+                                <span className="text-[12.5px] font-mono tabular-nums shrink-0 opacity-75">
                                   {formatDecimalHours(totalSecs, 1)}
                                 </span>
                               </button>
@@ -1577,7 +1668,7 @@ export function Sidebar({
                                   }}
                                   aria-label={`Restore project ${project.name}`}
                                   title="Restore to active"
-                                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
                                 >
                                   <ArchiveRestore className="w-3 h-3" />
                                 </button>
@@ -1591,7 +1682,7 @@ export function Sidebar({
                                   }}
                                   aria-label={`Delete project ${project.name}`}
                                   title={`Delete ${project.name}`}
-                                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
+                                  className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -1600,14 +1691,14 @@ export function Sidebar({
 
                             {isConfirmingProjDelete && (
                               <div className="mt-1 mb-1.5 mx-1 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
-                                <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                                <span className="text-[12.5px] text-slate-600 dark:text-slate-300 truncate">
                                   Delete project?
                                 </span>
                                 <div className="flex items-center gap-1 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteProjectId(null)}
-                                    className="px-2 py-0.5 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200"
+                                    className="px-2 py-0.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
                                   >
                                     Cancel
                                   </button>
@@ -1617,7 +1708,7 @@ export function Sidebar({
                                       void deleteProject(project.id);
                                       setConfirmDeleteProjectId(null);
                                     }}
-                                    className="px-2 py-0.5 text-[11px] font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
+                                    className="px-2 py-0.5 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
                                   >
                                     Delete
                                   </button>
@@ -1627,7 +1718,8 @@ export function Sidebar({
                           </li>
                         );
                       })}
-                    </ul>
+                      </ul>
+                    )}
                   </div>
                 )}
               </>
@@ -1643,7 +1735,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={toggleTheme}
-          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-[13px] font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200 rounded-md transition-colors whitespace-nowrap"
+          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 rounded-md transition-colors whitespace-nowrap"
           aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
         >
           {isDark ? (
@@ -1660,7 +1752,7 @@ export function Sidebar({
           onClick={() => void handleQuickSync()}
           title={syncTooltip}
           aria-label="Sync JSON backup"
-          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-[13px] font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
+          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
         >
           <RefreshCw
             className={`w-4 h-4 shrink-0 ${
@@ -1692,7 +1784,7 @@ export function Sidebar({
             onOpenSettings();
             onCloseMobile();
           }}
-          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-[13px] font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-200 rounded-md transition-colors whitespace-nowrap"
+          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 rounded-md transition-colors whitespace-nowrap"
         >
           <Settings className="w-4 h-4 text-slate-400 shrink-0" />
           <span>Settings &amp; Backup</span>

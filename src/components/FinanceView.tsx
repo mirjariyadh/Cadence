@@ -783,7 +783,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
             <Wallet className="w-5 h-5 text-blue-600 dark:text-blue-400" />
             <span>Finance</span>
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
             {currencyTab === 'bdt'
               ? 'Local BDT banking & expenses (Prime Bank, UCB, DBBL) via Gmail IMAP.'
               : 'USD earnings calculated directly from Cadence logged hours & project rates.'}
@@ -802,10 +802,10 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               role="tab"
               aria-selected={currencyTab === 'bdt'}
               onClick={() => setCurrencyTab('bdt')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                 currencyTab === 'bdt'
                   ? 'bg-white dark:bg-[#171B26] text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
               }`}
             >
               BDT Banking (৳)
@@ -815,10 +815,10 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               role="tab"
               aria-selected={currencyTab === 'usd'}
               onClick={() => setCurrencyTab('usd')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              className={`px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                 currencyTab === 'usd'
                   ? 'bg-white dark:bg-[#171B26] text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
               }`}
             >
               USD Work Earnings ($)
@@ -831,7 +831,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 type="button"
                 disabled={syncing}
                 onClick={() => void handleSyncBankEmails()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 <span>{syncing ? 'Syncing...' : 'Sync Bank Emails'}</span>
@@ -843,7 +843,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   setManualError(null);
                   setManualOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#141720] hover:bg-slate-50 dark:hover:bg-[#1B1F2C] border border-slate-200 dark:border-white/[0.09] rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-[#141720] hover:bg-slate-50 dark:hover:bg-[#1B1F2C] border border-slate-200 dark:border-white/[0.09] rounded-lg transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Manual BDT Entry</span>
@@ -861,7 +861,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
           {/* Setup / Sync Status Strip */}
           {(!imapConfigured || !geminiConfigured) && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.08]">
-              <div className="text-xs text-slate-600 dark:text-slate-300">
+              <div className="text-[12.5px] text-slate-600 dark:text-slate-300">
                 <span className="font-medium text-slate-900 dark:text-slate-100">
                   Gmail IMAP Bank Sync setup required:
                 </span>{' '}
@@ -874,7 +874,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <Settings2 className="w-3.5 h-3.5" />
                 <span>Open Settings</span>
@@ -884,7 +884,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
 
           {(syncStatus || syncNotice) && (
             <div
-              className={`px-4 py-2.5 rounded-xl text-xs border flex items-center justify-between gap-3 ${
+              className={`px-4 py-2.5 rounded-xl text-[12.5px] border flex items-center justify-between gap-3 ${
                 syncStatus
                   ? 'bg-blue-50/70 dark:bg-blue-500/10 border-blue-200/80 dark:border-blue-500/20 text-blue-700 dark:text-blue-300'
                   : syncNotice?.type === 'ok'
@@ -915,10 +915,10 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     key={tf}
                     type="button"
                     onClick={() => setTimeframe(tf)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md capitalize transition-colors ${
+                    className={`px-2.5 py-1 text-sm font-medium rounded-md capitalize transition-colors ${
                       timeframe === tf
                         ? 'bg-white dark:bg-[#171B26] text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
                     }`}
                   >
                     {tf}
@@ -935,7 +935,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
-                <span className="px-2 text-xs font-medium text-slate-800 dark:text-slate-200 tabular-nums min-w-[118px] text-center">
+                <span className="px-2 text-[12.5px] font-medium text-slate-800 dark:text-slate-100 tabular-nums min-w-[118px] text-center">
                   {activePeriodLabel}
                 </span>
                 <button
@@ -951,13 +951,13 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               <button
                 type="button"
                 onClick={() => setAnchorDate(new Date())}
-                className="px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                className="px-2.5 py-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
               >
                 Current
               </button>
             </div>
 
-            <div className="text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-2">
+            <div className="text-[12.5px] text-slate-400 dark:text-slate-400 flex items-center gap-2">
               <span>Last bank sync: {formatShortSyncTime(lastSyncAt)}</span>
               {autoSyncOn && isDesktop && (
                 <span className="text-emerald-600 dark:text-emerald-400">· Auto 15m ON</span>
@@ -967,28 +967,28 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
 
           {/* Primary BDT Summary Cards (Credit, Debit, Net Savings, Savings Rate %) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Total BDT Credit</span>
                 <ArrowDownLeft className="w-4 h-4 text-emerald-500" />
               </div>
               <p className="mt-2 text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {formatBdt(bdtTotals.totalCredit)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 {periodTransactions.filter((t) => t.type === 'Credit').length} credit entries
               </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Total BDT Debit</span>
                 <ArrowUpRight className="w-4 h-4 text-rose-500" />
               </div>
               <p className="mt-2 text-xl font-semibold tabular-nums text-rose-600 dark:text-rose-400">
                 {formatBdt(bdtTotals.totalDebit)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 {periodTransactions.filter((t) => t.type === 'Debit').length} debit entries
                 {bdtTotals.totalTransfer > 0
                   ? ` · ${periodTransactions.filter((t) => t.type === 'Transfer').length} neutral transfer`
@@ -996,8 +996,8 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Net Savings</span>
                 <Landmark className="w-4 h-4 text-blue-500" />
               </div>
@@ -1011,20 +1011,20 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 {bdtTotals.netSavings > 0 ? '+' : ''}
                 {formatBdt(bdtTotals.netSavings)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 Credit minus Debit ({activePeriodLabel})
               </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Savings Rate</span>
                 <PiggyBank className="w-4 h-4 text-emerald-500" />
               </div>
               <p
                 className={`mt-2 text-xl font-semibold tabular-nums ${
                   bdtTotals.savingsRate === null
-                    ? 'text-slate-400 dark:text-slate-500'
+                    ? 'text-slate-400 dark:text-slate-400'
                     : bdtTotals.savingsRate >= 20
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : bdtTotals.savingsRate >= 0
@@ -1034,7 +1034,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               >
                 {bdtTotals.savingsRate === null ? '—' : `${bdtTotals.savingsRate.toFixed(1)}%`}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 (Credit − Debit) / Credit
               </p>
             </div>
@@ -1043,11 +1043,11 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
           {/* Bank-Wise Breakdown Cards (Prime Bank, UCB, DBBL) */}
           <div>
             <div className="flex items-center justify-between mb-2.5">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Bank-Wise Breakdown
               </h2>
               {bankCardsData.manualSummary.count > 0 && (
-                <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                <span className="text-[12.5px] text-slate-400 dark:text-slate-400 tabular-nums">
                   Cash / Manual: {bankCardsData.manualSummary.count} entries (Debit{' '}
                   {formatBdt(bankCardsData.manualSummary.debit)})
                 </span>
@@ -1064,7 +1064,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     onClick={() =>
                       setBankFilter((prev) => (prev === b.bank ? 'all' : b.bank))
                     }
-                    className={`text-left p-4 rounded-xl bg-white dark:bg-[#12151E] border transition-colors ${
+                    className={`text-left p-5 rounded-xl bg-white dark:bg-[#12151E] border transition-colors ${
                       bankFilter === b.bank
                         ? 'border-blue-500 dark:border-blue-400 ring-1 ring-blue-500/20'
                         : 'border-slate-200/80 dark:border-white/[0.07] hover:border-slate-300 dark:hover:border-white/[0.14]'
@@ -1080,36 +1080,36 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                           {b.bank}
                         </span>
                       </div>
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+                      <span className="text-[12.5px] text-slate-400 dark:text-slate-400 tabular-nums shrink-0">
                         {b.count} txns
                       </span>
                     </div>
 
                     <div className="mt-3 grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-white/[0.06]">
                       <div>
-                        <p className="text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        <p className="text-[12.5px] uppercase tracking-wide text-slate-400 dark:text-slate-400">
                           Credit
                         </p>
-                        <p className="mt-0.5 text-xs font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        <p className="mt-0.5 text-[12.5px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                           {formatBdt(b.credit)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        <p className="text-[12.5px] uppercase tracking-wide text-slate-400 dark:text-slate-400">
                           Debit
                         </p>
-                        <p className="mt-0.5 text-xs font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                        <p className="mt-0.5 text-[12.5px] font-semibold tabular-nums text-rose-600 dark:text-rose-400">
                           {formatBdt(b.debit)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500">
+                        <p className="text-[12.5px] uppercase tracking-wide text-slate-400 dark:text-slate-400">
                           Net
                         </p>
                         <p
-                          className={`mt-0.5 text-xs font-semibold tabular-nums ${
+                          className={`mt-0.5 text-[12.5px] font-semibold tabular-nums ${
                             net >= 0
-                              ? 'text-slate-800 dark:text-slate-200'
+                              ? 'text-slate-800 dark:text-slate-100'
                               : 'text-rose-600 dark:text-rose-400'
                           }`}
                         >
@@ -1126,13 +1126,13 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
           {/* Visual Charts Row: Cashflow + Category Spending */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Cashflow Chart */}
-            <div className="lg:col-span-7 p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+            <div className="lg:col-span-7 p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
               <div className="flex items-center justify-between gap-2 mb-4">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     BDT Cashflow
                   </h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                     {cashflowMode === 'timeline'
                       ? timeframe === 'yearly'
                         ? 'Monthly Credit vs. Debit'
@@ -1147,7 +1147,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   <button
                     type="button"
                     onClick={() => setCashflowMode('timeline')}
-                    className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                    className={`px-2 py-1 text-sm font-medium rounded-md transition-colors ${
                       cashflowMode === 'timeline'
                         ? 'bg-white dark:bg-[#171B26] text-slate-900 dark:text-slate-100'
                         : 'text-slate-500 dark:text-slate-400'
@@ -1158,7 +1158,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   <button
                     type="button"
                     onClick={() => setCashflowMode('bank')}
-                    className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors ${
+                    className={`px-2 py-1 text-sm font-medium rounded-md transition-colors ${
                       cashflowMode === 'bank'
                         ? 'bg-white dark:bg-[#171B26] text-slate-900 dark:text-slate-100'
                         : 'text-slate-500 dark:text-slate-400'
@@ -1216,18 +1216,18 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
             </div>
 
             {/* Category Spending Breakdown */}
-            <div className="lg:col-span-5 p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07] flex flex-col">
+            <div className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07] flex flex-col">
               <div className="mb-3">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Category Spending
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                   BDT Debit breakdown ({activePeriodLabel})
                 </p>
               </div>
 
               {categoryBreakdown.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center text-xs text-slate-400 dark:text-slate-500 py-10">
+                <div className="flex-1 flex items-center justify-center text-[12.5px] text-slate-400 dark:text-slate-400 py-10">
                   No BDT Debit transactions in this period yet.
                 </div>
               ) : (
@@ -1266,7 +1266,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
 
                   <div className="space-y-2 max-h-[190px] overflow-y-auto pr-1">
                     {categoryBreakdown.map((item) => (
-                      <div key={item.name} className="flex items-center justify-between gap-2 text-xs">
+                      <div key={item.name} className="flex items-center justify-between gap-2 text-[12.5px]">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
@@ -1280,7 +1280,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                           <span className="font-medium text-slate-900 dark:text-slate-100">
                             {formatBdt(item.amount)}
                           </span>
-                          <span className="ml-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                          <span className="ml-1.5 text-[12.5px] text-slate-400 dark:text-slate-400">
                             {item.share.toFixed(0)}%
                           </span>
                         </div>
@@ -1293,18 +1293,18 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
           </div>
 
           {/* Monthly Category Budgets & Progress Bars */}
-          <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+          <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Category Budgets — {budgetMonthLabel}
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                   Click any category budget limit to set or adjust your monthly BDT target.
                 </p>
               </div>
               {totalBudgetSummary.totalLimit > 0 && (
-                <div className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
+                <div className="text-[12.5px] tabular-nums text-slate-600 dark:text-slate-300">
                   Used{' '}
                   <span className="font-semibold text-slate-900 dark:text-slate-100">
                     {formatBdt(totalBudgetSummary.totalSpentOnBudgeted)}
@@ -1339,7 +1339,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                           className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: row.color }}
                         />
-                        <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                        <span className="text-[12.5px] font-medium text-slate-800 dark:text-slate-100 truncate">
                           {row.category}
                         </span>
                       </div>
@@ -1366,7 +1366,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                               }
                             }}
                             placeholder="BDT"
-                            className="w-24 px-2 py-0.5 text-xs font-mono bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-blue-500 rounded focus:outline-none"
+                            className="w-24 px-2 py-0.5 text-sm font-mono bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-blue-500 rounded focus:outline-none"
                           />
                         </form>
                       ) : (
@@ -1376,7 +1376,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                             setEditingBudgetCat(row.category);
                             setEditingBudgetVal(row.limit > 0 ? String(row.limit) : '');
                           }}
-                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 tabular-nums"
+                          className="inline-flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 tabular-nums"
                         >
                           <span>{row.limit > 0 ? formatBdt(row.limit) : 'Set budget'}</span>
                           <Pencil className="w-3 h-3 opacity-60" />
@@ -1391,7 +1391,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                       />
                     </div>
 
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] tabular-nums">
+                    <div className="mt-1.5 flex items-center justify-between text-[12.5px] tabular-nums">
                       <span className="text-slate-600 dark:text-slate-300">
                         Spent {formatBdt(row.spent)}
                       </span>
@@ -1401,12 +1401,12 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                             Over {formatBdt(row.overAmount)}
                           </span>
                         ) : (
-                          <span className="text-slate-400 dark:text-slate-500">
+                          <span className="text-slate-400 dark:text-slate-400">
                             {formatBdt(row.remaining)} left
                           </span>
                         )
                       ) : (
-                        <span className="text-slate-400 dark:text-slate-500">No limit</span>
+                        <span className="text-slate-400 dark:text-slate-400">No limit</span>
                       )}
                     </div>
                   </div>
@@ -1422,7 +1422,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   BDT Transaction Ledger
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                   {filteredLedger.length} of {periodTransactions.length} entries shown · Inline category editing enabled
                 </p>
               </div>
@@ -1435,7 +1435,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search description or TXN ID..."
-                    className="pl-8 pr-3 py-1.5 text-xs w-52 bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                    className="pl-8 pr-3 py-1.5 text-sm w-52 bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
@@ -1443,7 +1443,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   aria-label="Filter by bank"
                   value={bankFilter}
                   onChange={(e) => setBankFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   <option value="all">All Banks</option>
                   {ALL_BDT_BANKS.map((bank) => (
@@ -1457,7 +1457,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   aria-label="Filter by transaction type"
                   value={typeFilter}
                   onChange={(e) => setTypeFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   <option value="all">All Types</option>
                   <option value="Credit">Credit</option>
@@ -1469,7 +1469,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   aria-label="Filter by category"
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   <option value="all">All Categories</option>
                   {ALL_BDT_CATEGORIES.map((cat) => (
@@ -1483,11 +1483,11 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
 
             {filteredLedger.length === 0 ? (
               <div className="px-6 py-12 text-center">
-                <Building2 className="w-7 h-7 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
+                <Building2 className="w-7 h-7 text-slate-300 dark:text-slate-400 mx-auto mb-2" />
                 <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
                   No BDT transactions found for {activePeriodLabel}
                 </p>
-                <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
+                <p className="text-[12.5px] text-slate-400 dark:text-slate-400 mt-1">
                   Click &ldquo;Sync Bank Emails&rdquo; to import Prime Bank, UCB, and DBBL alerts, or add a manual cash entry.
                 </p>
               </div>
@@ -1495,7 +1495,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-white/[0.06] text-[11px] uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <tr className="border-b border-slate-200/80 dark:border-white/[0.06] text-[12.5px] uppercase tracking-wider text-slate-400 dark:text-slate-400">
                       <th className="py-2.5 pl-3 pr-2 font-medium w-8" aria-label="Expand breakdown" />
                       <th className="py-2.5 px-2 font-medium">Date</th>
                       <th className="py-2.5 px-3 font-medium">Bank</th>
@@ -1506,7 +1506,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                       <th className="py-2.5 pr-4 font-medium text-right w-20">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-[12.5px]">
                     {filteredLedger.map((tx) => {
                       const isExpanded = Boolean(expandedTxIds[tx.id]);
                       const splits = tx.splits || [];
@@ -1528,7 +1528,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                 }
                                 aria-expanded={isExpanded}
                                 aria-label={`Toggle breakdown for ${tx.description}`}
-                                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded transition-colors inline-flex items-center"
+                                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded transition-colors inline-flex items-center"
                               >
                                 {isExpanded ? (
                                   <ChevronDown className="w-3.5 h-3.5" />
@@ -1537,11 +1537,11 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                 )}
                               </button>
                             </td>
-                            <td className="py-2.5 px-2 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            <td className="py-2.5 px-2 font-mono text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                               {tx.date}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
+                              <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-100 font-medium">
                                 <span
                                   className="w-2 h-2 rounded-full shrink-0"
                                   style={{
@@ -1560,13 +1560,13 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                   <button
                                     type="button"
                                     onClick={() => handleToggleExpandTx(tx)}
-                                    className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0 hover:bg-blue-500/20"
+                                    className="px-1.5 py-0.5 text-sm font-medium rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0 hover:bg-blue-500/20"
                                   >
                                     {splits.length} split{splits.length === 1 ? '' : 's'}
                                   </button>
                                 )}
                               </div>
-                              <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                              <p className="text-[12.5px] font-mono text-slate-400 dark:text-slate-400 truncate mt-0.5">
                                 TXN: {tx.transactionId}
                               </p>
                             </td>
@@ -1577,7 +1577,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                 onChange={(e) =>
                                   handleTypeChange(tx.id, e.target.value as BdtTransactionType)
                                 }
-                                className="px-2 py-1 text-[11px] bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+                                className="px-2 py-1 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
                               >
                                 <option value="Debit">Debit (−)</option>
                                 <option value="Credit">Credit (+)</option>
@@ -1589,7 +1589,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                 <button
                                   type="button"
                                   onClick={() => handleToggleExpandTx(tx)}
-                                  className="px-2 py-1 text-[11px] text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-500/15 border border-blue-500/20 rounded-md transition-colors"
+                                  className="px-2 py-1 text-sm text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-500/15 border border-blue-500/20 rounded-md transition-colors"
                                 >
                                   Classified ({splits.length})
                                 </button>
@@ -1598,7 +1598,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                   aria-label={`Category for ${tx.description}`}
                                   value={tx.category}
                                   onChange={(e) => handleCategoryChange(tx.id, e.target.value)}
-                                  className="px-2 py-1 text-[11px] bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+                                  className="px-2 py-1 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
                                 >
                                   {Array.from(new Set([...ALL_BDT_CATEGORIES, tx.category])).map(
                                     (cat) => (
@@ -1651,7 +1651,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                             <tr className="bg-slate-50/70 dark:bg-[#0C0F16]">
                               <td colSpan={8} className="px-6 py-3.5 border-t border-slate-200/60 dark:border-white/[0.05]">
                                 <div className="space-y-2.5">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
                                     <span className="font-medium text-slate-700 dark:text-slate-300">
                                       Expense Breakdown &amp; Classification
                                     </span>
@@ -1660,7 +1660,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                         Allocated: {formatBdt(splitTotal)} / {formatBdt(tx.amount)}
                                       </span>
                                       {splitRemaining > 0.009 ? (
-                                        <span className="text-slate-400 dark:text-slate-500">
+                                        <span className="text-slate-400 dark:text-slate-400">
                                           Remaining: {formatBdt(splitRemaining)} ({tx.category})
                                         </span>
                                       ) : splitRemaining < -0.009 ? (
@@ -1701,7 +1701,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                               }
                                             }}
                                             aria-label="Breakdown item description"
-                                            className="flex-1 min-w-[160px] px-2.5 py-1 text-xs bg-transparent text-slate-800 dark:text-slate-100 border border-transparent hover:border-slate-200 dark:hover:border-white/[0.08] focus:border-blue-500 rounded focus:outline-none"
+                                            className="flex-1 min-w-[160px] px-2.5 py-1 text-sm bg-transparent text-slate-800 dark:text-slate-100 border border-transparent hover:border-slate-200 dark:hover:border-white/[0.08] focus:border-blue-500 rounded focus:outline-none"
                                           />
 
                                           <select
@@ -1712,7 +1712,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                                 category: e.target.value,
                                               })
                                             }
-                                            className="px-2 py-1 text-[11px] bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
+                                            className="px-2 py-1 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
                                           >
                                             {Array.from(
                                               new Set([...ALL_BDT_CATEGORIES, sp.category])
@@ -1724,7 +1724,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                           </select>
 
                                           <div className="relative flex items-center shrink-0">
-                                            <span className="text-[11px] text-slate-400 mr-1 font-mono">
+                                            <span className="text-[12.5px] text-slate-400 mr-1 font-mono">
                                               ৳
                                             </span>
                                             <input
@@ -1751,7 +1751,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                                 }
                                               }}
                                               aria-label={`Amount for ${sp.description}`}
-                                              className="w-24 px-2 py-1 text-xs font-mono text-right bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+                                              className="w-24 px-2 py-1 text-sm font-mono text-right bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
                                             />
                                           </div>
 
@@ -1784,7 +1784,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                         }))
                                       }
                                       placeholder="Item note (e.g. Groceries, Uber, Internet bill)..."
-                                      className="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500"
+                                      className="flex-1 min-w-[180px] px-2.5 py-1.5 text-sm bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500"
                                     />
 
                                     <select
@@ -1796,7 +1796,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                           [tx.id]: { ...draft, category: e.target.value },
                                         }))
                                       }
-                                      className="px-2.5 py-1.5 text-xs bg-white dark:bg-[#12151E] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
+                                      className="px-2.5 py-1.5 text-sm bg-white dark:bg-[#12151E] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
                                     >
                                       {ALL_BDT_CATEGORIES.map((cat) => (
                                         <option key={cat} value={cat}>
@@ -1818,12 +1818,12 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                                         }))
                                       }
                                       placeholder="BDT ৳"
-                                      className="w-28 px-2.5 py-1.5 text-xs font-mono text-right bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
+                                      className="w-28 px-2.5 py-1.5 text-sm font-mono text-right bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
                                     />
 
                                     <button
                                       type="submit"
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
                                       <span>Add Split</span>
@@ -1863,10 +1863,10 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   key={opt.id}
                   type="button"
                   onClick={() => setUsdRange(opt.id)}
-                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-3 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                     usdRange === opt.id
                       ? 'bg-white dark:bg-[#171B26] text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
                   }`}
                 >
                   {opt.label}
@@ -1874,71 +1874,71 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               ))}
             </div>
 
-            <span className="text-[11px] text-slate-400 dark:text-slate-500">
+            <span className="text-[12.5px] text-slate-400 dark:text-slate-400">
               Source: Cadence time logs &amp; project rates only (strictly isolated from BDT banking)
             </span>
           </div>
 
           {/* USD Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Total USD Logged Earnings</span>
                 <DollarSign className="w-4 h-4 text-emerald-500" />
               </div>
               <p className="mt-2 text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                 {formatUsd(usdData.totalUsdEarned)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] tabular-nums text-slate-400 dark:text-slate-400">
                 Hourly {formatUsd(usdData.totalHourlyUsd)}
                 {usdData.totalFixedUsd > 0 ? ` · Fixed ${formatUsd(usdData.totalFixedUsd)}` : ''}
               </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Billable Hours Logged</span>
               </div>
               <p className="mt-2 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                 {usdData.totalBillableHours.toFixed(1)}h
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 From Cadence time entries
               </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Effective USD Rate</span>
               </div>
               <p className="mt-2 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                 {usdData.effectiveRate > 0 ? `${formatUsd(usdData.effectiveRate)}/hr` : '—'}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 Blended billable rate
               </p>
             </div>
 
-            <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+              <div className="flex items-center justify-between text-[12.5px] text-slate-500 dark:text-slate-400">
                 <span>Projects Logged</span>
               </div>
               <p className="mt-2 text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                 {usdData.projectRows.length}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
                 Active in selected range
               </p>
             </div>
           </div>
 
           {/* 6-Month USD Work Earnings Trend */}
-          <div className="p-4 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
+          <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07]">
             <div className="mb-4">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Monthly USD Work Earnings (Last 6 Months)
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                 Calculated from billable time logs and project billing rates in USD ($).
               </p>
             </div>
@@ -1985,24 +1985,24 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
 
           {/* Project-Wise USD Breakdown Table */}
           <div className="rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07] overflow-hidden">
-            <div className="p-4 border-b border-slate-200/80 dark:border-white/[0.07]">
+            <div className="p-5 border-b border-slate-200/80 dark:border-white/[0.07]">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Project-Wise USD Earnings
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                 Breakdown by client &amp; project from logged Cadence sessions.
               </p>
             </div>
 
             {usdData.projectRows.length === 0 ? (
-              <div className="px-6 py-10 text-center text-xs text-slate-400 dark:text-slate-500">
+              <div className="px-6 py-10 text-center text-[12.5px] text-slate-400 dark:text-slate-400">
                 No logged project hours found in this timeframe.
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-white/[0.06] text-[11px] uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    <tr className="border-b border-slate-200/80 dark:border-white/[0.06] text-[12.5px] uppercase tracking-wider text-slate-400 dark:text-slate-400">
                       <th className="py-2.5 px-4 font-medium">Project</th>
                       <th className="py-2.5 px-3 font-medium">Client</th>
                       <th className="py-2.5 px-3 font-medium">Rate</th>
@@ -2010,7 +2010,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                       <th className="py-2.5 px-4 font-medium text-right">USD Earned</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-[12.5px]">
                     {usdData.projectRows.map((row) => (
                       <tr
                         key={row.projectId}
@@ -2028,7 +2028,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                         <td className="py-2.5 px-3 text-slate-500 dark:text-slate-400">
                           {row.clientName}
                         </td>
-                        <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        <td className="py-2.5 px-3 font-mono text-[12.5px] text-slate-500 dark:text-slate-400">
                           {row.rateLabel}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
@@ -2068,7 +2068,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               <button
                 type="button"
                 onClick={() => setManualOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded"
+                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded"
                 aria-label="Close modal"
               >
                 <X className="w-4 h-4" />
@@ -2080,7 +2080,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 <div>
                   <label
                     htmlFor="manual-bdt-date"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Date
                   </label>
@@ -2090,14 +2090,14 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     required
                     value={manualDate}
                     onChange={(e) => setManualDate(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-1.5 text-sm bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
                 <div>
                   <label
                     htmlFor="manual-bdt-type"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Type
                   </label>
@@ -2113,7 +2113,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                         setManualCategory('Food');
                       }
                     }}
-                    className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-1.5 text-sm bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                   >
                     <option value="Debit">Debit (Expense)</option>
                     <option value="Credit">Credit (Income)</option>
@@ -2126,7 +2126,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 <div>
                   <label
                     htmlFor="manual-bdt-bank"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Account / Bank
                   </label>
@@ -2134,7 +2134,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     id="manual-bdt-bank"
                     value={manualBank}
                     onChange={(e) => setManualBank(e.target.value as BdtBankName)}
-                    className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-1.5 text-sm bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                   >
                     {ALL_BDT_BANKS.map((bank) => (
                       <option key={bank} value={bank}>
@@ -2147,7 +2147,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                 <div>
                   <label
                     htmlFor="manual-bdt-amount"
-                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                    className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Amount (BDT ৳)
                   </label>
@@ -2160,7 +2160,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     value={manualAmount}
                     onChange={(e) => setManualAmount(e.target.value)}
                     placeholder="e.g. 1250"
-                    className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                    className="w-full px-3 py-1.5 text-sm font-mono bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                   />
                 </div>
               </div>
@@ -2168,7 +2168,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               <div>
                 <label
                   htmlFor="manual-bdt-category"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Category
                 </label>
@@ -2176,7 +2176,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   id="manual-bdt-category"
                   value={manualCategory}
                   onChange={(e) => setManualCategory(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-1.5 text-sm bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   {ALL_BDT_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
@@ -2189,7 +2189,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
               <div>
                 <label
                   htmlFor="manual-bdt-desc"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Description
                 </label>
@@ -2201,14 +2201,14 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   value={manualDescription}
                   onChange={(e) => setManualDescription(e.target.value)}
                   placeholder="e.g. Groceries, Uber ride, Electricity bill..."
-                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-1.5 text-sm bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="manual-bdt-txid"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Transaction ID (Optional)
                 </label>
@@ -2219,25 +2219,25 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   value={manualTxId}
                   onChange={(e) => setManualTxId(e.target.value)}
                   placeholder="Auto-generated if left blank"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="w-full px-3 py-1.5 text-sm font-mono bg-white dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                 />
               </div>
 
               {manualError && (
-                <p className="text-xs text-rose-600 dark:text-rose-400">{manualError}</p>
+                <p className="text-[12.5px] text-rose-600 dark:text-rose-400">{manualError}</p>
               )}
 
               <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setManualOpen(false)}
-                  className="px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
+                  className="px-3.5 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                  className="px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
                 >
                   Save Entry
                 </button>

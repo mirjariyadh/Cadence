@@ -40,6 +40,12 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return () => ipcRenderer.removeListener('cadence:activity-delta', listener);
   },
 
+  onSystemIdleChange(callback) {
+    const listener = (_event, idleState) => callback(idleState);
+    ipcRenderer.on('cadence:system-idle-change', listener);
+    return () => ipcRenderer.removeListener('cadence:system-idle-change', listener);
+  },
+
   pickBackupFolder(currentPath) {
     return ipcRenderer.invoke('cadence:pick-backup-folder', currentPath || '');
   },

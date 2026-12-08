@@ -289,7 +289,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div>
             {!isAllScope && scopedProject ? (
-              <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
+              <div className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-600 dark:text-slate-300 mb-1">
                 <span
                   className="w-2.5 h-2.5 rounded-[2px] shrink-0"
                   style={{ backgroundColor: scopedProject.color }}
@@ -299,7 +299,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                   {scopedProject.client ? `${scopedProject.client} › ` : ''}
                   {scopedProject.name}
                 </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span className="text-slate-300 dark:text-slate-400">·</span>
                 <span className="text-slate-500 dark:text-slate-400">
                   {periodMode === 'week'
                     ? 'Weekly Report'
@@ -311,7 +311,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 </span>
               </div>
             ) : (
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
                 {report.isFiltered
                   ? 'Filtered Productivity & Billing Report'
                   : periodMode === 'week'
@@ -328,7 +328,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               {report.weekLabel}
             </h2>
             {report.isFiltered && (
-              <p className="text-xs text-blue-700 dark:text-blue-400 font-medium mt-1.5">
+              <p className="text-[12.5px] text-blue-700 dark:text-blue-400 font-medium mt-1.5">
                 Scope: {report.activeFilterSummary.join(' · ')}
               </p>
             )}
@@ -349,7 +349,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                   key={m.id}
                   type="button"
                   onClick={() => setPeriodMode(m.id)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2.5 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                     periodMode === m.id
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -379,7 +379,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                   type="button"
                   onClick={() => setDateCursor(new Date())}
                   disabled={isCurrentPeriod}
-                  className="min-h-[36px] px-3 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 border-x border-slate-200 dark:border-slate-700 disabled:text-slate-400 dark:disabled:text-slate-500 whitespace-nowrap"
+                  className="min-h-[36px] px-3 text-sm font-medium text-slate-700 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 border-x border-slate-200 dark:border-slate-700 disabled:text-slate-400 dark:disabled:text-slate-400 whitespace-nowrap"
                 >
                   {periodMode === 'week' ? 'This Week' : 'This Month'}
                 </button>
@@ -406,15 +406,15 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                   aria-label="Report start date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="min-h-[36px] px-2.5 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                  className="min-h-[36px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                 />
-                <span className="text-xs text-slate-400">to</span>
+                <span className="text-[12.5px] text-slate-400">to</span>
                 <input
                   type="date"
                   aria-label="Report end date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="min-h-[36px] px-2.5 py-1 text-xs font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                  className="min-h-[36px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
                 />
               </div>
             )}
@@ -423,7 +423,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               type="button"
               onClick={handleExportCsv}
               disabled={report.weekEntries.length === 0}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               Export CSV
@@ -432,7 +432,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <button
               type="button"
               onClick={() => window.print()}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               Print / PDF
@@ -442,7 +442,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               type="button"
               disabled={savingSnapshot || report.totalSeconds === 0}
               onClick={() => void handleSaveSnapshot()}
-              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 rounded-lg transition-colors whitespace-nowrap"
             >
               {snapshotSavedMsg ? (
                 <>
@@ -462,15 +462,15 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         {/* Report Filter Controls (Client, Project, To-do, Category, Billing, Status, Search) */}
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3 no-print">
           <div className="flex items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-              <Filter className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+            <div className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-700 dark:text-slate-300">
+              <Filter className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400" />
               <span>Filter Report</span>
             </div>
             {hasActiveFilters && (
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
+                className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
               >
                 <RotateCcw className="w-3 h-3" />
                 Reset all filters
@@ -485,7 +485,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 <div>
                   <label
                     htmlFor="report-filter-client"
-                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
                   >
                     Client
                   </label>
@@ -493,7 +493,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     id="report-filter-client"
                     value={clientFilter}
                     onChange={(e) => setClientFilter(e.target.value)}
-                    className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   >
                     <option value="all">All Clients ({clients.length})</option>
                     {clients.map((c) => (
@@ -511,7 +511,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 <div>
                   <label
                     htmlFor="report-filter-project"
-                    className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                    className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
                   >
                     Project
                   </label>
@@ -519,7 +519,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     id="report-filter-project"
                     value={projectFilter}
                     onChange={(e) => setProjectFilter(e.target.value)}
-                    className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   >
                     <option value="all">
                       All Projects ({availableProjects.length})
@@ -539,7 +539,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div>
               <label
                 htmlFor="report-filter-task"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
               >
                 To-do / Task
               </label>
@@ -547,7 +547,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 id="report-filter-task"
                 value={taskFilter}
                 onChange={(e) => setTaskFilter(e.target.value)}
-                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 <option value="all">All To-dos ({availableTasks.length})</option>
                 <option value="unassigned">General / No Linked Task</option>
@@ -567,7 +567,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div>
               <label
                 htmlFor="report-filter-category"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
               >
                 Work Category
               </label>
@@ -575,7 +575,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 id="report-filter-category"
                 value={workTypeFilter}
                 onChange={(e) => setWorkTypeFilter(e.target.value as 'all' | WorkType)}
-                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 <option value="all">All Categories</option>
                 {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
@@ -590,7 +590,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div>
               <label
                 htmlFor="report-filter-billable"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
               >
                 Billing Status
               </label>
@@ -598,7 +598,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 id="report-filter-billable"
                 value={billableFilter}
                 onChange={(e) => setBillableFilter(e.target.value as ReportBillableFilter)}
-                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 <option value="all">All Hours</option>
                 <option value="billable">Billable Only</option>
@@ -610,7 +610,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div>
               <label
                 htmlFor="report-filter-task-status"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
               >
                 To-do Status
               </label>
@@ -618,7 +618,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 id="report-filter-task-status"
                 value={taskStatusFilter}
                 onChange={(e) => setTaskStatusFilter(e.target.value as ReportTaskStatusFilter)}
-                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
               >
                 <option value="all">All Statuses</option>
                 <option value="todo">To Do</option>
@@ -631,19 +631,19 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div className="sm:col-span-2">
               <label
                 htmlFor="report-filter-search"
-                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1"
+                className="block text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1"
               >
                 Keyword Search
               </label>
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
                   id="report-filter-search"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search session descriptions, to-dos, projects, or clients..."
-                  className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
               </div>
             </div>
@@ -651,7 +651,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         </div>
 
         {/* Automated Executive Summary Paragraph */}
-        <p className="pt-4 border-t border-slate-100 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-4xl">
+        <p className="pt-4 border-t border-slate-100 dark:border-slate-800 text-sm text-slate-600 dark:text-slate-300 leading-[1.55] max-w-4xl">
           {report.executiveSummary}
         </p>
       </section>
@@ -659,22 +659,22 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
       {/* 4-column Executive KPI Summary */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 print-break-avoid">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Total Hours Logged</p>
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">Total Hours Logged</p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-bold text-slate-900 dark:text-slate-100">
               {formatDecimalHours(report.totalSeconds)}
             </span>
             {periodMode === 'week' && !report.isFiltered ? (
-              <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
                 {report.targetAttainmentPercent}% of {report.targetHours}h
               </span>
             ) : (
-              <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
                 {report.sessionCount} {report.sessionCount === 1 ? 'session' : 'sessions'}
               </span>
             )}
           </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+          <p className="mt-2 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {report.deltaPercent !== null
               ? `${report.deltaPercent >= 0 ? '+' : ''}${report.deltaPercent}% vs prior ${periodMode} (${formatDecimalHours(report.prevTotalSeconds)})`
               : `${report.daysActive} active ${report.daysActive === 1 ? 'day' : 'days'}`}
@@ -682,16 +682,16 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Deep Work Ratio</p>
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">Deep Work Ratio</p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-bold text-slate-900 dark:text-slate-100">
               {report.deepWorkPercent}%
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {formatHoursMinutes(report.deepWorkSeconds)}
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+          <p className="mt-2 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {report.prevTotalSeconds > 0
               ? `Prior ${periodMode} ${report.prevDeepWorkPercent}%`
               : `Longest block ${formatHoursMinutes(report.longestSessionSeconds)}`}
@@ -699,32 +699,32 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">To-dos Completed</p>
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">To-dos Completed</p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-bold text-slate-900 dark:text-slate-100">
               {report.completedTasks.length}
             </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="text-[12.5px] text-slate-500 dark:text-slate-400">
               of {report.matchingTasks.length} matching
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-[12.5px] text-slate-500 dark:text-slate-400">
             {report.daysActive} active {report.daysActive === 1 ? 'day' : 'days'} · {report.daysMeetingTarget}{' '}
             hit {report.dailyTargetHours}h goal
           </p>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">Billable Output</p>
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-1.5">Billable Output</p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-bold text-slate-900 dark:text-slate-100">
               {formatCurrency(report.billableAmount)}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {report.billablePercent}% billable
             </span>
           </div>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+          <p className="mt-2 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
             {formatDecimalHours(report.billableSeconds)} billable hours
           </p>
         </div>
@@ -739,7 +739,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           {report.insights.map((insight, idx) => (
             <div key={insight.id} className={idx > 0 ? 'pt-4 md:pt-0 md:pl-6' : ''}>
               <p
-                className={`text-xs font-semibold mb-1.5 ${
+                className={`text-[12.5px] font-semibold mb-1.5 ${
                   insight.tone === 'positive'
                     ? 'text-emerald-700 dark:text-emerald-400'
                     : insight.tone === 'attention'
@@ -756,7 +756,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
                 {insight.title}
               </h4>
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{insight.detail}</p>
+              <p className="text-[12.5px] text-slate-600 dark:text-slate-400 leading-[1.55]">{insight.detail}</p>
             </div>
           ))}
         </div>
@@ -770,7 +770,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 Daily Hours Breakdown
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Stacked hours per day against {report.dailyTargetHours}h daily target
               </p>
             </div>
@@ -779,7 +779,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               <button
                 type="button"
                 onClick={() => setChartMode('category')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-3 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                   chartMode === 'category'
                     ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -790,7 +790,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               <button
                 type="button"
                 onClick={() => setChartMode('project')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-3 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                   chartMode === 'project'
                     ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -927,7 +927,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div className="space-y-3">
               {report.workCategories.map((cat) => (
                 <div key={cat.workType}>
-                  <div className="flex items-center justify-between text-xs mb-1">
+                  <div className="flex items-center justify-between text-[12.5px] mb-1">
                     <span className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
                       <span
                         className="w-2.5 h-2.5 rounded-[2px] shrink-0"
@@ -954,7 +954,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             </div>
           </div>
 
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-xs">
+          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5 text-[12.5px]">
             <h4 className="font-semibold text-slate-900 dark:text-slate-100">Focus Rhythm</h4>
             <div className="flex items-center justify-between">
               <span className="text-slate-500 dark:text-slate-400">Peak focus day</span>
@@ -987,7 +987,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Input &amp; Interaction Analytics
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
               Mouse movement, clicks, and keyboard press counts captured during active sessions
               (counts only — never stores typed text or coordinates)
             </p>
@@ -1005,7 +1005,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 key={tab.id}
                 type="button"
                 onClick={() => setActivityChartMetric(tab.id)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                className={`px-2.5 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                   activityChartMetric === tab.id
                     ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -1019,54 +1019,54 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
               <MousePointer2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>Mouse Movements</span>
             </div>
             <p className="mt-2 font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
               {formatCompactCount(report.activitySummary.totalMouseMoves)}
             </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {report.activitySummary.avgMovesPerMin}/min ·{' '}
               {formatCursorDistance(report.activitySummary.totalMouseDistancePx)}
             </p>
           </div>
 
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
               <MousePointerClick className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
               <span>Mouse Clicks</span>
             </div>
             <p className="mt-2 font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
               {formatCompactCount(report.activitySummary.totalMouseClicks)}
             </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {report.activitySummary.avgClicksPerMin}/min average
             </p>
           </div>
 
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
               <Keyboard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               <span>Keyboard Presses</span>
             </div>
             <p className="mt-2 font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
               {formatCompactCount(report.activitySummary.totalKeyPresses)}
             </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {report.activitySummary.avgKeysPerMin}/min average
             </p>
           </div>
 
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-4">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
               <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>Active Input Rate</span>
             </div>
             <p className="mt-2 font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
               {report.activitySummary.activityScorePercent}%
             </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {formatHoursMinutes(report.activitySummary.trackedActiveSeconds)} /{' '}
               {formatHoursMinutes(report.activitySummary.trackedDurationWithActivity)}
             </p>
@@ -1151,7 +1151,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               </ResponsiveContainer>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-slate-500 dark:text-slate-400">
               <div className="flex flex-wrap items-center gap-4">
                 {(activityChartMetric === 'all' || activityChartMetric === 'mouseMoves') && (
                   <span className="inline-flex items-center gap-1.5">
@@ -1187,7 +1187,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             Client &amp; Project Time Allocation
           </h3>
-          <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
             {report.projectAllocations.length}{' '}
             {report.projectAllocations.length === 1 ? 'project' : 'projects'}
           </span>
@@ -1201,7 +1201,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-6">Client / Project</th>
                   <th className="py-3 px-4">Basis</th>
                   <th className="py-3 px-4 text-right">Hours</th>
@@ -1223,9 +1223,9 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         />
                         <div>
                           <p className="font-medium text-slate-900 dark:text-slate-100">{row.name}</p>
-                          <p className="text-xs text-slate-500 dark:text-slate-400">{row.client}</p>
+                          <p className="text-[12.5px] text-slate-500 dark:text-slate-400">{row.client}</p>
                           {(row.mouseMoves > 0 || row.mouseClicks > 0 || row.keyPresses > 0) && (
-                            <p className="mt-0.5 font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
+                            <p className="mt-0.5 font-mono tabular-nums text-[12.5px] text-slate-400 dark:text-slate-400">
                               {formatCompactCount(row.mouseMoves)} moves ·{' '}
                               {formatCompactCount(row.mouseClicks)} clicks ·{' '}
                               {formatCompactCount(row.keyPresses)} keys · {row.activityScore}% active
@@ -1234,7 +1234,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         </div>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    <td className="py-3.5 px-4 text-[12.5px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                       {row.billingType === 'fixed'
                         ? `Project (${formatCurrency(row.fixedAmount)})`
                         : 'Hourly'}
@@ -1251,7 +1251,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     <td className="py-3.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                       {row.billableAmount > 0 ? formatCurrency(row.billableAmount, 2) : '—'}
                     </td>
-                    <td className="py-3.5 px-6 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                    <td className="py-3.5 px-6 text-right font-mono tabular-nums text-[12.5px] whitespace-nowrap">
                       {row.budgetHours > 0 ? (
                         <span
                           className={
@@ -1263,7 +1263,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                           {row.lifetimeHours}h / {row.budgetHours}h ({row.budgetUsedPercent}%)
                         </span>
                       ) : (
-                        <span className="text-slate-400 dark:text-slate-500">No cap</span>
+                        <span className="text-slate-400 dark:text-slate-400">No cap</span>
                       )}
                     </td>
                   </tr>
@@ -1280,7 +1280,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
             To-do / Task Time Breakdown
           </h3>
-          <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
             {report.taskAllocations.length}{' '}
             {report.taskAllocations.length === 1 ? 'item' : 'items'}
           </span>
@@ -1294,7 +1294,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-6">To-do / Task</th>
                   <th className="py-3 px-4">Client / Project</th>
                   <th className="py-3 px-4">Status</th>
@@ -1313,7 +1313,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     <td className="py-3 px-6 font-medium text-slate-900 dark:text-slate-100">
                       {row.title}
                     </td>
-                    <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400">
+                    <td className="py-3 px-4 text-[12.5px] text-slate-600 dark:text-slate-400">
                       <span className="inline-flex items-center gap-1.5">
                         <span
                           className="w-2 h-2 rounded-[2px] shrink-0"
@@ -1323,7 +1323,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         {row.clientName} · {row.projectName}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-xs">
+                    <td className="py-3 px-4 text-[12.5px]">
                       <span
                         className={
                           row.status === 'done'
@@ -1336,13 +1336,13 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         {TASK_STATUS_LABEL[row.status]}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-600 dark:text-slate-400">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[12.5px] text-slate-600 dark:text-slate-400">
                       {row.sessionCount}
                     </td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                       {formatHoursMinutes(row.seconds)}
                     </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
                       {row.estimatedMinutes > 0
                         ? formatMinutesAsDuration(row.estimatedMinutes)
                         : '—'}
@@ -1365,11 +1365,11 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Detailed Time Entries
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
               Line-item sessions included in this report and CSV export
             </p>
           </div>
-          <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+          <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
             {report.weekEntries.length}{' '}
             {report.weekEntries.length === 1 ? 'entry' : 'entries'}
           </span>
@@ -1383,7 +1383,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-6">Date</th>
                   <th className="py-3 px-4">Client / Project</th>
                   <th className="py-3 px-4">To-do &amp; Description</th>
@@ -1401,10 +1401,10 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
 
                   return (
                     <tr key={entry.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-6 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <td className="py-3 px-6 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {formatShortDate(entry.dateKey)}
                       </td>
-                      <td className="py-3 px-4 text-xs">
+                      <td className="py-3 px-4 text-[12.5px]">
                         <div className="flex items-center gap-2">
                           <span
                             className="w-2 h-2 rounded-[2px] shrink-0"
@@ -1421,7 +1421,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-xs">
+                      <td className="py-3 px-4 text-[12.5px]">
                         <p className="text-slate-900 dark:text-slate-100 font-medium">
                           {entry.description || 'Work session'}
                         </p>
@@ -1431,10 +1431,10 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                           </p>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                      <td className="py-3 px-4 text-[12.5px] text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         {WORK_TYPE_META[entry.workType].shortLabel}
                         {!entry.billable && (
-                          <span className="text-slate-400 dark:text-slate-500"> · Non-billable</span>
+                          <span className="text-slate-400 dark:text-slate-400"> · Non-billable</span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -1448,7 +1448,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 })}
               </tbody>
               <tfoot>
-                <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
                   <td colSpan={4} className="py-3 px-6">
                     Total ({report.weekEntries.length}{' '}
                     {report.weekEntries.length === 1 ? 'entry' : 'entries'})
@@ -1473,7 +1473,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Completed To-dos in Period
             </h3>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {report.completedTasks.length} completed
             </span>
           </div>
@@ -1492,7 +1492,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                         {task.title}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                         {project?.client ? `${project.client} · ` : ''}
                         {project?.name ?? 'Project'} · Completed{' '}
                         {formatShortDate(task.completedAt.slice(0, 10))}
@@ -1510,7 +1510,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Archived Report Snapshots
             </h3>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {weeklySnapshots.length} saved
             </span>
           </div>
@@ -1535,11 +1535,11 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {formatShortDate(snap.weekStart)} – {formatShortDate(snap.weekEnd)}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
                         {formatDecimalHours(snap.totalSeconds)} / {snap.targetHours}h · {dwPct}% deep work ·{' '}
                         {snap.tasksCompleted} tasks · {formatCurrency(snap.billableAmount)}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
+                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
                         {snap.summaryNote}
                       </p>
                     </div>
@@ -1547,7 +1547,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       type="button"
                       onClick={() => void deleteWeeklySnapshot(snap.id)}
                       aria-label="Delete saved snapshot"
-                      className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md shrink-0"
+                      className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

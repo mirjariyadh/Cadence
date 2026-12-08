@@ -391,7 +391,7 @@ export function OverviewView({
         <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 mb-2">
           Your workspace is ready
         </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-md mx-auto mb-8">
+        <p className="text-sm text-slate-600 dark:text-slate-400 leading-[1.55] max-w-md mx-auto mb-8">
           Create your first project to organize tasks and start logging hours, or load a sample 2-week workspace to preview live timers and automated weekly productivity reports.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
@@ -407,7 +407,7 @@ export function OverviewView({
             type="button"
             disabled={seeding}
             onClick={() => void handleSeed()}
-            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
           >
             {seeding ? 'Populating Workspace...' : 'Load Sample Workspace'}
           </button>
@@ -425,7 +425,7 @@ export function OverviewView({
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
               Overview
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
               {weekReport.weekLabel}
             </p>
           </div>
@@ -435,7 +435,7 @@ export function OverviewView({
               aria-label="Filter overview by client"
               value={clientFilter}
               onChange={(e) => setClientFilter(e.target.value)}
-              className="h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
+              className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
             >
               <option value="all">All Clients ({clients.length})</option>
               {clients.map((c) => (
@@ -449,7 +449,7 @@ export function OverviewView({
               aria-label="Filter overview by project"
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
-              className="h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
+              className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
             >
               <option value="all">All Projects ({availableFilterProjects.length})</option>
               {availableFilterProjects.map((p) => (
@@ -464,7 +464,7 @@ export function OverviewView({
               aria-label="Filter overview by date range"
               value={periodMode}
               onChange={(e) => setPeriodMode(e.target.value as ReportPeriodMode)}
-              className="h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
+              className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
             >
               <option value="week">This Week</option>
               <option value="month">This Month</option>
@@ -479,15 +479,15 @@ export function OverviewView({
                   aria-label="Overview start date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  className="h-8 px-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
-                <span className="text-xs text-slate-400">to</span>
+                <span className="text-[12.5px] text-slate-400">to</span>
                 <input
                   type="date"
                   aria-label="Overview end date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  className="h-8 px-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
               </div>
             )}
@@ -500,7 +500,7 @@ export function OverviewView({
                   setProjectFilter('all');
                   setPeriodMode('week');
                 }}
-                className="inline-flex items-center gap-1 px-2 h-8 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
+                className="inline-flex items-center gap-1 px-2 h-8 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
@@ -510,7 +510,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={onOpenWrapUp}
-              className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
             >
               <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
               <span>Daily Wrap-Up</span>
@@ -535,7 +535,7 @@ export function OverviewView({
                   <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
                     {scopedProject.name}
                   </h1>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
                     {scopedProject.client || 'Personal'} · {weekReport.weekLabel}
                   </p>
                 </div>
@@ -548,12 +548,12 @@ export function OverviewView({
                     title={`Weekly cap: ${scopedWeeklyCap.loggedHours.toFixed(1)}h / ${scopedWeeklyCap.capHours}h`}
                   >
                     <span
-                      className={`font-mono tabular-nums text-xs font-medium ${
+                      className={`font-mono tabular-nums text-[12.5px] font-medium ${
                         scopedWeeklyCap.tone === 'red'
                           ? 'text-red-600 dark:text-red-400'
                           : scopedWeeklyCap.tone === 'amber'
                             ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-700 dark:text-slate-200'
+                            : 'text-slate-700 dark:text-slate-100'
                       }`}
                     >
                       {scopedWeeklyCap.loggedHours.toFixed(1)}h / {scopedWeeklyCap.capHours}h
@@ -585,7 +585,7 @@ export function OverviewView({
                       })
                     }
                     title={`No activity or reply for ${scopedStaleness.daysSinceActivity} days`}
-                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
+                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <Mail className="w-3.5 h-3.5 shrink-0" />
                     <span>Draft Check-In</span>
@@ -594,13 +594,13 @@ export function OverviewView({
 
                 {deadlineMeta && (
                   <div
-                    className={`inline-flex items-center gap-1.5 text-xs font-medium shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 text-[12.5px] font-medium shrink-0 ${
                       deadlineMeta.tone === 'overdue'
                         ? 'text-red-600 dark:text-red-400'
                         : deadlineMeta.tone === 'soon'
                           ? 'text-amber-600 dark:text-amber-400'
                           : deadlineMeta.tone === 'archived'
-                            ? 'text-slate-400 dark:text-slate-500'
+                            ? 'text-slate-400 dark:text-slate-400'
                             : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
@@ -615,7 +615,7 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={onOpenWrapUp}
-                  className="h-8 px-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                  className="h-8 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span>Daily Wrap-Up</span>
@@ -631,12 +631,12 @@ export function OverviewView({
         {activeTimer ? (
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-1">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 mb-1">
                 <span className="font-medium text-blue-700 dark:text-blue-400">
                   {activeTimer.isPaused ? 'Paused Session' : 'Tracking Live'}
                 </span>
                 {activeTimer.autoPausedIdle && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12.5px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
                     <span>Auto-Paused · Idle</span>
                   </span>
@@ -658,7 +658,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
               >
                 {activeTimer.isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
                 {activeTimer.isPaused ? 'Resume' : 'Pause'}
@@ -685,7 +685,7 @@ export function OverviewView({
                   ? `What are you working on for ${scopedProject.name}?`
                   : 'What are you working on right now?'
               }
-              className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
               {isAllScope && (
@@ -730,12 +730,12 @@ export function OverviewView({
       {/* 4-column Tabular KPI Strip */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Logged Today</p>
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">Logged Today</p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {formatHoursMinutes(todaySeconds)}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               / {dailyGoalHours}h goal
             </span>
           </div>
@@ -748,7 +748,7 @@ export function OverviewView({
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">
             {effectivePeriodMode === 'week'
               ? 'This Week'
               : effectivePeriodMode === 'month'
@@ -761,7 +761,7 @@ export function OverviewView({
             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {formatDecimalHours(weekReport.totalSeconds)}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {effectivePeriodMode === 'week' && !scopedProject && !hasAllFilters
                 ? `${weekReport.targetAttainmentPercent}% of ${weekReport.targetHours}h`
                 : `${weekReport.sessionCount} ${weekReport.sessionCount === 1 ? 'session' : 'sessions'}`}
@@ -776,33 +776,33 @@ export function OverviewView({
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">Deep Work Share</p>
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">Deep Work Share</p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {weekReport.deepWorkPercent}%
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {formatHoursMinutes(weekReport.deepWorkSeconds)}
             </span>
           </div>
-          <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2.5 text-[12.5px] text-slate-500 dark:text-slate-400">
             Avg block {formatHoursMinutes(weekReport.avgSessionSeconds)}
           </p>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">
             Tasks Completed
           </p>
           <div className="flex items-baseline justify-between gap-2">
             <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
               {weekReport.completedTasks.length}
             </span>
-            <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
               {openTasks.length} open
             </span>
           </div>
-          <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2.5 text-[12.5px] text-slate-500 dark:text-slate-400">
             {scopedProject
               ? `In ${scopedProject.name}`
               : `Across ${activeProjects.length} active ${activeProjects.length === 1 ? 'project' : 'projects'}`}
@@ -817,12 +817,12 @@ export function OverviewView({
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               Input Activity
             </h2>
-            <span className="text-xs text-slate-400 dark:text-slate-500">·</span>
-            <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            <span className="text-[12.5px] text-slate-400 dark:text-slate-400">·</span>
+            <span className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
               {weekReport.weekLabel}
             </span>
             {includeLiveActivityInScope && activeTimer && !activeTimer.isPaused && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-600 dark:text-blue-400 ml-1">
+              <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-blue-600 dark:text-blue-400 ml-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 animate-pulse" />
                 Live
               </span>
@@ -831,7 +831,7 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onNavigate('reports')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
           >
             Input Analytics
             <ArrowRight className="w-3.5 h-3.5" />
@@ -840,7 +840,7 @@ export function OverviewView({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
               <MousePointer2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>Mouse Movements</span>
             </div>
@@ -848,17 +848,17 @@ export function OverviewView({
               <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {formatCompactCount(scopedActivity.totalMouseMoves)}
               </span>
-              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
                 {formatCursorDistance(scopedActivity.totalMouseDistancePx)}
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
               {scopedActivity.avgMovesPerMin}/min avg
             </p>
           </div>
 
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
               <MousePointerClick className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
               <span>Mouse Clicks</span>
             </div>
@@ -866,18 +866,18 @@ export function OverviewView({
               <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {formatCompactCount(scopedActivity.totalMouseClicks)}
               </span>
-              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
                 {scopedActivity.avgClicksPerMin}/min
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400">
               Across {scopedActivity.sessionsWithActivity}{' '}
               {scopedActivity.sessionsWithActivity === 1 ? 'session' : 'sessions'}
             </p>
           </div>
 
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
               <Keyboard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
               <span>Keyboard Presses</span>
             </div>
@@ -885,17 +885,17 @@ export function OverviewView({
               <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {formatCompactCount(scopedActivity.totalKeyPresses)}
               </span>
-              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
                 {scopedActivity.avgKeysPerMin}/min
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400">
               Key counts only (private)
             </p>
           </div>
 
           <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
               <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <span>Active Input Rate</span>
             </div>
@@ -903,7 +903,7 @@ export function OverviewView({
               <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
                 {scopedActivity.activityScorePercent}%
               </span>
-              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
                 {formatHoursMinutes(scopedActivity.trackedActiveSeconds)}
               </span>
             </div>
@@ -927,12 +927,12 @@ export function OverviewView({
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   Weekly Working Hours
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{weekReport.weekLabel}</p>
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">{weekReport.weekLabel}</p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('reports')}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
                 Full Weekly Report
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -997,7 +997,7 @@ export function OverviewView({
               </ResponsiveContainer>
             </div>
 
-            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
+            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-slate-600 dark:text-slate-400">
               {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
                 <span key={key} className="inline-flex items-center gap-2">
                   <span
@@ -1018,14 +1018,14 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={() => onOpenManualEntry(null)}
-                  className="text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+                  className="text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
                 >
                   Log Manual Hours
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('timer')}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
                 >
                   View All
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -1050,7 +1050,7 @@ export function OverviewView({
                         <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                           {entry.description || 'Working session'}
                         </p>
-                        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                           <span className="inline-flex items-center gap-1.5 truncate">
                             <span
                               className="w-2 h-2 rounded-[2px] shrink-0"
@@ -1074,7 +1074,7 @@ export function OverviewView({
                           onClick={() => onOpenManualEntry(entry)}
                           aria-label={`Edit "${entry.description || 'session'}"`}
                           title="Edit entry"
-                          className="p-1.5 rounded-md text-slate-400 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
+                          className="p-1.5 rounded-md text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -1093,12 +1093,12 @@ export function OverviewView({
             <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-slate-400 dark:text-slate-500" />
+                  <Calendar className="w-4 h-4 text-slate-400 dark:text-slate-400" />
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Project Deadlines
                   </h2>
                 </div>
-                <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                <span className="text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400">
                   {upcomingProjectDeadlines.length}
                 </span>
               </div>
@@ -1119,7 +1119,7 @@ export function OverviewView({
                           {project.name}
                         </p>
                         {project.client && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          <p className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
                             {project.client}
                           </p>
                         )}
@@ -1127,23 +1127,23 @@ export function OverviewView({
                     </div>
                     <div className="text-right shrink-0">
                       <p
-                        className={`text-xs font-mono tabular-nums font-medium ${
+                        className={`text-[12.5px] font-mono tabular-nums font-medium ${
                           meta.tone === 'overdue'
                             ? 'text-red-600 dark:text-red-400'
                             : meta.tone === 'soon'
                               ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-slate-700 dark:text-slate-200'
+                              : 'text-slate-700 dark:text-slate-100'
                         }`}
                       >
                         {meta.formattedDate}
                       </p>
                       <p
-                        className={`text-[11px] ${
+                        className={`text-[12.5px] ${
                           meta.tone === 'overdue'
                             ? 'text-red-600/80 dark:text-red-400/80'
                             : meta.tone === 'soon'
                               ? 'text-amber-600/80 dark:text-amber-400/80'
-                              : 'text-slate-400 dark:text-slate-500'
+                              : 'text-slate-400 dark:text-slate-400'
                         }`}
                       >
                         {meta.relativeLabel}
@@ -1159,14 +1159,14 @@ export function OverviewView({
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Priority Tasks</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                   Start a live timer directly from any task
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('focus')}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
                 Open Workspace
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1181,7 +1181,7 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={() => onNavigate('focus')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add Task
@@ -1202,7 +1202,7 @@ export function OverviewView({
                           type="button"
                           onClick={() => void setTaskStatus(task.id, 'done')}
                           aria-label={`Mark ${task.title} complete`}
-                          className="mt-0.5 text-slate-400 dark:text-slate-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
+                          className="mt-0.5 text-slate-400 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                         >
                           {task.status === 'done' ? (
                             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -1214,7 +1214,7 @@ export function OverviewView({
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
                             {task.title}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400 mt-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-slate-400 mt-1">
                             <span className="inline-flex items-center gap-1.5">
                               <span
                                 className="w-2 h-2 rounded-[2px] shrink-0"
@@ -1257,7 +1257,7 @@ export function OverviewView({
                         className={`p-2 rounded-lg transition-colors shrink-0 ${
                           isRunningThisTask
                             ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60'
-                            : 'text-slate-400 dark:text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60'
+                            : 'text-slate-400 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60'
                         }`}
                         aria-label={`Start timer for ${task.title}`}
                       >

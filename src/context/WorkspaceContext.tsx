@@ -27,6 +27,7 @@ import {
   resolveBackupFileName,
   saveWorkspaceToStorage,
   sortClients,
+  sortProjects,
   STORAGE_KEY,
   type ProjectInput,
   type StartTimerInput,
@@ -115,6 +116,7 @@ interface WorkspaceContextValue {
   updateProjectWeeklyCap: (projectId: string, weeklyHourCap: number | null) => Promise<void>;
   touchProjectActivity: (projectId: string, atIso?: string) => void;
   toggleProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
+  reorderProjects: (orderedProjectIds: string[]) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   createTask: (input: TaskInput) => Promise<string>;
   updateTask: (taskId: string, input: TaskInput, existingCompletedAt: string) => Promise<void>;
@@ -430,26 +432,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
-    // Electron desktop path: system-wide idle via powerMonitor.getSystemIdleTime()
-    if (window.cadenceDesktop?.onSystemIdleChange) {
-      const unsubIdle = window.cadenceDesktop.onSystemIdleChange((idleState) => {
-        const currentTimer = storeRef.current.activeTimer;
-        if (!currentTimer) return;
-        const idleSecs = Math.max(0, Math.floor(Number(idleState?.idleSeconds) || 0));
-
-        if (!currentTimer.isPaused && idleSecs >= 60) {
-          triggerIdleAutoPause(60);
-        } else if (currentTimer.isPaused && currentTimer.autoPausedIdle && idleSecs < 2) {
-          triggerIdleAutoResume();
-        }
-      });
-      return () => {
-        unsubIdle();
-      };
-    }
-
-    // Browser fallback path when running outside Electron desktop
-    const handleBrowserActivity = () => {
+    // Always track direct in-app mouse, wheel, pointer, and keyboard interactions
+    const handleRendererActivity = () => {
       lastInputAtMsRef.current = Date.now();
       const currentTimer = storeRef.current.activeTimer;
       if (currentTimer?.isPaused && currentTimer.autoPausedIdle) {
@@ -457,13 +441,65 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
-    window.addEventListener('mousemove', handleBrowserActivity, { passive: true });
-    window.addEventListener('mousedown', handleBrowserActivity, { passive: true });
-    window.addEventListener('keydown', handleBrowserActivity, { passive: true });
+    window.addEventListener('mousemove', handleRendererActivity, { passive: true });
+    window.addEventListener('pointermove', handleRendererActivity, { passive: true });
+    window.addEventListener('mousedown', handleRendererActivity, { passive: true });
+    window.addEventListener('keydown', handleRendererActivity, { passive: true });
+    window.addEventListener('wheel', handleRendererActivity, { passive: true });
+    window.addEventListener('touchstart', handleRendererActivity, { passive: true });
+
+    // Electron desktop path: multi-signal system-wide idle (powerMonitor + cursor + global input)
+    if (window.cadenceDesktop?.onSystemIdleChange) {
+      const unsubIdle = window.cadenceDesktop.onSystemIdleChange((idleState) => {
+        const currentTimer = storeRef.current.activeTimer;
+        if (!currentTimer) return;
+        const idleSecs = Math.max(0, Math.floor(Number(idleState?.idleSeconds) || 0));
+        const isSystemLock = idleState?.reason === 'lock';
+
+        if (!currentTimer.isPaused && idleSecs >= 60) {
+          const nowMs = Date.now();
+          const msSinceLocalInput =
+            lastInputAtMsRef.current > 0 ? nowMs - lastInputAtMsRef.current : 60_000;
+          const msSinceStarted = nowMs - currentTimer.startedAtMs;
+
+          // Never falsely pause if local/activity-delta input or timer start/resume happened recently
+          if (isSystemLock || (msSinceLocalInput >= 55_000 && msSinceStarted >= 55_000)) {
+            triggerIdleAutoPause(isSystemLock ? 0 : 60);
+          }
+        } else if (currentTimer.isPaused && currentTimer.autoPausedIdle && idleSecs < 2) {
+          triggerIdleAutoResume();
+        }
+      });
+      return () => {
+        unsubIdle();
+        window.removeEventListener('mousemove', handleRendererActivity);
+        window.removeEventListener('pointermove', handleRendererActivity);
+        window.removeEventListener('mousedown', handleRendererActivity);
+        window.removeEventListener('keydown', handleRendererActivity);
+        window.removeEventListener('wheel', handleRendererActivity);
+        window.removeEventListener('touchstart', handleRendererActivity);
+      };
+    }
+
+    // Browser fallback path when running outside Electron desktop:
+    // Browsers cannot observe mouse/keyboard activity in other apps or tabs when hidden,
+    // so only auto-pause when Cadence is visible & focused and untouched for 60s.
+    const handleVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        lastInputAtMsRef.current = Date.now();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     const webIdleInterval = window.setInterval(() => {
       const currentTimer = storeRef.current.activeTimer;
       if (!currentTimer || currentTimer.isPaused) return;
+      // Do not falsely pause in web mode while the user is working in another app or tab
+      if (document.hidden || !document.hasFocus()) {
+        lastInputAtMsRef.current = Date.now();
+        return;
+      }
       if (lastInputAtMsRef.current === 0) {
         lastInputAtMsRef.current = Date.now();
         return;
@@ -475,9 +511,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }, 2000);
 
     return () => {
-      window.removeEventListener('mousemove', handleBrowserActivity);
-      window.removeEventListener('mousedown', handleBrowserActivity);
-      window.removeEventListener('keydown', handleBrowserActivity);
+      window.removeEventListener('mousemove', handleRendererActivity);
+      window.removeEventListener('pointermove', handleRendererActivity);
+      window.removeEventListener('mousedown', handleRendererActivity);
+      window.removeEventListener('keydown', handleRendererActivity);
+      window.removeEventListener('wheel', handleRendererActivity);
+      window.removeEventListener('touchstart', handleRendererActivity);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(webIdleInterval);
     };
   }, [Boolean(store.activeTimer), store.settings.autoPauseIdleEnabled, consumePendingActivity]);
@@ -778,9 +819,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             createdAt: nowIso,
             updatedAt: nowIso,
           };
-          nextClients = [...prev.clients, personalClient].sort((a, b) =>
-            a.name.localeCompare(b.name)
-          );
+          nextClients = sortClients([...prev.clients, personalClient]);
         }
         const defaultProj: Project = {
           id: resolvedProjectId,
@@ -798,9 +837,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           createdAt: nowIso,
           updatedAt: nowIso,
         };
-        nextProjects = [...prev.projects, defaultProj].sort((a, b) =>
-          a.name.localeCompare(b.name)
-        );
+        nextProjects = sortProjects([...prev.projects, defaultProj]);
       }
 
       const endDate = new Date();
@@ -1048,6 +1085,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           ? clampNumber(Math.round(rawCap * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
           : undefined;
 
+      const siblingOrders = prev.projects
+        .filter((p) => p.clientId === resolvedClient!.id && p.status === 'active')
+        .map((p) => p.sortOrder)
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+
       const newProj: Project = {
         id,
         userId: LOCAL_USER_ID,
@@ -1069,6 +1111,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         lastActivityAt: nowIso,
         deadline: cleanOptionalDateKey(input.deadline || ''),
         status: 'active',
+        ...(siblingOrders.length > 0 ? { sortOrder: Math.max(...siblingOrders) + 1 } : {}),
         createdAt: nowIso,
         updatedAt: nowIso,
       };
@@ -1076,7 +1119,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return {
         ...prev,
         clients: nextClients,
-        projects: [...prev.projects, newProj].sort((a, b) => a.name.localeCompare(b.name)),
+        projects: sortProjects([...prev.projects, newProj]),
       };
     });
     return id;
@@ -1123,8 +1166,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return {
         ...prev,
         clients: nextClients,
-        projects: prev.projects
-          .map((p) =>
+        projects: sortProjects(
+          prev.projects.map((p) =>
             p.id === projectId
               ? {
                   ...p,
@@ -1168,9 +1211,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 }
               : p
           )
-          .sort((a, b) => a.name.localeCompare(b.name)),
+        ),
       };
     });
+  }, []);
+
+  const reorderProjects = useCallback(async (orderedProjectIds: string[]) => {
+    if (!orderedProjectIds.length) return;
+    const orderById = new Map<string, number>();
+    orderedProjectIds.forEach((id, index) => {
+      orderById.set(id, index);
+    });
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      projects: sortProjects(
+        prev.projects.map((p) => {
+          const nextOrder = orderById.get(p.id);
+          if (nextOrder === undefined) return p;
+          return { ...p, sortOrder: nextOrder, updatedAt: nowIso };
+        })
+      ),
+    }));
   }, []);
 
   const updateProjectDeadline = useCallback(async (projectId: string, deadline: string) => {
@@ -2078,6 +2140,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateProjectWeeklyCap,
       touchProjectActivity,
       toggleProjectStatus,
+      reorderProjects,
       deleteProject,
       createTask,
       updateTask,
@@ -2124,6 +2187,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateProjectWeeklyCap,
       touchProjectActivity,
       toggleProjectStatus,
+      reorderProjects,
       deleteProject,
       createTask,
       updateTask,

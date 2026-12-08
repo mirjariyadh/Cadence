@@ -606,7 +606,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 rounded-lg"
+            className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-lg"
             aria-label="Close settings"
           >
             <X className="w-4 h-4" />
@@ -615,7 +615,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
           <div>
-            <label htmlFor="settings-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="settings-name" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Report Author Name
             </label>
             <input
@@ -631,7 +631,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="settings-weekly" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="settings-weekly" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Weekly Goal (Hours)
               </label>
               <input
@@ -648,7 +648,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
 
             <div>
-              <label htmlFor="settings-daily" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="settings-daily" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Daily Goal (Hours)
               </label>
               <input
@@ -667,7 +667,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="settings-rate" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="settings-rate" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Default Rate (USD/h)
               </label>
               <input
@@ -684,7 +684,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
 
             <div>
-              <label htmlFor="settings-weekstart" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="settings-weekstart" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Workweek Starts On
               </label>
               <select
@@ -701,7 +701,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
           {/* Appearance Theme Selector */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-            <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 mb-2">
+            <span className="block text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 mb-2">
               Appearance
             </span>
             <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
@@ -719,7 +719,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     key={opt.id}
                     type="button"
                     onClick={() => setTheme(opt.id)}
-                    className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                       active
                         ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -737,10 +737,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
                   Reminder &amp; Notification Sound
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                   Play a sound when 25m Focus finishes or a reminder interval elapses.
                 </p>
               </div>
@@ -768,7 +768,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-sound-preset"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
                 >
                   Notification Sound
                 </label>
@@ -799,7 +799,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     }
                     title="Test notification sound"
                     aria-label="Test notification sound"
-                    className="h-[38px] px-2.5 inline-flex items-center justify-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
+                    className="h-[38px] px-2.5 inline-flex items-center justify-center gap-1 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
                   >
                     <Volume2 className="w-3.5 h-3.5" />
                     <span>Test</span>
@@ -810,7 +810,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-reminder-interval"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
                 >
                   Reminder Schedule
                 </label>
@@ -830,7 +830,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
 
             <div>
-              <div className="flex items-center justify-between text-xs mb-1">
+              <div className="flex items-center justify-between text-[12.5px] mb-1">
                 <label
                   htmlFor="settings-sound-volume"
                   className="font-medium text-slate-700 dark:text-slate-300"
@@ -859,10 +859,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
                   Google Drive Backup (Optional)
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                   Save or restore <span className="font-mono">{BACKUP_FILENAME}</span> in your Google Drive.
                 </p>
               </div>
@@ -871,7 +871,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   type="button"
                   disabled={driveBusy}
                   onClick={() => void handleDisconnectDrive()}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Disconnect
@@ -908,7 +908,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               </button>
             ) : (
               <div className="space-y-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center justify-between gap-2 text-[12.5px]">
                   <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
                     {driveUser?.email || driveUser?.displayName || 'Connected to Google Drive'}
                   </span>
@@ -922,7 +922,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 {/* Inline explicit confirmation dialog for overwriting, restoring, or deleting */}
                 {pendingConfirm && (
                   <div className="p-3 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg space-y-2.5">
-                    <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed">
+                    <p className="text-[12.5px] text-slate-800 dark:text-slate-100 leading-[1.55]">
                       {pendingConfirm === 'overwrite' &&
                         `Overwrite "${BACKUP_FILENAME}" in Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with your current workspace data?`}
                       {pendingConfirm === 'restore' &&
@@ -934,7 +934,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                       <button
                         type="button"
                         onClick={() => setPendingConfirm(null)}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md"
+                        className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md"
                       >
                         Cancel
                       </button>
@@ -946,7 +946,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                           if (pendingConfirm === 'restore') void executeRestoreFromDrive();
                           if (pendingConfirm === 'delete') void executeDeleteFromDrive();
                         }}
-                        className={`px-3 py-1.5 text-xs font-medium text-white rounded-md whitespace-nowrap ${
+                        className={`px-3 py-1.5 text-sm font-medium text-white rounded-md whitespace-nowrap ${
                           pendingConfirm === 'delete'
                             ? 'bg-red-600 hover:bg-red-700'
                             : 'bg-blue-600 hover:bg-blue-700'
@@ -967,7 +967,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     type="button"
                     disabled={driveBusy}
                     onClick={() => void handleRequestSaveToDrive()}
-                    className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                    className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <CloudUpload className="w-3.5 h-3.5" />
                     {driveFile ? 'Update Drive Backup' : 'Save to Drive'}
@@ -979,7 +979,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         type="button"
                         disabled={driveBusy}
                         onClick={() => setPendingConfirm('restore')}
-                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                       >
                         <CloudDownload className="w-3.5 h-3.5" />
                         Restore
@@ -990,7 +990,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         onClick={() => setPendingConfirm('delete')}
                         aria-label="Delete Google Drive backup"
                         title="Delete backup file from Google Drive"
-                        className="min-h-[36px] px-2.5 py-1.5 text-slate-400 dark:text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg transition-colors"
+                        className="min-h-[36px] px-2.5 py-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1002,7 +1002,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
             {driveNotice && (
               <p
-                className={`text-xs leading-relaxed ${
+                className={`text-[12.5px] leading-[1.55] ${
                   driveNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
                 }`}
               >
@@ -1014,7 +1014,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           {/* Local JSON File Backup & Restore */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
                 Local JSON Backup (No Sign-In Needed)
               </p>
               {isDesktopBackupSupported && jsonBackupPath.trim() && (
@@ -1022,22 +1022,22 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   type="button"
                   disabled={backupBusy}
                   onClick={() => void handleExportBackup(true)}
-                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-50 whitespace-nowrap"
+                  className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-50 whitespace-nowrap"
                 >
                   Save As...
                 </button>
               )}
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-4">
               <div>
                 <label
                   htmlFor="settings-backup-path"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
                   Default Folder Path
                 </label>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <input
                     id="settings-backup-path"
                     type="text"
@@ -1049,22 +1049,22 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         ? 'Select or enter folder path (e.g. Documents/Cadence)'
                         : 'Optional folder path (used on Desktop app)'
                     }
-                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   />
                   {isDesktopBackupSupported && (
                     <button
                       type="button"
                       disabled={backupBusy}
                       onClick={() => void handlePickBackupFolder()}
-                      className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
                     >
-                      <FolderOpen className="w-3.5 h-3.5" />
+                      <FolderOpen className="w-4 h-4" />
                       <span>Browse</span>
                     </button>
                   )}
                 </div>
                 {!isDesktopBackupSupported && (
-                  <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                     Used automatically by the desktop app; browsers save downloads to your default Downloads folder.
                   </p>
                 )}
@@ -1073,7 +1073,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-backup-filename"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
                   Default File Name
                 </label>
@@ -1084,11 +1084,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   value={jsonBackupFileName}
                   onChange={(e) => setJsonBackupFileName(e.target.value)}
                   placeholder={DEFAULT_JSON_BACKUP_FILENAME}
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
-                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                   File:{' '}
-                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                  <span className="font-mono text-slate-700 dark:text-[#CBD5E1]">
                     {resolveBackupFileName(jsonBackupFileName)}
                   </span>{' '}
                   · Tip: use <span className="font-mono">{'{date}'}</span> for today&apos;s date
@@ -1097,15 +1097,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
               <div className="flex items-center justify-between gap-3 pt-1">
                 <div>
-                  <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                    Auto Sync JSON
+                  <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9]">
+                    Auto-Save Backup File
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Automatically pull &amp; push updates to your default JSON file.
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                    Automatically save and load changes from your backup file.
                   </p>
                   {jsonAutoSyncEnabled && isDesktopBackupSupported && !jsonBackupPath.trim() && (
-                    <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-0.5">
-                      Set a Default Folder Path above so auto sync can run automatically.
+                    <p className="text-[12.5px] text-amber-600 dark:text-amber-400 mt-1">
+                      Set a Default Folder Path above so auto-save can run automatically.
                     </p>
                   )}
                 </div>
@@ -1113,7 +1113,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   type="button"
                   role="switch"
                   aria-checked={jsonAutoSyncEnabled}
-                  aria-label="Toggle automatic JSON sync"
+                  aria-label="Toggle Auto-Save Backup File"
                   onClick={() => void handleToggleAutoSync()}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                     jsonAutoSyncEnabled
@@ -1135,18 +1135,18 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 type="button"
                 disabled={backupBusy}
                 onClick={() => void handleExportBackup(false)}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Download className="w-4 h-4" />
                 Export JSON
               </button>
               <button
                 type="button"
                 disabled={backupBusy}
                 onClick={() => void handleImportClick()}
-                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
-                <Upload className="w-3.5 h-3.5" />
+                <Upload className="w-4 h-4" />
                 Import JSON
               </button>
               <input
@@ -1159,7 +1159,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             </div>
             {backupNotice && (
               <p
-                className={`text-xs break-all ${
+                className={`text-[12.5px] break-all ${
                   backupNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
                 }`}
               >
@@ -1171,11 +1171,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
           {/* AI Tools (Google AI Studio / Gemini API) */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div>
-              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                 <KeyRound className="w-3.5 h-3.5 text-slate-400" />
                 <span>AI Tools — Email Reply &amp; Meeting Minutes (Google AI Studio)</span>
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
                 Stored locally on this device only (never included in JSON or Drive backups).
               </p>
             </div>
@@ -1184,7 +1184,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-gemini-key"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Google AI Studio API Key
                 </label>
@@ -1197,14 +1197,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     value={geminiApiKey}
                     onChange={(e) => setGeminiApiKey(e.target.value)}
                     placeholder="AQ.... or AIza..."
-                    className="w-full pl-3 pr-9 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="w-full pl-3 pr-9 py-1.5 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   />
                   <button
                     type="button"
                     onClick={() => setShowGeminiApiKey((v) => !v)}
                     aria-label={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
                     title={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
-                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded"
+                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-100 rounded"
                   >
                     {showGeminiApiKey ? (
                       <EyeOff className="w-3.5 h-3.5" />
@@ -1218,7 +1218,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-gemini-model"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Gemini Model (Email Reply, Minutes &amp; Finance Analysis)
                 </label>
@@ -1232,15 +1232,15 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     onChange={(e) => setGeminiModel(e.target.value)}
                     onBlur={() => setGeminiModel((v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_EMAIL_MODEL)}
                     placeholder={DEFAULT_GEMINI_EMAIL_MODEL}
-                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   />
                   <button
                     type="button"
                     disabled={fetchingModels}
                     onClick={() => void handleFetchModels()}
-                    className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-4 h-4 ${fetchingModels ? 'animate-spin' : ''}`} />
                     <span>{fetchingModels ? 'Loading...' : 'Refresh Models'}</span>
                   </button>
                 </div>
@@ -1256,7 +1256,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     onChange={(e) => {
                       if (e.target.value) setGeminiModel(e.target.value);
                     }}
-                    className="mt-2 w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="mt-2 w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   >
                     <option value="">Select a fetched model ({availableModels.length})...</option>
                     {availableModels.map((m) => (
@@ -1270,7 +1270,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
                 {modelsNotice && (
                   <p
-                    className={`mt-1 text-[11px] ${
+                    className={`mt-1.5 text-[12.5px] ${
                       modelsNotice.type === 'ok'
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-red-600 dark:text-red-400'
@@ -1284,11 +1284,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-gemini-transcribe-model"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
                   Transcript Model (Live Audio)
                 </label>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <input
                     id="settings-gemini-transcribe-model"
                     type="text"
@@ -1302,16 +1302,16 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                       )
                     }
                     placeholder={DEFAULT_GEMINI_TRANSCRIBE_MODEL}
-                    className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   />
                   <button
                     type="button"
                     disabled={fetchingTranscribeModels}
                     onClick={() => void handleFetchTranscribeModels()}
-                    className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
                     <RefreshCw
-                      className={`w-3.5 h-3.5 ${fetchingTranscribeModels ? 'animate-spin' : ''}`}
+                      className={`w-4 h-4 ${fetchingTranscribeModels ? 'animate-spin' : ''}`}
                     />
                     <span>{fetchingTranscribeModels ? 'Loading...' : 'Refresh Models'}</span>
                   </button>
@@ -1330,7 +1330,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     onChange={(e) => {
                       if (e.target.value) setGeminiTranscribeModel(e.target.value);
                     }}
-                    className="mt-2 w-full px-3 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="mt-2 w-full px-3 py-1.5 text-sm font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   >
                     <option value="">
                       Select a transcription model ({availableTranscribeModels.length})...
@@ -1346,7 +1346,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
                 {transcribeModelsNotice && (
                   <p
-                    className={`mt-1 text-[11px] ${
+                    className={`mt-1 text-[12.5px] ${
                       transcribeModelsNotice.type === 'ok'
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-red-600 dark:text-red-400'
@@ -1360,7 +1360,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div>
                 <label
                   htmlFor="settings-email-signature"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
                 >
                   Default Email Signature
                 </label>
@@ -1371,29 +1371,29 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   value={emailSignature}
                   onChange={(e) => setEmailSignature(e.target.value)}
                   placeholder={DEFAULT_EMAIL_SIGNATURE}
-                  className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
               </div>
             </div>
           </div>
 
           {/* Gmail IMAP Bank Sync (Prime Bank, UCB, DBBL) */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
             <div>
-              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-slate-400" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] flex items-center gap-1.5">
+                <Mail className="w-4 h-4 text-slate-400" />
                 <span>Gmail IMAP Bank Sync (Prime Bank, UCB, DBBL)</span>
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Stored locally on this device only — NEVER included in cadence-backup.json or Google Drive backups. Connects read-only to imap.gmail.com:993 (TLS).
+              <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1 leading-[1.55]">
+                Stored locally on this device only — never included in cadence-backup.json or Google Drive backups. Connects read-only to imap.gmail.com:993 (TLS).
               </p>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-4">
               <div>
                 <label
                   htmlFor="settings-gmail-imap-email"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
                   Gmail Address
                 </label>
@@ -1405,14 +1405,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   value={gmailImapEmail}
                   onChange={(e) => setGmailImapEmail(e.target.value)}
                   placeholder="yourname@gmail.com"
-                  className="w-full px-3 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="settings-gmail-imap-password"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
                   16-Character Gmail App Password
                 </label>
@@ -1425,19 +1425,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     value={gmailImapAppPassword}
                     onChange={(e) => setGmailImapAppPassword(e.target.value)}
                     placeholder="xxxx xxxx xxxx xxxx"
-                    className="w-full pl-3 pr-9 py-1.5 text-xs font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="w-full pl-3 pr-9 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                   />
                   <button
                     type="button"
                     onClick={() => setShowGmailAppPassword((v) => !v)}
                     aria-label={showGmailAppPassword ? 'Hide Gmail App Password' : 'Show Gmail App Password'}
                     title={showGmailAppPassword ? 'Hide Gmail App Password' : 'Show Gmail App Password'}
-                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded"
+                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-[#F1F5F9] rounded"
                   >
                     {showGmailAppPassword ? (
-                      <EyeOff className="w-3.5 h-3.5" />
+                      <EyeOff className="w-4 h-4" />
                     ) : (
-                      <Eye className="w-3.5 h-3.5" />
+                      <Eye className="w-4 h-4" />
                     )}
                   </button>
                 </div>
@@ -1445,10 +1445,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
 
               <div className="flex items-center justify-between gap-3 pt-1">
                 <div>
-                  <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  <p className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9]">
                     Auto-Sync Bank Emails (Every 15 min)
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 leading-[1.55]">
                     Periodically imports new Prime Bank, UCB, and DBBL transaction alerts in the background.
                   </p>
                 </div>
@@ -1478,7 +1478,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors whitespace-nowrap"
             >
               Cancel
             </button>

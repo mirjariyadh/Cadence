@@ -613,13 +613,13 @@ export function FloatingTimerOverlay({
               {formatTimerClock(elapsedSeconds)}
             </span>
             {!compact && (
-              <span className="text-[11px] font-medium text-slate-300 truncate max-w-[120px]">
+              <span className="text-[12.5px] font-medium text-slate-300 truncate max-w-[120px]">
                 {projectName}
               </span>
             )}
           </div>
           {!compact && (
-            <p className="text-[11px] text-slate-400 truncate max-w-[180px] leading-tight mt-0.5">
+            <p className="text-[12.5px] text-slate-400 truncate max-w-[180px] leading-tight mt-0.5">
               {activeTimer.isPaused ? 'Paused · ' : ''}
               {taskTitle}
             </p>
