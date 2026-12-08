@@ -30,6 +30,7 @@ export interface BdtTransaction {
   source: 'imap' | 'manual';
   imapMessageId?: string;
   splits?: BdtTransactionSplit[];
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -432,6 +433,7 @@ export function sanitizeBdtTransactionsList(raw: unknown): BdtTransaction[] | nu
         ? { imapMessageId: rec.imapMessageId.trim() }
         : {}),
       ...(sanitizedSplits.length > 0 ? { splits: sanitizedSplits } : {}),
+      ...(rec.archived ? { archived: true } : {}),
       createdAt,
       updatedAt,
     });
@@ -635,6 +637,80 @@ export function updateBdtTransactionType(
   );
   saveStoredBdtTransactions(next);
   return next;
+}
+
+export function updateBdtTransaction(
+  id: string,
+  patch: Partial<{
+    date: string;
+    bank: BdtBankName;
+    type: BdtTransactionType;
+    amount: number;
+    description: string;
+    category: string;
+    transactionId: string;
+    archived: boolean;
+    splits: BdtTransactionSplit[];
+  }>
+): BdtTransaction[] {
+  const existing = getStoredBdtTransactions();
+  const nowIso = new Date().toISOString();
+  const next = existing.map((tx) => {
+    if (tx.id !== id) return tx;
+    const nextType = patch.type ?? tx.type;
+    const nextBank = patch.bank ?? tx.bank;
+    const nextAmount =
+      patch.amount !== undefined && Number.isFinite(Number(patch.amount)) && Number(patch.amount) > 0
+        ? Math.round(Number(patch.amount) * 100) / 100
+        : tx.amount;
+    const nextSplits =
+      patch.splits !== undefined
+        ? patch.splits
+            .filter((sp) => Number.isFinite(Number(sp.amount)) && Number(sp.amount) > 0)
+            .map((sp) => ({
+              id: sp.id?.trim() || createFinanceId('spl'),
+              description: String(sp.description || '').trim().slice(0, 160) || 'Breakdown item',
+              category: normalizeCategory(sp.category, nextType),
+              amount: Math.round(Number(sp.amount) * 100) / 100,
+            }))
+        : tx.splits;
+
+    const updated: BdtTransaction = {
+      ...tx,
+      date: patch.date !== undefined ? normalizeDateKey(patch.date) : tx.date,
+      bank: nextBank,
+      type: nextType,
+      amount: nextAmount,
+      description:
+        patch.description !== undefined
+          ? patch.description.trim().slice(0, 240) || `${nextBank} ${nextType}`
+          : tx.description,
+      category:
+        patch.category !== undefined
+          ? normalizeCategory(patch.category, nextType)
+          : tx.category,
+      transactionId:
+        patch.transactionId !== undefined && patch.transactionId.trim()
+          ? patch.transactionId.trim()
+          : tx.transactionId,
+      ...(nextSplits && nextSplits.length > 0 ? { splits: nextSplits } : { splits: undefined }),
+      ...(patch.archived !== undefined
+        ? patch.archived
+          ? { archived: true }
+          : { archived: undefined }
+        : tx.archived
+          ? { archived: true }
+          : {}),
+      updatedAt: nowIso,
+    };
+    return updated;
+  });
+  saveStoredBdtTransactions(next);
+  return next;
+}
+
+export function toggleBdtTransactionArchived(id: string, archived: boolean): BdtTransaction[] {
+  return updateBdtTransaction(id, { archived });
 }
 
 export function addBdtTransactionSplit(

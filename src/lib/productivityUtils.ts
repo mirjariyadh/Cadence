@@ -320,6 +320,7 @@ export function computeWeeklyCapProgress(params: {
 
   let totalSeconds = 0;
   for (const entry of timeEntries) {
+    if (entry.archived) continue;
     if (!targetProjectIds.has(entry.projectId)) continue;
     if (entry.dateKey >= startKey && entry.dateKey <= endKey) {
       totalSeconds += entry.durationSeconds;
@@ -396,6 +397,7 @@ export function getProjectStalenessInfo(params: {
   );
 
   for (const entry of timeEntries) {
+    if (entry.archived) continue;
     if (entry.projectId !== project.id) continue;
     const entryMs = Math.max(
       parseTimestampMs(entry.endTime),
@@ -638,6 +640,7 @@ export function compileTodayWrapUpDigest(params: {
   // 1) Active hours logged today, broken down by project
   const secondsByProj = new Map<string, number>();
   for (const entry of timeEntries) {
+    if (entry.archived) continue;
     if (entry.dateKey !== dateKey) continue;
     secondsByProj.set(
       entry.projectId,
@@ -667,6 +670,7 @@ export function compileTodayWrapUpDigest(params: {
   // 2) Completed To-Do items today
   const completedTasks: DailyWrapUpCompletedTask[] = tasks
     .filter((t) => {
+      if (t.archived) return false;
       if (t.status !== 'done' || !t.completedAt) return false;
       const completedDate = new Date(t.completedAt);
       if (Number.isNaN(completedDate.getTime())) {
@@ -681,7 +685,7 @@ export function compileTodayWrapUpDigest(params: {
     }));
 
   // 3) Total BDT bank debits/credits recorded today in Finance module
-  const bdtTxs = getStoredBdtTransactions().filter((tx) => tx.date === dateKey);
+  const bdtTxs = getStoredBdtTransactions().filter((tx) => !tx.archived && tx.date === dateKey);
   let bdtDebitTotal = 0;
   let bdtCreditTotal = 0;
   for (const tx of bdtTxs) {

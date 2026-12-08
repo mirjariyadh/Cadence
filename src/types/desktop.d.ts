@@ -25,6 +25,20 @@ export interface CadenceDesktopIdleState {
   reason?: 'poll' | 'lock' | 'resume';
 }
 
+export interface CadenceDesktopWindowInfo {
+  title: string;
+  appName: string;
+  isFocused?: boolean;
+}
+
+export interface CadenceDesktopDisplayContext {
+  focusedWindow: CadenceDesktopWindowInfo | null;
+  visibleWindows: CadenceDesktopWindowInfo[];
+  idleSeconds: number;
+  isIdle: boolean;
+  timestampMs: number;
+}
+
 export interface CadenceDesktopFolderPickResult {
   canceled: boolean;
   path?: string;
@@ -80,6 +94,10 @@ export interface CadenceDesktopBridge {
   onTimerCommand: (callback: (command: CadenceDesktopCommand) => void) => () => void;
   onActivityDelta?: (callback: (delta: CadenceDesktopActivityDelta) => void) => () => void;
   onSystemIdleChange?: (callback: (idleState: CadenceDesktopIdleState) => void) => () => void;
+  onDisplayContext?: (
+    callback: (context: CadenceDesktopDisplayContext) => void
+  ) => () => void;
+  setAutoDisplayTracking?: (enabled: boolean) => void;
   pickBackupFolder?: (currentPath?: string) => Promise<CadenceDesktopFolderPickResult>;
   exportJsonBackup?: (payload: {
     jsonText: string;

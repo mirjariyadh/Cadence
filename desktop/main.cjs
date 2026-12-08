@@ -73,6 +73,11 @@ let pendingDesktopActivity = {
 };
 let lastActivityFlushMs = 0;
 let lastActiveTickSec = 0;
+let autoDisplayTrackingEnabled = true;
+let displayScannerChild = null;
+let displayScannerStdoutBuf = '';
+let displayContextInterval = null;
+let latestDisplaySnapshot = { focusedWindow: null, visibleWindows: [] };
 let lastDesktopInputMs = 0;
 let systemIdlePollInterval = null;
 let lastRealSystemActivityMs = 0;
@@ -698,6 +703,47 @@ function syncDesktopActivityMonitor() {
   }, 200);
 }
 
+function getEffectiveSystemIdleSeconds() {
+  const nowMs = Date.now();
+  if (lastRealSystemActivityMs === 0) {
+    lastRealSystemActivityMs = nowMs;
+  }
+
+  let osIdleSecs = 0;
+  try {
+    osIdleSecs = Math.max(0, Math.floor(powerMonitor.getSystemIdleTime()));
+  } catch {
+    osIdleSecs = 0;
+  }
+
+  if (osIdleSecs < 2) {
+    lastRealSystemActivityMs = nowMs;
+  }
+
+  // Detect cursor movement across all monitors even if an elevated window obscures GetLastInputInfo
+  try {
+    const pt = screen.getCursorScreenPoint();
+    if (lastIdleCursorPoint) {
+      const dist = Math.hypot(pt.x - lastIdleCursorPoint.x, pt.y - lastIdleCursorPoint.y);
+      if (dist >= 3 && dist <= 5000) {
+        lastRealSystemActivityMs = nowMs;
+      }
+    }
+    lastIdleCursorPoint = pt;
+  } catch {
+    // Ignore transient display query errors
+  }
+
+  // Incorporate clicks/keypresses from global input helper
+  if (lastDesktopInputMs > lastRealSystemActivityMs) {
+    lastRealSystemActivityMs = lastDesktopInputMs;
+  }
+
+  const trackedIdleSecs = Math.max(0, Math.floor((nowMs - lastRealSystemActivityMs) / 1000));
+  // Taking the minimum ensures that if ANY sensor sees mouse/keyboard activity, we NEVER falsely pause
+  return Math.min(osIdleSecs, trackedIdleSecs);
+}
+
 function sendSystemIdleState(idleSeconds, reason = 'poll') {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const safeSecs = Math.max(0, Math.floor(Number(idleSeconds) || 0));
@@ -743,52 +789,362 @@ function startSystemIdleMonitor(resetClock = false) {
   if (systemIdlePollInterval) return;
 
   // Poll every 1 second across ALL Windows/macOS apps (including elevated Admin CAD/BIM tools).
-  // Combines 3 independent activity signals:
-  //   1. OS powerMonitor.getSystemIdleTime()
-  //   2. Multi-display cursor position changes (screen.getCursorScreenPoint)
-  //   3. Global keyboard/mouse helper timestamps (lastDesktopInputMs)
   systemIdlePollInterval = setInterval(() => {
     if (!latestTimerState.active) {
       stopSystemIdleMonitor();
       return;
     }
 
-    const nowMs = Date.now();
-    let osIdleSecs = 0;
-    try {
-      osIdleSecs = Math.max(0, Math.floor(powerMonitor.getSystemIdleTime()));
-    } catch {
-      osIdleSecs = 0;
-    }
-
-    if (osIdleSecs < 2) {
-      lastRealSystemActivityMs = nowMs;
-    }
-
-    // Detect cursor movement across all monitors even if an elevated window obscures GetLastInputInfo
-    try {
-      const pt = screen.getCursorScreenPoint();
-      if (lastIdleCursorPoint) {
-        const dist = Math.hypot(pt.x - lastIdleCursorPoint.x, pt.y - lastIdleCursorPoint.y);
-        if (dist >= 3 && dist <= 5000) {
-          lastRealSystemActivityMs = nowMs;
-        }
-      }
-      lastIdleCursorPoint = pt;
-    } catch {
-      // Ignore transient display query errors
-    }
-
-    // Incorporate clicks/keypresses from global input helper
-    if (lastDesktopInputMs > lastRealSystemActivityMs) {
-      lastRealSystemActivityMs = lastDesktopInputMs;
-    }
-
-    const trackedIdleSecs = Math.max(0, Math.floor((nowMs - lastRealSystemActivityMs) / 1000));
-    // Taking the minimum ensures that if ANY sensor sees mouse/keyboard activity, we NEVER falsely pause
-    const effectiveIdleSecs = Math.min(osIdleSecs, trackedIdleSecs);
+    const effectiveIdleSecs = getEffectiveSystemIdleSeconds();
     sendSystemIdleState(effectiveIdleSecs, 'poll');
   }, 1000);
+}
+
+// ============================================================================
+// FULL-DISPLAY MULTI-MONITOR WINDOW SCANNER (2s POLL FOR AUTO-TIME TRACKER)
+// ============================================================================
+
+function handleDisplayScannerLine(rawLine) {
+  const line = String(rawLine || '').trim();
+  if (!line || !line.startsWith('{')) return;
+  try {
+    const parsed = JSON.parse(line);
+    if (!parsed || !Array.isArray(parsed.visibleWindows)) return;
+    const visibleWindows = parsed.visibleWindows
+      .filter((w) => w && typeof w.title === 'string' && w.title.trim())
+      .slice(0, 60)
+      .map((w) => ({
+        title: String(w.title || '').trim().slice(0, 220),
+        appName: String(w.appName || '').trim().slice(0, 80),
+        isFocused: Boolean(w.isFocused),
+      }));
+    const focusedWindow =
+      parsed.focusedWindow && typeof parsed.focusedWindow.title === 'string' && parsed.focusedWindow.title.trim()
+        ? {
+            title: String(parsed.focusedWindow.title || '').trim().slice(0, 220),
+            appName: String(parsed.focusedWindow.appName || '').trim().slice(0, 80),
+            isFocused: true,
+          }
+        : visibleWindows.find((w) => w.isFocused) || null;
+    latestDisplaySnapshot = { focusedWindow, visibleWindows };
+  } catch {
+    // Ignore malformed helper output
+  }
+}
+
+function stopDisplayScannerHelper() {
+  if (displayScannerChild) {
+    try {
+      displayScannerChild.kill();
+    } catch {
+      // Ignore kill errors
+    }
+    displayScannerChild = null;
+  }
+  displayScannerStdoutBuf = '';
+}
+
+function startDisplayScannerHelper() {
+  if (displayScannerChild) return;
+
+  if (process.platform === 'win32') {
+    // Scans ALL visible, non-minimized, non-cloaked top-level windows across ALL monitors
+    // every 2 seconds, skipping Cadence itself so viewing Cadence never masks work windows.
+    const psScript = `
+$code = @"
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class CadenceDisplayScanner {
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    private const int DWMWA_CLOAKED = 14;
+
+    private static string Esc(string s) {
+        if (string.IsNullOrEmpty(s)) return "";
+        StringBuilder sb = new StringBuilder(s.Length + 8);
+        for (int i = 0; i < s.Length; i++) {
+            char c = s[i];
+            if (c == '\\\\') sb.Append("\\\\\\\\");
+            else if (c == '"') sb.Append("\\\\\\"");
+            else if (c == '\\r' || c == '\\n' || c == '\\t') sb.Append(' ');
+            else if (c >= 32) sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static string GetProcName(uint pid, Dictionary<uint, string> cache) {
+        string name;
+        if (cache.TryGetValue(pid, out name)) return name;
+        try {
+            using (Process p = Process.GetProcessById((int)pid)) {
+                name = p.ProcessName ?? "";
+            }
+        } catch {
+            name = "";
+        }
+        cache[pid] = name;
+        return name;
+    }
+
+    public static void Run(int parentPid) {
+        while (true) {
+            try {
+                using (Process parent = Process.GetProcessById(parentPid)) {
+                    if (parent.HasExited) break;
+                }
+            } catch {
+                break;
+            }
+
+            IntPtr fg = GetForegroundWindow();
+            Dictionary<uint, string> procCache = new Dictionary<uint, string>();
+            List<string> items = new List<string>();
+            string focusedJson = "null";
+
+            EnumWindows((hWnd, lParam) => {
+                if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
+
+                int cloaked = 0;
+                try {
+                    if (DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int)) == 0 && cloaked != 0) {
+                        return true;
+                    }
+                } catch { }
+
+                RECT rect;
+                if (!GetWindowRect(hWnd, out rect)) return true;
+                if ((rect.Right - rect.Left) < 60 || (rect.Bottom - rect.Top) < 40) return true;
+
+                int len = GetWindowTextLength(hWnd);
+                if (len <= 0) return true;
+                StringBuilder sb = new StringBuilder(len + 1);
+                GetWindowText(hWnd, sb, sb.Capacity);
+                string title = sb.ToString().Trim();
+                if (string.IsNullOrEmpty(title)) return true;
+                if (title == "Program Manager" || title == "Windows Input Experience") return true;
+
+                uint pid = 0;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if ((int)pid == parentPid) return true;
+
+                string appName = GetProcName(pid, procCache);
+                string lowerApp = appName.ToLowerInvariant();
+                if (lowerApp == "cadence" || lowerApp == "applicationframehost" && title == "Settings") {
+                    if (lowerApp == "cadence") return true;
+                }
+
+                bool isFocused = (hWnd == fg);
+                string entryJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":" + (isFocused ? "true" : "false") + "}";
+                items.Add(entryJson);
+                if (isFocused) {
+                    focusedJson = entryJson;
+                }
+                return items.Count < 60;
+            }, IntPtr.Zero);
+
+            Console.Out.WriteLine("{\\"focusedWindow\\":" + focusedJson + ",\\"visibleWindows\\":[" + string.Join(",", items) + "]}");
+            Console.Out.Flush();
+            Thread.Sleep(2000);
+        }
+    }
+}
+"@
+Add-Type -TypeDefinition $code -Language CSharp
+[CadenceDisplayScanner]::Run(${process.pid})
+`;
+    try {
+      const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+      displayScannerChild = spawn(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-WindowStyle',
+          'Hidden',
+          '-EncodedCommand',
+          encoded,
+        ],
+        {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }
+      );
+    } catch {
+      displayScannerChild = null;
+      return;
+    }
+  } else if (process.platform === 'darwin') {
+    const jxaScript = `
+ObjC.import('CoreGraphics');
+ObjC.import('Foundation');
+ObjC.import('AppKit');
+
+var stdout = $.NSFileHandle.fileHandleWithStandardOutput;
+function writeLine(str) {
+  var nsStr = $.NSString.stringWithString(str + '\\n');
+  var data = nsStr.dataUsingEncoding($.NSUTF8StringEncoding);
+  stdout.writeData(data);
+}
+
+var parentPid = ${process.pid};
+var OPTS = (1 << 0) | (1 << 4); // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
+
+while (true) {
+  try {
+    var parentApp = $.NSRunningApplication.runningApplicationWithProcessIdentifier(parentPid);
+    if (!parentApp || parentApp.isNil()) break;
+  } catch (e) {
+    break;
+  }
+
+  var frontPid = -1;
+  try {
+    var frontApp = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (frontApp && !frontApp.isNil()) {
+      frontPid = Number(frontApp.processIdentifier);
+    }
+  } catch (e) {}
+
+  var visibleWindows = [];
+  var focusedWindow = null;
+
+  try {
+    var rawList = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(OPTS, 0)) || [];
+    for (var i = 0; i < rawList.length; i++) {
+      var w = rawList[i];
+      if (!w) continue;
+      if (Number(w.kCGWindowLayer || 0) !== 0) continue;
+      var pid = Number(w.kCGWindowOwnerPID || 0);
+      if (pid === parentPid) continue;
+      var appName = String(w.kCGWindowOwnerName || '').trim();
+      var title = String(w.kCGWindowName || '').trim() || appName;
+      if (!title) continue;
+      if (appName.toLowerCase() === 'cadence' || appName.toLowerCase() === 'electron') continue;
+      var isFocused = (pid === frontPid && !focusedWindow);
+      var item = { title: title, appName: appName, isFocused: isFocused };
+      visibleWindows.push(item);
+      if (isFocused) focusedWindow = item;
+      if (visibleWindows.length >= 60) break;
+    }
+  } catch (e) {}
+
+  writeLine(JSON.stringify({ focusedWindow: focusedWindow, visibleWindows: visibleWindows }));
+  $.NSThread.sleepForTimeInterval(2.0);
+}
+`;
+    try {
+      displayScannerChild = spawn('osascript', ['-l', 'JavaScript', '-e', jxaScript], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch {
+      displayScannerChild = null;
+      return;
+    }
+  } else {
+    return;
+  }
+
+  displayScannerStdoutBuf = '';
+  displayScannerChild.stdout.on('data', (chunk) => {
+    displayScannerStdoutBuf += chunk.toString('utf8');
+    const lines = displayScannerStdoutBuf.split(/\r?\n/);
+    displayScannerStdoutBuf = lines.pop() || '';
+    for (const line of lines) {
+      handleDisplayScannerLine(line);
+    }
+  });
+
+  displayScannerChild.on('error', () => {
+    stopDisplayScannerHelper();
+  });
+
+  displayScannerChild.on('exit', () => {
+    displayScannerChild = null;
+  });
+}
+
+function emitDisplayContext(overrideIdleSeconds) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const idleSeconds =
+    typeof overrideIdleSeconds === 'number'
+      ? Math.max(0, Math.floor(overrideIdleSeconds))
+      : getEffectiveSystemIdleSeconds();
+  mainWindow.webContents.send('cadence:display-context-update', {
+    focusedWindow: latestDisplaySnapshot.focusedWindow,
+    visibleWindows: latestDisplaySnapshot.visibleWindows,
+    idleSeconds,
+    isIdle: idleSeconds >= 60,
+    timestampMs: Date.now(),
+  });
+}
+
+function stopDisplayContextMonitor() {
+  if (displayContextInterval) {
+    clearInterval(displayContextInterval);
+    displayContextInterval = null;
+  }
+  stopDisplayScannerHelper();
+  latestDisplaySnapshot = { focusedWindow: null, visibleWindows: [] };
+}
+
+function startDisplayContextMonitor() {
+  if (!autoDisplayTrackingEnabled) {
+    stopDisplayContextMonitor();
+    return;
+  }
+
+  startDisplayScannerHelper();
+  if (displayContextInterval) return;
+
+  displayContextInterval = setInterval(() => {
+    if (!autoDisplayTrackingEnabled) {
+      stopDisplayContextMonitor();
+      return;
+    }
+    emitDisplayContext();
+  }, 2000);
 }
 
 function updateTrayVisualState() {
@@ -1205,6 +1561,16 @@ ipcMain.on('cadence:timer-state', (_event, state) => {
   refreshTrayMenu();
 });
 
+ipcMain.on('cadence:set-auto-display-tracking', (_event, enabled) => {
+  autoDisplayTrackingEnabled = Boolean(enabled);
+  if (autoDisplayTrackingEnabled) {
+    startDisplayContextMonitor();
+    emitDisplayContext();
+  } else {
+    stopDisplayContextMonitor();
+  }
+});
+
 ipcMain.on('cadence:mini-timer-toggle', (_event, desiredOpen) => {
   const isOpen = Boolean(miniWindow && !miniWindow.isDestroyed());
   const shouldOpen = typeof desiredOpen === 'boolean' ? desiredOpen : !isOpen;
@@ -1402,6 +1768,9 @@ if (!gotLock) {
     }
     createMainWindow();
     createTray();
+    if (autoDisplayTrackingEnabled) {
+      startDisplayContextMonitor();
+    }
 
     // Reset cursor reference cleanly when displays are added, removed, or rearranged
     const handleDisplayChange = () => {
@@ -1417,6 +1786,9 @@ if (!gotLock) {
       if (latestTimerState.active && !latestTimerState.isPaused) {
         sendSystemIdleState(60, 'lock');
       }
+      if (autoDisplayTrackingEnabled) {
+        emitDisplayContext(60);
+      }
     };
     const handlePowerActive = () => {
       lastRealSystemActivityMs = Date.now();
@@ -1424,6 +1796,9 @@ if (!gotLock) {
       lastIdleCursorPoint = null;
       if (latestTimerState.active) {
         sendSystemIdleState(0, 'resume');
+      }
+      if (autoDisplayTrackingEnabled) {
+        emitDisplayContext(0);
       }
     };
     powerMonitor.on('suspend', handlePowerIdle);
@@ -1441,6 +1816,7 @@ if (!gotLock) {
     stopTrayPulse();
     stopDesktopActivityMonitor();
     stopSystemIdleMonitor();
+    stopDisplayContextMonitor();
     if (localServer) {
       localServer.close();
       localServer = null;

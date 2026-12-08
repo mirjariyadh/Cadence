@@ -1,0 +1,192 @@
+import {
+  SYSTEM_MISC_PROJECT_ID,
+  type Client,
+  type Project,
+  type Task,
+} from '../types/models';
+import type {
+  CadenceDesktopDisplayContext,
+  CadenceDesktopWindowInfo,
+} from '../types/desktop';
+
+const MAX_KEYWORDS = 24;
+const MAX_KEYWORD_LENGTH = 60;
+
+export function parseMatchKeywords(raw: string | string[] | undefined | null): string[] {
+  if (!raw) return [];
+  const pieces = Array.isArray(raw)
+    ? raw.flatMap((item) => String(item || '').split(/[,;\n]/))
+    : String(raw).split(/[,;\n]/);
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of pieces) {
+    const cleaned = part.trim().slice(0, MAX_KEYWORD_LENGTH);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= MAX_KEYWORDS) break;
+  }
+  return out;
+}
+
+export function formatMatchKeywords(keywords: string[] | undefined | null): string {
+  if (!Array.isArray(keywords) || keywords.length === 0) return '';
+  return keywords.join(', ');
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function haystackMatchesToken(haystack: string, token: string): boolean {
+  const cleanToken = token.trim().toLowerCase();
+  if (!cleanToken) return false;
+
+  // Short tokens (<= 3 chars, like "BIM" or "MEP") require word-boundary matching
+  // so they don't falsely match substrings inside unrelated words.
+  if (cleanToken.length <= 3) {
+    const pattern = new RegExp(`(^|[^a-z0-9])${escapeRegExp(cleanToken)}([^a-z0-9]|$)`, 'i');
+    return pattern.test(haystack);
+  }
+
+  return haystack.includes(cleanToken);
+}
+
+export interface DisplayProjectMatch {
+  projectId: string; // Either a matched active Project ID or SYSTEM_MISC_PROJECT_ID
+  isMiscFallback: boolean;
+  matchedWindowTitle: string;
+  matchedKeyword: string;
+  matchedFromFocused: boolean;
+}
+
+interface MatchCandidate {
+  project: Project;
+  tokens: string[];
+}
+
+function buildCandidates(projects: Project[], clients: Client[]): MatchCandidate[] {
+  const archivedClientIds = new Set(
+    clients.filter((c) => Boolean(c.archived)).map((c) => c.id)
+  );
+  const archivedClientNames = new Set(
+    clients.filter((c) => Boolean(c.archived)).map((c) => c.name.trim().toLowerCase())
+  );
+
+  const activeProjects = projects.filter((p) => {
+    if (p.status !== 'active') return false;
+    if (p.isSystemMisc || p.id === SYSTEM_MISC_PROJECT_ID) return false;
+    if (p.clientId && archivedClientIds.has(p.clientId)) return false;
+    if (p.client && archivedClientNames.has(p.client.trim().toLowerCase())) return false;
+    return true;
+  });
+
+  return activeProjects.map((project) => {
+    const rawTokens = [
+      ...(project.matchKeywords || []),
+      project.name,
+    ];
+    // Prefer longer, more specific tokens first so "Meridian Phase 2" beats "Meridian"
+    const uniqueTokens = parseMatchKeywords(rawTokens).sort((a, b) => b.length - a.length);
+    return { project, tokens: uniqueTokens };
+  });
+}
+
+function matchSingleWindow(
+  win: CadenceDesktopWindowInfo,
+  candidates: MatchCandidate[]
+): { project: Project; token: string } | null {
+  const title = String(win.title || '').trim();
+  const appName = String(win.appName || '').trim();
+  if (!title && !appName) return null;
+
+  const combined = `${title} ${appName}`.toLowerCase();
+
+  let bestMatch: { project: Project; token: string; score: number } | null = null;
+
+  for (const candidate of candidates) {
+    for (const token of candidate.tokens) {
+      if (haystackMatchesToken(combined, token)) {
+        // Explicit matchKeywords get a slight tie-breaker bonus, and longer matches win
+        const isExplicitKeyword = (candidate.project.matchKeywords || []).some(
+          (k) => k.toLowerCase() === token.toLowerCase()
+        );
+        const score = token.length * 10 + (isExplicitKeyword ? 5 : 0);
+        if (!bestMatch || score > bestMatch.score) {
+          bestMatch = { project: candidate.project, token, score };
+        }
+      }
+    }
+  }
+
+  return bestMatch ? { project: bestMatch.project, token: bestMatch.token } : null;
+}
+
+export function matchDisplayToProject(
+  ctx: CadenceDesktopDisplayContext,
+  projects: Project[],
+  clients: Client[]
+): DisplayProjectMatch {
+  const candidates = buildCandidates(projects, clients);
+
+  // 1) Prioritize currently focused window if it matches any active project
+  if (ctx.focusedWindow) {
+    const focusedMatch = matchSingleWindow(ctx.focusedWindow, candidates);
+    if (focusedMatch) {
+      return {
+        projectId: focusedMatch.project.id,
+        isMiscFallback: false,
+        matchedWindowTitle: ctx.focusedWindow.title || ctx.focusedWindow.appName,
+        matchedKeyword: focusedMatch.token,
+        matchedFromFocused: true,
+      };
+    }
+  }
+
+  // 2) Scan ALL visible windows across the entire display (multi-monitor & split-screen)
+  const visible = Array.isArray(ctx.visibleWindows) ? ctx.visibleWindows : [];
+  for (const win of visible) {
+    if (win.isFocused) continue; // Already checked above
+    const match = matchSingleWindow(win, candidates);
+    if (match) {
+      return {
+        projectId: match.project.id,
+        isMiscFallback: false,
+        matchedWindowTitle: win.title || win.appName,
+        matchedKeyword: match.token,
+        matchedFromFocused: false,
+      };
+    }
+  }
+
+  // 3) No active project matched anywhere on display -> fallback to system Misc
+  const fallbackTitle =
+    ctx.focusedWindow?.title ||
+    ctx.focusedWindow?.appName ||
+    visible[0]?.title ||
+    'Desktop Activity';
+
+  return {
+    projectId: SYSTEM_MISC_PROJECT_ID,
+    isMiscFallback: true,
+    matchedWindowTitle: fallbackTitle,
+    matchedKeyword: '',
+    matchedFromFocused: false,
+  };
+}
+
+export function findFirstIncompleteTask(projectId: string, tasks: Task[]): Task | null {
+  const openTasks = tasks
+    .filter((t) => t.projectId === projectId && !t.archived && t.status !== 'done')
+    .sort((a, b) => {
+      const aOrder = typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
+      const bOrder = typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+
+  return openTasks[0] || null;
+}

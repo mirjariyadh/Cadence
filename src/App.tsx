@@ -7,6 +7,8 @@ import {
   Mail,
   Menu,
   Mic,
+  Monitor,
+  MonitorOff,
   Wallet,
   Watch,
   X,
@@ -17,6 +19,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FinanceView } from './components/FinanceView';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
+import { ItemDetailsModal } from './components/ItemDetailsModal';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { MeetingMinutesView } from './components/MeetingMinutesView';
 import { OverviewView } from './components/OverviewView';
@@ -36,7 +39,13 @@ import {
 } from './lib/financeService';
 import { getStoredGeminiApiKey } from './lib/geminiEmailService';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
-import type { CheckInDraftRequest, Task, TimeEntry, WorkspaceTab } from './types/models';
+import type {
+  CheckInDraftRequest,
+  InspectableEntity,
+  Task,
+  TimeEntry,
+  WorkspaceTab,
+} from './types/models';
 
 const TOP_WORKSPACE_TABS: Array<{
   id: WorkspaceTab;
@@ -54,13 +63,17 @@ const TOP_WORKSPACE_TABS: Array<{
 
 function WorkspaceShell() {
   const {
+    settings,
     clients,
     projects,
     activeTimer,
     elapsedSeconds,
     activeReminder,
+    autoTrackerStatus,
+    lastAutoSelectedProject,
     dismissReminder,
     startTimer,
+    toggleAutoDisplayTracking,
   } = useWorkspace();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
@@ -71,6 +84,7 @@ function WorkspaceShell() {
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
+  const [inspectedItem, setInspectedItem] = useState<InspectableEntity | null>(null);
   const [popoutTriggerNonce, setPopoutTriggerNonce] = useState(0);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
@@ -89,6 +103,15 @@ function WorkspaceShell() {
       setSelectedProjectId('all');
     }
   }, [projects, selectedProjectId]);
+
+  // Automatically select the matched project whenever Full-Display Auto-Tracking switches target
+  useEffect(() => {
+    if (!lastAutoSelectedProject?.projectId) return;
+    const matchedProject = projects.find((p) => p.id === lastAutoSelectedProject.projectId);
+    if (!matchedProject) return;
+    setSelectedProjectId(matchedProject.id);
+    setSelectedClientId(matchedProject.clientId || null);
+  }, [lastAutoSelectedProject, projects]);
 
   // Optional 15-minute background Gmail IMAP bank email auto-sync (Electron desktop only)
   useEffect(() => {
@@ -151,6 +174,79 @@ function WorkspaceShell() {
     [headerClient?.timeZone, clockTick]
   );
 
+  const autoDisplayEnabled = settings.autoDisplayTrackingEnabled !== false;
+
+  const autoStatusMeta = useMemo(() => {
+    if (autoTrackerStatus.mode === 'idle_paused' || activeTimer?.autoPausedIdle) {
+      return {
+        dotClass: 'bg-amber-400',
+        badgeClass:
+          'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+        label: 'Auto-Paused · Idle',
+        tooltip:
+          'System idle for 60s+. Timer paused automatically (idle minute subtracted) and will resume on mouse or keyboard activity.',
+      };
+    }
+    if (!autoDisplayEnabled || autoTrackerStatus.mode === 'off') {
+      return {
+        dotClass: 'bg-slate-400 dark:bg-slate-500',
+        badgeClass:
+          'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141720] text-slate-600 dark:text-[#94A3B8]',
+        label: 'Auto-Track: Off',
+        tooltip: 'Full-display auto-tracking is off. Click the monitor toggle to enable.',
+      };
+    }
+    const pendingSuffix =
+      autoTrackerStatus.pendingProjectName && autoTrackerStatus.pendingSwitchRemainingSec > 0
+        ? ` · → ${autoTrackerStatus.pendingProjectName} (${autoTrackerStatus.pendingSwitchRemainingSec}s)`
+        : '';
+
+    if (autoTrackerStatus.mode === 'tracking_project') {
+      const target = autoTrackerStatus.taskTitle
+        ? `${autoTrackerStatus.projectName} › ${autoTrackerStatus.taskTitle}`
+        : autoTrackerStatus.projectName;
+      const matchHint = autoTrackerStatus.matchedWindowTitle
+        ? `Matched window: "${autoTrackerStatus.matchedWindowTitle}"${
+            autoTrackerStatus.matchedKeyword ? ` (keyword: ${autoTrackerStatus.matchedKeyword})` : ''
+          }`
+        : 'Tracking active matched project on display';
+      return {
+        dotClass: 'bg-emerald-500 animate-pulse',
+        badgeClass:
+          'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+        label: `Auto-Tracking: ${target}${pendingSuffix}`,
+        tooltip: `${matchHint}${pendingSuffix ? `\n30s switch buffer active${pendingSuffix}` : ''}`,
+      };
+    }
+    if (autoTrackerStatus.mode === 'tracking_misc') {
+      return {
+        dotClass: 'bg-sky-500 animate-pulse',
+        badgeClass: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+        label: `Auto-Tracking: Misc${pendingSuffix}`,
+        tooltip: `No active project or keyword detected on screen. Logging active PC time under Misc.${
+          pendingSuffix ? `\n30s switch buffer active${pendingSuffix}` : ''
+        }`,
+      };
+    }
+    if (autoTrackerStatus.mode === 'manual') {
+      return {
+        dotClass: 'bg-blue-500',
+        badgeClass: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+        label: `Manual Timer${pendingSuffix}`,
+        tooltip:
+          'Manual Focus Watch timer is running. Auto-display tracking will resume once stopped.',
+      };
+    }
+    return {
+      dotClass: 'bg-blue-400',
+      badgeClass:
+        'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141720] text-slate-600 dark:text-[#CBD5E1]',
+      label: `Auto-Track: Watching${pendingSuffix}`,
+      tooltip:
+        'Scanning visible display windows every 2 seconds (30s switch buffer, 1m idle guard).',
+    };
+  }, [autoTrackerStatus, autoDisplayEnabled, activeTimer?.autoPausedIdle]);
+
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
     setEditingEntry(entry);
     setManualModalOpen(true);
@@ -179,7 +275,7 @@ function WorkspaceShell() {
   };
 
   return (
-    <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-slate-100 transition-colors">
+    <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-[#F1F5F9] transition-colors">
       <Sidebar
         selectedProjectId={selectedProjectId}
         selectedClientId={selectedClientId}
@@ -187,25 +283,26 @@ function WorkspaceShell() {
         onSelectTab={setActiveTab}
         onSelectProject={setSelectedProjectId}
         onOpenSettings={() => setSettingsOpen(true)}
+        onInspectItem={setInspectedItem}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Workspace Horizontal Navigation Tabs */}
-        <header className="sticky top-0 z-30 h-[52px] px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-4 shrink-0 no-print">
-          <div className="flex items-center gap-2 sm:gap-4 min-w-0 h-full overflow-x-auto no-scrollbar">
+        <header className="sticky top-0 z-30 h-[52px] px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 h-full overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 -ml-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md shrink-0"
+              className="lg:hidden p-1.5 -ml-1 text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-md shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             <nav
-              className="flex items-center gap-1 sm:gap-2 h-full"
+              className="flex items-center gap-1 sm:gap-1.5 h-full"
               aria-label="Workspace sections"
             >
               {TOP_WORKSPACE_TABS.map((tab) => {
@@ -219,15 +316,15 @@ function WorkspaceShell() {
                     aria-current={isActive ? 'page' : undefined}
                     className={`relative h-full inline-flex items-center gap-2 px-2.5 sm:px-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                       isActive
-                        ? 'text-slate-900 dark:text-slate-100'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'text-slate-900 dark:text-[#F1F5F9]'
+                        : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
                     }`}
                   >
                     <Icon
                       className={`w-3.5 h-3.5 shrink-0 ${
                         isActive
                           ? 'text-blue-600 dark:text-blue-400'
-                          : 'text-slate-400 dark:text-slate-400'
+                          : 'text-slate-400 dark:text-[#94A3B8]'
                       }`}
                     />
                     <span>{tab.label}</span>
@@ -243,26 +340,80 @@ function WorkspaceShell() {
             </nav>
           </div>
 
-          {/* Right Context Indicator: Selected Project/Client + Live Client Local Time + Live Timer */}
-          <div className="hidden sm:flex items-center gap-3 shrink-0 text-[12.5px]">
-            <div className="flex items-center gap-2 text-slate-500 dark:text-slate-400 max-w-[340px]">
+          {/* Right Context Indicator: Live Auto-Display Tracking Status + Toggle + Selected Project/Client + Local Time */}
+          <div className="flex items-center gap-2.5 shrink-0 text-[12.5px]">
+            {/* Live Auto-Display Tracking Status & Quick ON/OFF Toggle */}
+            <div className="hidden md:flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('focus')}
+                title={autoStatusMeta.tooltip}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[260px] transition-colors ${autoStatusMeta.badgeClass}`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{autoStatusMeta.label}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleAutoDisplayTracking()}
+                aria-pressed={autoDisplayEnabled}
+                title={
+                  autoDisplayEnabled
+                    ? 'Auto-Display Tracking is ON (30s switch buffer, 1m idle guard). Click to turn OFF for manual timer control.'
+                    : 'Auto-Display Tracking is OFF. Click to turn ON automatic screen window tracking.'
+                }
+                className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  autoDisplayEnabled
+                    ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {autoDisplayEnabled ? (
+                  <Monitor className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <MonitorOff className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden xl:inline">
+                  {autoDisplayEnabled ? 'Auto: ON' : 'Auto: OFF'}
+                </span>
+              </button>
+            </div>
+
+            {/* Selected Project/Client + Client Local Time */}
+            <div className="hidden lg:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[280px] pl-2.5 border-l border-slate-200/80 dark:border-white/[0.1]">
               {selectedProject ? (
-                <>
+                <button
+                  type="button"
+                  onClick={() => setInspectedItem({ kind: 'project', id: selectedProject.id })}
+                  title="Inspect project details"
+                  className="inline-flex items-center gap-2 min-w-0 hover:opacity-80 transition-opacity"
+                >
                   <span
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: selectedProject.color }}
                     aria-hidden="true"
                   />
-                  <span className="truncate font-medium text-slate-700 dark:text-slate-100">
-                    {headerClient ? `${headerClient.name} · ${selectedProject.name}` : selectedProject.name}
+                  <span className="truncate font-medium text-slate-700 dark:text-[#F1F5F9]">
+                    {headerClient
+                      ? `${headerClient.name} · ${selectedProject.name}`
+                      : selectedProject.name}
                   </span>
-                </>
+                </button>
               ) : headerClient ? (
-                <span className="truncate font-medium text-slate-700 dark:text-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setInspectedItem({ kind: 'client', id: headerClient.id })}
+                  title="Inspect client details"
+                  className="truncate font-medium text-slate-700 dark:text-[#F1F5F9] hover:opacity-80 transition-opacity"
+                >
                   {headerClient.name}
-                </span>
+                </button>
               ) : (
-                <span className="truncate font-medium text-slate-600 dark:text-slate-300">
+                <span className="truncate font-medium text-slate-600 dark:text-[#CBD5E1]">
                   All Projects
                 </span>
               )}
@@ -270,7 +421,7 @@ function WorkspaceShell() {
               {headerClientLocalTime && (
                 <span
                   title={headerClientLocalTime.statusLabel}
-                  className="inline-flex items-center gap-1.5 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[12.5px] text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[12.5px] text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap shrink-0"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -317,6 +468,7 @@ function WorkspaceShell() {
               isPopoutOpen={isPopoutOpen}
               onOpenWrapUp={() => setWrapUpOpen(true)}
               onDraftCheckIn={handleDraftCheckIn}
+              onInspectItem={setInspectedItem}
             />
           )}
 
@@ -330,17 +482,20 @@ function WorkspaceShell() {
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
                   onOpenWrapUp={() => setWrapUpOpen(true)}
                   onDraftCheckIn={handleDraftCheckIn}
+                  onInspectItem={setInspectedItem}
                 />
               )}
               {activeTab === 'timer' && (
                 <TimerLogsView
                   selectedProjectId={selectedProjectId}
                   onOpenManualEntry={handleOpenManualEntry}
+                  onInspectItem={setInspectedItem}
                 />
               )}
               {activeTab === 'projects' && (
                 <ProjectsTasksView
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                  onInspectItem={setInspectedItem}
                 />
               )}
               {activeTab === 'reports' && (
@@ -360,7 +515,10 @@ function WorkspaceShell() {
                 />
               )}
               {activeTab === 'finance' && (
-                <FinanceView onOpenSettings={() => setSettingsOpen(true)} />
+                <FinanceView
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  onInspectItem={setInspectedItem}
+                />
               )}
             </div>
           )}
@@ -382,10 +540,10 @@ function WorkspaceShell() {
         >
           <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
               {activeReminder.title}
             </p>
-            <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
+            <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
               {activeReminder.subtitle}
             </p>
           </div>
@@ -393,7 +551,7 @@ function WorkspaceShell() {
             type="button"
             onClick={dismissReminder}
             aria-label="Dismiss reminder"
-            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded"
+            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-[#F1F5F9] rounded"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -409,6 +567,19 @@ function WorkspaceShell() {
         onClose={() => {
           setManualModalOpen(false);
           setEditingEntry(null);
+        }}
+      />
+
+      <ItemDetailsModal
+        item={inspectedItem}
+        onClose={() => setInspectedItem(null)}
+        onAfterDelete={(deleted) => {
+          if (deleted.kind === 'project' && selectedProjectId === deleted.id) {
+            setSelectedProjectId('all');
+          }
+          if (deleted.kind === 'client' && selectedClientId === deleted.id) {
+            setSelectedClientId(null);
+          }
         }}
       />
 

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -11,24 +10,21 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
-  DollarSign,
   Folder,
   FolderOpen,
-  Gauge,
+  Info,
   Keyboard,
   Mail,
   MousePointer2,
   MousePointerClick,
   Pause,
-  Pencil,
   PictureInPicture2,
   Play,
   Plus,
   RotateCcw,
   Square,
+  Tag,
   Timer,
-  Trash2,
-  X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { projectMatchesClient } from '../lib/analytics';
@@ -54,6 +50,7 @@ import {
   PROJECT_PALETTE,
   type BillingType,
   type CheckInDraftRequest,
+  type InspectableEntity,
   type Task,
   type TimeEntry,
   type TimerMode,
@@ -67,6 +64,7 @@ interface FocusWorkspaceViewProps {
   isPopoutOpen: boolean;
   onOpenWrapUp: () => void;
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
+  onInspectItem?: (item: InspectableEntity) => void;
 }
 
 const ESTIMATE_OPTIONS = [
@@ -87,6 +85,7 @@ export function FocusWorkspaceView({
   isPopoutOpen,
   onOpenWrapUp,
   onDraftCheckIn,
+  onInspectItem,
 }: FocusWorkspaceViewProps) {
   const {
     settings,
@@ -104,21 +103,10 @@ export function FocusWorkspaceView({
     updateLiveTimer,
     stopAndSaveTimer,
     discardTimer,
-    renameClient,
     createProject,
-    updateProject,
-    updateProjectDeadline,
-    updateProjectWeeklyCap,
-    toggleProjectStatus,
-    deleteProject,
     createTask,
-    updateTaskTitle,
-    updateTaskEstimate,
-    updateTaskBillable,
     setTaskStatus,
     reorderTasks,
-    deleteTask,
-    deleteEntry,
     loadSampleWorkspace,
   } = useWorkspace();
 
@@ -130,27 +118,6 @@ export function FocusWorkspaceView({
   const [newTaskHours, setNewTaskHours] = useState('1');
   const [newTaskBillable, setNewTaskBillable] = useState(true);
 
-  // Inline task edit state (title + estimated hours)
-  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [editTaskTitleValue, setEditTaskTitleValue] = useState('');
-  const [editTaskHoursValue, setEditTaskHoursValue] = useState('');
-
-  // Inline delete confirmation for Today's Activity entries
-  const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<string | null>(null);
-
-  // Inline pricing, rename & delete project state
-  const [editingBilling, setEditingBilling] = useState(false);
-  const [editBillingType, setEditBillingType] = useState<BillingType>('fixed');
-  const [editAmountValue, setEditAmountValue] = useState('');
-  const [editingProjectTitle, setEditingProjectTitle] = useState(false);
-  const [editProjectTitleValue, setEditProjectTitleValue] = useState('');
-  const [editingClientTitle, setEditingClientTitle] = useState(false);
-  const [editClientTitleValue, setEditClientTitleValue] = useState('');
-  const [editingDeadline, setEditingDeadline] = useState(false);
-  const [editDeadlineValue, setEditDeadlineValue] = useState('');
-  const [editingWeeklyCap, setEditingWeeklyCap] = useState(false);
-  const [editWeeklyCapValue, setEditWeeklyCapValue] = useState('');
-  const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
   const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
 
   useEffect(() => {
@@ -168,9 +135,11 @@ export function FocusWorkspaceView({
   const [allProjectFilter, setAllProjectFilter] = useState<string>('all');
   const [newTaskProjectId, setNewTaskProjectId] = useState<string>('');
   const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
+  const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
 
   useEffect(() => {
     setCompletedFolderOpen(false);
+    setArchivedFolderOpen(false);
   }, [selectedProjectId]);
 
   // First-run onboarding form state
@@ -246,15 +215,10 @@ export function FocusWorkspaceView({
     return null; // Unfiltered "All Projects"
   }, [selectedProject, allProjectFilter, allClientFilter, projects, clients]);
 
-  useEffect(() => {
-    setEditingBilling(false);
-    setEditingProjectTitle(false);
-    setEditingClientTitle(false);
-    setEditingDeadline(false);
-    setEditingWeeklyCap(false);
-    setEditingTaskId(null);
-    setConfirmDeleteProject(false);
-  }, [selectedProject?.id]);
+  const activeClients = useMemo(
+    () => clients.filter((c) => !c.archived),
+    [clients]
+  );
 
   const selectedProjectClient = useMemo(
     () => resolveClientForProject(selectedProject, clients),
@@ -300,10 +264,10 @@ export function FocusWorkspaceView({
       ? 'stopwatch'
       : draftMode;
 
-  // Lifetime tracked seconds for selected project or All scope (including live session)
+  // Lifetime tracked seconds for selected project or All scope (including live session, excluding archived)
   const selectedProjectTotalSeconds = useMemo(() => {
     const saved = timeEntries
-      .filter((e) => !scopedProjectIds || scopedProjectIds.has(e.projectId))
+      .filter((e) => !e.archived && (!scopedProjectIds || scopedProjectIds.has(e.projectId)))
       .reduce((sum, e) => sum + e.durationSeconds, 0);
     const live =
       activeTimer && (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))
@@ -350,19 +314,23 @@ export function FocusWorkspaceView({
   }, [tasks, scopedProjectIds, projectMap]);
 
   const openTasks = useMemo(
-    () => projectTasks.filter((t) => t.status !== 'done'),
+    () => projectTasks.filter((t) => !t.archived && t.status !== 'done'),
     [projectTasks]
   );
   const completedTasks = useMemo(
-    () => projectTasks.filter((t) => t.status === 'done'),
+    () => projectTasks.filter((t) => !t.archived && t.status === 'done'),
+    [projectTasks]
+  );
+  const archivedTasks = useMemo(
+    () => projectTasks.filter((t) => Boolean(t.archived)),
     [projectTasks]
   );
 
-  // Total recorded seconds per task (lifetime + active timer)
+  // Total recorded seconds per task (lifetime + active timer, excluding archived logs)
   const taskRecordedMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of timeEntries) {
-      if (!entry.taskId) continue;
+      if (entry.archived || !entry.taskId) continue;
       map.set(entry.taskId, (map.get(entry.taskId) || 0) + entry.durationSeconds);
     }
     if (activeTimer?.taskId) {
@@ -374,11 +342,12 @@ export function FocusWorkspaceView({
     return map;
   }, [timeEntries, activeTimer, elapsedSeconds]);
 
-  // Today's recorded sessions scoped to selected project (or filtered All scope)
+  // Today's recorded sessions scoped to selected project (or filtered All scope, excluding archived)
   const todayEntries = useMemo(
     () =>
       timeEntries.filter(
         (e) =>
+          !e.archived &&
           e.dateKey === todayKey &&
           (!scopedProjectIds || scopedProjectIds.has(e.projectId))
       ),
@@ -455,28 +424,6 @@ export function FocusWorkspaceView({
     setNewTaskTitle('');
   };
 
-  const startEditingTask = (task: Task) => {
-    setEditingTaskId(task.id);
-    setEditTaskTitleValue(task.title);
-    const hrs = task.estimatedMinutes > 0 ? Math.round((task.estimatedMinutes / 60) * 100) / 100 : 0;
-    setEditTaskHoursValue(hrs > 0 ? String(hrs) : '');
-  };
-
-  const handleSaveTaskEdit = async (e: React.FormEvent, taskId: string) => {
-    e.preventDefault();
-    const cleanedTitle = editTaskTitleValue.trim();
-    if (!cleanedTitle) return;
-    await updateTaskTitle(taskId, cleanedTitle);
-
-    const parsedHours = parseFloat(editTaskHoursValue);
-    const nextMinutes =
-      Number.isFinite(parsedHours) && parsedHours >= 0
-        ? Math.round(Math.min(1000, parsedHours) * 60)
-        : 0;
-    await updateTaskEstimate(taskId, nextMinutes);
-    setEditingTaskId(null);
-  };
-
   const handleMoveTask = async (taskId: string, direction: 'up' | 'down') => {
     const ids = openTasks.map((t) => t.id);
     const idx = ids.indexOf(taskId);
@@ -537,107 +484,6 @@ export function FocusWorkspaceView({
       billable: nextTask ? nextTask.billable !== false : newTaskBillable,
       mode: draftMode,
     });
-  };
-
-  const openPricingEditor = () => {
-    if (!selectedProject) return;
-    setEditBillingType(selectedProject.billingType);
-    setEditAmountValue(
-      String(
-        selectedProject.billingType === 'fixed'
-          ? selectedProject.fixedAmount
-          : selectedProject.hourlyRate
-      )
-    );
-    setEditingBilling(true);
-  };
-
-  const handleSavePricing = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProject) return;
-    const numericVal = Math.max(0, parseFloat(editAmountValue) || 0);
-    await updateProject(selectedProject.id, {
-      name: selectedProject.name,
-      client: selectedProject.client,
-      clientId: selectedProject.clientId,
-      color: selectedProject.color,
-      billingType: editBillingType,
-      hourlyRate: editBillingType === 'hourly' ? numericVal : 0,
-      fixedAmount: editBillingType === 'fixed' ? numericVal : 0,
-      budgetHours: selectedProject.budgetHours,
-    });
-    setEditingBilling(false);
-  };
-
-  const handleSaveProjectTitle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProject) return;
-    const cleaned = editProjectTitleValue.trim();
-    if (!cleaned) return;
-    await updateProject(selectedProject.id, {
-      name: cleaned,
-      client: selectedProject.client,
-      clientId: selectedProject.clientId,
-      color: selectedProject.color,
-      billingType: selectedProject.billingType,
-      hourlyRate: selectedProject.hourlyRate,
-      fixedAmount: selectedProject.fixedAmount,
-      budgetHours: selectedProject.budgetHours,
-    });
-    setEditingProjectTitle(false);
-  };
-
-  const handleSaveClientTitle = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProject) return;
-    const cleaned = editClientTitleValue.trim();
-    if (!cleaned) return;
-    if (selectedProject.clientId) {
-      await renameClient(selectedProject.clientId, cleaned);
-    } else {
-      await updateProject(selectedProject.id, {
-        name: selectedProject.name,
-        client: cleaned,
-        clientId: undefined,
-        color: selectedProject.color,
-        billingType: selectedProject.billingType,
-        hourlyRate: selectedProject.hourlyRate,
-        fixedAmount: selectedProject.fixedAmount,
-        budgetHours: selectedProject.budgetHours,
-      });
-    }
-    setEditingClientTitle(false);
-  };
-
-  const handleSaveDeadline = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProject) return;
-    await updateProjectDeadline(selectedProject.id, editDeadlineValue);
-    setEditingDeadline(false);
-  };
-
-  const handleClearDeadline = async () => {
-    if (!selectedProject) return;
-    await updateProjectDeadline(selectedProject.id, '');
-    setEditDeadlineValue('');
-    setEditingDeadline(false);
-  };
-
-  const handleSaveWeeklyCap = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProject) return;
-    const trimmed = editWeeklyCapValue.trim();
-    const parsed = parseFloat(trimmed);
-    const nextCap = trimmed === '' || !Number.isFinite(parsed) || parsed <= 0 ? null : Math.min(168, parsed);
-    await updateProjectWeeklyCap(selectedProject.id, nextCap);
-    setEditingWeeklyCap(false);
-  };
-
-  const handleClearWeeklyCap = async () => {
-    if (!selectedProject) return;
-    await updateProjectWeeklyCap(selectedProject.id, null);
-    setEditWeeklyCapValue('');
-    setEditingWeeklyCap(false);
   };
 
   const handleCreateFirstProject = async (e: React.FormEvent) => {
@@ -910,11 +756,12 @@ export function FocusWorkspaceView({
           <ul className="space-y-1 overflow-y-auto -mx-2 px-2">
             {todayEntries.map((entry) => {
               const proj = projectMap.get(entry.projectId);
-              const isConfirmingDelete = confirmDeleteEntryId === entry.id;
               return (
                 <li
                   key={entry.id}
-                  className="group py-2.5 px-2 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.03] transition-colors"
+                  onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
+                  title="Click to inspect, edit, archive, or delete"
+                  className="group py-2.5 px-2 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -924,69 +771,22 @@ export function FocusWorkspaceView({
                         aria-hidden="true"
                       />
                       <div className="min-w-0">
-                        <p className="text-sm text-slate-800 dark:text-slate-100 truncate">
+                        <p className="text-sm text-slate-800 dark:text-[#F1F5F9] truncate">
                           {entry.description || proj?.name || 'Work session'}
                         </p>
-                        <p className="mt-0.5 text-[12.5px] text-slate-400 dark:text-slate-400 font-mono tabular-nums truncate">
+                        <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] font-mono tabular-nums truncate">
                           {proj ? `${proj.name} · ` : ''}
                           {formatTimeRange(entry.startTime, entry.endTime)}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0 pt-0.5">
-                      <span className="text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-slate-400 mr-0.5">
+                    <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                      <span className="text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1]">
                         {formatHoursMinutes(entry.durationSeconds)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onOpenManualEntry(entry)}
-                        aria-label={`Edit "${entry.description || 'time entry'}"`}
-                        title="Edit logged hours"
-                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmDeleteEntryId(isConfirmingDelete ? null : entry.id)
-                        }
-                        aria-label={`Delete "${entry.description || 'time entry'}"`}
-                        title="Delete entry"
-                        className="w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
                     </div>
                   </div>
-
-                  {isConfirmingDelete && (
-                    <div className="mt-2 p-2 rounded-md bg-white dark:bg-[#141720] border border-red-200 dark:border-red-500/30 flex items-center justify-between gap-2">
-                      <span className="text-[12.5px] text-slate-600 dark:text-slate-300">
-                        Delete this log?
-                      </span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteEntryId(null)}
-                          className="px-2 py-0.5 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void deleteEntry(entry.id);
-                            setConfirmDeleteEntryId(null);
-                          }}
-                          className="px-2 py-0.5 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded transition-colors"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </li>
               );
             })}
@@ -1194,8 +994,8 @@ export function FocusWorkspaceView({
                   onChange={(e) => setAllClientFilter(e.target.value)}
                   className="h-8 px-2.5 text-sm bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-lg focus:outline-none focus:border-blue-500"
                 >
-                  <option value="all">All Clients ({clients.length})</option>
-                  {clients.map((c) => (
+                  <option value="all">All Clients ({activeClients.length})</option>
+                  {activeClients.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
@@ -1236,103 +1036,34 @@ export function FocusWorkspaceView({
             </header>
           ) : (
             <header className="pb-7 border-b border-slate-200/80 dark:border-white/[0.07]">
-            <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-              {editingClientTitle ? (
-                <form
-                  onSubmit={(e) => void handleSaveClientTitle(e)}
-                  className="inline-flex items-center gap-1"
-                >
-                  <input
-                    type="text"
-                    autoFocus
-                    maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                    value={editClientTitleValue}
-                    onChange={(e) => setEditClientTitleValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setEditingClientTitle(false);
-                    }}
-                    aria-label="Edit client name"
-                    className="h-6 px-2 text-sm bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.15] rounded focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!editClientTitleValue.trim()}
-                    aria-label="Save client name"
-                    className="p-1 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 rounded disabled:opacity-40"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                  </button>
+              <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8] mb-2">
+                {selectedProjectClient ? (
                   <button
                     type="button"
-                    onClick={() => setEditingClientTitle(false)}
-                    aria-label="Cancel client edit"
-                    className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded"
+                    onClick={() =>
+                      onInspectItem?.({ kind: 'client', id: selectedProjectClient.id })
+                    }
+                    title="Inspect client details"
+                    className="hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    {selectedProjectClient.name}
                   </button>
-                </form>
-              ) : (
+                ) : (
+                  <span>{selectedProject.client || 'Personal'}</span>
+                )}
+                <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-[#94A3B8] shrink-0" />
+                <span className="text-slate-700 dark:text-[#CBD5E1] truncate">
+                  {selectedProject.name}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditClientTitleValue(selectedProject.client || 'Personal');
-                    setEditingClientTitle(true);
-                  }}
-                  title="Edit client name"
-                  className="group/client inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  onClick={() => onInspectItem?.({ kind: 'project', id: selectedProject.id })}
+                  title="Click to inspect, edit, archive, or delete project"
+                  className="group/proj flex items-center gap-3 min-w-0 text-left"
                 >
-                  <span>{selectedProject.client || 'Personal'}</span>
-                  <Pencil className="w-2.5 h-2.5 opacity-0 group-hover/client:opacity-100 transition-opacity" />
-                </button>
-              )}
-              <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-400 shrink-0" />
-              <span className="text-slate-700 dark:text-slate-300 truncate">
-                {selectedProject.name}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              {editingProjectTitle ? (
-                <form
-                  onSubmit={(e) => void handleSaveProjectTitle(e)}
-                  className="flex-1 flex items-center gap-2 min-w-0"
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: selectedProject.color }}
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    autoFocus
-                    maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
-                    value={editProjectTitleValue}
-                    onChange={(e) => setEditProjectTitleValue(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setEditingProjectTitle(false);
-                    }}
-                    aria-label="Edit project name"
-                    className="flex-1 min-w-0 h-9 px-2.5 text-lg font-semibold bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.15] rounded-lg focus:outline-none focus:border-blue-500"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!editProjectTitleValue.trim()}
-                    className="h-8 inline-flex items-center gap-1 px-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md transition-colors shrink-0"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Save</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingProjectTitle(false)}
-                    aria-label="Cancel project rename"
-                    className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-md shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </form>
-              ) : (
-                <div className="flex items-center gap-3 min-w-0">
                   <span
                     className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                       selectedProject.status === 'archived' ? 'opacity-50' : ''
@@ -1340,7 +1071,7 @@ export function FocusWorkspaceView({
                     style={{ backgroundColor: selectedProject.color }}
                     aria-hidden="true"
                   />
-                  <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                  <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9] group-hover/proj:text-blue-600 dark:group-hover/proj:text-blue-400 transition-colors truncate">
                     {selectedProject.name}
                   </h1>
                   {selectedProject.status === 'archived' && (
@@ -1348,135 +1079,75 @@ export function FocusWorkspaceView({
                       Archived
                     </span>
                   )}
+                </button>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {selectedProjectStaleness?.isStale && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onDraftCheckIn({
+                          projectId: selectedProject.id,
+                          projectName: selectedProject.name,
+                          clientName:
+                            selectedProjectClient?.name || selectedProject.client || '',
+                          daysSinceActivity: selectedProjectStaleness.daysSinceActivity,
+                        })
+                      }
+                      title={`No activity or reply for ${selectedProjectStaleness.daysSinceActivity} days — draft a quick check-in`}
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <span>Draft Check-In</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenWrapUp}
+                    title="Open today's end-of-day digest"
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 text-sm font-medium text-slate-600 dark:text-[#CBD5E1] bg-slate-50 dark:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700 rounded-md transition-colors whitespace-nowrap"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="hidden sm:inline">Daily Wrap-Up</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onInspectItem?.({ kind: 'project', id: selectedProject.id })}
+                    title="View project details, keywords, edit, archive, or delete"
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 text-sm font-medium text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] border border-slate-200/80 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap"
+                  >
+                    <Info className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden sm:inline">Details</span>
+                  </button>
+                </div>
+              </div>
+
+              {selectedProject.status === 'archived' && (
+                <div className="mt-4 px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-[12.5px] text-slate-600 dark:text-[#CBD5E1] min-w-0">
+                    <Archive className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>
+                      This project is archived. Open Details to restore or manage it.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onInspectItem?.({ kind: 'project', id: selectedProject.id })}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span>Open Details</span>
+                  </button>
                 </div>
               )}
 
-              {!editingProjectTitle &&
-                (!confirmDeleteProject ? (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {selectedProjectStaleness?.isStale && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onDraftCheckIn({
-                            projectId: selectedProject.id,
-                            projectName: selectedProject.name,
-                            clientName:
-                              selectedProjectClient?.name || selectedProject.client || '',
-                            daysSinceActivity: selectedProjectStaleness.daysSinceActivity,
-                          })
-                        }
-                        title={`No activity or reply for ${selectedProjectStaleness.daysSinceActivity} days — draft a quick check-in`}
-                        className="inline-flex items-center gap-1.5 h-7 px-2.5 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-md transition-colors whitespace-nowrap"
-                      >
-                        <Mail className="w-3.5 h-3.5 shrink-0" />
-                        <span>Draft Check-In</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onOpenWrapUp}
-                      title="Open today's end-of-day digest"
-                      className="inline-flex items-center gap-1.5 h-7 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.08] border border-slate-200/80 dark:border-white/[0.08] rounded-md transition-colors whitespace-nowrap"
-                    >
-                      <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                      <span className="hidden sm:inline">Daily Wrap-Up</span>
-                    </button>
-                    {selectedProject.status === 'active' ? (
-                      <button
-                        type="button"
-                        onClick={() => void toggleProjectStatus(selectedProject.id, 'archived')}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-md transition-colors whitespace-nowrap"
-                        aria-label={`Archive project ${selectedProject.name}`}
-                        title="Archive finished project"
-                      >
-                        <Archive className="w-3.5 h-3.5" />
-                        <span className="hidden sm:inline">Archive</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void toggleProjectStatus(selectedProject.id, 'active')}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors whitespace-nowrap"
-                        aria-label={`Restore project ${selectedProject.name}`}
-                        title="Restore project to active"
-                      >
-                        <ArchiveRestore className="w-3.5 h-3.5" />
-                        <span>Restore</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditProjectTitleValue(selectedProject.name);
-                        setEditingProjectTitle(true);
-                      }}
-                      className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-md transition-colors"
-                      aria-label={`Edit project name ${selectedProject.name}`}
-                      title="Rename project"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteProject(true)}
-                      className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors"
-                      aria-label={`Delete project ${selectedProject.name}`}
-                      title="Delete project"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-[12.5px] text-slate-500 dark:text-slate-400">
-                      Delete project?
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteProject(false)}
-                      className="px-2 py-1 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void deleteProject(selectedProject.id);
-                        setConfirmDeleteProject(false);
-                      }}
-                      className="px-2.5 py-1 text-sm font-medium text-white bg-red-600 hover:bg-red-500 rounded-md transition-colors"
-                    >
-                      Delete
-                    </button>
-                  </div>
-                ))}
-            </div>
-
-            {selectedProject.status === 'archived' && (
-              <div className="mt-4 px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-white/[0.03] border border-slate-200/80 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-[12.5px] text-slate-600 dark:text-slate-400 min-w-0">
-                  <Archive className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>
-                    This project is archived. All tasks and tracked hours are safely preserved.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void toggleProjectStatus(selectedProject.id, 'active')}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ArchiveRestore className="w-3.5 h-3.5" />
-                  <span>Restore to Active</span>
-                </button>
-              </div>
-            )}
-
-            {/* Quiet inline project metrics (no cards, no pills, no duplicate buttons) */}
-            {!editingBilling ? (
-              <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-500 dark:text-slate-400">
+              {/* Read-only project metrics (click any metric to open safe Details Modal) */}
+              <div
+                onClick={() => onInspectItem?.({ kind: 'project', id: selectedProject.id })}
+                title="Click to inspect or edit project settings"
+                className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500 dark:text-[#94A3B8] cursor-pointer"
+              >
                 <div className="flex items-center gap-2">
-                  <span className="font-medium text-slate-800 dark:text-slate-100 font-mono tabular-nums">
+                  <span className="font-medium text-slate-800 dark:text-[#F1F5F9] font-mono tabular-nums">
                     {projectEconomics?.type === 'fixed'
                       ? `Fixed ${formatCurrency(projectEconomics.value)}`
                       : `Hourly ${formatCurrency(projectEconomics?.rate || 0)}/h`}
@@ -1492,15 +1163,6 @@ export function FocusWorkspaceView({
                       ({formatCurrency(projectEconomics.earned, 2)} earned)
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={openPricingEditor}
-                    className="p-1 text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 rounded transition-colors"
-                    aria-label="Edit project pricing"
-                    title="Edit pricing"
-                  >
-                    <Pencil className="w-3 h-3" />
-                  </button>
                 </div>
 
                 <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
@@ -1508,81 +1170,32 @@ export function FocusWorkspaceView({
                 </span>
 
                 <div className="flex items-center gap-1.5">
-                  <span className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-100">
+                  <span className="font-mono tabular-nums font-medium text-slate-800 dark:text-[#F1F5F9]">
                     {formatDecimalHours(selectedProjectTotalSeconds, 2)}
                   </span>
                   <span>tracked</span>
                 </div>
 
-                <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
-                  |
-                </span>
-
-                {editingDeadline ? (
-                  <form
-                    onSubmit={(e) => void handleSaveDeadline(e)}
-                    className="inline-flex flex-wrap items-center gap-1.5"
-                  >
-                    <input
-                      type="date"
-                      autoFocus
-                      aria-label="Project deadline"
-                      value={editDeadlineValue}
-                      onChange={(e) => setEditDeadlineValue(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') setEditingDeadline(false);
-                      }}
-                      className="h-7 px-2 text-sm font-mono tabular-nums bg-white dark:bg-[#12151D] text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-white/[0.15] rounded-md focus:outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="submit"
-                      className="h-7 inline-flex items-center gap-1 px-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>Save</span>
-                    </button>
-                    {selectedProject.deadline && (
-                      <button
-                        type="button"
-                        onClick={() => void handleClearDeadline()}
-                        className="h-7 px-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-md transition-colors"
-                      >
-                        Clear
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setEditingDeadline(false)}
-                      aria-label="Cancel deadline edit"
-                      className="h-7 px-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-md"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </form>
-                ) : (() => {
+                {(() => {
                   const deadlineMeta = getDeadlineMeta(
                     selectedProject.deadline,
                     selectedProject.status === 'archived'
                   );
-                  if (deadlineMeta) {
-                    const toneClass =
-                      deadlineMeta.tone === 'overdue'
-                        ? 'text-red-600 dark:text-red-400'
-                        : deadlineMeta.tone === 'soon'
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : deadlineMeta.tone === 'archived'
-                            ? 'text-slate-400 dark:text-slate-400'
-                            : 'text-slate-700 dark:text-slate-100';
-                    return (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditDeadlineValue(selectedProject.deadline || '');
-                          setEditingDeadline(true);
-                        }}
-                        title="Edit project deadline"
-                        className={`group/deadline inline-flex items-center gap-1.5 hover:opacity-85 transition-opacity ${toneClass}`}
-                      >
+                  if (!deadlineMeta) return null;
+                  const toneClass =
+                    deadlineMeta.tone === 'overdue'
+                      ? 'text-red-600 dark:text-red-400'
+                      : deadlineMeta.tone === 'soon'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : deadlineMeta.tone === 'archived'
+                          ? 'text-slate-400 dark:text-[#94A3B8]'
+                          : 'text-slate-700 dark:text-[#F1F5F9]';
+                  return (
+                    <>
+                      <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
+                        |
+                      </span>
+                      <span className={`inline-flex items-center gap-1.5 ${toneClass}`}>
                         <Calendar className="w-3.5 h-3.5 shrink-0" />
                         <span className="font-medium font-mono tabular-nums">
                           Due {deadlineMeta.formattedDate}
@@ -1590,205 +1203,62 @@ export function FocusWorkspaceView({
                         <span className="text-[12.5px] opacity-80">
                           ({deadlineMeta.relativeLabel})
                         </span>
-                        <Pencil className="w-3 h-3 opacity-0 group-hover/deadline:opacity-100 transition-opacity text-slate-400 dark:text-slate-400" />
-                      </button>
-                    );
-                  }
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditDeadlineValue('');
-                        setEditingDeadline(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 transition-colors"
-                    >
-                      <Calendar className="w-3.5 h-3.5" />
-                      <span>Add deadline</span>
-                    </button>
+                      </span>
+                    </>
                   );
                 })()}
 
-                <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
-                  |
-                </span>
-
-                {/* Compact Weekly Hour Cap Progress Bar & Inline Editor */}
-                {editingWeeklyCap ? (
-                  <form
-                    onSubmit={(e) => void handleSaveWeeklyCap(e)}
-                    className="inline-flex flex-wrap items-center gap-1.5"
-                  >
-                    <div className="inline-flex items-center h-7 px-2 bg-white dark:bg-[#12151D] border border-slate-300 dark:border-white/[0.15] rounded-md">
-                      <input
-                        type="number"
-                        min="0"
-                        max="168"
-                        step="0.5"
-                        autoFocus
-                        aria-label="Weekly hour cap"
-                        placeholder="20"
-                        value={editWeeklyCapValue}
-                        onChange={(e) => setEditWeeklyCapValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') setEditingWeeklyCap(false);
-                        }}
-                        className="w-12 text-right font-mono tabular-nums text-sm bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <span className="ml-1 text-[12.5px] text-slate-400">h/wk</span>
-                    </div>
-                    <button
-                      type="submit"
-                      className="h-7 inline-flex items-center gap-1 px-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>Save</span>
-                    </button>
-                    {selectedProject.weeklyHourCap && (
-                      <button
-                        type="button"
-                        onClick={() => void handleClearWeeklyCap()}
-                        className="h-7 px-2 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-md transition-colors"
-                      >
-                        Clear
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setEditingWeeklyCap(false)}
-                      aria-label="Cancel weekly cap edit"
-                      className="h-7 px-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-md"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </form>
-                ) : weeklyCapProgress ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditWeeklyCapValue(
-                        selectedProject.weeklyHourCap
-                          ? String(selectedProject.weeklyHourCap)
-                          : String(weeklyCapProgress.capHours)
-                      );
-                      setEditingWeeklyCap(true);
-                    }}
-                    title={`This week: ${weeklyCapProgress.loggedHours.toFixed(1)}h / ${weeklyCapProgress.capHours}h (${Math.round(weeklyCapProgress.percent)}%)${weeklyCapProgress.scope === 'client' ? ' · Client cap' : ''} — click to adjust`}
-                    className="group/cap inline-flex items-center gap-2 hover:opacity-90 transition-opacity"
-                  >
+                {weeklyCapProgress && (
+                  <>
+                    <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
+                      |
+                    </span>
                     <span
-                      className={`font-mono tabular-nums text-[12.5px] font-medium ${
-                        weeklyCapProgress.tone === 'red'
-                          ? 'text-red-600 dark:text-red-400'
-                          : weeklyCapProgress.tone === 'amber'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-700 dark:text-slate-100'
-                      }`}
+                      title={`This week: ${weeklyCapProgress.loggedHours.toFixed(1)}h / ${weeklyCapProgress.capHours}h (${Math.round(weeklyCapProgress.percent)}%)`}
+                      className="inline-flex items-center gap-2"
                     >
-                      {weeklyCapProgress.loggedHours.toFixed(1)}h / {weeklyCapProgress.capHours}h
-                    </span>
-                    <span className="w-20 h-1.5 rounded-full bg-slate-200 dark:bg-white/[0.08] overflow-hidden shrink-0">
                       <span
-                        className={`block h-full rounded-full transition-all ${
+                        className={`font-mono tabular-nums text-[12.5px] font-medium ${
                           weeklyCapProgress.tone === 'red'
-                            ? 'bg-red-500'
+                            ? 'text-red-600 dark:text-red-400'
                             : weeklyCapProgress.tone === 'amber'
-                              ? 'bg-amber-400'
-                              : 'bg-blue-500'
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-700 dark:text-[#F1F5F9]'
                         }`}
-                        style={{ width: `${Math.min(100, weeklyCapProgress.percent)}%` }}
-                      />
+                      >
+                        {weeklyCapProgress.loggedHours.toFixed(1)}h / {weeklyCapProgress.capHours}h
+                      </span>
+                      <span className="w-20 h-1.5 rounded-full bg-slate-200 dark:bg-white/[0.08] overflow-hidden shrink-0">
+                        <span
+                          className={`block h-full rounded-full transition-all ${
+                            weeklyCapProgress.tone === 'red'
+                              ? 'bg-red-500'
+                              : weeklyCapProgress.tone === 'amber'
+                                ? 'bg-amber-400'
+                                : 'bg-blue-500'
+                          }`}
+                          style={{ width: `${Math.min(100, weeklyCapProgress.percent)}%` }}
+                        />
+                      </span>
                     </span>
-                    <Pencil className="w-3 h-3 opacity-0 group-hover/cap:opacity-100 transition-opacity text-slate-400 dark:text-slate-400" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditWeeklyCapValue('');
-                      setEditingWeeklyCap(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 transition-colors"
-                  >
-                    <Gauge className="w-3.5 h-3.5" />
-                    <span>Weekly cap</span>
-                  </button>
+                  </>
+                )}
+
+                {selectedProject.matchKeywords && selectedProject.matchKeywords.length > 0 && (
+                  <>
+                    <span className="text-slate-200 dark:text-white/10" aria-hidden="true">
+                      |
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                      <Tag className="w-3 h-3 shrink-0" />
+                      <span className="truncate max-w-[220px]">
+                        {selectedProject.matchKeywords.join(', ')}
+                      </span>
+                    </span>
+                  </>
                 )}
               </div>
-            ) : (
-              <form
-                onSubmit={(e) => void handleSavePricing(e)}
-                className="mt-4 flex flex-wrap items-center gap-2"
-              >
-                <div className="inline-flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditBillingType('fixed');
-                      if (editBillingType !== 'fixed' && !selectedProject.fixedAmount) {
-                        setEditAmountValue('1500');
-                      }
-                    }}
-                    className={`px-2.5 py-1 text-sm font-medium rounded transition-colors ${
-                      editBillingType === 'fixed'
-                        ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    Fixed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditBillingType('hourly');
-                      if (editBillingType !== 'hourly' && !selectedProject.hourlyRate) {
-                        setEditAmountValue(String(settings.defaultHourlyRate));
-                      }
-                    }}
-                    className={`px-2.5 py-1 text-sm font-medium rounded transition-colors ${
-                      editBillingType === 'hourly'
-                        ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    Hourly
-                  </button>
-                </div>
-
-                <div className="inline-flex items-center bg-white dark:bg-[#12151D] border border-slate-200 dark:border-white/[0.1] rounded-md px-2.5 h-8">
-                  <span className="text-[12.5px] text-slate-400 mr-1">$</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    autoFocus
-                    value={editAmountValue}
-                    onChange={(e) => setEditAmountValue(e.target.value)}
-                    className="w-20 font-mono tabular-nums text-sm font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                  {editBillingType === 'hourly' && (
-                    <span className="text-[12.5px] text-slate-400 ml-1">/h</span>
-                  )}
-                </div>
-
-                <button
-                  type="submit"
-                  className="h-8 inline-flex items-center gap-1 px-3 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-md transition-colors"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Save</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingBilling(false)}
-                  className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-md"
-                  aria-label="Cancel pricing edit"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </form>
-            )}
-          </header>
+            </header>
           )}
 
           {/* Simple To-Do List Section */}
@@ -1920,15 +1390,15 @@ export function FocusWorkspaceView({
 
             {/* Task Rows */}
             <div className="mt-6">
-              {projectTasks.length === 0 ? (
+              {openTasks.length === 0 && completedTasks.length === 0 && archivedTasks.length === 0 ? (
                 <div className="py-16 text-center">
-                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                  <p className="text-sm text-slate-500 dark:text-[#CBD5E1]">
                     {selectedProject
                       ? `No tasks in ${selectedProject.name} yet.`
                       : 'No tasks match the current filter.'}
                   </p>
-                  <p className="mt-1 text-[12.5px] text-slate-400 dark:text-slate-400">
-                    Add a task above and click it to begin tracking time.
+                  <p className="mt-1 text-[12.5px] text-slate-400 dark:text-[#94A3B8]">
+                    Add a task above, then click any row to inspect details or press Play to start tracking.
                   </p>
                 </div>
               ) : (
@@ -1942,103 +1412,41 @@ export function FocusWorkspaceView({
                         const isPausedThis =
                           activeTimer?.taskId === task.id && activeTimer.isPaused;
                         const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                        const isEditingThis = editingTaskId === task.id;
                         const isFirstTask = taskIndex === 0;
                         const isLastTask = taskIndex === openTasks.length - 1;
-
-                        if (isEditingThis) {
-                          return (
-                            <li key={task.id} className="py-2.5">
-                              <form
-                                onSubmit={(e) => void handleSaveTaskEdit(e, task.id)}
-                                className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-lg bg-slate-50 dark:bg-[#12151D] border border-slate-200 dark:border-white/[0.1]"
-                              >
-                                <input
-                                  type="text"
-                                  autoFocus
-                                  maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
-                                  value={editTaskTitleValue}
-                                  onChange={(e) => setEditTaskTitleValue(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Escape') setEditingTaskId(null);
-                                  }}
-                                  aria-label="Edit task title"
-                                  className="flex-1 min-w-0 h-8 px-2 text-sm bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
-                                />
-                                <div className="inline-flex items-center bg-white dark:bg-[#0D1016] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 h-8 shrink-0">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="1000"
-                                    step="0.25"
-                                    value={editTaskHoursValue}
-                                    onChange={(e) => setEditTaskHoursValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Escape') setEditingTaskId(null);
-                                    }}
-                                    placeholder="0"
-                                    aria-label="Edit estimated hours"
-                                    className="w-12 text-right font-mono tabular-nums text-sm font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                  />
-                                  <span className="ml-1 text-[12.5px] font-mono text-slate-400">h</span>
-                                </div>
-                                <button
-                                  type="submit"
-                                  disabled={!editTaskTitleValue.trim()}
-                                  aria-label="Save task"
-                                  className="h-8 px-2.5 inline-flex items-center gap-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md transition-colors shrink-0"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                  <span>Save</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingTaskId(null)}
-                                  aria-label="Cancel task edit"
-                                  className="h-8 px-2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-md shrink-0"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </form>
-                            </li>
-                          );
-                        }
+                        const isTaskBillable = task.billable !== false;
 
                         return (
                           <li
                             key={task.id}
-                            className={`group flex items-center gap-2.5 py-3 px-2 -mx-2 rounded-lg transition-colors ${
+                            onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                            title="Click to inspect, edit, archive, or delete task"
+                            className={`group flex items-center gap-2.5 py-3 px-2 -mx-2 rounded-lg transition-colors cursor-pointer ${
                               isRunningThis
                                 ? 'bg-blue-50/60 dark:bg-blue-500/[0.07]'
-                                : 'hover:bg-slate-50 dark:hover:bg-white/[0.025]'
+                                : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                             }`}
                           >
                             {/* Checkbox */}
                             <button
                               type="button"
-                              onClick={() => void setTaskStatus(task.id, 'done')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void setTaskStatus(task.id, 'done');
+                              }}
                               aria-label={`Mark "${task.title}" complete`}
-                              className="text-slate-300 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
+                              className="text-slate-300 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                             >
                               <Circle className="w-[18px] h-[18px]" />
                             </button>
 
-                            {/* Clicking the task title starts/toggles tracking time */}
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleTaskTimer(task)}
-                              className="flex-1 min-w-0 text-left py-0.5"
-                              title={
-                                isRunningThis
-                                  ? 'Pause tracking this task'
-                                  : 'Click to track time for this task'
-                              }
-                            >
+                            {/* Task Title & Project Context */}
+                            <div className="flex-1 min-w-0 text-left py-0.5">
                               <span
                                 className={`block text-sm truncate transition-colors ${
                                   isRunningThis
                                     ? 'text-blue-700 dark:text-blue-300 font-medium'
-                                    : 'text-slate-800 dark:text-slate-100 group-hover:text-slate-950 dark:group-hover:text-white'
+                                    : 'text-slate-800 dark:text-[#F1F5F9] group-hover:text-slate-950 dark:group-hover:text-white'
                                 }`}
                               >
                                 {task.title}
@@ -2047,7 +1455,7 @@ export function FocusWorkspaceView({
                                 const proj = projectMap.get(task.projectId);
                                 if (!proj) return null;
                                 return (
-                                  <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12.5px] text-slate-400 dark:text-slate-400">
+                                  <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12.5px] text-slate-400 dark:text-[#94A3B8]">
                                     <span
                                       className="w-1.5 h-1.5 rounded-full shrink-0"
                                       style={{ backgroundColor: proj.color }}
@@ -2060,17 +1468,24 @@ export function FocusWorkspaceView({
                                   </span>
                                 );
                               })()}
-                            </button>
+                            </div>
+
+                            {/* Quiet Billable Indicator (read-only; edit inside Details modal) */}
+                            {!isTaskBillable && (
+                              <span className="text-[12.5px] text-slate-400 dark:text-[#94A3B8] shrink-0">
+                                Non-billable
+                              </span>
+                            )}
 
                             {/* Quiet tracked / estimate figure */}
-                            <span className="font-mono tabular-nums text-[12.5px] text-slate-400 dark:text-slate-400 shrink-0">
+                            <span className="font-mono tabular-nums text-[12.5px] text-slate-400 dark:text-[#94A3B8] shrink-0">
                               {recordedSecs > 0 ? (
                                 <>
                                   <span
                                     className={
                                       isRunningThis
                                         ? 'text-blue-600 dark:text-blue-400 font-medium'
-                                        : 'text-slate-600 dark:text-slate-300'
+                                        : 'text-slate-600 dark:text-[#CBD5E1]'
                                     }
                                   >
                                     {formatHoursMinutes(recordedSecs)}
@@ -2087,50 +1502,13 @@ export function FocusWorkspaceView({
                               ) : null}
                             </span>
 
-                            {/* Per-task Billable check mark toggle */}
-                            {(() => {
-                              const isTaskBillable = task.billable !== false;
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void updateTaskBillable(task.id, !isTaskBillable)
-                                  }
-                                  aria-pressed={isTaskBillable}
-                                  aria-label={
-                                    isTaskBillable
-                                      ? `Mark "${task.title}" non-billable`
-                                      : `Mark "${task.title}" billable`
-                                  }
-                                  title={
-                                    isTaskBillable
-                                      ? 'Billable (click to mark non-billable)'
-                                      : 'Non-billable (click to mark billable)'
-                                  }
-                                  className={`h-7 px-1.5 inline-flex items-center gap-1 rounded-md border text-sm font-medium transition-colors shrink-0 ${
-                                    isTaskBillable
-                                      ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-                                      : 'bg-transparent border-slate-200/80 dark:border-white/[0.08] text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300'
-                                  }`}
-                                >
-                                  <span
-                                    className={`w-3 h-3 rounded-[3px] inline-flex items-center justify-center border transition-colors ${
-                                      isTaskBillable
-                                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                                        : 'border-slate-300 dark:border-slate-600 bg-transparent text-transparent'
-                                    }`}
-                                  >
-                                    <Check className="w-2 h-2 stroke-[3]" />
-                                  </span>
-                                  <DollarSign className="w-3 h-3 -ml-0.5" />
-                                </button>
-                              );
-                            })()}
-
                             {/* Single Play / Pause trigger */}
                             <button
                               type="button"
-                              onClick={() => void handleToggleTaskTimer(task)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleTaskTimer(task);
+                              }}
                               aria-label={
                                 isRunningThis
                                   ? `Pause "${task.title}"`
@@ -2148,7 +1526,7 @@ export function FocusWorkspaceView({
                                   ? 'bg-blue-600 text-white'
                                   : isPausedThis
                                   ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                                  : 'text-slate-400 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10'
+                                  : 'text-slate-400 dark:text-[#94A3B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10'
                               }`}
                             >
                               {isRunningThis ? (
@@ -2160,14 +1538,17 @@ export function FocusWorkspaceView({
 
                             {/* Priority Reorder Controls (Up / Down) */}
                             {openTasks.length > 1 && (
-                              <div className="inline-flex items-center gap-0.5 shrink-0">
+                              <div
+                                className="inline-flex items-center gap-0.5 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <button
                                   type="button"
                                   disabled={isFirstTask}
                                   onClick={() => void handleMoveTask(task.id, 'up')}
                                   aria-label={`Move "${task.title}" up`}
                                   title="Move up (higher priority)"
-                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-[#F1F5F9] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
                                 >
                                   <ArrowUp className="w-3.5 h-3.5" />
                                 </button>
@@ -2177,33 +1558,12 @@ export function FocusWorkspaceView({
                                   onClick={() => void handleMoveTask(task.id, 'down')}
                                   aria-label={`Move "${task.title}" down`}
                                   title="Move down (lower priority)"
-                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
+                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-[#F1F5F9] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
                                 >
                                   <ArrowDown className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             )}
-
-                            {/* Subtle Hover Edit & Delete */}
-                            <button
-                              type="button"
-                              onClick={() => startEditingTask(task)}
-                              aria-label={`Edit "${task.title}"`}
-                              title="Edit task"
-                              className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => void deleteTask(task.id)}
-                              aria-label={`Delete "${task.title}"`}
-                              title="Delete task"
-                              className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-300 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
                           </li>
                         );
                       })}
@@ -2243,74 +1603,19 @@ export function FocusWorkspaceView({
                         <ul className="mt-2 px-3 py-1 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] divide-y divide-slate-100 dark:divide-white/[0.06]">
                           {completedTasks.map((task) => {
                             const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                            const isEditingThis = editingTaskId === task.id;
-
-                            if (isEditingThis) {
-                              return (
-                                <li key={task.id} className="py-2">
-                                  <form
-                                    onSubmit={(e) => void handleSaveTaskEdit(e, task.id)}
-                                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-[#12151D] border border-slate-200 dark:border-white/[0.1]"
-                                  >
-                                    <input
-                                      type="text"
-                                      autoFocus
-                                      maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
-                                      value={editTaskTitleValue}
-                                      onChange={(e) => setEditTaskTitleValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Escape') setEditingTaskId(null);
-                                      }}
-                                      aria-label="Edit task title"
-                                      className="flex-1 min-w-0 h-9 px-2.5 text-sm bg-white dark:bg-[#0D1016] text-slate-900 dark:text-[#F1F5F9] border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                                    />
-                                    <div className="inline-flex items-center bg-white dark:bg-[#0D1016] border border-slate-200 dark:border-slate-700 rounded-md px-2.5 h-9 shrink-0">
-                                      <input
-                                        type="number"
-                                        min="0"
-                                        max="1000"
-                                        step="0.25"
-                                        value={editTaskHoursValue}
-                                        onChange={(e) => setEditTaskHoursValue(e.target.value)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === 'Escape') setEditingTaskId(null);
-                                        }}
-                                        placeholder="0"
-                                        aria-label="Edit estimated hours"
-                                        className="w-12 text-right font-mono tabular-nums text-sm font-medium bg-transparent text-slate-900 dark:text-[#F1F5F9] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                      />
-                                      <span className="ml-1 text-[12.5px] font-mono text-slate-500 dark:text-[#94A3B8]">h</span>
-                                    </div>
-                                    <button
-                                      type="submit"
-                                      disabled={!editTaskTitleValue.trim()}
-                                      aria-label="Save task"
-                                      className="h-9 px-3 inline-flex items-center gap-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md transition-colors shrink-0"
-                                    >
-                                      <Check className="w-3.5 h-3.5" />
-                                      <span>Save</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingTaskId(null)}
-                                      aria-label="Cancel task edit"
-                                      className="h-9 px-2.5 text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md shrink-0"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </form>
-                                </li>
-                              );
-                            }
-
                             return (
                               <li
                                 key={task.id}
-                                className="group flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors"
+                                onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                                title="Click to inspect, edit, archive, or delete task"
+                                className="group flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
                               >
                                 <button
                                   type="button"
-                                  onClick={() => void setTaskStatus(task.id, 'todo')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void setTaskStatus(task.id, 'todo');
+                                  }}
                                   aria-label={`Reopen "${task.title}"`}
                                   title="Move back to open tasks"
                                   className="text-emerald-600 dark:text-emerald-400 hover:text-slate-500 dark:hover:text-[#CBD5E1] transition-colors shrink-0"
@@ -2325,24 +1630,63 @@ export function FocusWorkspaceView({
                                     {formatHoursMinutes(recordedSecs)}
                                   </span>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => startEditingTask(task)}
-                                  aria-label={`Edit "${task.title}"`}
-                                  title="Edit task"
-                                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void deleteTask(task.id)}
-                                  aria-label={`Delete "${task.title}"`}
-                                  title="Delete task"
-                                  className="w-7 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-[#94A3B8] hover:text-red-600 dark:hover:text-red-400 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Archived Tasks Folder (collapsed by default, opens on click) */}
+                  {archivedTasks.length > 0 && (
+                    <div className={openTasks.length > 0 || completedTasks.length > 0 ? 'mt-4' : ''}>
+                      <button
+                        type="button"
+                        onClick={() => setArchivedFolderOpen((open) => !open)}
+                        aria-expanded={archivedFolderOpen}
+                        className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-200/80 dark:border-white/[0.09] bg-slate-50/80 dark:bg-white/[0.03] hover:bg-slate-100/80 dark:hover:bg-white/[0.06] text-left transition-colors"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {archivedFolderOpen ? (
+                            <FolderOpen className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                          ) : (
+                            <Folder className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                          )}
+                          <span className="text-[14px] font-medium text-slate-800 dark:text-[#F1F5F9]">
+                            Archived Tasks
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
+                          <span>{archivedTasks.length}</span>
+                          {archivedFolderOpen ? (
+                            <ChevronDown className="w-4 h-4" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4" />
+                          )}
+                        </span>
+                      </button>
+
+                      {archivedFolderOpen && (
+                        <ul className="mt-2 px-3 py-1 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] divide-y divide-slate-100 dark:divide-white/[0.06]">
+                          {archivedTasks.map((task) => {
+                            const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                            return (
+                              <li
+                                key={task.id}
+                                onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                                title="Click to inspect, restore, or delete archived task"
+                                className="flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                              >
+                                <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                                <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-[#94A3B8] truncate">
+                                  {task.title}
+                                </span>
+                                {recordedSecs > 0 && (
+                                  <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
+                                    {formatHoursMinutes(recordedSecs)}
+                                  </span>
+                                )}
                               </li>
                             );
                           })}

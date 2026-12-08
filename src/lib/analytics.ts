@@ -246,9 +246,10 @@ export function buildWeeklyReport(
     taskMap.set(t.id, t);
   }
 
-  // Lifetime hours per project across ALL entries (for accurate fixed-price effective rate & budget burn)
+  // Lifetime hours per project across ALL non-archived entries (for accurate fixed-price effective rate & budget burn)
+  const activeEntries = entries.filter((e) => !e.archived);
   const lifetimeSecondsByProject = new Map<string, number>();
-  for (const e of entries) {
+  for (const e of activeEntries) {
     lifetimeSecondsByProject.set(
       e.projectId,
       (lifetimeSecondsByProject.get(e.projectId) ?? 0) + e.durationSeconds
@@ -257,6 +258,7 @@ export function buildWeeklyReport(
 
   // Non-date attribute filter for entries
   const matchesEntryFilters = (e: TimeEntry): boolean => {
+    if (e.archived) return false;
     const proj = projectMap.get(e.projectId);
     if (clientFilter !== 'all' && !projectMatchesClient(proj, clientFilter, clientsList)) {
       return false;
@@ -429,8 +431,9 @@ export function buildWeeklyReport(
   const targetAttainmentPercent =
     targetSeconds > 0 ? Math.round((totalSeconds / targetSeconds) * 100) : 0;
 
-  // Matching tasks (filtered by client, project, task, taskStatus, search)
+  // Matching tasks (filtered by client, project, task, taskStatus, search; excluding archived)
   const matchingTasks = tasks.filter((t) => {
+    if (t.archived) return false;
     const proj = projectMap.get(t.projectId);
     if (clientFilter !== 'all' && !projectMatchesClient(proj, clientFilter, clientsList)) {
       return false;

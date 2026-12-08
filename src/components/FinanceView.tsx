@@ -10,6 +10,7 @@ import {
   subMonths,
 } from 'date-fns';
 import {
+  Archive,
   ArrowDownLeft,
   ArrowUpRight,
   Building2,
@@ -24,7 +25,6 @@ import {
   RefreshCw,
   Search,
   Settings2,
-  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -43,15 +43,12 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getStoredGeminiApiKey } from '../lib/geminiEmailService';
 import {
-  addBdtTransactionSplit,
   addManualBdtTransaction,
   ALL_BDT_BANKS,
   ALL_BDT_CATEGORIES,
   BANK_ACCENT_COLORS,
   CATEGORY_COLORS,
   DEFAULT_BUDGET_CATEGORIES,
-  deleteBdtTransaction,
-  deleteBdtTransactionSplit,
   FINANCE_DATA_UPDATED_EVENT,
   FINANCE_SETTINGS_UPDATED_EVENT,
   formatBdt,
@@ -62,9 +59,6 @@ import {
   getStoredGmailImapSettings,
   runGmailBankEmailSync,
   TRACKED_BANKS,
-  updateBdtTransactionCategory,
-  updateBdtTransactionSplit,
-  updateBdtTransactionType,
   updateCategoryBudget,
   type BdtBankName,
   type BdtTransaction,
@@ -72,9 +66,11 @@ import {
   type CategoryBudgets,
   type FinanceTimeframe,
 } from '../lib/financeService';
+import type { InspectableEntity } from '../types/models';
 
 interface FinanceViewProps {
   onOpenSettings: () => void;
+  onInspectItem?: (item: InspectableEntity) => void;
 }
 
 type FinanceCurrencySubView = 'bdt' | 'usd';
@@ -97,7 +93,7 @@ function getTodayKey(): string {
   return format(new Date(), 'yyyy-MM-dd');
 }
 
-export function FinanceView({ onOpenSettings }: FinanceViewProps) {
+export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps) {
   const { projects, clients, timeEntries, settings } = useWorkspace();
 
   const [currencyTab, setCurrencyTab] = useState<FinanceCurrencySubView>('bdt');
@@ -129,16 +125,14 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
   const [bankFilter, setBankFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [showArchived, setShowArchived] = useState(false);
 
   // Inline budget edit state
   const [editingBudgetCat, setEditingBudgetCat] = useState<string | null>(null);
   const [editingBudgetVal, setEditingBudgetVal] = useState('');
 
-  // Expandable transaction breakdown (splits) state
+  // Read-only expandable transaction breakdown (splits) state
   const [expandedTxIds, setExpandedTxIds] = useState<Record<string, boolean>>({});
-  const [splitDrafts, setSplitDrafts] = useState<
-    Record<string, { description: string; category: string; amount: string }>
-  >({});
 
   // Sync feedback state
   const [syncing, setSyncing] = useState(false);
@@ -239,13 +233,23 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
     });
   };
 
+  const activeTransactions = useMemo(
+    () => transactions.filter((tx) => !tx.archived),
+    [transactions]
+  );
+
+  const archivedTransactions = useMemo(
+    () => transactions.filter((tx) => Boolean(tx.archived)),
+    [transactions]
+  );
+
   const periodTransactions = useMemo(() => {
-    return transactions.filter((tx) => {
+    return activeTransactions.filter((tx) => {
       if (timeframe === 'daily') return tx.date === activePeriodKey;
       if (timeframe === 'monthly') return tx.date.startsWith(activePeriodKey);
       return tx.date.startsWith(activePeriodKey);
     });
-  }, [transactions, timeframe, activePeriodKey]);
+  }, [activeTransactions, timeframe, activePeriodKey]);
 
   const bdtTotals = useMemo(() => {
     let totalCredit = 0;
@@ -352,14 +356,14 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
       };
     });
     const dayMap = new Map(days.map((d) => [d.key, d]));
-    for (const tx of transactions) {
+    for (const tx of activeTransactions) {
       const bucket = dayMap.get(tx.date);
       if (!bucket) continue;
       if (tx.type === 'Credit') bucket.credit += tx.amount;
       else if (tx.type === 'Debit') bucket.debit += tx.amount;
     }
     return days;
-  }, [timeframe, anchorDate, periodTransactions, transactions]);
+  }, [timeframe, anchorDate, periodTransactions, activeTransactions]);
 
   const bankChartData = useMemo(() => {
     const rows: Array<{ key: string; label: string; credit: number; debit: number }> =
@@ -440,7 +444,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
 
   const monthlyBudgetRows = useMemo(() => {
     const spentByCategory = new Map<string, number>();
-    for (const tx of transactions) {
+    for (const tx of activeTransactions) {
       if (tx.type !== 'Debit') continue;
       if (!tx.date.startsWith(budgetMonthKey)) continue;
       accumulateDebitByCategory(spentByCategory, tx);
@@ -468,7 +472,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
         color: CATEGORY_COLORS[category] || '#64748B',
       };
     });
-  }, [transactions, budgetMonthKey, categoryBudgets, accumulateDebitByCategory]);
+  }, [activeTransactions, budgetMonthKey, categoryBudgets, accumulateDebitByCategory]);
 
   const totalBudgetSummary = useMemo(() => {
     let totalLimit = 0;
@@ -482,10 +486,12 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
     return { totalLimit, totalSpentOnBudgeted };
   }, [monthlyBudgetRows]);
 
-  // Filtered Ledger Rows
+  // Filtered Ledger Rows (either active period transactions or all archived transactions)
+  const ledgerSource = showArchived ? archivedTransactions : periodTransactions;
+
   const filteredLedger = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return periodTransactions.filter((tx) => {
+    return ledgerSource.filter((tx) => {
       if (bankFilter !== 'all' && tx.bank !== bankFilter) return false;
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
       if (categoryFilter !== 'all') {
@@ -502,7 +508,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
       }
       return true;
     });
-  }, [periodTransactions, bankFilter, typeFilter, categoryFilter, searchQuery]);
+  }, [ledgerSource, bankFilter, typeFilter, categoryFilter, searchQuery]);
 
   const handleSaveBudget = (category: string) => {
     const parsed = Number(editingBudgetVal.replace(/[^0-9.]/g, ''));
@@ -512,98 +518,8 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
     setEditingBudgetVal('');
   };
 
-  const handleCategoryChange = (id: string, nextCategory: string) => {
-    const updated = updateBdtTransactionCategory(id, nextCategory);
-    setTransactions(updated);
-  };
-
-  const handleTypeChange = (id: string, nextType: BdtTransactionType) => {
-    const updated = updateBdtTransactionType(id, nextType);
-    setTransactions(updated);
-  };
-
-  const getDefaultDraftForTx = (tx: BdtTransaction) => {
-    const allocated = (tx.splits || []).reduce((sum, s) => sum + s.amount, 0);
-    const remaining = Math.max(0, Math.round((tx.amount - allocated) * 100) / 100);
-    const defaultCat =
-      tx.type === 'Credit'
-        ? 'Income'
-        : tx.category && tx.category !== 'Transfer' && tx.category !== 'Income'
-          ? tx.category
-          : 'Food';
-    return {
-      description: '',
-      category: defaultCat,
-      amount: remaining > 0 ? String(remaining) : '',
-    };
-  };
-
   const handleToggleExpandTx = (tx: BdtTransaction) => {
-    setExpandedTxIds((prev) => {
-      const nextOpen = !prev[tx.id];
-      if (nextOpen) {
-        setSplitDrafts((drafts) => ({
-          ...drafts,
-          [tx.id]: drafts[tx.id] || getDefaultDraftForTx(tx),
-        }));
-      }
-      return { ...prev, [tx.id]: nextOpen };
-    });
-  };
-
-  const handleOpenBreakdownAdd = (tx: BdtTransaction) => {
-    setExpandedTxIds((prev) => ({ ...prev, [tx.id]: true }));
-    setSplitDrafts((prev) => ({
-      ...prev,
-      [tx.id]: getDefaultDraftForTx(tx),
-    }));
-  };
-
-  const handleAddSplitItem = (tx: BdtTransaction, e: React.FormEvent) => {
-    e.preventDefault();
-    const draft = splitDrafts[tx.id] || getDefaultDraftForTx(tx);
-    const amountNum = Number(draft.amount);
-    if (!Number.isFinite(amountNum) || amountNum <= 0) return;
-
-    const updatedList = addBdtTransactionSplit(tx.id, {
-      description: draft.description || draft.category,
-      category: draft.category,
-      amount: amountNum,
-    });
-    setTransactions(updatedList);
-    const updatedTx = updatedList.find((item) => item.id === tx.id);
-    if (updatedTx) {
-      setSplitDrafts((prev) => ({
-        ...prev,
-        [tx.id]: getDefaultDraftForTx(updatedTx),
-      }));
-    }
-  };
-
-  const handleUpdateSplitItem = (
-    txId: string,
-    splitId: string,
-    patch: { description?: string; category?: string; amount?: number }
-  ) => {
-    const updated = updateBdtTransactionSplit(txId, splitId, patch);
-    setTransactions(updated);
-  };
-
-  const handleDeleteSplitItem = (txId: string, splitId: string) => {
-    const updated = deleteBdtTransactionSplit(txId, splitId);
-    setTransactions(updated);
-    const updatedTx = updated.find((item) => item.id === txId);
-    if (updatedTx) {
-      setSplitDrafts((prev) => ({
-        ...prev,
-        [txId]: getDefaultDraftForTx(updatedTx),
-      }));
-    }
-  };
-
-  const handleDeleteTx = (id: string) => {
-    const updated = deleteBdtTransaction(id);
-    setTransactions(updated);
+    setExpandedTxIds((prev) => ({ ...prev, [tx.id]: !prev[tx.id] }));
   };
 
   const handleSubmitManualEntry = (e: React.FormEvent) => {
@@ -643,6 +559,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
     const clientMap = new Map(clients.map((c) => [c.id, c.name]));
 
     const filteredEntries = timeEntries.filter((entry) => {
+      if (entry.archived) return false;
       if (usdRange === 'this_month') return entry.dateKey.startsWith(thisMonthPrefix);
       if (usdRange === 'last_month') return entry.dateKey.startsWith(lastMonthPrefix);
       if (usdRange === 'this_year') return entry.dateKey.startsWith(thisYearPrefix);
@@ -738,6 +655,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
     const fixedCountedPerMonth = new Set<string>();
 
     for (const entry of timeEntries) {
+      if (entry.archived) continue;
       const bucket = trendMap.get(entry.dateKey.slice(0, 7));
       if (!bucket || !entry.billable) continue;
       const project = projectMap.get(entry.projectId);
@@ -1419,11 +1337,11 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
           <div className="rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07] overflow-hidden">
             <div className="p-4 border-b border-slate-200/80 dark:border-white/[0.07] flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  BDT Transaction Ledger
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  {showArchived ? 'Archived BDT Transactions' : 'BDT Transaction Ledger'}
                 </h2>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
-                  {filteredLedger.length} of {periodTransactions.length} entries shown · Inline category editing enabled
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                  {filteredLedger.length} of {ledgerSource.length} entries shown · Click any transaction to inspect, edit, archive, or delete
                 </p>
               </div>
 
@@ -1435,7 +1353,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search description or TXN ID..."
-                    className="pl-8 pr-3 py-1.5 text-sm w-52 bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                    className="pl-8 pr-3 py-1.5 text-sm w-52 bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
@@ -1443,7 +1361,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   aria-label="Filter by bank"
                   value={bankFilter}
                   onChange={(e) => setBankFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-[#F1F5F9] border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   <option value="all">All Banks</option>
                   {ALL_BDT_BANKS.map((bank) => (
@@ -1457,7 +1375,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   aria-label="Filter by transaction type"
                   value={typeFilter}
                   onChange={(e) => setTypeFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-[#F1F5F9] border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   <option value="all">All Types</option>
                   <option value="Credit">Credit</option>
@@ -1469,7 +1387,7 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                   aria-label="Filter by category"
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
+                  className="px-2.5 py-1.5 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-[#F1F5F9] border border-slate-200 dark:border-white/[0.09] rounded-lg focus:outline-none focus:border-blue-500"
                 >
                   <option value="all">All Categories</option>
                   {ALL_BDT_CATEGORIES.map((cat) => (
@@ -1478,24 +1396,44 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                     </option>
                   ))}
                 </select>
+
+                {(archivedTransactions.length > 0 || showArchived) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived((v) => !v)}
+                    aria-pressed={showArchived}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                      showArchived
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-700 dark:text-amber-300'
+                        : 'bg-slate-50 dark:bg-[#0E1118] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Archived ({archivedTransactions.length})</span>
+                  </button>
+                )}
               </div>
             </div>
 
             {filteredLedger.length === 0 ? (
               <div className="px-6 py-12 text-center">
-                <Building2 className="w-7 h-7 text-slate-300 dark:text-slate-400 mx-auto mb-2" />
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                  No BDT transactions found for {activePeriodLabel}
+                <Building2 className="w-7 h-7 text-slate-300 dark:text-[#94A3B8] mx-auto mb-2" />
+                <p className="text-sm font-medium text-slate-700 dark:text-[#CBD5E1]">
+                  {showArchived
+                    ? 'No archived BDT transactions'
+                    : `No BDT transactions found for ${activePeriodLabel}`}
                 </p>
-                <p className="text-[12.5px] text-slate-400 dark:text-slate-400 mt-1">
-                  Click &ldquo;Sync Bank Emails&rdquo; to import Prime Bank, UCB, and DBBL alerts, or add a manual cash entry.
+                <p className="text-[12.5px] text-slate-400 dark:text-[#94A3B8] mt-1">
+                  {showArchived
+                    ? 'Archived transactions appear here so you can review or restore them anytime.'
+                    : 'Click "Sync Bank Emails" to import Prime Bank, UCB, and DBBL alerts, or add a manual cash entry.'}
                 </p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200/80 dark:border-white/[0.06] text-[12.5px] uppercase tracking-wider text-slate-400 dark:text-slate-400">
+                    <tr className="border-b border-slate-200/80 dark:border-white/[0.06] text-[12.5px] uppercase tracking-wider text-slate-400 dark:text-[#94A3B8]">
                       <th className="py-2.5 pl-3 pr-2 font-medium w-8" aria-label="Expand breakdown" />
                       <th className="py-2.5 px-2 font-medium">Date</th>
                       <th className="py-2.5 px-3 font-medium">Bank</th>
@@ -1503,7 +1441,6 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                       <th className="py-2.5 px-3 font-medium">Type</th>
                       <th className="py-2.5 px-3 font-medium">Category</th>
                       <th className="py-2.5 px-4 font-medium text-right">Amount (BDT)</th>
-                      <th className="py-2.5 pr-4 font-medium text-right w-20">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-[12.5px]">
@@ -1512,36 +1449,46 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                       const splits = tx.splits || [];
                       const splitTotal = splits.reduce((sum, s) => sum + s.amount, 0);
                       const splitRemaining = Math.round((tx.amount - splitTotal) * 100) / 100;
-                      const draft = splitDrafts[tx.id] || getDefaultDraftForTx(tx);
 
                       return (
                         <React.Fragment key={tx.id}>
-                          <tr className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02] transition-colors">
-                            <td className="py-2.5 pl-3 pr-1 align-middle">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleExpandTx(tx)}
-                                title={
-                                  isExpanded
-                                    ? 'Collapse expense breakdown'
-                                    : 'Expand expense breakdown'
-                                }
-                                aria-expanded={isExpanded}
-                                aria-label={`Toggle breakdown for ${tx.description}`}
-                                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded transition-colors inline-flex items-center"
-                              >
-                                {isExpanded ? (
-                                  <ChevronDown className="w-3.5 h-3.5" />
-                                ) : (
-                                  <ChevronRight className="w-3.5 h-3.5" />
-                                )}
-                              </button>
+                          <tr
+                            onClick={() => onInspectItem?.({ kind: 'financeEntry', id: tx.id })}
+                            title="Click to inspect, edit, archive, or delete transaction"
+                            className="hover:bg-slate-50/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                          >
+                            <td
+                              className="py-2.5 pl-3 pr-1 align-middle"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {splits.length > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExpandTx(tx)}
+                                  title={
+                                    isExpanded
+                                      ? 'Collapse expense breakdown'
+                                      : 'Expand expense breakdown'
+                                  }
+                                  aria-expanded={isExpanded}
+                                  aria-label={`Toggle breakdown for ${tx.description}`}
+                                  className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-[#F1F5F9] rounded transition-colors inline-flex items-center"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="inline-block w-5" />
+                              )}
                             </td>
-                            <td className="py-2.5 px-2 font-mono text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            <td className="py-2.5 px-2 font-mono text-[12.5px] text-slate-500 dark:text-[#94A3B8] whitespace-nowrap">
                               {tx.date}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-100 font-medium">
+                              <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-[#F1F5F9] font-medium">
                                 <span
                                   className="w-2 h-2 rounded-full shrink-0"
                                   style={{
@@ -1553,282 +1500,116 @@ export function FinanceView({ onOpenSettings }: FinanceViewProps) {
                             </td>
                             <td className="py-2.5 px-3 max-w-[300px]">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <p className="text-slate-900 dark:text-slate-100 truncate font-medium">
+                                <p className="text-sm text-slate-900 dark:text-[#F1F5F9] truncate font-medium">
                                   {tx.description}
                                 </p>
+                                {tx.archived && (
+                                  <span className="px-1.5 py-0.5 text-[12.5px] font-medium rounded bg-amber-500/15 text-amber-600 dark:text-amber-300 shrink-0">
+                                    Archived
+                                  </span>
+                                )}
                                 {splits.length > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleExpandTx(tx)}
-                                    className="px-1.5 py-0.5 text-sm font-medium rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0 hover:bg-blue-500/20"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleToggleExpandTx(tx);
+                                    }}
+                                    className="px-1.5 py-0.5 text-[12.5px] font-medium rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 shrink-0 hover:bg-blue-500/20"
                                   >
                                     {splits.length} split{splits.length === 1 ? '' : 's'}
                                   </button>
                                 )}
                               </div>
-                              <p className="text-[12.5px] font-mono text-slate-400 dark:text-slate-400 truncate mt-0.5">
+                              <p className="text-[12.5px] font-mono text-slate-400 dark:text-[#94A3B8] truncate mt-0.5">
                                 TXN: {tx.transactionId}
                               </p>
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
-                              <select
-                                aria-label={`Type for ${tx.description}`}
-                                value={tx.type}
-                                onChange={(e) =>
-                                  handleTypeChange(tx.id, e.target.value as BdtTransactionType)
-                                }
-                                className="px-2 py-1 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[12.5px] font-medium ${
+                                  tx.type === 'Credit'
+                                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : tx.type === 'Debit'
+                                      ? 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                                      : 'bg-slate-500/10 text-slate-600 dark:text-[#CBD5E1]'
+                                }`}
                               >
-                                <option value="Debit">Debit (−)</option>
-                                <option value="Credit">Credit (+)</option>
-                                <option value="Transfer">Transfer (Neutral)</option>
-                              </select>
+                                {tx.type}
+                              </span>
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              {splits.length > 0 && splitRemaining <= 0.009 ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleExpandTx(tx)}
-                                  className="px-2 py-1 text-sm text-blue-600 dark:text-blue-400 bg-blue-500/10 hover:bg-blue-500/15 border border-blue-500/20 rounded-md transition-colors"
-                                >
-                                  Classified ({splits.length})
-                                </button>
-                              ) : (
-                                <select
-                                  aria-label={`Category for ${tx.description}`}
-                                  value={tx.category}
-                                  onChange={(e) => handleCategoryChange(tx.id, e.target.value)}
-                                  className="px-2 py-1 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
-                                >
-                                  {Array.from(new Set([...ALL_BDT_CATEGORIES, tx.category])).map(
-                                    (cat) => (
-                                      <option key={cat} value={cat}>
-                                        {cat}
-                                      </option>
-                                    )
-                                  )}
-                                </select>
-                              )}
+                            <td className="py-2.5 px-3 whitespace-nowrap text-slate-700 dark:text-[#CBD5E1]">
+                              {splits.length > 0 && splitRemaining <= 0.009
+                                ? `Classified (${splits.length})`
+                                : tx.category}
                             </td>
                             <td
-                              className={`py-2.5 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                              className={`py-2.5 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap text-sm ${
                                 tx.type === 'Credit'
                                   ? 'text-emerald-600 dark:text-emerald-400'
                                   : tx.type === 'Debit'
                                     ? 'text-rose-600 dark:text-rose-400'
-                                    : 'text-slate-500 dark:text-slate-400'
+                                    : 'text-slate-500 dark:text-[#94A3B8]'
                               }`}
                             >
                               {tx.type === 'Credit' ? '+' : tx.type === 'Debit' ? '-' : ''}
                               {formatBdt(tx.amount)}
                             </td>
-                            <td className="py-2.5 pr-4 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenBreakdownAdd(tx)}
-                                  title="Break down / classify this transaction"
-                                  aria-label={`Add breakdown item for ${tx.description}`}
-                                  className="p-1 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-500/10 rounded transition-colors"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteTx(tx.id)}
-                                  title="Delete transaction"
-                                  aria-label={`Delete ${tx.description}`}
-                                  className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded transition-colors"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </td>
                           </tr>
 
-                          {/* Expanded Per-Transaction Breakdown Dropdown Panel */}
-                          {isExpanded && (
+                          {/* Read-Only Expanded Breakdown Summary (edits handled in Details Modal) */}
+                          {isExpanded && splits.length > 0 && (
                             <tr className="bg-slate-50/70 dark:bg-[#0C0F16]">
-                              <td colSpan={8} className="px-6 py-3.5 border-t border-slate-200/60 dark:border-white/[0.05]">
-                                <div className="space-y-2.5">
+                              <td colSpan={7} className="px-6 py-3.5 border-t border-slate-200/60 dark:border-white/[0.05]">
+                                <div className="space-y-2">
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
-                                    <span className="font-medium text-slate-700 dark:text-slate-300">
-                                      Expense Breakdown &amp; Classification
+                                    <span className="font-medium text-slate-700 dark:text-[#CBD5E1]">
+                                      Expense Breakdown
                                     </span>
                                     <div className="flex items-center gap-3 font-mono tabular-nums">
-                                      <span className="text-slate-500 dark:text-slate-400">
+                                      <span className="text-slate-500 dark:text-[#94A3B8]">
                                         Allocated: {formatBdt(splitTotal)} / {formatBdt(tx.amount)}
                                       </span>
-                                      {splitRemaining > 0.009 ? (
-                                        <span className="text-slate-400 dark:text-slate-400">
+                                      {splitRemaining > 0.009 && (
+                                        <span className="text-slate-500 dark:text-[#94A3B8]">
                                           Remaining: {formatBdt(splitRemaining)} ({tx.category})
                                         </span>
-                                      ) : splitRemaining < -0.009 ? (
-                                        <span className="text-amber-600 dark:text-amber-400">
-                                          Over by {formatBdt(Math.abs(splitRemaining))}
-                                        </span>
-                                      ) : (
-                                        <span className="text-emerald-600 dark:text-emerald-400">
-                                          Fully classified
-                                        </span>
                                       )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onInspectItem?.({ kind: 'financeEntry', id: tx.id })
+                                        }
+                                        className="font-sans text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                                      >
+                                        Manage in Details
+                                      </button>
                                     </div>
                                   </div>
 
-                                  {/* Existing Breakdown Items */}
-                                  {splits.length > 0 && (
-                                    <div className="space-y-1.5">
-                                      {splits.map((sp) => (
-                                        <div
-                                          key={sp.id}
-                                          className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-lg bg-white dark:bg-[#12151E] border border-slate-200/70 dark:border-white/[0.07]"
-                                        >
-                                          <input
-                                            key={`${sp.id}-desc-${sp.description}`}
-                                            type="text"
-                                            defaultValue={sp.description}
-                                            onKeyDown={(e) => {
-                                              if (e.key === 'Enter') {
-                                                e.currentTarget.blur();
-                                              }
-                                            }}
-                                            onBlur={(e) => {
-                                              const val = e.target.value.trim();
-                                              if (val && val !== sp.description) {
-                                                handleUpdateSplitItem(tx.id, sp.id, {
-                                                  description: val,
-                                                });
-                                              }
-                                            }}
-                                            aria-label="Breakdown item description"
-                                            className="flex-1 min-w-[160px] px-2.5 py-1 text-sm bg-transparent text-slate-800 dark:text-slate-100 border border-transparent hover:border-slate-200 dark:hover:border-white/[0.08] focus:border-blue-500 rounded focus:outline-none"
-                                          />
-
-                                          <select
-                                            aria-label={`Category for ${sp.description}`}
-                                            value={sp.category}
-                                            onChange={(e) =>
-                                              handleUpdateSplitItem(tx.id, sp.id, {
-                                                category: e.target.value,
-                                              })
-                                            }
-                                            className="px-2 py-1 text-sm bg-slate-50 dark:bg-[#0E1118] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
-                                          >
-                                            {Array.from(
-                                              new Set([...ALL_BDT_CATEGORIES, sp.category])
-                                            ).map((cat) => (
-                                              <option key={cat} value={cat}>
-                                                {cat}
-                                              </option>
-                                            ))}
-                                          </select>
-
-                                          <div className="relative flex items-center shrink-0">
-                                            <span className="text-[12.5px] text-slate-400 mr-1 font-mono">
-                                              ৳
-                                            </span>
-                                            <input
-                                              key={`${sp.id}-amt-${sp.amount}`}
-                                              type="number"
-                                              min="0.01"
-                                              step="any"
-                                              defaultValue={sp.amount}
-                                              onKeyDown={(e) => {
-                                                if (e.key === 'Enter') {
-                                                  e.currentTarget.blur();
-                                                }
-                                              }}
-                                              onBlur={(e) => {
-                                                const num = Number(e.target.value);
-                                                if (
-                                                  Number.isFinite(num) &&
-                                                  num > 0 &&
-                                                  num !== sp.amount
-                                                ) {
-                                                  handleUpdateSplitItem(tx.id, sp.id, {
-                                                    amount: num,
-                                                  });
-                                                }
-                                              }}
-                                              aria-label={`Amount for ${sp.description}`}
-                                              className="w-24 px-2 py-1 text-sm font-mono text-right bg-slate-50 dark:bg-[#0E1118] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
-                                            />
-                                          </div>
-
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDeleteSplitItem(tx.id, sp.id)}
-                                            title="Remove breakdown item"
-                                            aria-label={`Remove ${sp.description}`}
-                                            className="p-1 text-slate-400 hover:text-rose-500 rounded shrink-0"
-                                          >
-                                            <X className="w-3.5 h-3.5" />
-                                          </button>
+                                  <div className="space-y-1">
+                                    {splits.map((sp) => (
+                                      <div
+                                        key={sp.id}
+                                        onClick={() =>
+                                          onInspectItem?.({ kind: 'financeEntry', id: tx.id })
+                                        }
+                                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-white dark:bg-[#12151E] border border-slate-200/70 dark:border-white/[0.07] cursor-pointer hover:border-slate-300 dark:hover:border-white/[0.15] transition-colors"
+                                      >
+                                        <span className="text-sm text-slate-800 dark:text-[#F1F5F9] truncate">
+                                          {sp.description}
+                                        </span>
+                                        <div className="flex items-center gap-3 shrink-0">
+                                          <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                            {sp.category}
+                                          </span>
+                                          <span className="text-sm font-mono tabular-nums font-medium text-slate-900 dark:text-[#F1F5F9]">
+                                            {formatBdt(sp.amount)}
+                                          </span>
                                         </div>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  {/* Add New Breakdown Item Inline Form */}
-                                  <form
-                                    onSubmit={(e) => handleAddSplitItem(tx, e)}
-                                    className="flex flex-wrap sm:flex-nowrap items-center gap-2 pt-1"
-                                  >
-                                    <input
-                                      type="text"
-                                      value={draft.description}
-                                      onChange={(e) =>
-                                        setSplitDrafts((prev) => ({
-                                          ...prev,
-                                          [tx.id]: { ...draft, description: e.target.value },
-                                        }))
-                                      }
-                                      placeholder="Item note (e.g. Groceries, Uber, Internet bill)..."
-                                      className="flex-1 min-w-[180px] px-2.5 py-1.5 text-sm bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500"
-                                    />
-
-                                    <select
-                                      aria-label="New breakdown item category"
-                                      value={draft.category}
-                                      onChange={(e) =>
-                                        setSplitDrafts((prev) => ({
-                                          ...prev,
-                                          [tx.id]: { ...draft, category: e.target.value },
-                                        }))
-                                      }
-                                      className="px-2.5 py-1.5 text-sm bg-white dark:bg-[#12151E] text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
-                                    >
-                                      {ALL_BDT_CATEGORIES.map((cat) => (
-                                        <option key={cat} value={cat}>
-                                          {cat}
-                                        </option>
-                                      ))}
-                                    </select>
-
-                                    <input
-                                      type="number"
-                                      min="0.01"
-                                      step="any"
-                                      required
-                                      value={draft.amount}
-                                      onChange={(e) =>
-                                        setSplitDrafts((prev) => ({
-                                          ...prev,
-                                          [tx.id]: { ...draft, amount: e.target.value },
-                                        }))
-                                      }
-                                      placeholder="BDT ৳"
-                                      className="w-28 px-2.5 py-1.5 text-sm font-mono text-right bg-white dark:bg-[#12151E] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.09] rounded-md focus:outline-none focus:border-blue-500 shrink-0"
-                                    />
-
-                                    <button
-                                      type="submit"
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0"
-                                    >
-                                      <Plus className="w-3.5 h-3.5" />
-                                      <span>Add Split</span>
-                                    </button>
-                                  </form>
+                                      </div>
+                                    ))}
+                                  </div>
                                 </div>
                               </td>
                             </tr>

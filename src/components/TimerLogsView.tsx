@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   Pause,
-  Pencil,
   Play,
   Plus,
   RotateCcw,
   Search,
   Square,
-  Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
@@ -26,6 +25,7 @@ import {
 import {
   FIELD_LIMITS,
   WORK_TYPE_META,
+  type InspectableEntity,
   type TimeEntry,
   type TimerMode,
   type WorkType,
@@ -36,6 +36,7 @@ type LogDateRange = 'all' | 'today' | 'week' | 'month' | 'custom';
 interface TimerLogsViewProps {
   selectedProjectId: string | 'all';
   onOpenManualEntry: (entry: TimeEntry | null) => void;
+  onInspectItem?: (item: InspectableEntity) => void;
 }
 
 const TIMER_MODES: Array<{ id: TimerMode; label: string; targetSeconds: number | null }> = [
@@ -47,6 +48,7 @@ const TIMER_MODES: Array<{ id: TimerMode; label: string; targetSeconds: number |
 export function TimerLogsView({
   selectedProjectId,
   onOpenManualEntry,
+  onInspectItem,
 }: TimerLogsViewProps) {
   const {
     settings,
@@ -62,7 +64,6 @@ export function TimerLogsView({
     updateLiveTimer,
     stopAndSaveTimer,
     discardTimer,
-    deleteEntry,
   } = useWorkspace();
 
   const isAllScope = selectedProjectId === 'all';
@@ -101,7 +102,7 @@ export function TimerLogsView({
   const [customEnd, setCustomEnd] = useState<string>(
     () => getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
   );
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   const hasUnassignedClientProjects = useMemo(
     () => projects.some((p) => projectMatchesClient(p, '__unassigned__', clients)),
@@ -218,9 +219,18 @@ export function TimerLogsView({
     return null;
   }, [dateRange, customStart, customEnd, settings?.workweekStart]);
 
+  const archivedEntryCount = useMemo(
+    () =>
+      timeEntries.filter(
+        (e) => Boolean(e.archived) && (isAllScope || e.projectId === selectedProjectId)
+      ).length,
+    [timeEntries, isAllScope, selectedProjectId]
+  );
+
   const filteredEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return timeEntries.filter((entry) => {
+      if (showArchived ? !entry.archived : Boolean(entry.archived)) return false;
       if (!isAllScope) {
         if (entry.projectId !== selectedProjectId) return false;
       } else {
@@ -250,6 +260,7 @@ export function TimerLogsView({
     });
   }, [
     timeEntries,
+    showArchived,
     isAllScope,
     selectedProjectId,
     searchQuery,
@@ -627,6 +638,24 @@ export function TimerLogsView({
                 ))}
               </select>
 
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                  showArchived
+                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                    : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                }`}
+              >
+                <Archive className="w-3.5 h-3.5" />
+                <span>Archived</span>
+                {archivedEntryCount > 0 && (
+                  <span className="text-[12.5px] font-mono tabular-nums opacity-80">
+                    ({archivedEntryCount})
+                  </span>
+                )}
+              </button>
+
               {hasActiveFilters && (
                 <button
                   type="button"
@@ -700,7 +729,16 @@ export function TimerLogsView({
                     return (
                       <div
                         key={entry.id}
-                        className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onInspectItem?.({ kind: 'timeEntry', id: entry.id });
+                          }
+                        }}
+                        className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                       >
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
@@ -750,37 +788,6 @@ export function TimerLogsView({
                           <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100 w-16 text-right">
                             {formatHoursMinutes(entry.durationSeconds)}
                           </span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => onOpenManualEntry(entry)}
-                              aria-label="Edit entry"
-                              className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            {confirmDeleteId === entry.id ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void deleteEntry(entry.id);
-                                  setConfirmDeleteId(null);
-                                }}
-                                className="px-2 py-1 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
-                              >
-                                Delete
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(entry.id)}
-                                aria-label="Delete entry"
-                                className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
                         </div>
                       </div>
                     );

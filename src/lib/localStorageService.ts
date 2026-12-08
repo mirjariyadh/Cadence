@@ -20,6 +20,8 @@ import {
   type WorkspaceStoreData,
 } from '../types/models';
 
+import { parseMatchKeywords } from './autoTrackerUtils';
+
 export const STORAGE_KEY = 'cadence_workspace_v1';
 export const LOCAL_USER_ID = 'local_workspace';
 
@@ -33,6 +35,7 @@ export interface ProjectInput {
   fixedAmount?: number;
   budgetHours: number;
   weeklyHourCap?: number;
+  matchKeywords?: string[];
   deadline?: string;
 }
 
@@ -210,6 +213,7 @@ export function createDefaultSettings(): UserSettings {
     jsonBackupFileName: DEFAULT_JSON_BACKUP_FILENAME,
     jsonAutoSyncEnabled: false,
     autoPauseIdleEnabled: true,
+    autoDisplayTrackingEnabled: true,
     createdAt: now,
     updatedAt: now,
   };
@@ -327,6 +331,10 @@ export function normalizeWorkspaceData(
       typeof parsed.settings?.autoPauseIdleEnabled === 'boolean'
         ? parsed.settings.autoPauseIdleEnabled
         : true,
+    autoDisplayTrackingEnabled:
+      typeof parsed.settings?.autoDisplayTrackingEnabled === 'boolean'
+        ? parsed.settings.autoDisplayTrackingEnabled
+        : true,
     createdAt: parsed.settings?.createdAt || defaults.createdAt,
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
   };
@@ -352,6 +360,7 @@ export function normalizeWorkspaceData(
         name: cleanedName,
         ...(rawTz ? { timeZone: rawTz } : {}),
         ...(validClientCap !== undefined ? { weeklyHourCap: validClientCap } : {}),
+        ...(rawClient.archived ? { archived: true } : {}),
         ...(typeof rawClient.sortOrder === 'number' && Number.isFinite(rawClient.sortOrder)
           ? { sortOrder: Math.round(rawClient.sortOrder) }
           : {}),
@@ -400,6 +409,7 @@ export function normalizeWorkspaceData(
             typeof p.lastActivityAt === 'string' && p.lastActivityAt.trim()
               ? p.lastActivityAt.trim()
               : undefined;
+          const matchKeywords = parseMatchKeywords(p.matchKeywords);
           return {
             ...p,
             clientId: linkedClient.id,
@@ -421,6 +431,8 @@ export function normalizeWorkspaceData(
               FIELD_LIMITS.MAX_BUDGET_HOURS
             ),
             weeklyHourCap,
+            ...(matchKeywords.length > 0 ? { matchKeywords } : { matchKeywords: undefined }),
+            ...(p.isSystemMisc ? { isSystemMisc: true } : {}),
             lastActivityAt,
             deadline: cleanOptionalDateKey(p.deadline || ''),
             status: p.status === 'archived' ? 'archived' : 'active',
@@ -439,6 +451,7 @@ export function normalizeWorkspaceData(
         .map((t) => ({
           ...t,
           billable: t.billable !== false,
+          ...(t.archived ? { archived: true } : { archived: undefined }),
           ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
             ? { sortOrder: Math.round(t.sortOrder) }
             : {}),
@@ -450,7 +463,11 @@ export function normalizeWorkspaceData(
         .filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
         .map((e) => {
           const activity = cleanActivityMetrics(e.activity);
-          return activity ? { ...e, activity } : { ...e, activity: undefined };
+          return {
+            ...e,
+            ...(e.archived ? { archived: true } : { archived: undefined }),
+            activity: activity ?? undefined,
+          };
         })
     : [];
 
@@ -459,6 +476,7 @@ export function normalizeWorkspaceData(
       ? {
           ...parsed.activeTimer,
           autoPausedIdle: Boolean(parsed.activeTimer.autoPausedIdle),
+          autoTracked: Boolean(parsed.activeTimer.autoTracked),
           activity:
             cleanActivityMetrics(parsed.activeTimer.activity) ??
             createEmptyActivityMetrics(),

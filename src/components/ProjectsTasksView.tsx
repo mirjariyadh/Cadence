@@ -2,23 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   Archive,
   Briefcase,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
   Clock,
+  Filter,
   Folder,
   FolderOpen,
-  Pencil,
+  Info,
   Play,
   Plus,
-  RotateCcw,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { parseMatchKeywords } from '../lib/autoTrackerUtils';
 import {
   formatCurrency,
   formatDecimalHours,
@@ -30,6 +29,7 @@ import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
   type BillingType,
+  type InspectableEntity,
   type Project,
   type Task,
   type TaskPriority,
@@ -38,6 +38,7 @@ import {
 
 interface ProjectsTasksViewProps {
   onStartTaskTimer: (task: Task) => void;
+  onInspectItem?: (item: InspectableEntity) => void;
 }
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
@@ -52,7 +53,10 @@ const PRIORITY_LABELS: Record<TaskPriority, string> = {
   low: 'Low',
 };
 
-export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) {
+export function ProjectsTasksView({
+  onStartTaskTimer,
+  onInspectItem,
+}: ProjectsTasksViewProps) {
   const {
     settings,
     clients,
@@ -61,16 +65,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     timeEntries,
     activeTimer,
     createClient,
-    renameClient,
-    deleteClient,
     createProject,
-    updateProject,
-    toggleProjectStatus,
-    deleteProject,
     createTask,
-    updateTask,
     setTaskStatus,
-    deleteTask,
   } = useWorkspace();
 
   const [selectedClientFilter, setSelectedClientFilter] = useState<string>('all');
@@ -79,27 +76,21 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
   const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
+  const [archivedTasksFolderOpen, setArchivedTasksFolderOpen] = useState(false);
   const [taskSearch, setTaskSearch] = useState('');
 
-  // Client category expand/collapse & inline creation/editing
+  // Client category expand/collapse & new client creation
   const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
   const [addingClient, setAddingClient] = useState(false);
   const [newClientName, setNewClientName] = useState('');
-  const [renamingClientId, setRenamingClientId] = useState<string | null>(null);
-  const [renameClientDraft, setRenameClientDraft] = useState('');
-  const [confirmDeleteClientId, setConfirmDeleteClientId] = useState<string | null>(null);
 
   // Quick-add task inline state
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
   const [quickTaskProjectId, setQuickTaskProjectId] = useState('');
 
-  // Modals
+  // Create-only Modals (editing/archiving/deleting handled via unified Details Modal)
   const [projectModalOpen, setProjectModalOpen] = useState(false);
-  const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [taskModalOpen, setTaskModalOpen] = useState(false);
-  const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState<string | null>(null);
-  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
 
   // Project form state
   const [pName, setPName] = useState('');
@@ -111,6 +102,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const [pFixedAmount, setPFixedAmount] = useState('2000');
   const [pBudget, setPBudget] = useState('40');
   const [pDeadline, setPDeadline] = useState('');
+  const [pKeywords, setPKeywords] = useState('');
   const [savingProject, setSavingProject] = useState(false);
 
   // Task form state
@@ -122,6 +114,16 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const [tEstimate, setTEstimate] = useState('60');
   const [tDueDate, setTDueDate] = useState('');
   const [savingTask, setSavingTask] = useState(false);
+
+  const activeClients = useMemo(
+    () => clients.filter((c) => !c.archived),
+    [clients]
+  );
+
+  const archivedClients = useMemo(
+    () => clients.filter((c) => Boolean(c.archived)),
+    [clients]
+  );
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -148,6 +150,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const secondsByProject = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of timeEntries) {
+      if (e.archived) continue;
       map.set(e.projectId, (map.get(e.projectId) ?? 0) + e.durationSeconds);
     }
     return map;
@@ -156,17 +159,16 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   const secondsByTask = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of timeEntries) {
-      if (e.taskId) {
-        map.set(e.taskId, (map.get(e.taskId) ?? 0) + e.durationSeconds);
-      }
+      if (e.archived || !e.taskId) continue;
+      map.set(e.taskId, (map.get(e.taskId) ?? 0) + e.durationSeconds);
     }
     return map;
   }, [timeEntries]);
 
-  // Group visible projects under Client Categories
+  // Group visible projects under active Client Categories
   const clientCategories = useMemo(() => {
     const byClientId = new Map<string, Project[]>();
-    for (const c of clients) {
+    for (const c of activeClients) {
       byClientId.set(c.id, []);
     }
 
@@ -175,7 +177,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
       if (proj.clientId && byClientId.has(proj.clientId)) {
         byClientId.get(proj.clientId)!.push(proj);
       } else {
-        const matchByName = clients.find(
+        const matchByName = activeClients.find(
           (c) => c.name.toLowerCase() === (proj.client || '').toLowerCase()
         );
         if (matchByName) {
@@ -186,7 +188,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
       }
     }
 
-    const categories = clients.map((client) => {
+    const categories = activeClients.map((client) => {
       const clientProjs = byClientId.get(client.id) || [];
       let totalSeconds = 0;
       let totalValue = 0;
@@ -230,7 +232,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     }
 
     return categories;
-  }, [clients, visibleProjects, secondsByProject]);
+  }, [activeClients, visibleProjects, secondsByProject]);
 
   // Map each project to its resolved client category ID
   const projectClientCategoryMap = useMemo(() => {
@@ -280,24 +282,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     setCollapsedClients((prev) => ({ ...prev, [newId]: false }));
   };
 
-  const handleSaveRenameClient = async (clientId: string) => {
-    const cleaned = renameClientDraft.trim();
-    if (cleaned) {
-      await renameClient(clientId, cleaned);
-    }
-    setRenamingClientId(null);
-    setRenameClientDraft('');
-  };
-
   const openNewProjectModal = (preselectedClientId?: string) => {
-    setEditingProject(null);
     setPName('');
     const resolvedClientId =
       preselectedClientId && preselectedClientId !== '__unassigned__'
         ? preselectedClientId
         : selectedClientFilter !== 'all' && selectedClientFilter !== '__unassigned__'
           ? selectedClientFilter
-          : clients[0]?.id || '__new__';
+          : activeClients[0]?.id || '__new__';
     setPClientId(resolvedClientId);
     setPClientCustom('');
     setPColor(PROJECT_PALETTE[projects.length % PROJECT_PALETTE.length]);
@@ -306,28 +298,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     setPFixedAmount('2000');
     setPBudget('40');
     setPDeadline('');
-    setProjectModalOpen(true);
-  };
-
-  const openEditProjectModal = (proj: Project) => {
-    setEditingProject(proj);
-    setPName(proj.name);
-    const matchedClient =
-      (proj.clientId && clientMap.get(proj.clientId)) ||
-      clients.find((c) => c.name.toLowerCase() === (proj.client || '').toLowerCase());
-    if (matchedClient) {
-      setPClientId(matchedClient.id);
-      setPClientCustom('');
-    } else {
-      setPClientId('__new__');
-      setPClientCustom(proj.client || '');
-    }
-    setPColor(proj.color);
-    setPBillingType(proj.billingType || 'hourly');
-    setPRate(String(proj.hourlyRate));
-    setPFixedAmount(String(proj.fixedAmount || 0));
-    setPBudget(String(proj.budgetHours));
-    setPDeadline(proj.deadline || '');
+    setPKeywords('');
     setProjectModalOpen(true);
   };
 
@@ -342,7 +313,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         ? selectedClientObj.name
         : pClientCustom.trim() || 'Personal';
 
-      const payload = {
+      await createProject({
         name: pName.trim(),
         client: clientName,
         clientId: selectedClientObj?.id,
@@ -352,12 +323,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         fixedAmount: pBillingType === 'fixed' ? Number(pFixedAmount) || 0 : 0,
         budgetHours: Number(pBudget) || 0,
         deadline: pDeadline,
-      };
-      if (editingProject) {
-        await updateProject(editingProject.id, payload);
-      } else {
-        await createProject(payload);
-      }
+        matchKeywords: parseMatchKeywords(pKeywords),
+      });
       setProjectModalOpen(false);
     } finally {
       setSavingProject(false);
@@ -372,7 +339,6 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
   }, [activeProjects, selectedClientFilter, projectClientCategoryMap]);
 
   const openNewTaskModal = () => {
-    setEditingTask(null);
     setTProjectId(
       selectedProjectFilter !== 'all'
         ? selectedProjectFilter
@@ -387,24 +353,12 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     setTaskModalOpen(true);
   };
 
-  const openEditTaskModal = (task: Task) => {
-    setEditingTask(task);
-    setTProjectId(task.projectId);
-    setTTitle(task.title);
-    setTNotes(task.notes);
-    setTPriority(task.priority);
-    setTStatus(task.status);
-    setTEstimate(String(task.estimatedMinutes));
-    setTDueDate(task.dueDate);
-    setTaskModalOpen(true);
-  };
-
   const handleSaveTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tTitle.trim() || !tProjectId) return;
     setSavingTask(true);
     try {
-      const payload = {
+      await createTask({
         projectId: tProjectId,
         title: tTitle.trim(),
         notes: tNotes.trim(),
@@ -412,12 +366,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         status: tStatus,
         estimatedMinutes: Number(tEstimate) || 0,
         dueDate: tDueDate,
-      };
-      if (editingTask) {
-        await updateTask(editingTask.id, payload, editingTask.completedAt);
-      } else {
-        await createTask(payload);
-      }
+      });
       setTaskModalOpen(false);
     } finally {
       setSavingTask(false);
@@ -451,6 +400,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
     return tasks
       .filter((t) => {
+        if (t.archived) return false;
         if (selectedProjectFilter !== 'all') {
           if (t.projectId !== selectedProjectFilter) return false;
         } else if (selectedClientFilter !== 'all') {
@@ -494,6 +444,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
     projectMap,
     projectClientCategoryMap,
   ]);
+
+  const archivedTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (!t.archived) return false;
+      if (selectedProjectFilter !== 'all') {
+        return t.projectId === selectedProjectFilter;
+      }
+      if (selectedClientFilter !== 'all') {
+        return projectClientCategoryMap.get(t.projectId) === selectedClientFilter;
+      }
+      return true;
+    });
+  }, [tasks, selectedClientFilter, selectedProjectFilter, projectClientCategoryMap]);
 
   const selectedClientName =
     selectedClientFilter === 'all'
@@ -612,7 +575,6 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               const isCollapsed = Boolean(collapsedClients[category.id]);
               const isClientSelected =
                 selectedClientFilter === category.id && selectedProjectFilter === 'all';
-              const isRenaming = renamingClientId === category.id;
 
               return (
                 <div
@@ -630,7 +592,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         type="button"
                         onClick={() => toggleClientCollapse(category.id)}
                         aria-label={isCollapsed ? `Expand ${category.name}` : `Collapse ${category.name}`}
-                        className="p-1 text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md shrink-0"
+                        className="p-1 text-slate-400 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-md shrink-0"
                       >
                         {isCollapsed ? (
                           <ChevronRight className="w-4 h-4" />
@@ -639,62 +601,30 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         )}
                       </button>
 
-                      <Briefcase className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                      <Briefcase className="w-4 h-4 text-slate-500 dark:text-[#94A3B8] shrink-0" />
 
-                      {isRenaming ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void handleSaveRenameClient(category.id);
-                          }}
-                          className="flex items-center gap-1.5 flex-1 max-w-xs"
-                        >
-                          <input
-                            type="text"
-                            autoFocus
-                            maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                            value={renameClientDraft}
-                            onChange={(e) => setRenameClientDraft(e.target.value)}
-                            className="w-full px-2.5 py-1 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-blue-500 rounded-md focus:outline-none"
-                          />
-                          <button
-                            type="submit"
-                            aria-label="Save client name"
-                            className="p-1.5 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 rounded-md"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRenamingClientId(null);
-                              setRenameClientDraft('');
-                            }}
-                            aria-label="Cancel rename"
-                            className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded-md"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </form>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSelectClientCategory(category.id)}
-                          className="text-left min-w-0 group flex items-baseline gap-2.5"
-                        >
-                          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
-                            {category.name}
-                          </h3>
-                          <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
-                            {category.projects.length}{' '}
-                            {category.projects.length === 1 ? 'project' : 'projects'}
-                          </span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          !category.isUnassigned
+                            ? onInspectItem?.({ kind: 'client', id: category.id })
+                            : handleSelectClientCategory(category.id)
+                        }
+                        title={!category.isUnassigned ? 'Click to inspect, edit, archive, or delete client' : undefined}
+                        className="text-left min-w-0 group flex items-baseline gap-2.5"
+                      >
+                        <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
+                          {category.name}
+                        </h3>
+                        <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
+                          {category.projects.length}{' '}
+                          {category.projects.length === 1 ? 'project' : 'projects'}
+                        </span>
+                      </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 shrink-0">
-                      <div className="hidden sm:flex items-center gap-3 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-slate-400 pr-2 border-r border-slate-200 dark:border-slate-700">
+                      <div className="hidden sm:flex items-center gap-3 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1] pr-2 border-r border-slate-200 dark:border-slate-700">
                         <span>{formatDecimalHours(category.totalSeconds)}</span>
                         {category.totalValue > 0 && (
                           <span className="text-emerald-600 dark:text-emerald-400 font-medium">
@@ -703,7 +633,19 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectClientCategory(category.id)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-sm font-medium rounded-md border transition-colors whitespace-nowrap ${
+                            isClientSelected
+                              ? 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                              : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Filter className="w-3.5 h-3.5" />
+                          <span>{isClientSelected ? 'Filtered' : 'Filter'}</span>
+                        </button>
                         {!category.isUnassigned && (
                           <button
                             type="button"
@@ -717,42 +659,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         {!category.isUnassigned && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setRenamingClientId(category.id);
-                              setRenameClientDraft(category.name);
-                            }}
-                            aria-label={`Rename ${category.name}`}
-                            className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded-md"
+                            onClick={() => onInspectItem?.({ kind: 'client', id: category.id })}
+                            aria-label={`Inspect ${category.name}`}
+                            title="Inspect client details"
+                            className="p-1.5 text-slate-400 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] hover:bg-slate-200/70 dark:hover:bg-slate-700 rounded-md"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <Info className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {!category.isUnassigned &&
-                          (confirmDeleteClientId === category.id ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void deleteClient(category.id);
-                                if (selectedClientFilter === category.id) {
-                                  setSelectedClientFilter('all');
-                                  setSelectedProjectFilter('all');
-                                }
-                                setConfirmDeleteClientId(null);
-                              }}
-                              className="px-2 py-1 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
-                            >
-                              Delete
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteClientId(category.id)}
-                              aria-label={`Delete ${category.name}`}
-                              className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          ))}
                       </div>
                     </div>
                   </div>
@@ -760,7 +674,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   {/* Project List inside Client Category */}
                   {!isCollapsed && (
                     category.projects.length === 0 ? (
-                      <div className="px-6 py-5 flex items-center justify-between gap-3 text-[12.5px] text-slate-500 dark:text-slate-400">
+                      <div className="px-6 py-5 flex items-center justify-between gap-3 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                         <span>No projects under {category.name} yet.</span>
                         {!category.isUnassigned && (
                           <button
@@ -785,22 +699,23 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                           const isOverBudget =
                             project.budgetHours > 0 && loggedHours > project.budgetHours;
                           const openCount = tasks.filter(
-                            (t) => t.projectId === project.id && t.status !== 'done'
+                            (t) => !t.archived && t.projectId === project.id && t.status !== 'done'
                           ).length;
                           const totalTaskCount = tasks.filter(
-                            (t) => t.projectId === project.id
+                            (t) => !t.archived && t.projectId === project.id
                           ).length;
                           const isSelected = selectedProjectFilter === project.id;
 
                           return (
                             <div
                               key={project.id}
-                              onClick={() => handleSelectProjectRow(project.id, category.id)}
+                              onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
+                              title="Click to inspect, edit, archive, or delete project"
                               className={`px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer transition-colors ${
                                 isSelected
                                   ? 'bg-blue-50/70 dark:bg-blue-950/35'
                                   : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
-                              } ${project.status === 'archived' ? 'opacity-70' : ''}`}
+                              }`}
                             >
                               {/* Left: Project Name, Basis & Open Tasks */}
                               <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -811,19 +726,14 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                    <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                    <h4 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
                                       {project.name}
                                     </h4>
-                                    <span className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                    <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                       · {project.billingType === 'fixed' ? 'Project Basis' : 'Hourly Basis'}
                                     </span>
-                                    {project.status === 'archived' && (
-                                      <span className="text-[12.5px] text-amber-600 dark:text-amber-400 font-medium">
-                                        · Archived
-                                      </span>
-                                    )}
                                   </div>
-                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-slate-500 dark:text-slate-400">
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                     <span>
                                       {openCount} open / {totalTaskCount} total{' '}
                                       {totalTaskCount === 1 ? 'task' : 'tasks'}
@@ -862,23 +772,23 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                                 {project.billingType === 'fixed' ? (
                                   <>
                                     <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                         Project Value
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
                                         {formatCurrency(project.fixedAmount)}
                                       </p>
                                     </div>
                                     <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                         Hours Tracked
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
                                         {formatDecimalHours(loggedSeconds)}
                                       </p>
                                     </div>
                                     <div className="text-right">
-                                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                         Effective Rate
                                       </p>
                                       <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
@@ -891,25 +801,25 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                                 ) : (
                                   <>
                                     <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                         Hourly Rate
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
                                         {project.hourlyRate > 0
                                           ? `${formatCurrency(project.hourlyRate)}/h`
                                           : 'Non-billable'}
                                       </p>
                                     </div>
                                     <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                         Hours Tracked
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
                                         {formatDecimalHours(loggedSeconds)}
                                       </p>
                                     </div>
                                     <div className="text-right">
-                                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                         Total Value
                                       </p>
                                       <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
@@ -920,64 +830,22 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                                 )}
                               </div>
 
-                              {/* Right: Project Row Actions */}
+                              {/* Right: Safe Task Filter toggle (Edit/Archive/Delete handled in Details Modal) */}
                               <div
-                                className="flex items-center justify-end gap-1 shrink-0 pl-5 lg:pl-2 lg:border-l border-slate-100 dark:border-slate-800"
+                                className="flex items-center justify-end gap-1.5 shrink-0 pl-5 lg:pl-3 lg:border-l border-slate-100 dark:border-slate-800"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <button
                                   type="button"
-                                  onClick={() => openEditProjectModal(project)}
-                                  aria-label={`Edit ${project.name}`}
-                                  className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
+                                  onClick={() => handleSelectProjectRow(project.id, category.id)}
+                                  className={`px-2.5 py-1 text-sm font-medium rounded-md border transition-colors whitespace-nowrap ${
+                                    isSelected
+                                      ? 'border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800'
+                                  }`}
                                 >
-                                  <Pencil className="w-3.5 h-3.5" />
+                                  {isSelected ? 'Filtered' : 'Filter Tasks'}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void toggleProjectStatus(
-                                      project.id,
-                                      project.status === 'active' ? 'archived' : 'active'
-                                    )
-                                  }
-                                  aria-label={
-                                    project.status === 'active'
-                                      ? `Archive ${project.name}`
-                                      : `Restore ${project.name}`
-                                  }
-                                  className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
-                                >
-                                  {project.status === 'active' ? (
-                                    <Archive className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                                {confirmDeleteProjectId === project.id ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void deleteProject(project.id);
-                                      if (selectedProjectFilter === project.id) {
-                                        setSelectedProjectFilter('all');
-                                      }
-                                      setConfirmDeleteProjectId(null);
-                                    }}
-                                    className="px-2 py-1 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
-                                  >
-                                    Delete
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteProjectId(project.id)}
-                                    aria-label={`Delete ${project.name}`}
-                                    className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
                               </div>
                             </div>
                           );
@@ -991,8 +859,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
           </div>
         )}
 
-        {/* Archived Projects Folder (collapsed by default, opens on click) */}
-        {archivedProjects.length > 0 && (
+        {/* Archived Clients & Projects Folder (collapsed by default, opens on click) */}
+        {(archivedProjects.length > 0 || archivedClients.length > 0) && (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <button
               type="button"
@@ -1007,13 +875,11 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   <Folder className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                 )}
                 <span className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
-                  Archived Projects
+                  Archived Clients &amp; Projects
                 </span>
               </span>
               <span className="flex items-center gap-2 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
-                <span>
-                  {archivedProjects.length} {archivedProjects.length === 1 ? 'project' : 'projects'}
-                </span>
+                <span>{archivedClients.length + archivedProjects.length}</span>
                 {archivedFolderOpen ? (
                   <ChevronDown className="w-4 h-4" />
                 ) : (
@@ -1024,20 +890,36 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
 
             {archivedFolderOpen && (
               <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-200 dark:border-slate-800">
+                {archivedClients.map((client) => (
+                  <div
+                    key={client.id}
+                    onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
+                    title="Click to inspect, restore, or delete archived client"
+                    className="px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Briefcase className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9] truncate">
+                          {client.name}
+                        </p>
+                        <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                          Archived Client · Click to inspect or restore
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
                 {archivedProjects.map((project) => {
                   const loggedSeconds = secondsByProject.get(project.id) ?? 0;
-                  const isSelected = selectedProjectFilter === project.id;
-                  const categoryId = projectClientCategoryMap.get(project.id) || '__unassigned__';
 
                   return (
                     <div
                       key={project.id}
-                      onClick={() => handleSelectProjectRow(project.id, categoryId)}
-                      className={`px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 cursor-pointer transition-colors ${
-                        isSelected
-                          ? 'bg-blue-50/70 dark:bg-blue-950/35'
-                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
-                      }`}
+                      onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
+                      title="Click to inspect, restore, or delete archived project"
+                      className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <span
@@ -1054,44 +936,9 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                           </p>
                         </div>
                       </div>
-
-                      <div
-                        className="flex items-center gap-2 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void toggleProjectStatus(project.id, 'active')}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Restore</span>
-                        </button>
-                        {confirmDeleteProjectId === project.id ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void deleteProject(project.id);
-                              if (selectedProjectFilter === project.id) {
-                                setSelectedProjectFilter('all');
-                              }
-                              setConfirmDeleteProjectId(null);
-                            }}
-                            className="px-3 py-1.5 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg whitespace-nowrap"
-                          >
-                            Delete
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteProjectId(project.id)}
-                            aria-label={`Delete ${project.name}`}
-                            className="p-2 text-slate-500 dark:text-[#94A3B8] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                      <span className="text-[12.5px] text-amber-600 dark:text-amber-400 shrink-0">
+                        Archived Project
+                      </span>
                     </div>
                   );
                 })}
@@ -1232,7 +1079,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
         )}
 
         {/* Task rows */}
-        {filteredTasks.length === 0 ? (
+        {filteredTasks.length === 0 && archivedTasks.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500 dark:text-[#94A3B8]">
             {activeProjects.length === 0
               ? 'Create your first project above to start adding tasks.'
@@ -1255,14 +1102,17 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
             return (
               <div
                 key={task.id}
-                className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                title="Click to inspect, edit, archive, or delete task"
+                className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
               >
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <button
                     type="button"
-                    onClick={() =>
-                      void setTaskStatus(task.id, task.status === 'done' ? 'todo' : 'done')
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void setTaskStatus(task.id, task.status === 'done' ? 'todo' : 'done');
+                    }}
                     aria-label={`Toggle completion for ${task.title}`}
                     className="mt-0.5 text-slate-400 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                   >
@@ -1294,6 +1144,8 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                         {project?.name ?? 'Project'}
                       </span>
                       <span aria-hidden="true">·</span>
+                      <span>{STATUS_LABELS[task.status]}</span>
+                      <span aria-hidden="true">·</span>
                       <span
                         className={
                           task.priority === 'high'
@@ -1323,7 +1175,10 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   </div>
                 </div>
 
-                <div className="flex flex-wrap sm:flex-nowrap items-center justify-between md:justify-end gap-3 shrink-0 pl-7 md:pl-0">
+                <div
+                  className="flex flex-wrap sm:flex-nowrap items-center justify-between md:justify-end gap-3 shrink-0 pl-7 md:pl-0"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <div className="inline-flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1]">
                     <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8]" />
                     <span>{formatHoursMinutes(trackedSeconds)}</span>
@@ -1333,19 +1188,6 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                       </span>
                     )}
                   </div>
-
-                  <select
-                    aria-label={`Status for ${task.title}`}
-                    value={task.status}
-                    onChange={(e) =>
-                      void setTaskStatus(task.id, e.target.value as TaskStatus)
-                    }
-                    className="min-h-[34px] px-2.5 py-1 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-slate-700 dark:text-[#F1F5F9]"
-                  >
-                    <option value="todo">To Do</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="done">Done</option>
-                  </select>
 
                   <button
                     type="button"
@@ -1360,37 +1202,6 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                     <Play className="w-3.5 h-3.5 fill-current" />
                     {isRunning ? 'Tracking' : 'Track'}
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openEditTaskModal(task)}
-                    aria-label={`Edit ${task.title}`}
-                    className="p-1.5 text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-
-                  {confirmDeleteTaskId === task.id ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void deleteTask(task.id);
-                        setConfirmDeleteTaskId(null);
-                      }}
-                      className="px-2.5 py-1 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md whitespace-nowrap"
-                    >
-                      Delete
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteTaskId(task.id)}
-                      aria-label={`Delete ${task.title}`}
-                      className="p-1.5 text-slate-500 dark:text-[#94A3B8] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-md"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                 </div>
               </div>
             );
@@ -1439,6 +1250,64 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   )}
                 </div>
               )}
+
+              {archivedTasks.length > 0 && (
+                <div className="border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setArchivedTasksFolderOpen((open) => !open)}
+                    aria-expanded={archivedTasksFolderOpen}
+                    className="w-full px-6 py-3.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      {archivedTasksFolderOpen ? (
+                        <FolderOpen className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                      ) : (
+                        <Folder className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                      )}
+                      <span className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                        Archived Tasks
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-2 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
+                      <span>{archivedTasks.length}</span>
+                      {archivedTasksFolderOpen ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4" />
+                      )}
+                    </span>
+                  </button>
+
+                  {archivedTasksFolderOpen && (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-200/70 dark:border-slate-800">
+                      {archivedTasks.map((task) => {
+                        const project = projectMap.get(task.projectId);
+                        return (
+                          <div
+                            key={task.id}
+                            onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                            title="Click to inspect, restore, or delete archived task"
+                            className="px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-sm text-slate-700 dark:text-[#CBD5E1] truncate">
+                                  {task.title}
+                                </p>
+                                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+                                  {project?.name || 'Project'} · Archived
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         })()}
@@ -1455,7 +1324,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
           <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 id="project-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {editingProject ? 'Edit Project' : 'New Project'}
+                New Project
               </h2>
               <button
                 type="button"
@@ -1478,7 +1347,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   onChange={(e) => setPClientId(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 >
-                  {clients.map((c) => (
+                  {activeClients.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
@@ -1610,6 +1479,23 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
               </div>
 
               <div>
+                <label htmlFor="proj-keywords" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Window Match Keywords (Optional)
+                </label>
+                <input
+                  id="proj-keywords"
+                  type="text"
+                  value={pKeywords}
+                  onChange={(e) => setPKeywords(e.target.value)}
+                  placeholder="e.g. Meridian, LTHW, Revit"
+                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg"
+                />
+                <p className="mt-1 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                  Comma-separated titles for automatic full-display time tracking.
+                </p>
+              </div>
+
+              <div>
                 <span className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-2">
                   Project Swatch Color
                 </span>
@@ -1644,7 +1530,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   disabled={savingProject}
                   className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg whitespace-nowrap"
                 >
-                  {savingProject ? 'Saving...' : editingProject ? 'Update Project' : 'Create Project'}
+                  {savingProject ? 'Saving...' : 'Create Project'}
                 </button>
               </div>
             </form>
@@ -1663,7 +1549,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
           <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 id="task-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                {editingTask ? 'Edit Task' : 'New Work Task'}
+                New Work Task
               </h2>
               <button
                 type="button"
@@ -1805,7 +1691,7 @@ export function ProjectsTasksView({ onStartTaskTimer }: ProjectsTasksViewProps) 
                   disabled={savingTask}
                   className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg whitespace-nowrap"
                 >
-                  {savingTask ? 'Saving...' : editingTask ? 'Update Task' : 'Create Task'}
+                  {savingTask ? 'Saving...' : 'Create Task'}
                 </button>
               </div>
             </form>

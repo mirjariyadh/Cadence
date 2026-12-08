@@ -11,7 +11,6 @@ import {
   MousePointer2,
   MousePointerClick,
   Pause,
-  Pencil,
   Play,
   Plus,
   RotateCcw,
@@ -54,6 +53,7 @@ import {
   FIELD_LIMITS,
   WORK_TYPE_META,
   type CheckInDraftRequest,
+  type InspectableEntity,
   type Task,
   type TimeEntry,
   type WorkspaceTab,
@@ -67,6 +67,7 @@ interface OverviewViewProps {
   onStartTaskTimer: (task: Task) => void;
   onOpenWrapUp: () => void;
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
+  onInspectItem?: (item: InspectableEntity) => void;
 }
 
 export function OverviewView({
@@ -76,6 +77,7 @@ export function OverviewView({
   onStartTaskTimer,
   onOpenWrapUp,
   onDraftCheckIn,
+  onInspectItem,
 }: OverviewViewProps) {
   const { isDark } = useTheme();
   const {
@@ -95,6 +97,11 @@ export function OverviewView({
     setTaskStatus,
     loadSampleWorkspace,
   } = useWorkspace();
+
+  const activeClients = useMemo(
+    () => clients.filter((c) => !c.archived),
+    [clients]
+  );
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -208,7 +215,7 @@ export function OverviewView({
   const todaySeconds = useMemo(
     () =>
       timeEntries
-        .filter((e) => e.dateKey === todayKey && matchesScope(e.projectId))
+        .filter((e) => !e.archived && e.dateKey === todayKey && matchesScope(e.projectId))
         .reduce((sum, e) => sum + e.durationSeconds, 0),
     [timeEntries, todayKey, effectiveProjectId, effectiveClientId, projectMap, clients]
   );
@@ -284,7 +291,7 @@ export function OverviewView({
     const priorityRank = { high: 0, medium: 1, low: 2 };
     return tasks
       .filter((t) => {
-        if (t.status === 'done') return false;
+        if (t.archived || t.status === 'done') return false;
         if (!matchesScope(t.projectId)) return false;
         if (isAllScope && projectMap.get(t.projectId)?.status === 'archived') return false;
         return true;
@@ -302,6 +309,7 @@ export function OverviewView({
     () =>
       timeEntries
         .filter((e) => {
+          if (e.archived) return false;
           if (!matchesScope(e.projectId)) return false;
           if (effectivePeriodMode !== 'all') {
             return e.dateKey >= weekReport.weekStart && e.dateKey <= weekReport.weekEnd;
@@ -437,8 +445,8 @@ export function OverviewView({
               onChange={(e) => setClientFilter(e.target.value)}
               className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
             >
-              <option value="all">All Clients ({clients.length})</option>
-              {clients.map((c) => (
+              <option value="all">All Clients ({activeClients.length})</option>
+              {activeClients.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -525,21 +533,26 @@ export function OverviewView({
           );
           return (
             <section className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => onInspectItem?.({ kind: 'project', id: scopedProject.id })}
+                title="Click to inspect, edit, archive, or delete project"
+                className="group flex items-center gap-2.5 min-w-0 text-left"
+              >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: scopedProject.color }}
                   aria-hidden="true"
                 />
                 <div className="min-w-0">
-                  <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                  <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
                     {scopedProject.name}
                   </h1>
-                  <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                     {scopedProject.client || 'Personal'} · {weekReport.weekLabel}
                   </p>
                 </div>
-              </div>
+              </button>
 
               <div className="flex flex-wrap items-center gap-3 shrink-0">
                 {scopedWeeklyCap && (
@@ -1044,13 +1057,15 @@ export function OverviewView({
                   return (
                     <div
                       key={entry.id}
-                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
+                      onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
+                      title="Click to inspect, edit, archive, or delete session"
+                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                        <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
                           {entry.description || 'Working session'}
                         </p>
-                        <div className="flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        <div className="flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
                           <span className="inline-flex items-center gap-1.5 truncate">
                             <span
                               className="w-2 h-2 rounded-[2px] shrink-0"
@@ -1066,18 +1081,9 @@ export function OverviewView({
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-slate-100">
+                        <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-[#F1F5F9]">
                           {formatHoursMinutes(entry.durationSeconds)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onOpenManualEntry(entry)}
-                          aria-label={`Edit "${entry.description || 'session'}"`}
-                          title="Edit entry"
-                          className="p-1.5 rounded-md text-slate-400 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
                       </div>
                     </div>
                   );
@@ -1106,7 +1112,9 @@ export function OverviewView({
                 {upcomingProjectDeadlines.map(({ project, meta }) => (
                   <div
                     key={project.id}
-                    className="px-5 py-3 flex items-center justify-between gap-3"
+                    onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
+                    title="Click to inspect project details"
+                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -1195,12 +1203,17 @@ export function OverviewView({
                   return (
                     <div
                       key={task.id}
-                      className="px-5 py-3.5 flex items-start justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors"
+                      onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                      title="Click to inspect, edit, archive, or delete task"
+                      className="px-5 py-3.5 flex items-start justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
                       <div className="flex items-start gap-3 min-w-0">
                         <button
                           type="button"
-                          onClick={() => void setTaskStatus(task.id, 'done')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void setTaskStatus(task.id, 'done');
+                          }}
                           aria-label={`Mark ${task.title} complete`}
                           className="mt-0.5 text-slate-400 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                         >
@@ -1251,7 +1264,10 @@ export function OverviewView({
 
                       <button
                         type="button"
-                        onClick={() => onStartTaskTimer(task)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStartTaskTimer(task);
+                        }}
                         disabled={isRunningThisTask}
                         title={isRunningThisTask ? 'Timer running on this task' : 'Start timer for this task'}
                         className={`p-2 rounded-lg transition-colors shrink-0 ${

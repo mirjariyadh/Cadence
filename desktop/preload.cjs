@@ -46,6 +46,16 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return () => ipcRenderer.removeListener('cadence:system-idle-change', listener);
   },
 
+  onDisplayContext(callback) {
+    const listener = (_event, context) => callback(context);
+    ipcRenderer.on('cadence:display-context-update', listener);
+    return () => ipcRenderer.removeListener('cadence:display-context-update', listener);
+  },
+
+  setAutoDisplayTracking(enabled) {
+    ipcRenderer.send('cadence:set-auto-display-tracking', Boolean(enabled));
+  },
+
   pickBackupFolder(currentPath) {
     return ipcRenderer.invoke('cadence:pick-backup-folder', currentPath || '');
   },

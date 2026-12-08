@@ -35,11 +35,20 @@ import {
   type TimeEntryInput,
   type WeeklySnapshotInput,
 } from '../lib/localStorageService';
+import {
+  findFirstIncompleteTask,
+  matchDisplayToProject,
+  parseMatchKeywords,
+} from '../lib/autoTrackerUtils';
 import { playNotificationSound } from '../lib/soundService';
 import {
   FIELD_LIMITS,
+  GENERAL_PROJECT_WORK_TITLE,
+  SYSTEM_MISC_CLIENT_ID,
+  SYSTEM_MISC_PROJECT_ID,
   type ActiveTimer,
   type ActivityMetrics,
+  type AutoTrackerLiveStatus,
   type BillingType,
   type Client,
   type NotificationSoundPreset,
@@ -89,11 +98,14 @@ interface WorkspaceContextValue {
   liveActivity: ActivityMetrics;
   activeReminder: ActiveReminder | null;
   syncingJson: boolean;
+  autoTrackerStatus: AutoTrackerLiveStatus;
+  lastAutoSelectedProject: { projectId: string; nonce: number } | null;
   dismissReminder: () => void;
   startTimer: (input: StartTimerInput) => Promise<void>;
   pauseTimer: () => Promise<void>;
   resumeTimer: () => Promise<void>;
   toggleAutoPauseIdle: (enabled?: boolean) => Promise<void>;
+  toggleAutoDisplayTracking: (enabled?: boolean) => Promise<void>;
   updateLiveTimer: (
     meta: Pick<ActiveTimer, 'projectId' | 'taskId' | 'description' | 'workType' | 'billable' | 'mode'>
   ) => Promise<void>;
@@ -108,6 +120,7 @@ interface WorkspaceContextValue {
     clientId: string,
     updates: { name?: string; timeZone?: string; weeklyHourCap?: number | null }
   ) => Promise<void>;
+  toggleClientArchived: (clientId: string, archived: boolean) => Promise<void>;
   reorderClients: (orderedClientIds: string[]) => Promise<void>;
   deleteClient: (clientId: string) => Promise<void>;
   createProject: (input: ProjectInput) => Promise<string>;
@@ -125,10 +138,12 @@ interface WorkspaceContextValue {
   updateTaskTitle: (taskId: string, title: string) => Promise<void>;
   updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
   setTaskStatus: (taskId: string, status: TaskStatus) => Promise<void>;
+  toggleTaskArchived: (taskId: string, archived: boolean) => Promise<void>;
   reorderTasks: (orderedTaskIds: string[]) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   createManualEntry: (input: TimeEntryInput) => Promise<string>;
   updateEntry: (entryId: string, input: TimeEntryInput) => Promise<void>;
+  toggleEntryArchived: (entryId: string, archived: boolean) => Promise<void>;
   deleteEntry: (entryId: string) => Promise<void>;
   saveWeeklySnapshot: (input: WeeklySnapshotInput) => Promise<string>;
   deleteWeeklySnapshot: (reportId: string) => Promise<void>;
@@ -183,6 +198,32 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const [syncingJson, setSyncingJson] = useState(false);
   const [aiMemoryRevision, setAiMemoryRevision] = useState(0);
+  const [lastAutoSelectedProject, setLastAutoSelectedProject] = useState<{
+    projectId: string;
+    nonce: number;
+  } | null>(null);
+  const [autoTrackerStatus, setAutoTrackerStatus] = useState<AutoTrackerLiveStatus>(() => ({
+    enabled: loadWorkspaceFromStorage().settings.autoDisplayTrackingEnabled !== false,
+    mode:
+      loadWorkspaceFromStorage().settings.autoDisplayTrackingEnabled !== false
+        ? 'waiting'
+        : 'off',
+    projectId: null,
+    projectName: '',
+    taskTitle: '',
+    matchedWindowTitle: '',
+    matchedKeyword: '',
+    pendingProjectName: null,
+    pendingSwitchRemainingSec: 0,
+    idleSeconds: 0,
+  }));
+  const pendingSwitchRef = useRef<{
+    targetProjectId: string;
+    startedAtMs: number;
+    matchedWindowTitle: string;
+    matchedKeyword: string;
+    isMiscFallback: boolean;
+  } | null>(null);
   const storeRef = useRef<WorkspaceStoreData>(store);
   storeRef.current = store;
   const syncInFlightRef = useRef(false);
@@ -523,6 +564,524 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [Boolean(store.activeTimer), store.settings.autoPauseIdleEnabled, consumePendingActivity]);
 
+  // Smart Full-Display Auto-Time Tracker (30s Switch Buffer + 1-Minute Idle Guard + Misc Fallback)
+  useEffect(() => {
+    const enabled = store.settings.autoDisplayTrackingEnabled !== false;
+    window.cadenceDesktop?.setAutoDisplayTracking?.(enabled);
+
+    if (!enabled) {
+      pendingSwitchRef.current = null;
+      setAutoTrackerStatus((prev) => ({
+        ...prev,
+        enabled: false,
+        mode: 'off',
+        pendingProjectName: null,
+        pendingSwitchRemainingSec: 0,
+      }));
+      return;
+    }
+
+    const AUTO_SWITCH_BUFFER_MS = 30_000;
+
+    const switchOrStartAutoTimer = (params: {
+      targetProjectId: string;
+      isMiscFallback: boolean;
+      matchedWindowTitle: string;
+      matchedKeyword: string;
+    }) => {
+      const flushedDelta = consumePendingActivity();
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      let resolvedProjectName = params.isMiscFallback ? 'Misc' : '';
+      let resolvedTaskTitle = '';
+
+      setStore((prev) => {
+        let nextClients = prev.clients;
+        let nextProjects = prev.projects;
+        let nextTasks = prev.tasks;
+        let nextEntries = prev.timeEntries;
+
+        // 1) Save the currently running session cleanly if >= 10s
+        if (prev.activeTimer) {
+          const currentSecs = computeElapsedSeconds(prev.activeTimer);
+          if (currentSecs >= 10 && prev.activeTimer.projectId) {
+            const endDate = new Date(nowMs);
+            const startDate = new Date(nowMs - currentSecs * 1000);
+            const finalActivity = cleanActivityMetrics(
+              mergeActivity(prev.activeTimer.activity, flushedDelta)
+            );
+            const savedEntry: TimeEntry = {
+              id: createValidId('entry'),
+              userId: LOCAL_USER_ID,
+              projectId: prev.activeTimer.projectId,
+              taskId: prev.activeTimer.taskId || '',
+              description: prev.activeTimer.description || 'Focused work session',
+              workType: prev.activeTimer.workType,
+              billable: prev.activeTimer.billable,
+              dateKey: toDateKey(endDate),
+              startTime: startDate.toISOString(),
+              endTime: endDate.toISOString(),
+              durationSeconds: clampNumber(
+                Math.round(currentSecs),
+                FIELD_LIMITS.MIN_DURATION_SECONDS,
+                FIELD_LIMITS.MAX_DURATION_SECONDS
+              ),
+              activity: finalActivity
+                ? {
+                    ...finalActivity,
+                    activeSeconds: Math.min(Math.round(currentSecs), finalActivity.activeSeconds),
+                  }
+                : undefined,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            nextEntries = [savedEntry, ...prev.timeEntries].sort((a, b) =>
+              b.startTime.localeCompare(a.startTime)
+            );
+          }
+        }
+
+        // 2) Resolve target project & task
+        let targetProjectId = params.targetProjectId;
+        let targetTaskId = '';
+        let targetDescription = '';
+        let targetBillable = false;
+        let targetWorkType: ActiveTimer['workType'] = 'deep_work';
+
+        if (params.isMiscFallback || targetProjectId === SYSTEM_MISC_PROJECT_ID) {
+          targetProjectId = SYSTEM_MISC_PROJECT_ID;
+          resolvedProjectName = 'Misc';
+          targetWorkType = 'admin';
+          targetBillable = false;
+          targetDescription = params.matchedWindowTitle
+            ? `Misc · ${params.matchedWindowTitle.slice(0, 120)}`
+            : 'Misc Desktop Activity';
+
+          // Ensure deterministic system Misc client & project exist
+          let miscClient = nextClients.find((c) => c.id === SYSTEM_MISC_CLIENT_ID);
+          if (!miscClient) {
+            miscClient = {
+              id: SYSTEM_MISC_CLIENT_ID,
+              userId: LOCAL_USER_ID,
+              name: 'System',
+              sortOrder: 9999,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            nextClients = sortClients([...nextClients, miscClient]);
+          }
+          let miscProject = nextProjects.find((p) => p.id === SYSTEM_MISC_PROJECT_ID);
+          if (!miscProject) {
+            miscProject = {
+              id: SYSTEM_MISC_PROJECT_ID,
+              userId: LOCAL_USER_ID,
+              name: 'Misc',
+              client: miscClient.name,
+              clientId: miscClient.id,
+              color: '#64748B',
+              billingType: 'hourly',
+              hourlyRate: 0,
+              fixedAmount: 0,
+              budgetHours: 0,
+              isSystemMisc: true,
+              deadline: '',
+              status: 'active',
+              lastActivityAt: nowIso,
+              sortOrder: 9999,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            nextProjects = sortProjects([...nextProjects, miscProject]);
+          } else {
+            nextProjects = nextProjects.map((p) =>
+              p.id === SYSTEM_MISC_PROJECT_ID
+                ? { ...p, status: 'active', isSystemMisc: true, lastActivityAt: nowIso, updatedAt: nowIso }
+                : p
+            );
+          }
+        } else {
+          const matchedProj = nextProjects.find(
+            (p) => p.id === targetProjectId && p.status === 'active'
+          );
+          if (!matchedProj) return prev;
+          resolvedProjectName = matchedProj.name;
+
+          // Pick the FIRST incomplete non-archived To-Do item in this project
+          let chosenTask = findFirstIncompleteTask(matchedProj.id, nextTasks);
+
+          // If all To-Dos are completed or empty, automatically create/use "General Project Work"
+          if (!chosenTask) {
+            const existingGeneral = nextTasks.find(
+              (t) =>
+                t.projectId === matchedProj.id &&
+                !t.archived &&
+                t.status !== 'done' &&
+                t.title.trim().toLowerCase() === GENERAL_PROJECT_WORK_TITLE.toLowerCase()
+            );
+            if (existingGeneral) {
+              chosenTask = existingGeneral;
+            } else {
+              const existingOrders = nextTasks
+                .filter((t) => t.projectId === matchedProj.id)
+                .map((t) => t.sortOrder)
+                .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+              const newGeneralTask: Task = {
+                id: createValidId('task'),
+                userId: LOCAL_USER_ID,
+                projectId: matchedProj.id,
+                title: GENERAL_PROJECT_WORK_TITLE,
+                notes: 'Automatically created by Smart Display Auto-Tracker.',
+                priority: 'medium',
+                status: 'in_progress',
+                estimatedMinutes: 0,
+                billable: true,
+                dueDate: '',
+                completedAt: '',
+                sortOrder: existingOrders.length > 0 ? Math.max(...existingOrders) + 1 : 0,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
+              nextTasks = [...nextTasks, newGeneralTask];
+              chosenTask = newGeneralTask;
+            }
+          } else if (chosenTask.status === 'todo') {
+            nextTasks = nextTasks.map((t) =>
+              t.id === chosenTask!.id
+                ? { ...t, status: 'in_progress' as TaskStatus, updatedAt: nowIso }
+                : t
+            );
+          }
+
+          targetTaskId = chosenTask.id;
+          resolvedTaskTitle = chosenTask.title;
+          targetDescription = chosenTask.title;
+          targetBillable = chosenTask.billable !== false;
+          targetWorkType = 'deep_work';
+
+          nextProjects = nextProjects.map((p) =>
+            p.id === matchedProj.id ? { ...p, lastActivityAt: nowIso, updatedAt: nowIso } : p
+          );
+        }
+
+        const nextTimer: ActiveTimer = {
+          id: LOCAL_USER_ID,
+          userId: LOCAL_USER_ID,
+          projectId: targetProjectId,
+          taskId: targetTaskId,
+          description: cleanText(targetDescription, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+          workType: targetWorkType,
+          billable: targetBillable,
+          mode: 'stopwatch',
+          isPaused: false,
+          autoPausedIdle: false,
+          autoTracked: true,
+          startedAtMs: nowMs,
+          accumulatedSeconds: 0,
+          activity: createEmptyActivityMetrics(),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+
+        return {
+          ...prev,
+          clients: nextClients,
+          projects: nextProjects,
+          tasks: nextTasks,
+          timeEntries: nextEntries,
+          activeTimer: nextTimer,
+        };
+      });
+
+      if (!params.isMiscFallback && params.targetProjectId !== SYSTEM_MISC_PROJECT_ID) {
+        setLastAutoSelectedProject({
+          projectId: params.targetProjectId,
+          nonce: Date.now(),
+        });
+      }
+
+      setAutoTrackerStatus({
+        enabled: true,
+        mode: params.isMiscFallback ? 'tracking_misc' : 'tracking_project',
+        projectId: params.targetProjectId,
+        projectName: resolvedProjectName || (params.isMiscFallback ? 'Misc' : 'Project'),
+        taskTitle: resolvedTaskTitle,
+        matchedWindowTitle: params.matchedWindowTitle,
+        matchedKeyword: params.matchedKeyword,
+        pendingProjectName: null,
+        pendingSwitchRemainingSec: 0,
+        idleSeconds: 0,
+      });
+    };
+
+    if (!window.cadenceDesktop?.onDisplayContext) {
+      // Web preview fallback: reflect active timer state cleanly in header pill
+      const timer = storeRef.current.activeTimer;
+      const proj = timer
+        ? storeRef.current.projects.find((p) => p.id === timer.projectId)
+        : undefined;
+      const task = timer?.taskId
+        ? storeRef.current.tasks.find((t) => t.id === timer.taskId)
+        : undefined;
+      setAutoTrackerStatus({
+        enabled: true,
+        mode: timer?.autoPausedIdle
+          ? 'idle_paused'
+          : timer
+            ? proj?.isSystemMisc
+              ? 'tracking_misc'
+              : 'tracking_project'
+            : 'waiting',
+        projectId: timer?.projectId || null,
+        projectName: proj?.name || '',
+        taskTitle: task?.title || timer?.description || '',
+        matchedWindowTitle: '',
+        matchedKeyword: '',
+        pendingProjectName: null,
+        pendingSwitchRemainingSec: 0,
+        idleSeconds: 0,
+      });
+      return;
+    }
+
+    const unsubDisplay = window.cadenceDesktop.onDisplayContext((ctx) => {
+      const currentStore = storeRef.current;
+      const idleSecs = Math.max(0, Math.floor(Number(ctx.idleSeconds) || 0));
+      const nowMs = Date.now();
+      const activeTimer = currentStore.activeTimer;
+
+      // 1-Minute (60s) Idle Guard
+      if (ctx.isIdle || idleSecs >= 60) {
+        pendingSwitchRef.current = null;
+        if (activeTimer && !activeTimer.isPaused && currentStore.settings.autoPauseIdleEnabled !== false) {
+          const msSinceLocalInput =
+            lastInputAtMsRef.current > 0 ? nowMs - lastInputAtMsRef.current : 60_000;
+          const msSinceStarted = nowMs - activeTimer.startedAtMs;
+          if (msSinceLocalInput >= 55_000 && msSinceStarted >= 55_000) {
+            const flushedDelta = consumePendingActivity();
+            setStore((prev) => {
+              if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
+              const rawTotal = computeElapsedSeconds(prev.activeTimer);
+              const adjustedTotal = Math.max(0, rawTotal - 60);
+              return {
+                ...prev,
+                activeTimer: {
+                  ...prev.activeTimer,
+                  isPaused: true,
+                  autoPausedIdle: true,
+                  accumulatedSeconds: clampNumber(
+                    adjustedTotal,
+                    0,
+                    FIELD_LIMITS.MAX_DURATION_SECONDS
+                  ),
+                  activity: mergeActivity(prev.activeTimer.activity, flushedDelta),
+                  updatedAt: new Date().toISOString(),
+                },
+              };
+            });
+          }
+        }
+        const proj = activeTimer
+          ? currentStore.projects.find((p) => p.id === activeTimer.projectId)
+          : undefined;
+        const task = activeTimer?.taskId
+          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
+          : undefined;
+        setAutoTrackerStatus({
+          enabled: true,
+          mode: 'idle_paused',
+          projectId: activeTimer?.projectId || null,
+          projectName: proj?.name || '',
+          taskTitle: task?.title || activeTimer?.description || '',
+          matchedWindowTitle: ctx.focusedWindow?.title || '',
+          matchedKeyword: '',
+          pendingProjectName: null,
+          pendingSwitchRemainingSec: 0,
+          idleSeconds: idleSecs,
+        });
+        return;
+      }
+
+      // Immediately resume if paused by 1m idle detection and activity returned
+      if (activeTimer?.isPaused && activeTimer.autoPausedIdle && idleSecs < 2) {
+        lastInputAtMsRef.current = nowMs;
+        setStore((prev) => {
+          if (!prev.activeTimer || !prev.activeTimer.isPaused || !prev.activeTimer.autoPausedIdle) {
+            return prev;
+          }
+          return {
+            ...prev,
+            activeTimer: {
+              ...prev.activeTimer,
+              isPaused: false,
+              autoPausedIdle: false,
+              startedAtMs: nowMs,
+              updatedAt: new Date().toISOString(),
+            },
+          };
+        });
+      }
+
+      // Respect manual pause: never hijack a timer the user intentionally paused
+      if (activeTimer?.isPaused && !activeTimer.autoPausedIdle) {
+        pendingSwitchRef.current = null;
+        const proj = currentStore.projects.find((p) => p.id === activeTimer.projectId);
+        const task = activeTimer.taskId
+          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
+          : undefined;
+        setAutoTrackerStatus({
+          enabled: true,
+          mode: 'manual',
+          projectId: activeTimer.projectId || null,
+          projectName: proj?.name || '',
+          taskTitle: task?.title || activeTimer.description || '',
+          matchedWindowTitle: ctx.focusedWindow?.title || '',
+          matchedKeyword: '',
+          pendingProjectName: null,
+          pendingSwitchRemainingSec: 0,
+          idleSeconds: idleSecs,
+        });
+        return;
+      }
+
+      // Match visible windows across ALL displays against active projects & keywords
+      const match = matchDisplayToProject(ctx, currentStore.projects, currentStore.clients);
+      const matchedProjectObj = match.isMiscFallback
+        ? null
+        : currentStore.projects.find((p) => p.id === match.projectId) || null;
+      const targetDisplayName = match.isMiscFallback
+        ? 'Misc'
+        : matchedProjectObj?.name || 'Project';
+
+      // Case A: Already tracking the exact matched target project -> cancel any switch buffer
+      if (activeTimer && activeTimer.projectId === match.projectId) {
+        pendingSwitchRef.current = null;
+        const currentProj = currentStore.projects.find((p) => p.id === activeTimer.projectId);
+        const currentTask = activeTimer.taskId
+          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
+          : undefined;
+
+        setAutoTrackerStatus({
+          enabled: true,
+          mode: match.isMiscFallback ? 'tracking_misc' : 'tracking_project',
+          projectId: activeTimer.projectId,
+          projectName: currentProj?.name || targetDisplayName,
+          taskTitle: currentTask?.title || (match.isMiscFallback ? '' : activeTimer.description),
+          matchedWindowTitle: match.matchedWindowTitle,
+          matchedKeyword: match.matchedKeyword,
+          pendingProjectName: null,
+          pendingSwitchRemainingSec: 0,
+          idleSeconds: idleSecs,
+        });
+        return;
+      }
+
+      // Case B: No active timer yet
+      if (!activeTimer) {
+        if (!match.isMiscFallback) {
+          // Immediately start tracking a matched active project on first active detection
+          pendingSwitchRef.current = null;
+          switchOrStartAutoTimer({
+            targetProjectId: match.projectId,
+            isMiscFallback: false,
+            matchedWindowTitle: match.matchedWindowTitle,
+            matchedKeyword: match.matchedKeyword,
+          });
+          return;
+        }
+
+        // For Misc when no timer is running, wait the 30-second buffer continuously before starting Misc
+        if (
+          !pendingSwitchRef.current ||
+          pendingSwitchRef.current.targetProjectId !== SYSTEM_MISC_PROJECT_ID
+        ) {
+          pendingSwitchRef.current = {
+            targetProjectId: SYSTEM_MISC_PROJECT_ID,
+            startedAtMs: nowMs,
+            matchedWindowTitle: match.matchedWindowTitle,
+            matchedKeyword: '',
+            isMiscFallback: true,
+          };
+        }
+        const elapsedBufferMs = nowMs - pendingSwitchRef.current.startedAtMs;
+        if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
+          pendingSwitchRef.current = null;
+          switchOrStartAutoTimer({
+            targetProjectId: SYSTEM_MISC_PROJECT_ID,
+            isMiscFallback: true,
+            matchedWindowTitle: match.matchedWindowTitle,
+            matchedKeyword: '',
+          });
+        } else {
+          setAutoTrackerStatus({
+            enabled: true,
+            mode: 'waiting',
+            projectId: null,
+            projectName: '',
+            taskTitle: '',
+            matchedWindowTitle: match.matchedWindowTitle,
+            matchedKeyword: '',
+            pendingProjectName: 'Misc',
+            pendingSwitchRemainingSec: Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000),
+            idleSeconds: idleSecs,
+          });
+        }
+        return;
+      }
+
+      // Case C: Active timer is on Project A, display now shows Project B (or Misc)
+      // Enforce continuous 30-second buffer before switching to prevent log fragmentation!
+      if (
+        !pendingSwitchRef.current ||
+        pendingSwitchRef.current.targetProjectId !== match.projectId
+      ) {
+        pendingSwitchRef.current = {
+          targetProjectId: match.projectId,
+          startedAtMs: nowMs,
+          matchedWindowTitle: match.matchedWindowTitle,
+          matchedKeyword: match.matchedKeyword,
+          isMiscFallback: match.isMiscFallback,
+        };
+      } else {
+        pendingSwitchRef.current.matchedWindowTitle = match.matchedWindowTitle;
+        pendingSwitchRef.current.matchedKeyword = match.matchedKeyword;
+      }
+
+      const elapsedBufferMs = nowMs - pendingSwitchRef.current.startedAtMs;
+      if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
+        const ready = pendingSwitchRef.current;
+        pendingSwitchRef.current = null;
+        switchOrStartAutoTimer({
+          targetProjectId: ready.targetProjectId,
+          isMiscFallback: ready.isMiscFallback,
+          matchedWindowTitle: ready.matchedWindowTitle,
+          matchedKeyword: ready.matchedKeyword,
+        });
+      } else {
+        const currentProj = currentStore.projects.find((p) => p.id === activeTimer.projectId);
+        const currentTask = activeTimer.taskId
+          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
+          : undefined;
+        setAutoTrackerStatus({
+          enabled: true,
+          mode: currentProj?.isSystemMisc ? 'tracking_misc' : 'tracking_project',
+          projectId: activeTimer.projectId,
+          projectName: currentProj?.name || 'Project',
+          taskTitle: currentTask?.title || (currentProj?.isSystemMisc ? '' : activeTimer.description),
+          matchedWindowTitle: match.matchedWindowTitle,
+          matchedKeyword: match.matchedKeyword,
+          pendingProjectName: targetDisplayName,
+          pendingSwitchRemainingSec: Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000),
+          idleSeconds: idleSecs,
+        });
+      }
+    });
+
+    return () => {
+      unsubDisplay();
+      pendingSwitchRef.current = null;
+    };
+  }, [store.settings.autoDisplayTrackingEnabled, consumePendingActivity]);
+
   // Reflect live recording time in browser tab title and dynamic favicon
   useEffect(() => {
     const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
@@ -759,6 +1318,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         settings: {
           ...prev.settings,
           autoPauseIdleEnabled: next,
+          updatedAt: nowIso,
+        },
+      };
+    });
+  }, []);
+
+  const toggleAutoDisplayTracking = useCallback(async (enabled?: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => {
+      const current = prev.settings.autoDisplayTrackingEnabled !== false;
+      const next = typeof enabled === 'boolean' ? enabled : !current;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          autoDisplayTrackingEnabled: next,
           updatedAt: nowIso,
         },
       };
@@ -1006,6 +1581,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const toggleClientArchived = useCallback(async (clientId: string, archived: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      clients: prev.clients.map((c) => {
+        if (c.id !== clientId) return c;
+        const next: Client = { ...c, updatedAt: nowIso };
+        if (archived) next.archived = true;
+        else delete next.archived;
+        return next;
+      }),
+    }));
+  }, []);
+
   const reorderClients = useCallback(async (orderedClientIds: string[]) => {
     if (!orderedClientIds.length) return;
     const orderById = new Map<string, number>();
@@ -1090,6 +1679,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         .map((p) => p.sortOrder)
         .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
 
+      const matchKeywords = parseMatchKeywords(input.matchKeywords);
+
       const newProj: Project = {
         id,
         userId: LOCAL_USER_ID,
@@ -1108,6 +1699,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             : 0,
         budgetHours: clampNumber(Number(input.budgetHours), 0, FIELD_LIMITS.MAX_BUDGET_HOURS),
         ...(weeklyHourCap !== undefined ? { weeklyHourCap } : {}),
+        ...(matchKeywords.length > 0 ? { matchKeywords } : {}),
         lastActivityAt: nowIso,
         deadline: cleanOptionalDateKey(input.deadline || ''),
         status: 'active',
@@ -1163,54 +1755,61 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         nextClients = sortClients([...prev.clients, resolvedClient]);
       }
 
+      const nextKeywords =
+        input.matchKeywords !== undefined ? parseMatchKeywords(input.matchKeywords) : undefined;
+
       return {
         ...prev,
         clients: nextClients,
         projects: sortProjects(
-          prev.projects.map((p) =>
-            p.id === projectId
-              ? {
-                  ...p,
-                  name,
-                  client: resolvedClient!.name,
-                  clientId: resolvedClient!.id,
-                  color: cleanHexColor(input.color),
-                  billingType,
-                  hourlyRate:
-                    billingType === 'hourly'
-                      ? clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE)
-                      : 0,
-                  fixedAmount:
-                    billingType === 'fixed'
-                      ? clampNumber(
-                          Number(input.fixedAmount ?? 0),
-                          0,
-                          FIELD_LIMITS.MAX_FIXED_AMOUNT
-                        )
-                      : 0,
-                  budgetHours: clampNumber(
-                    Number(input.budgetHours),
-                    0,
-                    FIELD_LIMITS.MAX_BUDGET_HOURS
-                  ),
-                  weeklyHourCap:
-                    input.weeklyHourCap !== undefined
-                      ? Number.isFinite(Number(input.weeklyHourCap)) && Number(input.weeklyHourCap) > 0
-                        ? clampNumber(
-                            Math.round(Number(input.weeklyHourCap) * 100) / 100,
-                            0.5,
-                            FIELD_LIMITS.MAX_WEEKLY_HOURS
-                          )
-                        : undefined
-                      : p.weeklyHourCap,
-                  deadline:
-                    input.deadline !== undefined
-                      ? cleanOptionalDateKey(input.deadline)
-                      : p.deadline || '',
-                  updatedAt: nowIso,
-                }
-              : p
-          )
+          prev.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const updated: Project = {
+              ...p,
+              name,
+              client: resolvedClient!.name,
+              clientId: resolvedClient!.id,
+              color: cleanHexColor(input.color),
+              billingType,
+              hourlyRate:
+                billingType === 'hourly'
+                  ? clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE)
+                  : 0,
+              fixedAmount:
+                billingType === 'fixed'
+                  ? clampNumber(
+                      Number(input.fixedAmount ?? 0),
+                      0,
+                      FIELD_LIMITS.MAX_FIXED_AMOUNT
+                    )
+                  : 0,
+              budgetHours: clampNumber(
+                Number(input.budgetHours),
+                0,
+                FIELD_LIMITS.MAX_BUDGET_HOURS
+              ),
+              weeklyHourCap:
+                input.weeklyHourCap !== undefined
+                  ? Number.isFinite(Number(input.weeklyHourCap)) && Number(input.weeklyHourCap) > 0
+                    ? clampNumber(
+                        Math.round(Number(input.weeklyHourCap) * 100) / 100,
+                        0.5,
+                        FIELD_LIMITS.MAX_WEEKLY_HOURS
+                      )
+                    : undefined
+                  : p.weeklyHourCap,
+              deadline:
+                input.deadline !== undefined
+                  ? cleanOptionalDateKey(input.deadline)
+                  : p.deadline || '',
+              updatedAt: nowIso,
+            };
+            if (nextKeywords !== undefined) {
+              if (nextKeywords.length > 0) updated.matchKeywords = nextKeywords;
+              else delete updated.matchKeywords;
+            }
+            return updated;
+          })
         ),
       };
     });
@@ -1448,6 +2047,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const toggleTaskArchived = useCallback(async (taskId: string, archived: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const next: Task = { ...t, updatedAt: nowIso };
+        if (archived) next.archived = true;
+        else delete next.archived;
+        return next;
+      }),
+    }));
+  }, []);
+
   const reorderTasks = useCallback(async (orderedTaskIds: string[]) => {
     if (!orderedTaskIds.length) return;
     const orderById = new Map<string, number>();
@@ -1555,6 +2168,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             : e
         )
         .sort((a, b) => b.startTime.localeCompare(a.startTime)),
+    }));
+  }, []);
+
+  const toggleEntryArchived = useCallback(async (entryId: string, archived: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      timeEntries: prev.timeEntries.map((e) => {
+        if (e.id !== entryId) return e;
+        const next: TimeEntry = { ...e, updatedAt: nowIso };
+        if (archived) next.archived = true;
+        else delete next.archived;
+        return next;
+      }),
     }));
   }, []);
 
@@ -2016,6 +2643,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           notificationVolume: store.settings.notificationVolume,
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
           autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
+          autoDisplayTrackingEnabled: store.settings.autoDisplayTrackingEnabled !== false,
         },
       }),
     [
@@ -2036,6 +2664,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.notificationVolume,
       store.settings.reminderIntervalMinutes,
       store.settings.autoPauseIdleEnabled,
+      store.settings.autoDisplayTrackingEnabled,
     ]
   );
 
@@ -2121,17 +2750,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       liveActivity,
       activeReminder,
       syncingJson,
+      autoTrackerStatus,
+      lastAutoSelectedProject,
       dismissReminder,
       startTimer,
       pauseTimer,
       resumeTimer,
       toggleAutoPauseIdle,
+      toggleAutoDisplayTracking,
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
       createClient,
       renameClient,
       updateClient,
+      toggleClientArchived,
       reorderClients,
       deleteClient,
       createProject,
@@ -2149,10 +2782,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskTitle,
       updateTaskDueDate,
       setTaskStatus,
+      toggleTaskArchived,
       reorderTasks,
       deleteTask,
       createManualEntry,
       updateEntry,
+      toggleEntryArchived,
       deleteEntry,
       saveWeeklySnapshot,
       deleteWeeklySnapshot,
@@ -2168,17 +2803,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       liveActivity,
       activeReminder,
       syncingJson,
+      autoTrackerStatus,
+      lastAutoSelectedProject,
       dismissReminder,
       startTimer,
       pauseTimer,
       resumeTimer,
       toggleAutoPauseIdle,
+      toggleAutoDisplayTracking,
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
       createClient,
       renameClient,
       updateClient,
+      toggleClientArchived,
       reorderClients,
       deleteClient,
       createProject,
@@ -2196,10 +2835,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskTitle,
       updateTaskDueDate,
       setTaskStatus,
+      toggleTaskArchived,
       reorderTasks,
       deleteTask,
       createManualEntry,
       updateEntry,
+      toggleEntryArchived,
       deleteEntry,
       saveWeeklySnapshot,
       deleteWeeklySnapshot,

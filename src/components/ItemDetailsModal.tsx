@@ -1,0 +1,1703 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Archive,
+  ArchiveRestore,
+  Calendar,
+  Clock,
+  FolderKanban,
+  Layers,
+  Pencil,
+  Plus,
+  Receipt,
+  Tag,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
+import { useWorkspace } from '../context/WorkspaceContext';
+import { formatMatchKeywords, parseMatchKeywords } from '../lib/autoTrackerUtils';
+import {
+  ALL_BDT_BANKS,
+  ALL_BDT_CATEGORIES,
+  createFinanceId,
+  deleteBdtTransaction,
+  FINANCE_DATA_UPDATED_EVENT,
+  formatBdt,
+  getStoredBdtTransactions,
+  toggleBdtTransactionArchived,
+  updateBdtTransaction,
+  type BdtBankName,
+  type BdtTransaction,
+  type BdtTransactionSplit,
+  type BdtTransactionType,
+} from '../lib/financeService';
+import {
+  formatDecimalHours,
+  formatHoursMinutes,
+  formatShortDate,
+  formatTimeRange,
+} from '../lib/formatters';
+import {
+  CLIENT_TIME_ZONE_OPTIONS,
+  getClientLocalTimeInfo,
+  stepTimeZoneByHours,
+} from '../lib/productivityUtils';
+import {
+  PROJECT_PALETTE,
+  SYSTEM_MISC_PROJECT_ID,
+  WORK_TYPE_META,
+  type BillingType,
+  type InspectableEntity,
+  type TaskPriority,
+  type TaskStatus,
+  type WorkType,
+} from '../types/models';
+
+interface ItemDetailsModalProps {
+  item: InspectableEntity | null;
+  onClose: () => void;
+  onAfterDelete?: (item: InspectableEntity) => void;
+}
+
+function formatTimestamp(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function toLocalTimeInput(iso?: string): string {
+  if (!iso) return '09:00';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '09:00';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsModalProps) {
+  const {
+    clients,
+    projects,
+    tasks,
+    timeEntries,
+    updateClient,
+    toggleClientArchived,
+    deleteClient,
+    updateProject,
+    toggleProjectStatus,
+    deleteProject,
+    updateTask,
+    toggleTaskArchived,
+    deleteTask,
+    updateEntry,
+    toggleEntryArchived,
+    deleteEntry,
+  } = useWorkspace();
+
+  const [bdtTransactions, setBdtTransactions] = useState<BdtTransaction[]>(() =>
+    getStoredBdtTransactions()
+  );
+  const [isEditing, setIsEditing] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Keep finance list synced if modal is open
+  useEffect(() => {
+    const refresh = () => setBdtTransactions(getStoredBdtTransactions());
+    refresh();
+    window.addEventListener(FINANCE_DATA_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(FINANCE_DATA_UPDATED_EVENT, refresh);
+  }, [item]);
+
+  // Reset modal mode whenever inspected item changes
+  useEffect(() => {
+    setIsEditing(false);
+    setConfirmingDelete(false);
+    setErrorMsg('');
+    setSaving(false);
+  }, [item?.kind, item?.id]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!item) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [item, onClose]);
+
+  const resolvedClient = useMemo(
+    () => (item?.kind === 'client' ? clients.find((c) => c.id === item.id) || null : null),
+    [item, clients]
+  );
+  const resolvedProject = useMemo(
+    () => (item?.kind === 'project' ? projects.find((p) => p.id === item.id) || null : null),
+    [item, projects]
+  );
+  const resolvedTask = useMemo(
+    () => (item?.kind === 'task' ? tasks.find((t) => t.id === item.id) || null : null),
+    [item, tasks]
+  );
+  const resolvedEntry = useMemo(
+    () => (item?.kind === 'timeEntry' ? timeEntries.find((e) => e.id === item.id) || null : null),
+    [item, timeEntries]
+  );
+  const resolvedTx = useMemo(
+    () =>
+      item?.kind === 'financeEntry'
+        ? bdtTransactions.find((tx) => tx.id === item.id) || null
+        : null,
+    [item, bdtTransactions]
+  );
+
+  // --- Edit form states ---
+  // Client
+  const [clientName, setClientName] = useState('');
+  const [clientTz, setClientTz] = useState('');
+  const [clientCap, setClientCap] = useState('');
+
+  // Project
+  const [projName, setProjName] = useState('');
+  const [projClientId, setProjClientId] = useState('');
+  const [projClientName, setProjClientName] = useState('');
+  const [projColor, setProjColor] = useState<string>(PROJECT_PALETTE[0]);
+  const [projBillingType, setProjBillingType] = useState<BillingType>('hourly');
+  const [projRate, setProjRate] = useState('0');
+  const [projFixed, setProjFixed] = useState('0');
+  const [projBudget, setProjBudget] = useState('0');
+  const [projWeeklyCap, setProjWeeklyCap] = useState('');
+  const [projDeadline, setProjDeadline] = useState('');
+  const [projKeywords, setProjKeywords] = useState('');
+
+  // Task
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskProjectId, setTaskProjectId] = useState('');
+  const [taskNotes, setTaskNotes] = useState('');
+  const [taskStatus, setTaskStatus] = useState<TaskStatus>('todo');
+  const [taskPriority, setTaskPriority] = useState<TaskPriority>('medium');
+  const [taskEstMin, setTaskEstMin] = useState('0');
+  const [taskBillable, setTaskBillable] = useState(true);
+  const [taskDueDate, setTaskDueDate] = useState('');
+
+  // TimeEntry
+  const [entryProjectId, setEntryProjectId] = useState('');
+  const [entryTaskId, setEntryTaskId] = useState('');
+  const [entryDesc, setEntryDesc] = useState('');
+  const [entryWorkType, setEntryWorkType] = useState<WorkType>('deep_work');
+  const [entryBillable, setEntryBillable] = useState(true);
+  const [entryDateKey, setEntryDateKey] = useState('');
+  const [entryStartClock, setEntryStartClock] = useState('09:00');
+  const [entryDurationMin, setEntryDurationMin] = useState('30');
+
+  // FinanceEntry
+  const [txDesc, setTxDesc] = useState('');
+  const [txDate, setTxDate] = useState('');
+  const [txBank, setTxBank] = useState<BdtBankName>('Prime Bank');
+  const [txType, setTxType] = useState<BdtTransactionType>('Debit');
+  const [txCategory, setTxCategory] = useState('Other');
+  const [txAmount, setTxAmount] = useState('');
+  const [txIdField, setTxIdField] = useState('');
+  const [txSplits, setTxSplits] = useState<BdtTransactionSplit[]>([]);
+  const [newSplitDesc, setNewSplitDesc] = useState('');
+  const [newSplitCat, setNewSplitCat] = useState('Living');
+  const [newSplitAmt, setNewSplitAmt] = useState('');
+
+  // Populate edit state when entering edit mode or switching items
+  const hydrateEditFields = () => {
+    setErrorMsg('');
+    if (resolvedClient) {
+      setClientName(resolvedClient.name);
+      setClientTz(resolvedClient.timeZone || '');
+      setClientCap(resolvedClient.weeklyHourCap ? String(resolvedClient.weeklyHourCap) : '');
+    } else if (resolvedProject) {
+      setProjName(resolvedProject.name);
+      setProjClientId(resolvedProject.clientId || '');
+      setProjClientName(resolvedProject.client || '');
+      setProjColor(resolvedProject.color || PROJECT_PALETTE[0]);
+      setProjBillingType(resolvedProject.billingType || 'hourly');
+      setProjRate(String(resolvedProject.hourlyRate ?? 0));
+      setProjFixed(String(resolvedProject.fixedAmount ?? 0));
+      setProjBudget(String(resolvedProject.budgetHours ?? 0));
+      setProjWeeklyCap(resolvedProject.weeklyHourCap ? String(resolvedProject.weeklyHourCap) : '');
+      setProjDeadline(resolvedProject.deadline || '');
+      setProjKeywords(formatMatchKeywords(resolvedProject.matchKeywords));
+    } else if (resolvedTask) {
+      setTaskTitle(resolvedTask.title);
+      setTaskProjectId(resolvedTask.projectId);
+      setTaskNotes(resolvedTask.notes || '');
+      setTaskStatus(resolvedTask.status);
+      setTaskPriority(resolvedTask.priority);
+      setTaskEstMin(String(resolvedTask.estimatedMinutes ?? 0));
+      setTaskBillable(resolvedTask.billable !== false);
+      setTaskDueDate(resolvedTask.dueDate || '');
+    } else if (resolvedEntry) {
+      setEntryProjectId(resolvedEntry.projectId);
+      setEntryTaskId(resolvedEntry.taskId || '');
+      setEntryDesc(resolvedEntry.description || '');
+      setEntryWorkType(resolvedEntry.workType);
+      setEntryBillable(Boolean(resolvedEntry.billable));
+      setEntryDateKey(resolvedEntry.dateKey);
+      setEntryStartClock(toLocalTimeInput(resolvedEntry.startTime));
+      setEntryDurationMin(String(Math.max(1, Math.round(resolvedEntry.durationSeconds / 60))));
+    } else if (resolvedTx) {
+      setTxDesc(resolvedTx.description);
+      setTxDate(resolvedTx.date);
+      setTxBank(resolvedTx.bank);
+      setTxType(resolvedTx.type);
+      setTxCategory(resolvedTx.category);
+      setTxAmount(String(resolvedTx.amount));
+      setTxIdField(resolvedTx.transactionId);
+      setTxSplits(resolvedTx.splits ? resolvedTx.splits.map((s) => ({ ...s })) : []);
+      setNewSplitDesc('');
+      setNewSplitCat('Living');
+      setNewSplitAmt('');
+    }
+  };
+
+  if (!item) return null;
+
+  const exists = Boolean(
+    resolvedClient || resolvedProject || resolvedTask || resolvedEntry || resolvedTx
+  );
+
+  if (!exists) {
+    return null;
+  }
+
+  const isArchived = Boolean(
+    resolvedClient?.archived ||
+      resolvedProject?.status === 'archived' ||
+      resolvedTask?.archived ||
+      resolvedEntry?.archived ||
+      resolvedTx?.archived
+  );
+
+  const isProtectedMisc = Boolean(
+    resolvedProject?.isSystemMisc || resolvedProject?.id === SYSTEM_MISC_PROJECT_ID
+  );
+
+  const kindMeta = {
+    client: { label: 'Client Details', icon: User },
+    project: { label: 'Project Details', icon: FolderKanban },
+    task: { label: 'To-Do Details', icon: Layers },
+    timeEntry: { label: 'Time Log Details', icon: Clock },
+    financeEntry: { label: 'Finance Entry Details', icon: Receipt },
+  }[item.kind];
+
+  const KindIcon = kindMeta.icon;
+
+  const handleEnterEdit = () => {
+    hydrateEditFields();
+    setConfirmingDelete(false);
+    setIsEditing(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSaving(true);
+    try {
+      if (resolvedClient) {
+        if (!clientName.trim()) {
+          setErrorMsg('Client name is required.');
+          setSaving(false);
+          return;
+        }
+        const capNum = clientCap.trim() ? Number(clientCap) : null;
+        await updateClient(resolvedClient.id, {
+          name: clientName.trim(),
+          timeZone: clientTz,
+          weeklyHourCap: capNum !== null && Number.isFinite(capNum) && capNum > 0 ? capNum : null,
+        });
+      } else if (resolvedProject) {
+        if (!projName.trim()) {
+          setErrorMsg('Project name is required.');
+          setSaving(false);
+          return;
+        }
+        const selectedClientObj = clients.find((c) => c.id === projClientId);
+        const capNum = projWeeklyCap.trim() ? Number(projWeeklyCap) : 0;
+        await updateProject(resolvedProject.id, {
+          name: projName.trim(),
+          clientId: selectedClientObj?.id || projClientId || undefined,
+          client: selectedClientObj?.name || projClientName.trim() || resolvedProject.client,
+          color: projColor,
+          billingType: projBillingType,
+          hourlyRate: Number(projRate) || 0,
+          fixedAmount: Number(projFixed) || 0,
+          budgetHours: Number(projBudget) || 0,
+          weeklyHourCap: Number.isFinite(capNum) && capNum > 0 ? capNum : 0,
+          matchKeywords: parseMatchKeywords(projKeywords),
+          deadline: projDeadline,
+        });
+      } else if (resolvedTask) {
+        if (!taskTitle.trim()) {
+          setErrorMsg('Task title is required.');
+          setSaving(false);
+          return;
+        }
+        await updateTask(
+          resolvedTask.id,
+          {
+            projectId: taskProjectId || resolvedTask.projectId,
+            title: taskTitle.trim(),
+            notes: taskNotes,
+            priority: taskPriority,
+            status: taskStatus,
+            estimatedMinutes: Math.max(0, Math.round(Number(taskEstMin) || 0)),
+            billable: taskBillable,
+            dueDate: taskDueDate,
+          },
+          resolvedTask.completedAt
+        );
+      } else if (resolvedEntry) {
+        const mins = Math.max(1, Math.round(Number(entryDurationMin) || 0));
+        const durationSeconds = mins * 60;
+        const startDt = new Date(`${entryDateKey}T${entryStartClock || '09:00'}:00`);
+        const safeStart = Number.isNaN(startDt.getTime()) ? new Date(resolvedEntry.startTime) : startDt;
+        const safeEnd = new Date(safeStart.getTime() + durationSeconds * 1000);
+        await updateEntry(resolvedEntry.id, {
+          projectId: entryProjectId || resolvedEntry.projectId,
+          taskId: entryTaskId,
+          description: entryDesc.trim() || 'Focused work session',
+          workType: entryWorkType,
+          billable: entryBillable,
+          dateKey: entryDateKey || resolvedEntry.dateKey,
+          startTime: safeStart.toISOString(),
+          endTime: safeEnd.toISOString(),
+          durationSeconds,
+        });
+      } else if (resolvedTx) {
+        const amt = Number(txAmount);
+        if (!Number.isFinite(amt) || amt <= 0) {
+          setErrorMsg('Enter a valid positive BDT amount.');
+          setSaving(false);
+          return;
+        }
+        updateBdtTransaction(resolvedTx.id, {
+          description: txDesc.trim() || `${txBank} ${txType}`,
+          date: txDate,
+          bank: txBank,
+          type: txType,
+          category: txCategory,
+          amount: amt,
+          transactionId: txIdField.trim() || resolvedTx.transactionId,
+          splits: txSplits,
+        });
+      }
+      setIsEditing(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save changes.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleArchive = async () => {
+    setConfirmingDelete(false);
+    setSaving(true);
+    try {
+      if (resolvedClient) {
+        await toggleClientArchived(resolvedClient.id, !resolvedClient.archived);
+      } else if (resolvedProject) {
+        await toggleProjectStatus(
+          resolvedProject.id,
+          resolvedProject.status === 'archived' ? 'active' : 'archived'
+        );
+      } else if (resolvedTask) {
+        await toggleTaskArchived(resolvedTask.id, !resolvedTask.archived);
+      } else if (resolvedEntry) {
+        await toggleEntryArchived(resolvedEntry.id, !resolvedEntry.archived);
+      } else if (resolvedTx) {
+        toggleBdtTransactionArchived(resolvedTx.id, !resolvedTx.archived);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    setSaving(true);
+    try {
+      if (resolvedClient) {
+        await deleteClient(resolvedClient.id);
+      } else if (resolvedProject) {
+        await deleteProject(resolvedProject.id);
+      } else if (resolvedTask) {
+        await deleteTask(resolvedTask.id);
+      } else if (resolvedEntry) {
+        await deleteEntry(resolvedEntry.id);
+      } else if (resolvedTx) {
+        deleteBdtTransaction(resolvedTx.id);
+      }
+      onAfterDelete?.(item);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Computed metrics for Inspect Mode
+  const clientProjects = resolvedClient
+    ? projects.filter(
+        (p) =>
+          p.clientId === resolvedClient.id ||
+          p.client.trim().toLowerCase() === resolvedClient.name.trim().toLowerCase()
+      )
+    : [];
+  const clientTotalSeconds = resolvedClient
+    ? timeEntries
+        .filter((e) => !e.archived && clientProjects.some((p) => p.id === e.projectId))
+        .reduce((sum, e) => sum + e.durationSeconds, 0)
+    : 0;
+  const clientTzInfo = resolvedClient ? getClientLocalTimeInfo(resolvedClient.timeZone) : null;
+
+  const projectTotalSeconds = resolvedProject
+    ? timeEntries
+        .filter((e) => !e.archived && e.projectId === resolvedProject.id)
+        .reduce((sum, e) => sum + e.durationSeconds, 0)
+    : 0;
+  const projectOpenTasksCount = resolvedProject
+    ? tasks.filter(
+        (t) => t.projectId === resolvedProject.id && !t.archived && t.status !== 'done'
+      ).length
+    : 0;
+
+  const taskProject = resolvedTask
+    ? projects.find((p) => p.id === resolvedTask.projectId) || null
+    : null;
+  const taskLoggedSeconds = resolvedTask
+    ? timeEntries
+        .filter((e) => !e.archived && e.taskId === resolvedTask.id)
+        .reduce((sum, e) => sum + e.durationSeconds, 0)
+    : 0;
+
+  const entryProject = resolvedEntry
+    ? projects.find((p) => p.id === resolvedEntry.projectId) || null
+    : null;
+  const entryTask = resolvedEntry?.taskId
+    ? tasks.find((t) => t.id === resolvedEntry.taskId) || null
+    : null;
+
+  const projectTasksForEntryEdit = tasks.filter(
+    (t) => t.projectId === entryProjectId && !t.archived
+  );
+
+  const handleAddSplitInEdit = () => {
+    const amt = Number(newSplitAmt);
+    if (!Number.isFinite(amt) || amt <= 0) return;
+    setTxSplits((prev) => [
+      ...prev,
+      {
+        id: createFinanceId('spl'),
+        description: newSplitDesc.trim() || 'Expense item',
+        category: newSplitCat,
+        amount: Math.round(amt * 100) / 100,
+      },
+    ]);
+    setNewSplitDesc('');
+    setNewSplitAmt('');
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-2xl rounded-xl border border-slate-700/90 bg-slate-900 shadow-2xl shadow-black/60 flex flex-col max-h-[88vh] overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-slate-800 bg-slate-900/95">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-blue-400 shrink-0">
+              <KindIcon className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[16px] font-semibold text-slate-100 truncate">
+                  {isEditing ? `Edit ${kindMeta.label.replace(' Details', '')}` : kindMeta.label}
+                </h2>
+                {isArchived && (
+                  <span className="px-2 py-0.5 text-[12.5px] font-medium rounded-md bg-amber-950/70 text-amber-300 border border-amber-800/60">
+                    Archived
+                  </span>
+                )}
+              </div>
+              <p className="text-[12.5px] text-slate-400">
+                {isEditing
+                  ? 'Update fields below and save your changes.'
+                  : 'Inspect full record details before editing, archiving, or deleting.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+            title="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <form
+          id="cadence-item-details-form"
+          onSubmit={handleSave}
+          className="flex-1 overflow-y-auto px-6 py-5 space-y-5"
+        >
+          {errorMsg && (
+            <div className="rounded-lg border border-red-800/80 bg-red-950/50 px-4 py-2.5 text-[14px] text-red-200">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* ================= CLIENT ================= */}
+          {resolvedClient && !isEditing && (
+            <div className="space-y-4">
+              <div>
+                <div className="text-[12.5px] text-slate-400 uppercase tracking-wider">Client Name</div>
+                <div className="mt-1 text-[20px] font-semibold text-slate-100">{resolvedClient.name}</div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Time Zone & Local Time</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {clientTzInfo ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            clientTzInfo.isBusinessHours ? 'bg-emerald-400' : 'bg-amber-400'
+                          }`}
+                        />
+                        {clientTzInfo.formattedTime}
+                      </span>
+                    ) : (
+                      'Not set'
+                    )}
+                  </div>
+                  {clientTzInfo && (
+                    <div className="mt-1 text-[12.5px] text-slate-400">{clientTzInfo.statusLabel}</div>
+                  )}
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Weekly Hour Cap</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {resolvedClient.weeklyHourCap ? `${resolvedClient.weeklyHourCap}h / week` : 'No cap set'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Projects</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {clientProjects.length} total ({clientProjects.filter((p) => p.status === 'active').length} active)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Total Logged Hours</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {formatDecimalHours(clientTotalSeconds, 2)} ({formatHoursMinutes(clientTotalSeconds)})
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
+                <div>Created: {formatTimestamp(resolvedClient.createdAt)}</div>
+                <div>Updated: {formatTimestamp(resolvedClient.updatedAt)}</div>
+              </div>
+            </div>
+          )}
+
+          {resolvedClient && isEditing && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Client Name
+                </label>
+                <input
+                  type="text"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Time Zone (UTC Offset or IANA)
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setClientTz((prev) => stepTimeZoneByHours(prev, -1))}
+                    className="px-3 py-2.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-[14px] text-slate-100 font-medium tabular-nums"
+                  >
+                    -1h
+                  </button>
+                  <select
+                    value={clientTz}
+                    onChange={(e) => setClientTz(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="">Not set</option>
+                    {clientTz &&
+                      !CLIENT_TIME_ZONE_OPTIONS.some((opt) => opt.value === clientTz) && (
+                        <option value={clientTz}>{clientTz}</option>
+                      )}
+                    {CLIENT_TIME_ZONE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setClientTz((prev) => stepTimeZoneByHours(prev, 1))}
+                    className="px-3 py-2.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-[14px] text-slate-100 font-medium tabular-nums"
+                  >
+                    +1h
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Weekly Hour Cap (optional)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={168}
+                  step="0.5"
+                  value={clientCap}
+                  onChange={(e) => setClientCap(e.target.value)}
+                  placeholder="e.g. 20"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ================= PROJECT ================= */}
+          {resolvedProject && !isEditing && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-3">
+                <span
+                  className="w-3.5 h-3.5 rounded-full mt-1.5 shrink-0"
+                  style={{ backgroundColor: resolvedProject.color }}
+                />
+                <div className="min-w-0">
+                  <div className="text-[20px] font-semibold text-slate-100 break-words">
+                    {resolvedProject.name}
+                  </div>
+                  <div className="mt-0.5 text-[14px] text-slate-300">
+                    Client: {resolvedProject.client || 'Unassigned'} · Status:{' '}
+                    <span className="capitalize">{resolvedProject.status}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Logged Hours & Tasks</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {formatDecimalHours(projectTotalSeconds, 2)} logged · {projectOpenTasksCount} open to-do
+                    {projectOpenTasksCount === 1 ? '' : 's'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Billing & Budget</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {resolvedProject.billingType === 'fixed'
+                      ? `Fixed $${resolvedProject.fixedAmount.toLocaleString()}`
+                      : `$${resolvedProject.hourlyRate}/hr`}
+                    {resolvedProject.budgetHours > 0 ? ` · ${resolvedProject.budgetHours}h budget` : ''}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Weekly Hour Cap</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {resolvedProject.weeklyHourCap ? `${resolvedProject.weeklyHourCap}h / week` : 'None'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Deadline</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {resolvedProject.deadline ? formatShortDate(resolvedProject.deadline) : 'No deadline'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Window Match Keywords */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                <div className="flex items-center gap-1.5 text-[12.5px] text-slate-400">
+                  <Tag className="w-3.5 h-3.5 text-blue-400" />
+                  Window Match Keywords (Auto-Display Tracker)
+                </div>
+                {resolvedProject.matchKeywords && resolvedProject.matchKeywords.length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {resolvedProject.matchKeywords.map((kw) => (
+                      <span
+                        key={kw}
+                        className="px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 text-[12.5px] text-slate-200"
+                      >
+                        {kw}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-1.5 text-[14px] text-slate-400">
+                    Matching project name only (&ldquo;{resolvedProject.name}&rdquo;). Edit to add comma-separated keywords like Revit file names or client codes.
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
+                <div>Last Activity: {formatTimestamp(resolvedProject.lastActivityAt)}</div>
+                <div>Created: {formatTimestamp(resolvedProject.createdAt)}</div>
+                <div>Updated: {formatTimestamp(resolvedProject.updatedAt)}</div>
+              </div>
+            </div>
+          )}
+
+          {resolvedProject && isEditing && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Project Name
+                  </label>
+                  <input
+                    type="text"
+                    value={projName}
+                    onChange={(e) => setProjName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Client
+                  </label>
+                  <select
+                    value={projClientId}
+                    onChange={(e) => {
+                      setProjClientId(e.target.value);
+                      const found = clients.find((c) => c.id === e.target.value);
+                      if (found) setProjClientName(found.name);
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                        {c.archived ? ' (Archived)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Window Match Keywords (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={projKeywords}
+                  onChange={(e) => setProjKeywords(e.target.value)}
+                  placeholder="e.g. Meridian, LTHW, Revit, Level 2"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[12.5px] text-slate-400">
+                  Matches any visible window title across your displays (in addition to the project name).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Billing Type
+                  </label>
+                  <select
+                    value={projBillingType}
+                    onChange={(e) => setProjBillingType(e.target.value as BillingType)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="hourly">Hourly</option>
+                    <option value="fixed">Fixed Price</option>
+                  </select>
+                </div>
+                {projBillingType === 'hourly' ? (
+                  <div>
+                    <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                      Hourly Rate (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      value={projRate}
+                      onChange={(e) => setProjRate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                      Fixed Amount (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="10"
+                      value={projFixed}
+                      onChange={(e) => setProjFixed(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Budget Hours
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.5"
+                    value={projBudget}
+                    onChange={(e) => setProjBudget(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Weekly Hour Cap
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={168}
+                    step="0.5"
+                    value={projWeeklyCap}
+                    onChange={(e) => setProjWeeklyCap(e.target.value)}
+                    placeholder="Optional (e.g. 20)"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Deadline
+                  </label>
+                  <input
+                    type="date"
+                    value={projDeadline}
+                    onChange={(e) => setProjDeadline(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Project Color
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {PROJECT_PALETTE.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setProjColor(c)}
+                      className={`w-7 h-7 rounded-full border-2 transition-transform ${
+                        projColor === c ? 'border-white scale-110' : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TASK ================= */}
+          {resolvedTask && !isEditing && (
+            <div className="space-y-4">
+              <div>
+                <div className="text-[12.5px] text-slate-400">
+                  {taskProject ? `${taskProject.client} · ${taskProject.name}` : 'Unassigned Project'}
+                </div>
+                <div className="mt-1 text-[19px] font-semibold text-slate-100 break-words">
+                  {resolvedTask.title}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Status</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 capitalize">
+                    {resolvedTask.status.replace('_', ' ')}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Priority</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 capitalize">
+                    {resolvedTask.priority}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Logged / Est.</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {formatHoursMinutes(taskLoggedSeconds)}
+                    {resolvedTask.estimatedMinutes > 0
+                      ? ` / ${formatHoursMinutes(resolvedTask.estimatedMinutes * 60)}`
+                      : ''}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Billing & Due</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {resolvedTask.billable !== false ? 'Billable' : 'Non-billable'}
+                    {resolvedTask.dueDate ? ` · ${formatShortDate(resolvedTask.dueDate)}` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                <div className="text-[12.5px] text-slate-400">Notes</div>
+                <p className="mt-1.5 text-[14px] text-slate-200 leading-[1.55] whitespace-pre-wrap">
+                  {resolvedTask.notes?.trim() || 'No notes added for this to-do.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
+                <div>Created: {formatTimestamp(resolvedTask.createdAt)}</div>
+                <div>Completed: {formatTimestamp(resolvedTask.completedAt)}</div>
+                <div>Updated: {formatTimestamp(resolvedTask.updatedAt)}</div>
+              </div>
+            </div>
+          )}
+
+          {resolvedTask && isEditing && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Task Title
+                </label>
+                <input
+                  type="text"
+                  value={taskTitle}
+                  onChange={(e) => setTaskTitle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Project
+                  </label>
+                  <select
+                    value={taskProjectId}
+                    onChange={(e) => setTaskProjectId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.client} · {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Status
+                  </label>
+                  <select
+                    value={taskStatus}
+                    onChange={(e) => setTaskStatus(e.target.value as TaskStatus)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="todo">To Do</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="done">Done</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Priority
+                  </label>
+                  <select
+                    value={taskPriority}
+                    onChange={(e) => setTaskPriority(e.target.value as TaskPriority)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Estimate (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={taskEstMin}
+                    onChange={(e) => setTaskEstMin(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Due Date
+                  </label>
+                  <input
+                    type="date"
+                    value={taskDueDate}
+                    onChange={(e) => setTaskDueDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2.5 text-[14px] text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={taskBillable}
+                  onChange={(e) => setTaskBillable(e.target.checked)}
+                  className="rounded border-slate-600 bg-slate-950 text-blue-600 focus:ring-blue-500"
+                />
+                Billable to client
+              </label>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Notes
+                </label>
+                <textarea
+                  rows={4}
+                  value={taskNotes}
+                  onChange={(e) => setTaskNotes(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] leading-[1.55] text-slate-100 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ================= TIME ENTRY ================= */}
+          {resolvedEntry && !isEditing && (
+            <div className="space-y-4">
+              <div>
+                <div className="text-[12.5px] text-slate-400">
+                  {entryProject ? `${entryProject.client} · ${entryProject.name}` : 'Unknown Project'}
+                  {entryTask ? ` › ${entryTask.title}` : ''}
+                </div>
+                <div className="mt-1 text-[18px] font-semibold text-slate-100 break-words">
+                  {resolvedEntry.description || 'Focused work session'}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Duration</div>
+                  <div className="mt-1 text-[15px] font-semibold text-slate-100 tabular-nums">
+                    {formatHoursMinutes(resolvedEntry.durationSeconds)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Date</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {formatShortDate(resolvedEntry.dateKey)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Time Range</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {formatTimeRange(resolvedEntry.startTime, resolvedEntry.endTime)}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Category & Billing</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100">
+                    {WORK_TYPE_META[resolvedEntry.workType].shortLabel} ·{' '}
+                    {resolvedEntry.billable ? 'Billable' : 'Non-billable'}
+                  </div>
+                </div>
+              </div>
+
+              {resolvedEntry.activity && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Recorded Activity Metrics</div>
+                  <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-3 text-[14px] text-slate-200 tabular-nums">
+                    <div>Moves: {resolvedEntry.activity.mouseMoves.toLocaleString()}</div>
+                    <div>Clicks: {resolvedEntry.activity.mouseClicks.toLocaleString()}</div>
+                    <div>Keys: {resolvedEntry.activity.keyPresses.toLocaleString()}</div>
+                    <div>
+                      Active:{' '}
+                      {resolvedEntry.durationSeconds > 0
+                        ? `${Math.min(
+                            100,
+                            Math.round(
+                              (resolvedEntry.activity.activeSeconds / resolvedEntry.durationSeconds) *
+                                100
+                            )
+                          )}%`
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
+                <div>Created: {formatTimestamp(resolvedEntry.createdAt)}</div>
+                <div>Updated: {formatTimestamp(resolvedEntry.updatedAt)}</div>
+              </div>
+            </div>
+          )}
+
+          {resolvedEntry && isEditing && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Session Description
+                </label>
+                <input
+                  type="text"
+                  value={entryDesc}
+                  onChange={(e) => setEntryDesc(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Project
+                  </label>
+                  <select
+                    value={entryProjectId}
+                    onChange={(e) => {
+                      setEntryProjectId(e.target.value);
+                      setEntryTaskId('');
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.client} · {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Linked To-Do
+                  </label>
+                  <select
+                    value={entryTaskId}
+                    onChange={(e) => setEntryTaskId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="">General / Unassigned</option>
+                    {projectTasksForEntryEdit.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={entryDateKey}
+                    onChange={(e) => setEntryDateKey(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Start Time
+                  </label>
+                  <input
+                    type="time"
+                    value={entryStartClock}
+                    onChange={(e) => setEntryStartClock(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Duration (minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={entryDurationMin}
+                    onChange={(e) => setEntryDurationMin(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Work Category
+                  </label>
+                  <select
+                    value={entryWorkType}
+                    onChange={(e) => setEntryWorkType(e.target.value as WorkType)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {(Object.keys(WORK_TYPE_META) as WorkType[]).map((wt) => (
+                      <option key={wt} value={wt}>
+                        {WORK_TYPE_META[wt].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <label className="inline-flex items-center gap-2.5 text-[14px] text-slate-200 cursor-pointer pt-5">
+                  <input
+                    type="checkbox"
+                    checked={entryBillable}
+                    onChange={(e) => setEntryBillable(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-950 text-blue-600 focus:ring-blue-500"
+                  />
+                  Billable session
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* ================= FINANCE ENTRY ================= */}
+          {resolvedTx && !isEditing && (
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[12.5px] text-slate-400">
+                    {resolvedTx.bank} · {resolvedTx.source === 'imap' ? 'Bank Email' : 'Manual Entry'} · ID: {resolvedTx.transactionId}
+                  </div>
+                  <div className="mt-1 text-[19px] font-semibold text-slate-100 break-words">
+                    {resolvedTx.description}
+                  </div>
+                </div>
+                <div
+                  className={`text-[20px] font-semibold tabular-nums shrink-0 ${
+                    resolvedTx.type === 'Credit'
+                      ? 'text-emerald-400'
+                      : resolvedTx.type === 'Transfer'
+                        ? 'text-slate-300'
+                        : 'text-rose-400'
+                  }`}
+                >
+                  {resolvedTx.type === 'Credit' ? '+' : resolvedTx.type === 'Debit' ? '-' : ''}
+                  {formatBdt(resolvedTx.amount, true)}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400 flex items-center gap-1">
+                    <Calendar className="w-3.5 h-3.5" /> Date
+                  </div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                    {resolvedTx.date}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Bank</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100">{resolvedTx.bank}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Type</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100">{resolvedTx.type}</div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="text-[12.5px] text-slate-400">Category</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100">{resolvedTx.category}</div>
+                </div>
+              </div>
+
+              {resolvedTx.splits && resolvedTx.splits.length > 0 && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between text-[12.5px] text-slate-400">
+                    <span>Expense Breakdown Splits ({resolvedTx.splits.length})</span>
+                    <span className="tabular-nums">
+                      Allocated:{' '}
+                      {formatBdt(
+                        resolvedTx.splits.reduce((s, sp) => s + sp.amount, 0),
+                        true
+                      )}
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {resolvedTx.splits.map((sp) => (
+                      <div
+                        key={sp.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-md bg-slate-900 border border-slate-800 text-[14px]"
+                      >
+                        <div className="min-w-0 truncate text-slate-200">{sp.description}</div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className="text-[12.5px] text-slate-400">{sp.category}</span>
+                          <span className="font-medium text-slate-100 tabular-nums">
+                            {formatBdt(sp.amount, true)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
+                <div>Created: {formatTimestamp(resolvedTx.createdAt)}</div>
+                <div>Updated: {formatTimestamp(resolvedTx.updatedAt)}</div>
+              </div>
+            </div>
+          )}
+
+          {resolvedTx && isEditing && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Description
+                </label>
+                <input
+                  type="text"
+                  value={txDesc}
+                  onChange={(e) => setTxDesc(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={txDate}
+                    onChange={(e) => setTxDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Bank
+                  </label>
+                  <select
+                    value={txBank}
+                    onChange={(e) => setTxBank(e.target.value as BdtBankName)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {ALL_BDT_BANKS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Amount (BDT)
+                  </label>
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Type
+                  </label>
+                  <select
+                    value={txType}
+                    onChange={(e) => setTxType(e.target.value as BdtTransactionType)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="Debit">Debit</option>
+                    <option value="Credit">Credit</option>
+                    <option value="Transfer">Transfer</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Category
+                  </label>
+                  <select
+                    value={txCategory}
+                    onChange={(e) => setTxCategory(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    {ALL_BDT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Transaction ID
+                  </label>
+                  <input
+                    type="text"
+                    value={txIdField}
+                    onChange={(e) => setTxIdField(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Expense Breakdown Splits Editor */}
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-[14px] font-medium text-slate-200">
+                    Expense Breakdown Splits
+                  </span>
+                  <span className="text-[12.5px] text-slate-400 tabular-nums">
+                    Split total:{' '}
+                    {formatBdt(
+                      txSplits.reduce((sum, sp) => sum + (Number(sp.amount) || 0), 0),
+                      true
+                    )}
+                  </span>
+                </div>
+
+                {txSplits.length > 0 && (
+                  <div className="space-y-2">
+                    {txSplits.map((sp, idx) => (
+                      <div key={sp.id} className="grid grid-cols-12 gap-2 items-center">
+                        <input
+                          type="text"
+                          value={sp.description}
+                          onChange={(e) =>
+                            setTxSplits((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, description: e.target.value } : row
+                              )
+                            )
+                          }
+                          className="col-span-5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[14px] text-slate-100"
+                          placeholder="Item"
+                        />
+                        <select
+                          value={sp.category}
+                          onChange={(e) =>
+                            setTxSplits((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, category: e.target.value } : row
+                              )
+                            )
+                          }
+                          className="col-span-3 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-[14px] text-slate-100"
+                        >
+                          {ALL_BDT_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min={0.01}
+                          step="any"
+                          value={sp.amount}
+                          onChange={(e) =>
+                            setTxSplits((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, amount: Number(e.target.value) || 0 } : row
+                              )
+                            )
+                          }
+                          className="col-span-3 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[14px] text-slate-100 tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTxSplits((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="col-span-1 p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-slate-800 flex items-center justify-center"
+                          title="Remove split item"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-12 gap-2 items-center pt-2 border-t border-slate-800/80">
+                  <input
+                    type="text"
+                    value={newSplitDesc}
+                    onChange={(e) => setNewSplitDesc(e.target.value)}
+                    placeholder="Add split item..."
+                    className="col-span-5 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[14px] text-slate-100"
+                  />
+                  <select
+                    value={newSplitCat}
+                    onChange={(e) => setNewSplitCat(e.target.value)}
+                    className="col-span-3 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-[14px] text-slate-100"
+                  >
+                    {ALL_BDT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    value={newSplitAmt}
+                    onChange={(e) => setNewSplitAmt(e.target.value)}
+                    placeholder="BDT"
+                    className="col-span-3 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[14px] text-slate-100 tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddSplitInEdit}
+                    className="col-span-1 p-1.5 rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center"
+                    title="Add breakdown item"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </form>
+
+        {/* Footer Action Bar */}
+        <div className="px-6 py-4 border-t border-slate-800 bg-slate-950/60">
+          {confirmingDelete ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-[14px] text-rose-200">
+                Permanently delete this {kindMeta.label.replace(' Details', '').toLowerCase()}? This cannot be undone.
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setConfirmingDelete(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-700 text-[14px] font-medium text-slate-200 hover:bg-slate-800 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleConfirmDelete}
+                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-[14px] font-medium text-white transition-colors"
+                >
+                  {saving ? 'Deleting...' : 'Confirm Delete'}
+                </button>
+              </div>
+            </div>
+          ) : isEditing ? (
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setIsEditing(false);
+                  setErrorMsg('');
+                }}
+                className="px-4 py-2 rounded-lg border border-slate-700 text-[14px] font-medium text-slate-200 hover:bg-slate-800 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="cadence-item-details-form"
+                disabled={saving}
+                className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-[14px] font-medium text-white transition-colors"
+              >
+                {saving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleEnterEdit}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-[14px] font-medium text-white transition-colors"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Edit
+                </button>
+                {!isProtectedMisc && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleToggleArchive}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-700 text-[14px] font-medium text-slate-200 hover:bg-slate-800 transition-colors"
+                  >
+                    {isArchived ? (
+                      <>
+                        <ArchiveRestore className="w-4 h-4 text-emerald-400" />
+                        Unarchive
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="w-4 h-4 text-amber-400" />
+                        Archive
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {!isProtectedMisc && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setConfirmingDelete(true)}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-rose-800/70 text-[14px] font-medium text-rose-300 hover:bg-rose-950/60 transition-colors"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

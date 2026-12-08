@@ -60,6 +60,30 @@ export const PROJECT_PALETTE = [
   '#475569', // Slate
 ] as const;
 
+export const SYSTEM_MISC_CLIENT_ID = 'client_system_misc';
+export const SYSTEM_MISC_PROJECT_ID = 'proj_system_misc';
+export const GENERAL_PROJECT_WORK_TITLE = 'General Project Work';
+
+export type InspectableEntity =
+  | { kind: 'client'; id: string }
+  | { kind: 'project'; id: string }
+  | { kind: 'task'; id: string }
+  | { kind: 'timeEntry'; id: string }
+  | { kind: 'financeEntry'; id: string };
+
+export interface AutoTrackerLiveStatus {
+  enabled: boolean;
+  mode: 'off' | 'idle_paused' | 'tracking_project' | 'tracking_misc' | 'waiting' | 'manual';
+  projectId: string | null;
+  projectName: string;
+  taskTitle: string;
+  matchedWindowTitle: string;
+  matchedKeyword: string;
+  pendingProjectName: string | null;
+  pendingSwitchRemainingSec: number;
+  idleSeconds: number;
+}
+
 export interface UserSettings {
   id: string;
   userId: string;
@@ -76,6 +100,7 @@ export interface UserSettings {
   jsonBackupFileName: string; // Default JSON backup filename (supports {date})
   jsonAutoSyncEnabled: boolean; // Automatically pull/push JSON backup changes
   autoPauseIdleEnabled?: boolean; // 1-minute system-wide idle auto-pause (default true)
+  autoDisplayTrackingEnabled?: boolean; // Full-display window auto-time tracker (default true)
   createdAt?: string;
   updatedAt?: string;
 }
@@ -86,6 +111,7 @@ export interface Client {
   name: string;
   timeZone?: string; // Optional IANA time zone (e.g., America/Chicago)
   weeklyHourCap?: number; // Optional weekly cap in hours across client projects
+  archived?: boolean;
   sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -103,6 +129,8 @@ export interface Project {
   fixedAmount: number;
   budgetHours: number;
   weeklyHourCap?: number; // Optional weekly cap in hours (e.g., 20)
+  matchKeywords?: string[]; // Optional comma-separated window title keywords for auto-tracking
+  isSystemMisc?: boolean; // True for the built-in system Misc fallback project
   lastActivityAt?: string; // ISO timestamp of latest logged session or email reply
   deadline?: string; // YYYY-MM-DD or ''
   status: ProjectStatus;
@@ -123,6 +151,7 @@ export interface Task {
   billable?: boolean;
   dueDate: string; // YYYY-MM-DD or ''
   completedAt: string; // ISO string or ''
+  archived?: boolean;
   sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;
@@ -148,6 +177,7 @@ export interface TimeEntry {
   startTime: string; // ISO string
   endTime: string; // ISO string
   durationSeconds: number;
+  archived?: boolean;
   activity?: ActivityMetrics;
   createdAt?: string;
   updatedAt?: string;
@@ -164,6 +194,7 @@ export interface ActiveTimer {
   mode: TimerMode;
   isPaused: boolean;
   autoPausedIdle?: boolean; // True only when paused automatically by 1m idle detection
+  autoTracked?: boolean; // True when started/managed by Full-Display Auto-Tracker
   startedAtMs: number;
   accumulatedSeconds: number;
   activity?: ActivityMetrics;
