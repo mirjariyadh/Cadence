@@ -17,8 +17,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cpu,
   DollarSign,
   Landmark,
+  Laptop,
   Pencil,
   PiggyBank,
   Plus,
@@ -27,6 +29,7 @@ import {
   Settings2,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   Bar,
@@ -66,7 +69,14 @@ import {
   type CategoryBudgets,
   type FinanceTimeframe,
 } from '../lib/financeService';
-import type { InspectableEntity } from '../types/models';
+import {
+  DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
+  ENERGY_DATA_UPDATED_EVENT,
+  formatKwh,
+  getStoredDailyEnergyLogs,
+  summarizeEnergyForPeriod,
+} from '../lib/energyService';
+import type { DailyEnergyLog, InspectableEntity } from '../types/models';
 
 interface FinanceViewProps {
   onOpenSettings: () => void;
@@ -94,13 +104,16 @@ function getTodayKey(): string {
 }
 
 export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps) {
-  const { projects, clients, timeEntries, settings } = useWorkspace();
+  const { projects, clients, timeEntries, settings, deviceId, livePowerTelemetry } = useWorkspace();
 
   const [currencyTab, setCurrencyTab] = useState<FinanceCurrencySubView>('bdt');
 
   // BDT State
   const [transactions, setTransactions] = useState<BdtTransaction[]>(() =>
     getStoredBdtTransactions()
+  );
+  const [dailyEnergyLogs, setDailyEnergyLogs] = useState<DailyEnergyLog[]>(() =>
+    getStoredDailyEnergyLogs()
   );
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudgets>(() =>
     getStoredCategoryBudgets()
@@ -155,6 +168,7 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
 
   const refreshFromStorage = useCallback(() => {
     setTransactions(getStoredBdtTransactions());
+    setDailyEnergyLogs(getStoredDailyEnergyLogs());
     setCategoryBudgets(getStoredCategoryBudgets());
     setLastSyncAt(getLastBankEmailSyncAt());
   }, []);
@@ -168,12 +182,15 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
 
   useEffect(() => {
     const onData = () => refreshFromStorage();
+    const onEnergy = () => setDailyEnergyLogs(getStoredDailyEnergyLogs());
     const onSettings = () => refreshSettings();
     window.addEventListener(FINANCE_DATA_UPDATED_EVENT, onData);
+    window.addEventListener(ENERGY_DATA_UPDATED_EVENT, onEnergy);
     window.addEventListener(FINANCE_SETTINGS_UPDATED_EVENT, onSettings);
     window.addEventListener('cadence:email-settings-updated', onSettings);
     return () => {
       window.removeEventListener(FINANCE_DATA_UPDATED_EVENT, onData);
+      window.removeEventListener(ENERGY_DATA_UPDATED_EVENT, onEnergy);
       window.removeEventListener(FINANCE_SETTINGS_UPDATED_EVENT, onSettings);
       window.removeEventListener('cadence:email-settings-updated', onSettings);
     };
@@ -250,6 +267,12 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
       return tx.date.startsWith(activePeriodKey);
     });
   }, [activeTransactions, timeframe, activePeriodKey]);
+
+  const electricityRate = settings.electricityRateBdtPerKwh ?? DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH;
+  const periodEnergy = useMemo(
+    () => summarizeEnergyForPeriod(dailyEnergyLogs, activePeriodKey, electricityRate),
+    [dailyEnergyLogs, activePeriodKey, electricityRate]
+  );
 
   const bdtTotals = useMemo(() => {
     let totalCredit = 0;
@@ -1039,6 +1062,126 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
                 );
               })}
             </div>
+          </div>
+
+          {/* Workstation Energy & Electricity Cost (Combined Desktop PC + Laptop) */}
+          <div className="p-5 rounded-xl bg-white dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.07] space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>Workstation Energy &amp; Electricity Estimate</span>
+                </h2>
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Combined kWh across all synced workstations ({activePeriodLabel}) at{' '}
+                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    ৳{electricityRate}/kWh
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {livePowerTelemetry && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12.5px] font-mono tabular-nums bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                    <Zap className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {livePowerTelemetry.watts.toFixed(1)}W · {livePowerTelemetry.label}
+                    </span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[12.5px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 border border-slate-200 dark:border-white/[0.1] rounded-md transition-colors whitespace-nowrap"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Power Profile</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-lg bg-slate-50/70 dark:bg-white/[0.025] border border-slate-200/70 dark:border-white/[0.06]">
+                <p className="text-[12px] uppercase tracking-wide text-slate-400 dark:text-slate-400">
+                  Combined Energy
+                </p>
+                <p className="mt-1 text-lg font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {formatKwh(periodEnergy.totalKwh)}
+                </p>
+                <p className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {periodEnergy.deviceCount > 0
+                    ? `${periodEnergy.deviceCount} active machine${periodEnergy.deviceCount === 1 ? '' : 's'}`
+                    : `This device: ${deviceId}`}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-slate-50/70 dark:bg-white/[0.025] border border-slate-200/70 dark:border-white/[0.06]">
+                <p className="text-[12px] uppercase tracking-wide text-slate-400 dark:text-slate-400">
+                  Est. Electricity Cost
+                </p>
+                <p className="mt-1 text-lg font-mono font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                  {formatBdt(periodEnergy.totalCostBdt)}
+                </p>
+                <p className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {(periodEnergy.totalActiveSeconds / 3600).toFixed(1)}h tracked power runtime
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-slate-50/70 dark:bg-white/[0.025] border border-slate-200/70 dark:border-white/[0.06]">
+                <p className="text-[12px] uppercase tracking-wide text-slate-400 dark:text-slate-400">
+                  Current Workstation
+                </p>
+                <p className="mt-1 text-sm font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {deviceId}
+                </p>
+                <p className="mt-1 text-[12px] text-slate-500 dark:text-slate-400 truncate">
+                  {livePowerTelemetry
+                    ? `${livePowerTelemetry.deviceType === 'laptop' ? 'Laptop' : 'Desktop PC'} · CPU ${livePowerTelemetry.cpuLoadPercent}%`
+                    : 'Auto-detected on Desktop app'}
+                </p>
+              </div>
+            </div>
+
+            {periodEnergy.byDevice.length > 0 ? (
+              <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06] rounded-lg border border-slate-200/70 dark:border-white/[0.06] overflow-hidden">
+                {periodEnergy.byDevice.map((dev) => (
+                  <div
+                    key={dev.deviceId}
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12.5px] bg-slate-50/40 dark:bg-white/[0.015]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {dev.deviceType === 'laptop' ? (
+                        <Laptop className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                      ) : (
+                        <Cpu className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      )}
+                      <span className="font-mono font-medium text-slate-900 dark:text-slate-100 truncate">
+                        {dev.deviceId}
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {dev.lastSourceLabel}
+                        {dev.avgWatts > 0 ? ` · avg ${dev.avgWatts.toFixed(0)}W` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {dev.sharePercent}%
+                      </span>
+                      <span className="font-medium text-slate-900 dark:text-slate-100">
+                        {formatKwh(dev.kwh)}
+                      </span>
+                      <span className="text-amber-600 dark:text-amber-400 font-medium">
+                        {formatBdt(dev.costBdt)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                No workstation energy samples recorded for {activePeriodLabel} yet. Power draw is logged automatically every 5 seconds in the Cadence Desktop app and merged per machine via Auto Sync JSON.
+              </p>
+            )}
           </div>
 
           {/* Visual Charts Row: Cashflow + Category Spending */}

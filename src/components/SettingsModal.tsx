@@ -3,11 +3,13 @@ import type { User } from 'firebase/auth';
 import {
   CloudDownload,
   CloudUpload,
+  Cpu,
   Download,
   Eye,
   EyeOff,
   FolderOpen,
   KeyRound,
+  Laptop,
   LogOut,
   Mail,
   Monitor,
@@ -18,9 +20,20 @@ import {
   Upload,
   Volume2,
   X,
+  Zap,
 } from 'lucide-react';
 import { useTheme, type ThemePreference } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  areBackupJsonContentsEquivalent,
+  extractBackupUpdatedAt,
+} from '../lib/aiBackupSync';
+import {
+  DEFAULT_DESKTOP_IDLE_WATTS,
+  DEFAULT_DESKTOP_MAX_WATTS,
+  DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
+  setLastPulledBackupUpdatedAt,
+} from '../lib/energyService';
 import {
   BACKUP_FILENAME,
   connectGoogleDrive,
@@ -93,13 +106,26 @@ function formatModifiedTime(iso?: string): string {
 
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const { theme, setTheme } = useTheme();
-  const { settings, updateSettings, exportWorkspaceJson, importWorkspaceJson } = useWorkspace();
+  const {
+    settings,
+    deviceId,
+    livePowerTelemetry,
+    updateSettings,
+    exportWorkspaceJson,
+    importWorkspaceJson,
+    mergeWorkspaceBackupJson,
+  } = useWorkspace();
 
   const [displayName, setDisplayName] = useState('');
   const [weeklyTargetHours, setWeeklyTargetHours] = useState('40');
   const [dailyTargetHours, setDailyTargetHours] = useState('8');
   const [defaultHourlyRate, setDefaultHourlyRate] = useState('95');
   const [workweekStart, setWorkweekStart] = useState<WorkweekStart>('monday');
+  const [desktopIdleWatts, setDesktopIdleWatts] = useState(String(DEFAULT_DESKTOP_IDLE_WATTS));
+  const [desktopMaxWatts, setDesktopMaxWatts] = useState(String(DEFAULT_DESKTOP_MAX_WATTS));
+  const [electricityRateBdtPerKwh, setElectricityRateBdtPerKwh] = useState(
+    String(DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH)
+  );
   const [notificationSoundEnabled, setNotificationSoundEnabled] = useState(true);
   const [notificationSoundPreset, setNotificationSoundPreset] =
     useState<NotificationSoundPreset>('chime');
@@ -172,6 +198,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setDailyTargetHours(String(settings.dailyTargetHours));
     setDefaultHourlyRate(String(settings.defaultHourlyRate));
     setWorkweekStart(settings.workweekStart);
+    setDesktopIdleWatts(String(settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS));
+    setDesktopMaxWatts(String(settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS));
+    setElectricityRateBdtPerKwh(
+      String(settings.electricityRateBdtPerKwh ?? DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH)
+    );
     setNotificationSoundEnabled(settings.notificationSoundEnabled);
     setNotificationSoundPreset(settings.notificationSoundPreset);
     setNotificationVolume(settings.notificationVolume);
@@ -225,20 +256,34 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     overridePath?: string,
     overrideFileName?: string,
     overrideAutoSync?: boolean
-  ) => ({
-    displayName: displayName.trim() || 'Personal Workspace',
-    weeklyTargetHours: Number(weeklyTargetHours) || 40,
-    dailyTargetHours: Number(dailyTargetHours) || 8,
-    defaultHourlyRate: Number(defaultHourlyRate) || 0,
-    workweekStart,
-    notificationSoundEnabled,
-    notificationSoundPreset,
-    notificationVolume,
-    reminderIntervalMinutes,
-    jsonBackupPath: cleanBackupPath(overridePath ?? jsonBackupPath),
-    jsonBackupFileName: cleanBackupFileNameTemplate(overrideFileName ?? jsonBackupFileName),
-    jsonAutoSyncEnabled: overrideAutoSync ?? jsonAutoSyncEnabled,
-  });
+  ) => {
+    const parsedIdle = Math.max(10, Math.min(400, Math.round(Number(desktopIdleWatts) || DEFAULT_DESKTOP_IDLE_WATTS)));
+    const parsedMax = Math.max(
+      parsedIdle + 10,
+      Math.min(1500, Math.round(Number(desktopMaxWatts) || DEFAULT_DESKTOP_MAX_WATTS))
+    );
+    const parsedRate = Math.max(
+      0,
+      Math.min(500, Math.round((Number(electricityRateBdtPerKwh) || DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH) * 100) / 100)
+    );
+    return {
+      displayName: displayName.trim() || 'Personal Workspace',
+      weeklyTargetHours: Number(weeklyTargetHours) || 40,
+      dailyTargetHours: Number(dailyTargetHours) || 8,
+      defaultHourlyRate: Number(defaultHourlyRate) || 0,
+      workweekStart,
+      desktopIdleWatts: parsedIdle,
+      desktopMaxWatts: parsedMax,
+      electricityRateBdtPerKwh: parsedRate,
+      notificationSoundEnabled,
+      notificationSoundPreset,
+      notificationVolume,
+      reminderIntervalMinutes,
+      jsonBackupPath: cleanBackupPath(overridePath ?? jsonBackupPath),
+      jsonBackupFileName: cleanBackupFileNameTemplate(overrideFileName ?? jsonBackupFileName),
+      jsonAutoSyncEnabled: overrideAutoSync ?? jsonAutoSyncEnabled,
+    };
+  };
 
   const handleToggleAutoSync = async () => {
     const next = !jsonAutoSyncEnabled;
@@ -518,12 +563,48 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setDriveBusy(true);
     setDriveNotice(null);
     try {
-      const json = exportWorkspaceJson();
-      const saved = await saveBackupToDrive(json, driveFile?.id);
+      // Check the latest Drive file first so dual-device work (Laptop + Desktop PC) merges safely before upload
+      const latestFile = (await findDriveBackupFile()) || driveFile;
+      let payloadToUpload = exportWorkspaceJson();
+      let pulledChanges = 0;
+      let remoteDeviceId = '';
+
+      if (latestFile?.id) {
+        const remoteText = await downloadDriveBackup(latestFile.id);
+        const mergeResult = mergeWorkspaceBackupJson(remoteText, 'drive');
+        pulledChanges = mergeResult.pulledChanges;
+        remoteDeviceId = mergeResult.remoteDeviceId;
+
+        if (areBackupJsonContentsEquivalent(remoteText, mergeResult.mergedJson)) {
+          setDriveFile(latestFile);
+          setDriveNotice({
+            type: 'ok',
+            text:
+              pulledChanges > 0
+                ? `Pulled & merged ${pulledChanges} update${pulledChanges === 1 ? '' : 's'}${remoteDeviceId ? ` from ${remoteDeviceId}` : ''} — Google Drive is already up to date.`
+                : `Google Drive "${latestFile.name}" is already up to date.`,
+          });
+          return;
+        }
+        payloadToUpload = mergeResult.mergedJson;
+      }
+
+      const saved = await saveBackupToDrive(payloadToUpload, latestFile?.id);
       setDriveFile(saved);
+      let uploadedUpdatedAt = saved.modifiedTime || new Date().toISOString();
+      try {
+        const parsedUploaded = JSON.parse(payloadToUpload) as Record<string, unknown>;
+        uploadedUpdatedAt = extractBackupUpdatedAt(parsedUploaded) || uploadedUpdatedAt;
+      } catch {
+        // Keep Drive modifiedTime fallback
+      }
+      setLastPulledBackupUpdatedAt('drive', uploadedUpdatedAt);
       setDriveNotice({
         type: 'ok',
-        text: `Saved "${saved.name}" to Google Drive (${formatModifiedTime(saved.modifiedTime)}).`,
+        text:
+          pulledChanges > 0
+            ? `Merged ${pulledChanges} update${pulledChanges === 1 ? '' : 's'}${remoteDeviceId ? ` from ${remoteDeviceId}` : ''} & synced "${saved.name}" to Google Drive (${formatModifiedTime(saved.modifiedTime)}).`
+            : `Synced "${saved.name}" to Google Drive (${formatModifiedTime(saved.modifiedTime)}).`,
       });
     } catch (err) {
       if (isDriveTokenExpiredError(err)) {
@@ -532,7 +613,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       }
       setDriveNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Failed to save backup to Google Drive.',
+        text: err instanceof Error ? err.message : 'Failed to sync backup with Google Drive.',
       });
     } finally {
       setDriveBusy(false);
@@ -547,6 +628,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     try {
       const jsonText = await downloadDriveBackup(driveFile.id);
       importWorkspaceJson(jsonText);
+      let restoredUpdatedAt = driveFile.modifiedTime || new Date().toISOString();
+      try {
+        const parsedRestored = JSON.parse(jsonText) as Record<string, unknown>;
+        restoredUpdatedAt = extractBackupUpdatedAt(parsedRestored) || restoredUpdatedAt;
+      } catch {
+        // Keep Drive modifiedTime fallback
+      }
+      setLastPulledBackupUpdatedAt('drive', restoredUpdatedAt);
       setDriveNotice({
         type: 'ok',
         text: `Workspace restored from "${driveFile.name}" on Google Drive.`,
@@ -696,6 +785,105 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <option value="monday">Monday</option>
                 <option value="sunday">Sunday</option>
               </select>
+            </div>
+          </div>
+
+          {/* Device Identity & Workstation Power Profile */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span>Device &amp; Power Profile (Dual-PC Sync)</span>
+                </p>
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Auto-detects Laptop battery vs. Desktop PC sensors. Desktop fallback wattage scales smoothly by live CPU load.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-[12.5px]">
+              <div className="flex items-center gap-2 min-w-0">
+                {livePowerTelemetry?.deviceType === 'laptop' ? (
+                  <Laptop className="w-4 h-4 text-blue-500 shrink-0" />
+                ) : (
+                  <Cpu className="w-4 h-4 text-emerald-500 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <span className="font-mono font-medium text-slate-800 dark:text-slate-100 truncate block">
+                    {deviceId}
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {livePowerTelemetry
+                      ? livePowerTelemetry.deviceType === 'laptop'
+                        ? `Laptop · ${livePowerTelemetry.label}${typeof livePowerTelemetry.batteryPercent === 'number' ? ` (${livePowerTelemetry.batteryPercent}%)` : ''}`
+                        : `Workstation Desktop PC · ${livePowerTelemetry.label}`
+                      : 'Web / Preview mode (Desktop app measures live power)'}
+                  </span>
+                </div>
+              </div>
+              {livePowerTelemetry && (
+                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+                  {livePowerTelemetry.watts.toFixed(1)} W · CPU {livePowerTelemetry.cpuLoadPercent}%
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label
+                  htmlFor="settings-desktop-idle-w"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  PC Idle (W)
+                </label>
+                <input
+                  id="settings-desktop-idle-w"
+                  type="number"
+                  min={10}
+                  max={400}
+                  step="5"
+                  value={desktopIdleWatts}
+                  onChange={(e) => setDesktopIdleWatts(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-desktop-max-w"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  PC Full Load (W)
+                </label>
+                <input
+                  id="settings-desktop-max-w"
+                  type="number"
+                  min={30}
+                  max={1500}
+                  step="5"
+                  value={desktopMaxWatts}
+                  onChange={(e) => setDesktopMaxWatts(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-kwh-rate"
+                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Rate (৳/kWh)
+                </label>
+                <input
+                  id="settings-kwh-rate"
+                  type="number"
+                  min={0}
+                  max={500}
+                  step="0.5"
+                  value={electricityRateBdtPerKwh}
+                  onChange={(e) => setElectricityRateBdtPerKwh(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                />
+              </div>
             </div>
           </div>
 
@@ -924,7 +1112,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   <div className="p-3 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg space-y-2.5">
                     <p className="text-[12.5px] text-slate-800 dark:text-slate-100 leading-[1.55]">
                       {pendingConfirm === 'overwrite' &&
-                        `Overwrite "${BACKUP_FILENAME}" in Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with your current workspace data?`}
+                        `Merge "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with this device (${deviceId}) and upload the combined backup?`}
                       {pendingConfirm === 'restore' &&
                         `Replace your current browser workspace with "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)})?`}
                       {pendingConfirm === 'delete' &&
@@ -953,7 +1141,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                         }`}
                       >
                         {pendingConfirm === 'overwrite'
-                          ? 'Confirm Overwrite'
+                          ? 'Merge & Sync'
                           : pendingConfirm === 'restore'
                             ? 'Confirm Restore'
                             : 'Confirm Delete'}
@@ -970,7 +1158,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <CloudUpload className="w-3.5 h-3.5" />
-                    {driveFile ? 'Update Drive Backup' : 'Save to Drive'}
+                    {driveFile ? 'Merge & Sync Drive' : 'Save to Drive'}
                   </button>
 
                   {driveFile && (

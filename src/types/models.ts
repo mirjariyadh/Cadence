@@ -101,6 +101,9 @@ export interface UserSettings {
   jsonAutoSyncEnabled: boolean; // Automatically pull/push JSON backup changes
   autoPauseIdleEnabled?: boolean; // 1-minute system-wide idle auto-pause (default true)
   autoDisplayTrackingEnabled?: boolean; // Full-display window auto-time tracker (default true)
+  desktopIdleWatts?: number; // Configurable Desktop PC base/idle wattage profile (default 65W)
+  desktopMaxWatts?: number; // Configurable Desktop PC full-load wattage profile (default 220W)
+  electricityRateBdtPerKwh?: number; // BDT per kWh for estimated electricity cost (default 10)
   createdAt?: string;
   updatedAt?: string;
 }
@@ -254,6 +257,28 @@ export interface DailyWrapUpCompletedTask {
   projectName: string;
 }
 
+export interface DailyEnergyLog {
+  id: string; // `${dateKey}::${deviceId}`
+  dateKey: string; // YYYY-MM-DD
+  deviceId: string; // os.hostname()
+  deviceType: 'laptop' | 'desktop';
+  kwh: number;
+  activeSeconds: number;
+  avgWatts: number;
+  peakWatts: number;
+  lastWatts: number;
+  lastSourceLabel: string;
+  updatedAt: string;
+}
+
+export interface DailyWrapUpDeviceEnergy {
+  deviceId: string;
+  deviceType: 'laptop' | 'desktop';
+  kwh: number;
+  avgWatts: number;
+  lastSourceLabel?: string;
+}
+
 export interface DailyWrapUpEntry {
   dateKey: string; // YYYY-MM-DD
   totalActiveSeconds: number;
@@ -262,6 +287,9 @@ export interface DailyWrapUpEntry {
   bdtDebitTotal: number;
   bdtCreditTotal: number;
   bdtTxCount: number;
+  energyKwh?: number;
+  energyCostBdt?: number;
+  energyByDevice?: DailyWrapUpDeviceEnergy[];
   summaryLines: string[];
   note?: string;
   savedAt: string;

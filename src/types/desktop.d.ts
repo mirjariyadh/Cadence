@@ -84,9 +84,41 @@ export interface CadenceSyncGmailBankEmailsResult {
   error?: string;
 }
 
+export interface CadenceDesktopPowerTelemetry {
+  deviceId: string;
+  deviceType: 'laptop' | 'desktop';
+  watts: number;
+  label: 'Battery Draw' | 'Charging' | 'AC Load Est.' | 'HW Sensor' | 'PC Est.';
+  source: 'battery_wmi' | 'ac_est' | 'libre_hw_mon' | 'open_hw_mon' | 'desktop_profile';
+  cpuLoadPercent: number;
+  batteryPercent: number | null;
+  isOnAcPower: boolean;
+  isCharging: boolean;
+  cpuPackageWatts: number | null;
+  gpuPowerWatts: number | null;
+  intervalSeconds: number;
+  timestampMs: number;
+}
+
+export interface CadenceDesktopDeviceInfo {
+  deviceId: string;
+  platform: string;
+  latestPower: CadenceDesktopPowerTelemetry | null;
+}
+
+export interface CadenceDesktopWindowFocusPayload {
+  deviceId: string;
+  timestampMs: number;
+}
+
 export interface CadenceDesktopBridge {
   isDesktop: boolean;
   platform: string;
+  deviceId?: string;
+  getDeviceInfo?: () => Promise<CadenceDesktopDeviceInfo>;
+  onWindowFocus?: (callback: (payload: CadenceDesktopWindowFocusPayload) => void) => () => void;
+  onPowerTelemetry?: (callback: (telemetry: CadenceDesktopPowerTelemetry) => void) => () => void;
+  setPowerProfile?: (profile: { desktopIdleWatts: number; desktopMaxWatts: number }) => void;
   syncTimerState: (payload: CadenceDesktopTimerState) => void;
   toggleMiniTimer: (open?: boolean) => void;
   sendMiniTimerAction: (action: CadenceDesktopCommand) => void;

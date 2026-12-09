@@ -1,8 +1,16 @@
 import type {
+  DailyEnergyLog,
   DailyWrapUpEntry,
   SavedMeetingMinutesRecord,
   WorkspaceStoreData,
 } from '../types/models';
+import {
+  getCurrentDeviceId,
+  getStoredDailyEnergyLogs,
+  mergeDailyEnergyLogs,
+  sanitizeDailyEnergyLogs,
+  saveStoredDailyEnergyLogs,
+} from './energyService';
 import {
   getStoredThemePreference,
   saveStoredThemePreference,
@@ -87,7 +95,15 @@ export interface SyncedAppPreferences {
   updatedAt?: string;
 }
 
+export interface WorkspaceBackupMetadata {
+  deviceId: string;
+  updatedAt: string;
+}
+
 export interface WorkspaceBackupPayload extends WorkspaceStoreData {
+  deviceId: string;
+  updatedAt: string;
+  backupMeta: WorkspaceBackupMetadata;
   userStyleProfile: UserStyleProfile;
   clientToneMemory: Record<string, ClientReplyMemoryItem[]>;
   meetingMinutes: SavedMeetingMinutesRecord[];
@@ -98,6 +114,7 @@ export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   categoryBudgetsUpdatedAt?: string;
   dailyWrapUps: DailyWrapUpEntry[];
   dailyWrapUpDeletedIds: Record<string, string>;
+  dailyEnergyLogs: DailyEnergyLog[];
   appPreferences: SyncedAppPreferences;
 }
 
@@ -211,15 +228,91 @@ function applySyncedAppPreferences(prefs: Partial<SyncedAppPreferences>): {
   return { emailChanged, financeChanged };
 }
 
+export function extractBackupUpdatedAt(parsed: Record<string, unknown> | null | undefined): string {
+  if (!parsed || typeof parsed !== 'object') return '';
+  if (typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()) {
+    return parsed.updatedAt.trim();
+  }
+  const meta = parsed.backupMeta as Record<string, unknown> | undefined;
+  if (meta && typeof meta.updatedAt === 'string' && meta.updatedAt.trim()) {
+    return meta.updatedAt.trim();
+  }
+  const settings = parsed.settings as Record<string, unknown> | undefined;
+  if (settings && typeof settings.updatedAt === 'string' && settings.updatedAt.trim()) {
+    return settings.updatedAt.trim();
+  }
+  return '';
+}
+
+export function extractBackupDeviceId(parsed: Record<string, unknown> | null | undefined): string {
+  if (!parsed || typeof parsed !== 'object') return '';
+  if (typeof parsed.deviceId === 'string' && parsed.deviceId.trim()) {
+    return parsed.deviceId.trim();
+  }
+  const meta = parsed.backupMeta as Record<string, unknown> | undefined;
+  if (meta && typeof meta.deviceId === 'string' && meta.deviceId.trim()) {
+    return meta.deviceId.trim();
+  }
+  return '';
+}
+
+function stripVolatileBackupFields(raw: Record<string, unknown>): Record<string, unknown> {
+  const clone: Record<string, unknown> = { ...raw };
+  delete clone.deviceId;
+  delete clone.updatedAt;
+  delete clone.backupMeta;
+  delete clone.activeTimer;
+  if (clone.settings && typeof clone.settings === 'object' && !Array.isArray(clone.settings)) {
+    const cleanSettings = { ...(clone.settings as Record<string, unknown>) };
+    delete cleanSettings.jsonBackupPath;
+    delete cleanSettings.jsonBackupFileName;
+    delete cleanSettings.jsonAutoSyncEnabled;
+    clone.settings = cleanSettings;
+  }
+  return clone;
+}
+
+/**
+ * Compares two backup JSON strings ignoring volatile sync metadata (`deviceId`, `updatedAt`,
+ * `backupMeta`, live `activeTimer`, and local-only backup folder path settings) so two devices
+ * do not ping-pong identical writes back and forth.
+ */
+export function areBackupJsonContentsEquivalent(jsonA: string, jsonB: string): boolean {
+  if (jsonA === jsonB) return true;
+  try {
+    const a = JSON.parse(jsonA) as Record<string, unknown>;
+    const b = JSON.parse(jsonB) as Record<string, unknown>;
+    return (
+      JSON.stringify(stripVolatileBackupFields(a)) ===
+      JSON.stringify(stripVolatileBackupFields(b))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Serializes the full workspace backup payload for `cadence-backup.json`
  * (Auto Sync JSON, Export JSON, and Google Drive Backup).
+ * Includes `deviceId` (`os.hostname()`) and `updatedAt` timestamp metadata for merge-safe dual-device sync.
  * Explicitly NEVER includes Gmail Address, Gmail App Password, or Google AI Studio API Key.
  */
-export function buildWorkspaceBackupJson(store: WorkspaceStoreData): string {
+export function buildWorkspaceBackupJson(
+  store: WorkspaceStoreData,
+  options?: { updatedAt?: string; deviceId?: string }
+): string {
   const categoryBudgetsUpdatedAt = getStoredCategoryBudgetsUpdatedAt();
+  const deviceId = (options?.deviceId || getCurrentDeviceId()).trim();
+  const updatedAt = (options?.updatedAt || new Date().toISOString()).trim();
+
   const payload: WorkspaceBackupPayload = {
     ...store,
+    deviceId,
+    updatedAt,
+    backupMeta: {
+      deviceId,
+      updatedAt,
+    },
     userStyleProfile: getStoredUserStyleProfile(),
     clientToneMemory: getAllClientReplyHistory(),
     meetingMinutes: getStoredMeetingMinutes(),
@@ -230,6 +323,7 @@ export function buildWorkspaceBackupJson(store: WorkspaceStoreData): string {
     ...(categoryBudgetsUpdatedAt ? { categoryBudgetsUpdatedAt } : {}),
     dailyWrapUps: getStoredDailyWrapUps(),
     dailyWrapUpDeletedIds: getStoredDailyWrapUpDeletedIds(),
+    dailyEnergyLogs: getStoredDailyEnergyLogs(),
     appPreferences: getLocalSyncedAppPreferences(),
   };
   return JSON.stringify(payload, null, 2);
@@ -283,8 +377,10 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     }
   }
 
-  if (parsed.processedImapIds !== undefined) {
-    const sanitizedIds = sanitizeProcessedImapIds(parsed.processedImapIds);
+  const rawProcessedEmailIds =
+    parsed.processedImapIds !== undefined ? parsed.processedImapIds : parsed.processedEmailIds;
+  if (rawProcessedEmailIds !== undefined) {
+    const sanitizedIds = sanitizeProcessedImapIds(rawProcessedEmailIds);
     if (sanitizedIds) {
       saveStoredProcessedImapIds(sanitizedIds, { silent: true });
       financeUpdated = true;
@@ -314,6 +410,14 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     if (sanitizedWrapUps) {
       saveStoredDailyWrapUps(sanitizedWrapUps, { silent: true });
       notifyDailyWrapUpsUpdated();
+    }
+  }
+
+  if (parsed.dailyEnergyLogs !== undefined) {
+    const sanitizedEnergy = sanitizeDailyEnergyLogs(parsed.dailyEnergyLogs);
+    if (sanitizedEnergy) {
+      saveStoredDailyEnergyLogs(sanitizedEnergy, { silent: true });
+      financeUpdated = true;
     }
   }
 
@@ -732,8 +836,10 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
-  if (parsed.processedImapIds !== undefined) {
-    const remoteIds = sanitizeProcessedImapIds(parsed.processedImapIds);
+  const rawProcessedMergeIds =
+    parsed.processedImapIds !== undefined ? parsed.processedImapIds : parsed.processedEmailIds;
+  if (rawProcessedMergeIds !== undefined) {
+    const remoteIds = sanitizeProcessedImapIds(rawProcessedMergeIds);
     if (remoteIds) {
       const localIds = getStoredProcessedImapIds();
       const { merged, pulledChanges } = mergeProcessedImapIds(localIds, remoteIds);
@@ -790,6 +896,19 @@ export function mergeAiMemoryFromBackup(
       );
       if (pulledChanges > 0) {
         saveStoredDailyWrapUps(merged, { silent: true });
+        totalPulled += pulledChanges;
+      }
+    }
+  }
+
+  // Merge per-device Daily Energy Logs keyed by dateKey + deviceId
+  if (parsed.dailyEnergyLogs !== undefined) {
+    const remoteEnergy = sanitizeDailyEnergyLogs(parsed.dailyEnergyLogs);
+    if (remoteEnergy) {
+      const localEnergy = getStoredDailyEnergyLogs();
+      const { merged, pulledChanges } = mergeDailyEnergyLogs(localEnergy, remoteEnergy);
+      if (pulledChanges > 0) {
+        saveStoredDailyEnergyLogs(merged, { silent: true });
         totalPulled += pulledChanges;
       }
     }

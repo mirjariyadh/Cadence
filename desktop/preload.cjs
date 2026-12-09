@@ -1,8 +1,37 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+const deviceId = (() => {
+  try {
+    return String(ipcRenderer.sendSync('cadence:get-device-id') || '').trim() || 'cadence-desktop';
+  } catch {
+    return 'cadence-desktop';
+  }
+})();
+
 contextBridge.exposeInMainWorld('cadenceDesktop', {
   isDesktop: true,
   platform: process.platform,
+  deviceId,
+
+  getDeviceInfo() {
+    return ipcRenderer.invoke('cadence:get-device-info');
+  },
+
+  onWindowFocus(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cadence:window-focus', listener);
+    return () => ipcRenderer.removeListener('cadence:window-focus', listener);
+  },
+
+  onPowerTelemetry(callback) {
+    const listener = (_event, telemetry) => callback(telemetry);
+    ipcRenderer.on('cadence:power-telemetry', listener);
+    return () => ipcRenderer.removeListener('cadence:power-telemetry', listener);
+  },
+
+  setPowerProfile(profile) {
+    ipcRenderer.send('cadence:set-power-profile', profile || {});
+  },
 
   syncTimerState(payload) {
     ipcRenderer.send('cadence:timer-state', payload);

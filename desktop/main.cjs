@@ -15,9 +15,11 @@ const {
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 
+const DEVICE_ID = (os.hostname() || 'cadence-desktop').trim();
 const PREFERRED_PORT = 43817;
 const RENDERER_DIR = path.join(__dirname, 'renderer');
 const ICON_PATH = path.join(__dirname, 'build', 'icon.png');
@@ -87,6 +89,19 @@ let systemIdlePollInterval = null;
 let lastRealSystemActivityMs = 0;
 let lastIdleCursorPoint = null;
 let lastEmittedIdleState = null;
+
+// Power telemetry state (async 5s polling for Desktop PC vs. Laptop)
+let powerProfile = {
+  desktopIdleWatts: 65,
+  desktopMaxWatts: 220,
+  laptopAcIdleWatts: 18,
+  laptopAcMaxWatts: 65,
+};
+let powerPollInterval = null;
+let isPowerPollInFlight = false;
+let lastCpuSample = null;
+let lastPowerEmitMs = 0;
+let latestPowerTelemetry = null;
 
 // Pure-Node RGBA -> PNG encoder so tray icons are always crisp and never blank
 function crc32(buf) {
@@ -1686,12 +1701,287 @@ function createMainWindow() {
     }
   });
 
+  mainWindow.on('focus', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cadence:window-focus', {
+        deviceId: DEVICE_ID,
+        timestampMs: Date.now(),
+      });
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
 
   const targetUrl = process.env.CADENCE_DEV_URL || appUrl;
   void mainWindow.loadURL(targetUrl);
+}
+
+// ============================================================================
+// ASYNC 5-SECOND DESKTOP PC vs. LAPTOP POWER TELEMETRY
+// ============================================================================
+
+function sampleCpuLoadPercent() {
+  try {
+    const cpus = os.cpus();
+    if (!cpus || cpus.length === 0) return 0;
+    let idle = 0;
+    let total = 0;
+    for (const cpu of cpus) {
+      const t = cpu.times;
+      idle += t.idle;
+      total += t.user + t.nice + t.sys + t.idle + t.irq;
+    }
+    const prev = lastCpuSample;
+    lastCpuSample = { idle, total };
+    if (!prev || total <= prev.total) {
+      return 0;
+    }
+    const idleDelta = Math.max(0, idle - prev.idle);
+    const totalDelta = Math.max(1, total - prev.total);
+    const busyPct = ((totalDelta - idleDelta) / totalDelta) * 100;
+    return Math.round(Math.min(100, Math.max(0, busyPct)) * 10) / 10;
+  } catch {
+    return 0;
+  }
+}
+
+const WIN_POWER_PROBE_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+$res = [ordered]@{
+  hasBattery = $false
+  powerOnline = $true
+  charging = $false
+  discharging = $false
+  dischargeRateMw = $null
+  chargeRateMw = $null
+  batteryPercent = $null
+  hwSource = $null
+  cpuPackageWatts = $null
+  gpuPowerWatts = $null
+}
+try {
+  $bs = Get-CimInstance -Namespace root\\wmi -ClassName BatteryStatus -ErrorAction Stop | Select-Object -First 1
+  if ($null -ne $bs) {
+    $res.hasBattery = $true
+    $res.powerOnline = [bool]$bs.PowerOnline
+    $res.charging = [bool]$bs.Charging
+    $res.discharging = [bool]$bs.Discharging
+    if ($bs.DischargeRate -gt 0 -and $bs.DischargeRate -lt 500000) {
+      $res.dischargeRateMw = [double]$bs.DischargeRate
+    }
+    if ($bs.ChargeRate -gt 0 -and $bs.ChargeRate -lt 500000) {
+      $res.chargeRateMw = [double]$bs.ChargeRate
+    }
+  }
+} catch {}
+if ($res.hasBattery) {
+  try {
+    $wb = Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop | Select-Object -First 1
+    if ($null -ne $wb -and $null -ne $wb.EstimatedChargeRemaining) {
+      $res.batteryPercent = [int]$wb.EstimatedChargeRemaining
+    }
+  } catch {}
+} else {
+  foreach ($ns in @('root\\LibreHardwareMonitor', 'root\\OpenHardwareMonitor')) {
+    try {
+      $sensors = Get-CimInstance -Namespace $ns -ClassName Sensor -Filter "SensorType='Power'" -ErrorAction Stop
+      if ($null -ne $sensors) {
+        $cpu = $sensors | Where-Object { $_.Name -like '*CPU Package*' -or $_.Name -eq 'Package' } | Select-Object -First 1
+        $gpu = $sensors | Where-Object { $_.Name -like '*GPU Power*' -or $_.Name -like '*GPU Package*' -or $_.Name -like '*GPU Total*' } | Select-Object -First 1
+        if ($null -ne $cpu -and $cpu.Value -gt 0) {
+          $res.cpuPackageWatts = [double]$cpu.Value
+        }
+        if ($null -ne $gpu -and $gpu.Value -gt 0) {
+          $res.gpuPowerWatts = [double]$gpu.Value
+        }
+        if ($null -ne $res.cpuPackageWatts -or $null -ne $res.gpuPowerWatts) {
+          $res.hwSource = if ($ns -eq 'root\\LibreHardwareMonitor') { 'libre_hw_mon' } else { 'open_hw_mon' }
+          break
+        }
+      }
+    } catch {}
+  }
+}
+$res | ConvertTo-Json -Compress
+`.trim();
+
+function probeWindowsPowerAsync() {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve(null);
+      return;
+    }
+    try {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_POWER_PROBE_SCRIPT],
+        { windowsHide: true, timeout: 3500, maxBuffer: 256 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout) {
+            resolve(null);
+            return;
+          }
+          try {
+            const trimmed = String(stdout).trim();
+            const jsonStart = trimmed.indexOf('{');
+            const jsonEnd = trimmed.lastIndexOf('}');
+            if (jsonStart === -1 || jsonEnd === -1) {
+              resolve(null);
+              return;
+            }
+            const parsed = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1));
+            resolve(parsed);
+          } catch {
+            resolve(null);
+          }
+        }
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function buildPowerTelemetry(probe, cpuLoadPercent, intervalSeconds) {
+  const idleW = Math.max(5, Number(powerProfile.desktopIdleWatts) || 65);
+  const maxW = Math.max(idleW + 5, Number(powerProfile.desktopMaxWatts) || 220);
+  const laptopIdleW = Math.max(5, Number(powerProfile.laptopAcIdleWatts) || 18);
+  const laptopMaxW = Math.max(laptopIdleW + 5, Number(powerProfile.laptopAcMaxWatts) || 65);
+  const loadRatio = Math.min(1, Math.max(0, cpuLoadPercent / 100));
+
+  let deviceType = 'desktop';
+  let watts = idleW + (maxW - idleW) * loadRatio;
+  let label = 'PC Est.';
+  let source = 'desktop_profile';
+  let batteryPercent = null;
+  let isOnAcPower = true;
+  let isCharging = false;
+  let cpuPackageWatts = null;
+  let gpuPowerWatts = null;
+
+  if (probe && probe.hasBattery) {
+    deviceType = 'laptop';
+    isOnAcPower = Boolean(probe.powerOnline);
+    isCharging = Boolean(probe.charging);
+    batteryPercent =
+      typeof probe.batteryPercent === 'number' && Number.isFinite(probe.batteryPercent)
+        ? Math.min(100, Math.max(0, Math.round(probe.batteryPercent)))
+        : null;
+
+    const dischargeMw = Number(probe.dischargeRateMw);
+    const chargeMw = Number(probe.chargeRateMw);
+    const isUnplugged = !isOnAcPower || (Boolean(probe.discharging) && dischargeMw > 0);
+
+    if (isUnplugged) {
+      label = 'Battery Draw';
+      if (Number.isFinite(dischargeMw) && dischargeMw > 0) {
+        watts = dischargeMw / 1000;
+        source = 'battery_wmi';
+      } else {
+        watts = 12 + 38 * loadRatio;
+        source = 'ac_est';
+      }
+    } else if (isCharging) {
+      label = 'Charging';
+      if (Number.isFinite(chargeMw) && chargeMw > 0) {
+        watts = chargeMw / 1000;
+        source = 'battery_wmi';
+      } else {
+        watts = laptopIdleW + (laptopMaxW - laptopIdleW) * loadRatio;
+        source = 'ac_est';
+      }
+    } else {
+      label = 'AC Load Est.';
+      watts = laptopIdleW + (laptopMaxW - laptopIdleW) * loadRatio;
+      source = 'ac_est';
+    }
+  } else {
+    deviceType = 'desktop';
+    isOnAcPower = true;
+    isCharging = false;
+
+    const cpuW =
+      probe && typeof probe.cpuPackageWatts === 'number' && Number.isFinite(probe.cpuPackageWatts) && probe.cpuPackageWatts > 0
+        ? Math.round(probe.cpuPackageWatts * 10) / 10
+        : null;
+    const gpuW =
+      probe && typeof probe.gpuPowerWatts === 'number' && Number.isFinite(probe.gpuPowerWatts) && probe.gpuPowerWatts > 0
+        ? Math.round(probe.gpuPowerWatts * 10) / 10
+        : null;
+
+    if (cpuW !== null || gpuW !== null) {
+      cpuPackageWatts = cpuW;
+      gpuPowerWatts = gpuW;
+      watts = (cpuW || 0) + (gpuW || 0);
+      label = 'HW Sensor';
+      source = probe.hwSource === 'open_hw_mon' ? 'open_hw_mon' : 'libre_hw_mon';
+    } else {
+      watts = idleW + (maxW - idleW) * loadRatio;
+      label = 'PC Est.';
+      source = 'desktop_profile';
+    }
+  }
+
+  return {
+    deviceId: DEVICE_ID,
+    deviceType,
+    watts: Math.round(Math.max(1, watts) * 10) / 10,
+    label,
+    source,
+    cpuLoadPercent,
+    batteryPercent,
+    isOnAcPower,
+    isCharging,
+    cpuPackageWatts,
+    gpuPowerWatts,
+    intervalSeconds,
+    timestampMs: Date.now(),
+  };
+}
+
+async function pollPowerTelemetryOnce() {
+  if (isPowerPollInFlight) return;
+  isPowerPollInFlight = true;
+  try {
+    const nowMs = Date.now();
+    const rawIntervalSec =
+      lastPowerEmitMs > 0 ? Math.round((nowMs - lastPowerEmitMs) / 1000) : 5;
+    // Ignore long sleep/suspend gaps (>30s) so sleeping does not add phantom kWh
+    const intervalSeconds = rawIntervalSec > 0 && rawIntervalSec <= 30 ? rawIntervalSec : 0;
+    const cpuLoadPercent = sampleCpuLoadPercent();
+    const probe = await probeWindowsPowerAsync();
+    const telemetry = buildPowerTelemetry(probe, cpuLoadPercent, intervalSeconds);
+    lastPowerEmitMs = Date.now();
+    latestPowerTelemetry = telemetry;
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cadence:power-telemetry', telemetry);
+    }
+  } catch {
+    // Never surface hardware probe errors to user
+  } finally {
+    isPowerPollInFlight = false;
+  }
+}
+
+function startPowerMonitor() {
+  if (powerPollInterval) return;
+  // Seed initial CPU ticks and take an immediate non-blocking reading
+  sampleCpuLoadPercent();
+  lastPowerEmitMs = Date.now();
+  void pollPowerTelemetryOnce();
+  powerPollInterval = setInterval(() => {
+    void pollPowerTelemetryOnce();
+  }, 5000);
+}
+
+function stopPowerMonitor() {
+  if (powerPollInterval) {
+    clearInterval(powerPollInterval);
+    powerPollInterval = null;
+  }
 }
 
 // IPC listeners
@@ -1726,6 +2016,30 @@ ipcMain.on('cadence:timer-state', (_event, state) => {
   }
 
   refreshTrayMenu();
+});
+
+ipcMain.on('cadence:get-device-id', (event) => {
+  event.returnValue = DEVICE_ID;
+});
+
+ipcMain.handle('cadence:get-device-info', async () => {
+  return {
+    deviceId: DEVICE_ID,
+    platform: process.platform,
+    latestPower: latestPowerTelemetry,
+  };
+});
+
+ipcMain.on('cadence:set-power-profile', (_event, profile) => {
+  if (!profile || typeof profile !== 'object') return;
+  const idle = Number(profile.desktopIdleWatts);
+  const max = Number(profile.desktopMaxWatts);
+  if (Number.isFinite(idle) && idle >= 5 && idle <= 1000) {
+    powerProfile.desktopIdleWatts = Math.round(idle);
+  }
+  if (Number.isFinite(max) && max >= 15 && max <= 2500) {
+    powerProfile.desktopMaxWatts = Math.max(powerProfile.desktopIdleWatts + 5, Math.round(max));
+  }
 });
 
 ipcMain.on('cadence:set-auto-display-tracking', (_event, enabled) => {
@@ -1959,6 +2273,7 @@ if (!gotLock) {
     }
     createMainWindow();
     createTray();
+    startPowerMonitor();
     if (autoDisplayTrackingEnabled) {
       startDisplayContextMonitor();
     }
@@ -1985,6 +2300,7 @@ if (!gotLock) {
       lastRealSystemActivityMs = Date.now();
       lastDesktopInputMs = Date.now();
       lastIdleCursorPoint = null;
+      lastPowerEmitMs = Date.now();
       if (latestTimerState.active) {
         sendSystemIdleState(0, 'resume');
       }
@@ -2008,6 +2324,7 @@ if (!gotLock) {
     stopDesktopActivityMonitor();
     stopSystemIdleMonitor();
     stopDisplayContextMonitor();
+    stopPowerMonitor();
     if (localServer) {
       localServer.close();
       localServer = null;

@@ -1,4 +1,10 @@
 import { getWeekBounds } from './analytics';
+import {
+  DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
+  formatKwh,
+  getStoredDailyEnergyLogs,
+  summarizeEnergyForPeriod,
+} from './energyService';
 import { formatBdt, getStoredBdtTransactions } from './financeService';
 import { formatDecimalHours, toDateKey } from './formatters';
 import {
@@ -10,6 +16,7 @@ import type {
   ActiveTimer,
   Client,
   DailyWrapUpCompletedTask,
+  DailyWrapUpDeviceEnergy,
   DailyWrapUpEntry,
   DailyWrapUpProjectBreakdown,
   Project,
@@ -542,6 +549,29 @@ export function sanitizeDailyWrapUpsList(raw: unknown): DailyWrapUpEntry[] | nul
           .slice(0, 8)
       : [];
 
+    const energyByDevice: DailyWrapUpDeviceEnergy[] = Array.isArray(rec.energyByDevice)
+      ? rec.energyByDevice
+          .filter((d): d is DailyWrapUpDeviceEnergy => Boolean(d && typeof d === 'object'))
+          .map((d) => ({
+            deviceId: String(d.deviceId || '').trim().slice(0, 80),
+            deviceType: (d.deviceType === 'laptop' ? 'laptop' : 'desktop') as 'laptop' | 'desktop',
+            kwh: Math.max(0, Math.round((Number(d.kwh) || 0) * 1000) / 1000),
+            avgWatts: Math.max(0, Math.round((Number(d.avgWatts) || 0) * 10) / 10),
+            lastSourceLabel: String(d.lastSourceLabel || (d.deviceType === 'laptop' ? 'Battery Draw' : 'PC Est.'))
+              .trim()
+              .slice(0, 40),
+          }))
+          .filter((d) => Boolean(d.deviceId))
+      : [];
+    const energyKwh =
+      typeof rec.energyKwh === 'number' && Number.isFinite(rec.energyKwh) && rec.energyKwh > 0
+        ? Math.round(rec.energyKwh * 1000) / 1000
+        : undefined;
+    const energyCostBdt =
+      typeof rec.energyCostBdt === 'number' && Number.isFinite(rec.energyCostBdt) && rec.energyCostBdt >= 0
+        ? Math.round(rec.energyCostBdt * 100) / 100
+        : undefined;
+
     const nowIso = new Date().toISOString();
     const savedAt =
       typeof rec.savedAt === 'string' && rec.savedAt.trim() ? rec.savedAt.trim() : nowIso;
@@ -556,6 +586,9 @@ export function sanitizeDailyWrapUpsList(raw: unknown): DailyWrapUpEntry[] | nul
       bdtDebitTotal: Math.max(0, Math.round((Number(rec.bdtDebitTotal) || 0) * 100) / 100),
       bdtCreditTotal: Math.max(0, Math.round((Number(rec.bdtCreditTotal) || 0) * 100) / 100),
       bdtTxCount: Math.max(0, Math.round(Number(rec.bdtTxCount) || 0)),
+      ...(energyKwh !== undefined ? { energyKwh } : {}),
+      ...(energyCostBdt !== undefined ? { energyCostBdt } : {}),
+      ...(energyByDevice.length > 0 ? { energyByDevice } : {}),
       summaryLines,
       ...(typeof rec.note === 'string' && rec.note.trim()
         ? { note: rec.note.trim().slice(0, 500) }
@@ -629,11 +662,20 @@ export function compileTodayWrapUpDigest(params: {
   timeEntries: TimeEntry[];
   activeTimer: ActiveTimer | null;
   elapsedSeconds: number;
+  electricityRateBdtPerKwh?: number;
   note?: string;
   date?: Date;
 }): DailyWrapUpEntry {
-  const { projects, tasks, timeEntries, activeTimer, elapsedSeconds, note, date = new Date() } =
-    params;
+  const {
+    projects,
+    tasks,
+    timeEntries,
+    activeTimer,
+    elapsedSeconds,
+    electricityRateBdtPerKwh = DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
+    note,
+    date = new Date(),
+  } = params;
   const dateKey = toDateKey(date);
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
@@ -728,6 +770,29 @@ export function compileTodayWrapUpDigest(params: {
     summaryLines.push('BDT Finance: No bank transactions recorded today.');
   }
 
+  // 4) Combined daily workstation energy across all synced devices (Desktop PC + Laptop)
+  const energySummary = summarizeEnergyForPeriod(
+    getStoredDailyEnergyLogs(),
+    dateKey,
+    electricityRateBdtPerKwh
+  );
+  const energyByDevice: DailyWrapUpDeviceEnergy[] = energySummary.byDevice.map((d) => ({
+    deviceId: d.deviceId,
+    deviceType: d.deviceType,
+    kwh: d.kwh,
+    avgWatts: d.avgWatts,
+    lastSourceLabel: d.lastSourceLabel,
+  }));
+
+  if (energySummary.totalKwh > 0) {
+    const perMachine = energyByDevice
+      .map((d) => `${d.deviceId}: ${formatKwh(d.kwh)}`)
+      .join(', ');
+    summaryLines.push(
+      `Workstation Energy: ${formatKwh(energySummary.totalKwh)} (~${formatBdt(energySummary.totalCostBdt)}) across ${energyByDevice.length} device${energyByDevice.length === 1 ? '' : 's'}${perMachine ? ` (${perMachine})` : ''}.`
+    );
+  }
+
   if (note && note.trim()) {
     summaryLines.push(`Note: ${note.trim()}`);
   }
@@ -741,6 +806,13 @@ export function compileTodayWrapUpDigest(params: {
     bdtDebitTotal: Math.round(bdtDebitTotal * 100) / 100,
     bdtCreditTotal: Math.round(bdtCreditTotal * 100) / 100,
     bdtTxCount: bdtTxs.length,
+    ...(energySummary.totalKwh > 0
+      ? {
+          energyKwh: energySummary.totalKwh,
+          energyCostBdt: energySummary.totalCostBdt,
+          energyByDevice,
+        }
+      : {}),
     summaryLines,
     ...(note && note.trim() ? { note: note.trim().slice(0, 500) } : {}),
     savedAt: nowIso,

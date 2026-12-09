@@ -12,6 +12,7 @@ import {
   Wallet,
   Watch,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   CreateClientProjectModal,
@@ -81,6 +82,8 @@ function WorkspaceShell() {
     activeReminder,
     autoTrackerStatus,
     lastAutoSelectedProject,
+    deviceId,
+    livePowerTelemetry,
     dismissReminder,
     startTimer,
     toggleAutoDisplayTracking,
@@ -440,8 +443,8 @@ function WorkspaceShell() {
               )}
             </div>
 
-            {/* Row 2: Selected Project/Client + Client Local Time */}
-            <div className="hidden sm:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[300px] h-7">
+            {/* Row 2: Selected Project/Client + Client Local Time + Live Power Telemetry */}
+            <div className="hidden sm:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[440px] h-7">
               {selectedProject ? (
                 <button
                   type="button"
@@ -488,6 +491,33 @@ function WorkspaceShell() {
                   />
                   <span>{headerClientLocalTime.formattedTime}</span>
                 </span>
+              )}
+
+              {livePowerTelemetry && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  title={`${livePowerTelemetry.deviceId || deviceId} (${
+                    livePowerTelemetry.deviceType === 'laptop' ? 'Laptop' : 'Desktop PC'
+                  }) · ${livePowerTelemetry.label}: ${livePowerTelemetry.watts.toFixed(1)}W · CPU ${
+                    livePowerTelemetry.cpuLoadPercent
+                  }%${
+                    typeof livePowerTelemetry.batteryPercent === 'number'
+                      ? ` · Battery ${livePowerTelemetry.batteryPercent}%`
+                      : ''
+                  }${
+                    typeof livePowerTelemetry.cpuPackageWatts === 'number' ||
+                    typeof livePowerTelemetry.gpuPowerWatts === 'number'
+                      ? ` · Sensors CPU ${livePowerTelemetry.cpuPackageWatts ?? 0}W / GPU ${livePowerTelemetry.gpuPowerWatts ?? 0}W`
+                      : ''
+                  } — Click to configure Power Profile`}
+                  className="inline-flex items-center gap-1 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[12px] text-slate-600 dark:text-[#CBD5E1] hover:text-amber-600 dark:hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Zap className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
+                  <span>
+                    {Math.round(livePowerTelemetry.watts)}W · {livePowerTelemetry.label}
+                  </span>
+                </button>
               )}
             </div>
           </div>

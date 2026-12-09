@@ -6,11 +6,15 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Cpu,
+  Laptop,
   Trash2,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { ENERGY_DATA_UPDATED_EVENT, formatKwh } from '../lib/energyService';
 import { formatBdt } from '../lib/financeService';
 import { formatDecimalHours } from '../lib/formatters';
 import {
@@ -40,33 +44,40 @@ function formatReadableDate(dateKey: string): string {
 }
 
 export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
-  const { projects, tasks, timeEntries, activeTimer, elapsedSeconds } = useWorkspace();
+  const { projects, tasks, timeEntries, activeTimer, elapsedSeconds, settings } = useWorkspace();
 
   const [tab, setTab] = useState<'today' | 'journal'>('today');
   const [journalEntries, setJournalEntries] = useState<DailyWrapUpEntry[]>(() =>
     getStoredDailyWrapUps()
   );
+  const [energyTick, setEnergyTick] = useState(0);
   const [note, setNote] = useState('');
   const [savedFeedback, setSavedFeedback] = useState(false);
   const [copiedFeedback, setCopiedFeedback] = useState(false);
 
-  // Refresh stored journal entries when modal opens or storage/backup sync updates
+  // Refresh stored journal entries & energy data when modal opens or storage/backup sync updates
   useEffect(() => {
     const syncEntries = () => setJournalEntries(getStoredDailyWrapUps());
+    const syncEnergy = () => setEnergyTick((n) => n + 1);
     if (open) {
       syncEntries();
+      syncEnergy();
       setSavedFeedback(false);
       setCopiedFeedback(false);
     }
     window.addEventListener(DAILY_WRAPUPS_UPDATED_EVENT, syncEntries);
+    window.addEventListener(ENERGY_DATA_UPDATED_EVENT, syncEnergy);
     window.addEventListener('storage', syncEntries);
+    window.addEventListener('storage', syncEnergy);
     return () => {
       window.removeEventListener(DAILY_WRAPUPS_UPDATED_EVENT, syncEntries);
+      window.removeEventListener(ENERGY_DATA_UPDATED_EVENT, syncEnergy);
       window.removeEventListener('storage', syncEntries);
+      window.removeEventListener('storage', syncEnergy);
     };
   }, [open]);
 
-  // Compile today's live digest
+  // Compile today's live digest (including combined Desktop + Laptop energy)
   const todayDigest = useMemo(
     () =>
       compileTodayWrapUpDigest({
@@ -75,9 +86,19 @@ export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
         timeEntries,
         activeTimer,
         elapsedSeconds,
+        electricityRateBdtPerKwh: settings.electricityRateBdtPerKwh,
         note,
       }),
-    [projects, tasks, timeEntries, activeTimer, elapsedSeconds, note]
+    [
+      projects,
+      tasks,
+      timeEntries,
+      activeTimer,
+      elapsedSeconds,
+      settings.electricityRateBdtPerKwh,
+      note,
+      energyTick,
+    ]
   );
 
   // Pre-fill note from today's previously saved journal entry when opening
@@ -256,9 +277,9 @@ export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
                 </ul>
               </div>
 
-              {/* Compact Structured Breakdown (Hours · To-Dos · BDT Finance) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-5 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
+              {/* Compact Structured Breakdown (Hours · To-Dos · BDT Finance · Energy) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
                   <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 dark:text-[#94A3B8]">
                     <Clock className="w-3.5 h-3.5 text-blue-500" />
                     <span>Active Hours</span>
@@ -273,7 +294,7 @@ export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
                   </p>
                 </div>
 
-                <div className="p-5 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
+                <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
                   <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 dark:text-[#94A3B8]">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                     <span>Completed</span>
@@ -286,7 +307,7 @@ export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
                   </p>
                 </div>
 
-                <div className="p-5 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
+                <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
                   <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 dark:text-[#94A3B8]">
                     <Wallet className="w-3.5 h-3.5 text-slate-400" />
                     <span>BDT Finance</span>
@@ -299,6 +320,21 @@ export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
                       +{formatBdt(todayDigest.bdtCreditTotal)}
                     </p>
                   </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/[0.07]">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 dark:text-[#94A3B8]">
+                    <Zap className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Energy Used</span>
+                  </div>
+                  <p className="mt-1.5 font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                    {formatKwh(todayDigest.energyKwh || 0)}
+                  </p>
+                  <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate tabular-nums">
+                    {todayDigest.energyKwh && todayDigest.energyKwh > 0
+                      ? `~${formatBdt(todayDigest.energyCostBdt || 0)} · ${todayDigest.energyByDevice?.length || 1} device${(todayDigest.energyByDevice?.length || 1) === 1 ? '' : 's'}`
+                      : 'Tracking in desktop app'}
+                  </p>
                 </div>
               </div>
 
@@ -325,6 +361,41 @@ export function DailyWrapUpModal({ open, onClose }: DailyWrapUpModalProps) {
                         </span>
                         <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-[#CBD5E1] shrink-0">
                           {formatDecimalHours(item.seconds, 2)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Combined Multi-Device Energy Breakdown (Desktop PC + Laptop) */}
+              {todayDigest.energyByDevice && todayDigest.energyByDevice.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[12.5px] font-medium uppercase tracking-wide text-slate-500 dark:text-[#94A3B8]">
+                    Workstation Energy by Device
+                  </p>
+                  <div className="divide-y divide-slate-200/60 dark:divide-white/[0.06] rounded-xl border border-slate-200/70 dark:border-white/[0.07] overflow-hidden">
+                    {todayDigest.energyByDevice.map((dev) => (
+                      <div
+                        key={dev.deviceId}
+                        className="px-4 py-2.5 flex items-center justify-between gap-3 text-sm bg-white dark:bg-[#0D1016]"
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          {dev.deviceType === 'laptop' ? (
+                            <Laptop className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                          ) : (
+                            <Cpu className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                          )}
+                          <span className="font-mono text-[13px] text-slate-900 dark:text-[#F1F5F9] truncate">
+                            {dev.deviceId}
+                          </span>
+                          <span className="text-[12px] text-slate-500 dark:text-[#94A3B8] whitespace-nowrap shrink-0">
+                            {dev.lastSourceLabel}
+                            {dev.avgWatts > 0 ? ` · avg ${dev.avgWatts.toFixed(0)}W` : ''}
+                          </span>
+                        </span>
+                        <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-[#CBD5E1] shrink-0">
+                          {formatKwh(dev.kwh)}
                         </span>
                       </div>
                     ))}

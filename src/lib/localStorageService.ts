@@ -214,6 +214,9 @@ export function createDefaultSettings(): UserSettings {
     jsonAutoSyncEnabled: false,
     autoPauseIdleEnabled: true,
     autoDisplayTrackingEnabled: true,
+    desktopIdleWatts: 65,
+    desktopMaxWatts: 220,
+    electricityRateBdtPerKwh: 10,
     createdAt: now,
     updatedAt: now,
   };
@@ -335,6 +338,32 @@ export function normalizeWorkspaceData(
       typeof parsed.settings?.autoDisplayTrackingEnabled === 'boolean'
         ? parsed.settings.autoDisplayTrackingEnabled
         : true,
+    desktopIdleWatts: clampNumber(
+      Math.round(Number(parsed.settings?.desktopIdleWatts ?? defaults.desktopIdleWatts ?? 65)),
+      5,
+      1000
+    ),
+    desktopMaxWatts: Math.max(
+      clampNumber(
+        Math.round(Number(parsed.settings?.desktopIdleWatts ?? defaults.desktopIdleWatts ?? 65)),
+        5,
+        1000
+      ) + 5,
+      clampNumber(
+        Math.round(Number(parsed.settings?.desktopMaxWatts ?? defaults.desktopMaxWatts ?? 220)),
+        15,
+        2500
+      )
+    ),
+    electricityRateBdtPerKwh: clampNumber(
+      Math.round(
+        Number(
+          parsed.settings?.electricityRateBdtPerKwh ?? defaults.electricityRateBdtPerKwh ?? 10
+        ) * 100
+      ) / 100,
+      0,
+      500
+    ),
     createdAt: parsed.settings?.createdAt || defaults.createdAt,
     updatedAt: parsed.settings?.updatedAt || defaults.updatedAt,
   };
@@ -445,31 +474,39 @@ export function normalizeWorkspaceData(
 
   const clients: Client[] = sortClients(Array.from(clientsById.values()));
 
-  const tasks: Task[] = Array.isArray(parsed.tasks)
+  const rawTasksSource = Array.isArray(parsed.tasks)
     ? parsed.tasks
-        .filter((t): t is Task => Boolean(t && t.id && t.title))
-        .map((t) => ({
-          ...t,
-          billable: t.billable !== false,
-          ...(t.archived ? { archived: true } : { archived: undefined }),
-          ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
-            ? { sortOrder: Math.round(t.sortOrder) }
-            : {}),
-        }))
-    : [];
+    : Array.isArray((parsed as Record<string, unknown>).todos)
+      ? ((parsed as Record<string, unknown>).todos as Task[])
+      : [];
 
-  const timeEntries: TimeEntry[] = Array.isArray(parsed.timeEntries)
+  const tasks: Task[] = rawTasksSource
+    .filter((t): t is Task => Boolean(t && t.id && t.title))
+    .map((t) => ({
+      ...t,
+      billable: t.billable !== false,
+      ...(t.archived ? { archived: true } : { archived: undefined }),
+      ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
+        ? { sortOrder: Math.round(t.sortOrder) }
+        : {}),
+    }));
+
+  const rawEntriesSource = Array.isArray(parsed.timeEntries)
     ? parsed.timeEntries
-        .filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
-        .map((e) => {
-          const activity = cleanActivityMetrics(e.activity);
-          return {
-            ...e,
-            ...(e.archived ? { archived: true } : { archived: undefined }),
-            activity: activity ?? undefined,
-          };
-        })
-    : [];
+    : Array.isArray((parsed as Record<string, unknown>).timeLogs)
+      ? ((parsed as Record<string, unknown>).timeLogs as TimeEntry[])
+      : [];
+
+  const timeEntries: TimeEntry[] = rawEntriesSource
+    .filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
+    .map((e) => {
+      const activity = cleanActivityMetrics(e.activity);
+      return {
+        ...e,
+        ...(e.archived ? { archived: true } : { archived: undefined }),
+        activity: activity ?? undefined,
+      };
+    });
 
   const activeTimer: ActiveTimer | null =
     parsed.activeTimer && typeof parsed.activeTimer === 'object'

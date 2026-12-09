@@ -1,12 +1,25 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  areBackupJsonContentsEquivalent,
   buildWorkspaceBackupJson,
+  extractBackupDeviceId,
+  extractBackupUpdatedAt,
   mergeAiMemoryFromBackup,
   restoreAiMemoryFromBackup,
 } from '../lib/aiBackupSync';
+import {
+  DEFAULT_DESKTOP_IDLE_WATTS,
+  DEFAULT_DESKTOP_MAX_WATTS,
+  DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
+  getCurrentDeviceId,
+  getLastPulledBackupUpdatedAt,
+  recordPowerTelemetrySample,
+  setLastPulledBackupUpdatedAt,
+} from '../lib/energyService';
 import { toDateKey } from '../lib/formatters';
 import { AI_MEMORY_UPDATED_EVENT } from '../lib/geminiEmailService';
 import { cleanTimeZone } from '../lib/productivityUtils';
+import type { CadenceDesktopPowerTelemetry } from '../types/desktop';
 import {
   buildSampleWorkspaceData,
   clampNumber,
@@ -98,6 +111,8 @@ interface WorkspaceContextValue {
   liveActivity: ActivityMetrics;
   activeReminder: ActiveReminder | null;
   syncingJson: boolean;
+  deviceId: string;
+  livePowerTelemetry: CadenceDesktopPowerTelemetry | null;
   autoTrackerStatus: AutoTrackerLiveStatus;
   lastAutoSelectedProject: { projectId: string; nonce: number } | null;
   dismissReminder: () => void;
@@ -162,11 +177,27 @@ interface WorkspaceContextValue {
       | 'jsonBackupPath'
       | 'jsonBackupFileName'
       | 'jsonAutoSyncEnabled'
-    >
+    > &
+      Partial<
+        Pick<
+          UserSettings,
+          'desktopIdleWatts' | 'desktopMaxWatts' | 'electricityRateBdtPerKwh'
+        >
+      >
   ) => Promise<void>;
   loadSampleWorkspace: () => Promise<void>;
   exportWorkspaceJson: () => string;
   importWorkspaceJson: (jsonText: string) => void;
+  mergeWorkspaceBackupJson: (
+    jsonText: string,
+    sourceTarget?: 'json' | 'drive'
+  ) => {
+    mergedJson: string;
+    pulledChanges: number;
+    remoteDeviceId: string;
+    remoteUpdatedAt: string;
+    wasRemoteNewer: boolean;
+  };
   syncJsonBackup: (options?: {
     silent?: boolean;
     promptFolderIfMissing?: boolean;
@@ -197,6 +228,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const desktopGlobalClicksKeysRef = useRef<boolean>(false);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const [syncingJson, setSyncingJson] = useState(false);
+  const [deviceId, setDeviceId] = useState<string>(() => getCurrentDeviceId());
+  const [livePowerTelemetry, setLivePowerTelemetry] =
+    useState<CadenceDesktopPowerTelemetry | null>(null);
   const [aiMemoryRevision, setAiMemoryRevision] = useState(0);
   const [lastAutoSelectedProject, setLastAutoSelectedProject] = useState<{
     projectId: string;
@@ -233,12 +267,68 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const suppressAutoSyncRef = useRef(false);
   const hasMountedAutoSyncRef = useRef(false);
   const lastHandledAiRevRef = useRef(0);
+  const lastFocusSyncMsRef = useRef(0);
   const webFileHandleRef = useRef<WebFileSystemFileHandle | null>(null);
   const focusNotifiedSessionRef = useRef<string | null>(null);
   const lastIntervalMarkerRef = useRef<{ sessionId: string; step: number }>({
     sessionId: '',
     step: 0,
   });
+
+  // Hydrate desktop deviceId + subscribe to async 5-second power telemetry (Laptop vs Desktop PC)
+  useEffect(() => {
+    const desktop = window.cadenceDesktop;
+    if (!desktop) return;
+
+    if (desktop.deviceId && desktop.deviceId.trim()) {
+      setDeviceId(desktop.deviceId.trim());
+    }
+
+    if (desktop.getDeviceInfo) {
+      void desktop
+        .getDeviceInfo()
+        .then((info) => {
+          if (info?.deviceId) setDeviceId(info.deviceId);
+          if (info?.latestPower) setLivePowerTelemetry(info.latestPower);
+        })
+        .catch(() => {
+          // Ignore non-fatal IPC error
+        });
+    }
+
+    const unsubPower = desktop.onPowerTelemetry?.((telemetry) => {
+      if (telemetry?.deviceId) {
+        setDeviceId(telemetry.deviceId);
+      }
+      setLivePowerTelemetry(telemetry);
+      recordPowerTelemetrySample(telemetry);
+    });
+
+    return () => {
+      unsubPower?.();
+    };
+  }, []);
+
+  // Push configurable Desktop Base/Max Wattage profile to Electron main process whenever settings change
+  useEffect(() => {
+    const desktopIdleWatts = clampNumber(
+      Math.round(Number(store.settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS)),
+      5,
+      1000
+    );
+    const desktopMaxWatts = Math.max(
+      desktopIdleWatts + 5,
+      clampNumber(
+        Math.round(Number(store.settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS)),
+        15,
+        2500
+      )
+    );
+    window.cadenceDesktop?.setPowerProfile?.({
+      desktopIdleWatts,
+      desktopMaxWatts,
+    });
+  }, [store.settings.desktopIdleWatts, store.settings.desktopMaxWatts]);
 
   const consumePendingActivity = useCallback((): ActivityMetrics => {
     const pending = { ...pendingActivityRef.current };
@@ -2288,50 +2378,98 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         | 'jsonBackupPath'
         | 'jsonBackupFileName'
         | 'jsonAutoSyncEnabled'
-      >
+      > &
+        Partial<
+          Pick<
+            UserSettings,
+            'desktopIdleWatts' | 'desktopMaxWatts' | 'electricityRateBdtPerKwh'
+          >
+        >
     ) => {
       const nowIso = new Date().toISOString();
       const validPresets: NotificationSoundPreset[] = ['chime', 'bell', 'pulse', 'soft', 'none'];
-      setStore((prev) => ({
-        ...prev,
-        settings: {
-          ...prev.settings,
-          displayName: cleanText(
-            updates.displayName || 'Personal Workspace',
-            FIELD_LIMITS.DISPLAY_NAME_MAX
+      setStore((prev) => {
+        const nextIdleW = clampNumber(
+          Math.round(
+            Number(
+              updates.desktopIdleWatts ??
+                prev.settings.desktopIdleWatts ??
+                DEFAULT_DESKTOP_IDLE_WATTS
+            )
           ),
-          weeklyTargetHours: clampNumber(
-            Number(updates.weeklyTargetHours),
-            FIELD_LIMITS.MIN_WEEKLY_HOURS,
-            FIELD_LIMITS.MAX_WEEKLY_HOURS
-          ),
-          dailyTargetHours: clampNumber(
-            Number(updates.dailyTargetHours),
-            FIELD_LIMITS.MIN_DAILY_HOURS,
-            FIELD_LIMITS.MAX_DAILY_HOURS
-          ),
-          workweekStart: updates.workweekStart === 'sunday' ? 'sunday' : 'monday',
-          defaultHourlyRate: clampNumber(
-            Number(updates.defaultHourlyRate),
-            0,
-            FIELD_LIMITS.MAX_HOURLY_RATE
-          ),
-          notificationSoundEnabled: Boolean(updates.notificationSoundEnabled),
-          notificationSoundPreset: validPresets.includes(updates.notificationSoundPreset)
-            ? updates.notificationSoundPreset
-            : 'chime',
-          notificationVolume: clampNumber(Math.round(Number(updates.notificationVolume)), 0, 100),
-          reminderIntervalMinutes: clampNumber(
-            Math.round(Number(updates.reminderIntervalMinutes)),
-            0,
-            240
-          ),
-          jsonBackupPath: cleanBackupPath(updates.jsonBackupPath),
-          jsonBackupFileName: cleanBackupFileNameTemplate(updates.jsonBackupFileName),
-          jsonAutoSyncEnabled: Boolean(updates.jsonAutoSyncEnabled),
-          updatedAt: nowIso,
-        },
-      }));
+          5,
+          1000
+        );
+        const nextMaxW = Math.max(
+          nextIdleW + 5,
+          clampNumber(
+            Math.round(
+              Number(
+                updates.desktopMaxWatts ??
+                  prev.settings.desktopMaxWatts ??
+                  DEFAULT_DESKTOP_MAX_WATTS
+              )
+            ),
+            15,
+            2500
+          )
+        );
+        const nextRate = clampNumber(
+          Math.round(
+            Number(
+              updates.electricityRateBdtPerKwh ??
+                prev.settings.electricityRateBdtPerKwh ??
+                DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH
+            ) * 100
+          ) / 100,
+          0,
+          500
+        );
+
+        return {
+          ...prev,
+          settings: {
+            ...prev.settings,
+            displayName: cleanText(
+              updates.displayName || 'Personal Workspace',
+              FIELD_LIMITS.DISPLAY_NAME_MAX
+            ),
+            weeklyTargetHours: clampNumber(
+              Number(updates.weeklyTargetHours),
+              FIELD_LIMITS.MIN_WEEKLY_HOURS,
+              FIELD_LIMITS.MAX_WEEKLY_HOURS
+            ),
+            dailyTargetHours: clampNumber(
+              Number(updates.dailyTargetHours),
+              FIELD_LIMITS.MIN_DAILY_HOURS,
+              FIELD_LIMITS.MAX_DAILY_HOURS
+            ),
+            workweekStart: updates.workweekStart === 'sunday' ? 'sunday' : 'monday',
+            defaultHourlyRate: clampNumber(
+              Number(updates.defaultHourlyRate),
+              0,
+              FIELD_LIMITS.MAX_HOURLY_RATE
+            ),
+            notificationSoundEnabled: Boolean(updates.notificationSoundEnabled),
+            notificationSoundPreset: validPresets.includes(updates.notificationSoundPreset)
+              ? updates.notificationSoundPreset
+              : 'chime',
+            notificationVolume: clampNumber(Math.round(Number(updates.notificationVolume)), 0, 100),
+            reminderIntervalMinutes: clampNumber(
+              Math.round(Number(updates.reminderIntervalMinutes)),
+              0,
+              240
+            ),
+            jsonBackupPath: cleanBackupPath(updates.jsonBackupPath),
+            jsonBackupFileName: cleanBackupFileNameTemplate(updates.jsonBackupFileName),
+            jsonAutoSyncEnabled: Boolean(updates.jsonAutoSyncEnabled),
+            desktopIdleWatts: nextIdleW,
+            desktopMaxWatts: nextMaxW,
+            electricityRateBdtPerKwh: nextRate,
+            updatedAt: nowIso,
+          },
+        };
+      });
     },
     []
   );
@@ -2348,6 +2486,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData> & Record<string, unknown>;
     const normalized = normalizeWorkspaceData(parsed);
     restoreAiMemoryFromBackup(parsed);
+    const remoteUpdatedAt = extractBackupUpdatedAt(parsed);
+    if (remoteUpdatedAt) {
+      setLastPulledBackupUpdatedAt('json', remoteUpdatedAt);
+    }
     suppressAutoSyncRef.current = true;
     setStore((prev) => ({
       ...normalized,
@@ -2367,6 +2509,50 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       },
     }));
   }, []);
+
+  /**
+   * Merge-safe import/sync helper used by Google Drive Backup and dual-device sync.
+   * Merges all arrays by unique ID (`clients`, `projects`, `tasks`, `timeEntries`,
+   * `bdtTransactions`, `processedImapIds`, `meetingMinutes`, `dailyWrapUps`, `dailyEnergyLogs`)
+   * without overwriting work logged on another machine.
+   */
+  const mergeWorkspaceBackupJson = useCallback(
+    (jsonText: string, sourceTarget: 'json' | 'drive' = 'drive') => {
+      const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData> & Record<string, unknown>;
+      const remoteUpdatedAt = extractBackupUpdatedAt(parsed);
+      const remoteDeviceId = extractBackupDeviceId(parsed);
+      const lastPulledAt = getLastPulledBackupUpdatedAt(sourceTarget);
+      const wasRemoteNewer = Boolean(!lastPulledAt || !remoteUpdatedAt || remoteUpdatedAt > lastPulledAt);
+
+      const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
+      const aiMergeResult = mergeAiMemoryFromBackup(parsed, mergeResult.merged.deletedIds);
+      const pulledChanges = mergeResult.pulledChanges + aiMergeResult.pulledChanges;
+
+      if (mergeResult.pulledChanges > 0) {
+        suppressAutoSyncRef.current = true;
+        storeRef.current = mergeResult.merged;
+        setStore(mergeResult.merged);
+      }
+
+      const freshTimestamp = new Date().toISOString();
+      const effectiveUpdatedAt =
+        remoteUpdatedAt && remoteUpdatedAt > freshTimestamp ? remoteUpdatedAt : freshTimestamp;
+      setLastPulledBackupUpdatedAt(sourceTarget, effectiveUpdatedAt);
+
+      const mergedJson = buildWorkspaceBackupJson(mergeResult.merged, {
+        updatedAt: effectiveUpdatedAt,
+      });
+
+      return {
+        mergedJson,
+        pulledChanges,
+        remoteDeviceId,
+        remoteUpdatedAt,
+        wasRemoteNewer,
+      };
+    },
+    []
+  );
 
   // Two-way JSON sync (pull + smart merge + push) against the configured default path & filename
   const syncJsonBackup = useCallback(
@@ -2441,6 +2627,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
           let mergedStore = storeRef.current;
           let pulledChanges = 0;
+          let remoteUpdatedAt = '';
+          const lastPulledAt = getLastPulledBackupUpdatedAt('json');
 
           if (readRes.exists && typeof readRes.jsonText === 'string' && readRes.jsonText.trim()) {
             let parsed: Partial<WorkspaceStoreData> & Record<string, unknown>;
@@ -2454,20 +2642,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 message: 'Default JSON file is corrupted or invalid.',
               };
             }
-            const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
-            const aiMergeResult = mergeAiMemoryFromBackup(parsed, mergeResult.merged.deletedIds);
-            mergedStore = mergeResult.merged;
-            pulledChanges = mergeResult.pulledChanges + aiMergeResult.pulledChanges;
+            remoteUpdatedAt = extractBackupUpdatedAt(parsed);
+            const remoteDeviceId = extractBackupDeviceId(parsed);
+            const shouldMergeRemote =
+              !lastPulledAt ||
+              !remoteUpdatedAt ||
+              remoteUpdatedAt > lastPulledAt ||
+              (remoteDeviceId && remoteDeviceId !== getCurrentDeviceId());
 
-            if (mergeResult.pulledChanges > 0) {
-              suppressAutoSyncRef.current = true;
-              storeRef.current = mergedStore;
-              setStore(mergedStore);
+            if (shouldMergeRemote) {
+              const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
+              const aiMergeResult = mergeAiMemoryFromBackup(parsed, mergeResult.merged.deletedIds);
+              mergedStore = mergeResult.merged;
+              pulledChanges = mergeResult.pulledChanges + aiMergeResult.pulledChanges;
+
+              if (mergeResult.pulledChanges > 0) {
+                suppressAutoSyncRef.current = true;
+                storeRef.current = mergedStore;
+                setStore(mergedStore);
+              }
+            }
+            if (remoteUpdatedAt) {
+              setLastPulledBackupUpdatedAt('json', remoteUpdatedAt);
             }
           }
 
-          const nextJson = buildWorkspaceBackupJson(mergedStore);
-          const needsPush = !readRes.exists || nextJson !== readRes.jsonText;
+          const pushTimestamp = new Date().toISOString();
+          const nextJson = buildWorkspaceBackupJson(mergedStore, { updatedAt: pushTimestamp });
+          const needsPush =
+            !readRes.exists ||
+            typeof readRes.jsonText !== 'string' ||
+            !areBackupJsonContentsEquivalent(nextJson, readRes.jsonText);
 
           if (needsPush) {
             const writeRes = await window.cadenceDesktop.exportJsonBackup({
@@ -2479,6 +2684,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             if (writeRes.error) {
               return { ok: false, mode: 'error', message: writeRes.error };
             }
+            setLastPulledBackupUpdatedAt('json', pushTimestamp);
             return {
               ok: true,
               mode: pulledChanges > 0 ? 'synced' : 'pushed',
@@ -2534,13 +2740,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               storeRef.current = mergedStore;
               setStore(mergedStore);
             }
+            const remoteUpdatedAt = extractBackupUpdatedAt(parsed);
+            if (remoteUpdatedAt) {
+              setLastPulledBackupUpdatedAt('json', remoteUpdatedAt);
+            }
           }
 
-          const nextJson = buildWorkspaceBackupJson(mergedStore);
-          if (nextJson !== existingText) {
+          const pushTimestamp = new Date().toISOString();
+          const nextJson = buildWorkspaceBackupJson(mergedStore, { updatedAt: pushTimestamp });
+          if (!areBackupJsonContentsEquivalent(nextJson, existingText)) {
             const writable = await handle.createWritable();
             await writable.write(nextJson);
             await writable.close();
+            setLastPulledBackupUpdatedAt('json', pushTimestamp);
             return {
               ok: true,
               mode: pulledChanges > 0 ? 'synced' : 'pushed',
@@ -2677,6 +2889,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
           autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
           autoDisplayTrackingEnabled: store.settings.autoDisplayTrackingEnabled !== false,
+          desktopIdleWatts: store.settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS,
+          desktopMaxWatts: store.settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS,
+          electricityRateBdtPerKwh:
+            store.settings.electricityRateBdtPerKwh ?? DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
         },
       }),
     [
@@ -2698,26 +2914,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.reminderIntervalMinutes,
       store.settings.autoPauseIdleEnabled,
       store.settings.autoDisplayTrackingEnabled,
+      store.settings.desktopIdleWatts,
+      store.settings.desktopMaxWatts,
+      store.settings.electricityRateBdtPerKwh,
     ]
   );
 
-  // Auto-sync on startup / toggle enable / target path change + window focus + 60s poll
+  // Auto-sync on startup / toggle enable / target path change + Electron/browser window focus + 60s poll
   useEffect(() => {
     if (!store.settings.jsonAutoSyncEnabled) return;
 
     void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
 
-    const handleFocus = () => {
+    const triggerFocusPull = () => {
+      const now = Date.now();
+      if (now - lastFocusSyncMsRef.current < 2500) return;
+      lastFocusSyncMsRef.current = now;
       void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
     };
-    window.addEventListener('focus', handleFocus);
+
+    window.addEventListener('focus', triggerFocusPull);
+    const unsubDesktopFocus = window.cadenceDesktop?.onWindowFocus?.(() => {
+      triggerFocusPull();
+    });
 
     const interval = window.setInterval(() => {
       void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
     }, 60_000);
 
     return () => {
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('focus', triggerFocusPull);
+      unsubDesktopFocus?.();
       window.clearInterval(interval);
     };
   }, [
@@ -2784,6 +3011,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       liveActivity,
       activeReminder,
       syncingJson,
+      deviceId,
+      livePowerTelemetry,
       autoTrackerStatus,
       lastAutoSelectedProject,
       dismissReminder,
@@ -2829,6 +3058,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       loadSampleWorkspace,
       exportWorkspaceJson,
       importWorkspaceJson,
+      mergeWorkspaceBackupJson,
       syncJsonBackup,
     }),
     [
@@ -2837,6 +3067,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       liveActivity,
       activeReminder,
       syncingJson,
+      deviceId,
+      livePowerTelemetry,
       autoTrackerStatus,
       lastAutoSelectedProject,
       dismissReminder,
@@ -2882,6 +3114,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       loadSampleWorkspace,
       exportWorkspaceJson,
       importWorkspaceJson,
+      mergeWorkspaceBackupJson,
       syncJsonBackup,
     ]
   );
