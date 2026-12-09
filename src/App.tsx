@@ -13,6 +13,10 @@ import {
   Watch,
   X,
 } from 'lucide-react';
+import {
+  CreateClientProjectModal,
+  type CreateEntityModalState,
+} from './components/CreateClientProjectModal';
 import { DailyWrapUpModal } from './components/DailyWrapUpModal';
 import { EmailReplyView } from './components/EmailReplyView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -91,6 +95,7 @@ function WorkspaceShell() {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
   const [inspectedItem, setInspectedItem] = useState<InspectableEntity | null>(null);
+  const [createModal, setCreateModal] = useState<CreateEntityModalState>(null);
   const [popoutTriggerNonce, setPopoutTriggerNonce] = useState(0);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
@@ -303,10 +308,11 @@ function WorkspaceShell() {
         selectedProjectId={selectedProjectId}
         selectedClientId={selectedClientId}
         onSelectClient={setSelectedClientId}
-        onSelectTab={setActiveTab}
         onSelectProject={setSelectedProjectId}
         onOpenSettings={() => setSettingsOpen(true)}
         onInspectItem={setInspectedItem}
+        onOpenAddClient={() => setCreateModal({ kind: 'client' })}
+        onOpenAddProject={(clientId) => setCreateModal({ kind: 'project', clientId })}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -526,6 +532,10 @@ function WorkspaceShell() {
                 <ProjectsTasksView
                   onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
                   onInspectItem={setInspectedItem}
+                  onOpenAddClient={() => setCreateModal({ kind: 'client' })}
+                  onOpenAddProject={(clientId) =>
+                    setCreateModal({ kind: 'project', clientId: clientId ?? null })
+                  }
                 />
               )}
               {activeTab === 'reports' && (
@@ -610,6 +620,22 @@ function WorkspaceShell() {
           if (deleted.kind === 'client' && selectedClientId === deleted.id) {
             setSelectedClientId(null);
           }
+        }}
+      />
+
+      <CreateClientProjectModal
+        modal={createModal}
+        onClose={() => setCreateModal(null)}
+        onClientCreated={(clientId) => {
+          setSelectedClientId(clientId);
+        }}
+        onProjectCreated={(projectId, clientId) => {
+          if (clientId) {
+            setSelectedClientId(clientId);
+          }
+          setSelectedProjectId(projectId);
+          setActiveTab('focus');
+          setMobileMenuOpen(false);
         }}
       />
 

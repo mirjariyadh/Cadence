@@ -39,6 +39,8 @@ import {
 interface ProjectsTasksViewProps {
   onStartTaskTimer: (task: Task) => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  onOpenAddClient?: () => void;
+  onOpenAddProject?: (clientId?: string | null) => void;
 }
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
@@ -56,6 +58,8 @@ const PRIORITY_LABELS: Record<TaskPriority, string> = {
 export function ProjectsTasksView({
   onStartTaskTimer,
   onInspectItem,
+  onOpenAddClient,
+  onOpenAddProject,
 }: ProjectsTasksViewProps) {
   const {
     settings,
@@ -486,7 +490,7 @@ export function ProjectsTasksView({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setAddingClient((v) => !v)}
+              onClick={() => (onOpenAddClient ? onOpenAddClient() : setAddingClient((v) => !v))}
               className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <Briefcase className="w-3.5 h-3.5" />
@@ -494,7 +498,7 @@ export function ProjectsTasksView({
             </button>
             <button
               type="button"
-              onClick={() => openNewProjectModal()}
+              onClick={() => (onOpenAddProject ? onOpenAddProject(null) : openNewProjectModal())}
               className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -553,7 +557,7 @@ export function ProjectsTasksView({
             <div className="inline-flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setAddingClient(true)}
+                onClick={() => (onOpenAddClient ? onOpenAddClient() : setAddingClient(true))}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
               >
                 <Briefcase className="w-3.5 h-3.5" />
@@ -561,7 +565,7 @@ export function ProjectsTasksView({
               </button>
               <button
                 type="button"
-                onClick={() => openNewProjectModal()}
+                onClick={() => (onOpenAddProject ? onOpenAddProject(null) : openNewProjectModal())}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -649,7 +653,11 @@ export function ProjectsTasksView({
                         {!category.isUnassigned && (
                           <button
                             type="button"
-                            onClick={() => openNewProjectModal(category.id)}
+                            onClick={() =>
+                              onOpenAddProject
+                                ? onOpenAddProject(category.id)
+                                : openNewProjectModal(category.id)
+                            }
                             className="inline-flex items-center gap-1 px-2.5 py-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-md transition-colors whitespace-nowrap"
                           >
                             <Plus className="w-3.5 h-3.5" />

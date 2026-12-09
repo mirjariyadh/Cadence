@@ -9,7 +9,6 @@ import {
   FolderOpen,
   Info,
   Layers,
-  Minus,
   Moon,
   Plus,
   RefreshCw,
@@ -19,33 +18,22 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { parseMatchKeywords } from '../lib/autoTrackerUtils';
 import { formatDecimalHours, getDeadlineMeta } from '../lib/formatters';
 import { getAllClientReplyHistory } from '../lib/geminiEmailService';
 import { resolveBackupFileName } from '../lib/localStorageService';
-import {
-  CLIENT_TIME_ZONE_OPTIONS,
-  getClientLocalTimeInfo,
-  getProjectStalenessInfo,
-  stepTimeZoneByHours,
-} from '../lib/productivityUtils';
-import {
-  FIELD_LIMITS,
-  PROJECT_PALETTE,
-  type BillingType,
-  type InspectableEntity,
-  type WorkspaceTab,
-} from '../types/models';
+import { getProjectStalenessInfo } from '../lib/productivityUtils';
+import type { InspectableEntity } from '../types/models';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   selectedProjectId: string | 'all';
   selectedClientId: string | null;
   onSelectClient: (clientId: string | null) => void;
-  onSelectTab: (tab: WorkspaceTab) => void;
   onSelectProject: (projectId: string | 'all') => void;
   onOpenSettings: () => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  onOpenAddClient?: () => void;
+  onOpenAddProject?: (clientId: string | null) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -54,10 +42,11 @@ export function Sidebar({
   selectedProjectId,
   selectedClientId,
   onSelectClient,
-  onSelectTab,
   onSelectProject,
   onOpenSettings,
   onInspectItem,
+  onOpenAddClient,
+  onOpenAddProject,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -70,9 +59,7 @@ export function Sidebar({
     activeTimer,
     elapsedSeconds,
     syncingJson,
-    createClient,
     reorderClients,
-    createProject,
     reorderProjects,
     syncJsonBackup,
   } = useWorkspace();
@@ -113,22 +100,6 @@ export function Sidebar({
   useEffect(() => {
     setClientArchivedFolderOpen(false);
   }, [activeClientId]);
-
-  // Inline client creation state
-  const [addingClient, setAddingClient] = useState(false);
-  const [newClientName, setNewClientName] = useState('');
-  const [newClientTimeZone, setNewClientTimeZone] = useState('');
-  const [newClientWeeklyCap, setNewClientWeeklyCap] = useState('');
-
-  // Inline project creation state (inside Active Client view)
-  const [addingProject, setAddingProject] = useState(false);
-  const [newProjName, setNewProjName] = useState('');
-  const [newProjColorIndex, setNewProjColorIndex] = useState(0);
-  const [newProjBillingType, setNewProjBillingType] = useState<BillingType>('fixed');
-  const [newProjAmount, setNewProjAmount] = useState('1500');
-  const [newProjDeadline, setNewProjDeadline] = useState('');
-  const [newProjWeeklyCap, setNewProjWeeklyCap] = useState('');
-  const [newProjKeywords, setNewProjKeywords] = useState('');
 
   // Refresh stale-project indicators when email replies or storage updates
   const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
@@ -269,7 +240,6 @@ export function Sidebar({
   useEffect(() => {
     if (activeClientId && !clientGroups.some((g) => g.id === activeClientId)) {
       setActiveClientId(null);
-      setAddingProject(false);
     }
   }, [activeClientId, clientGroups, setActiveClientId]);
 
@@ -279,69 +249,6 @@ export function Sidebar({
       setViewingArchived(false);
     }
   }, [viewingArchived, archivedProjects.length, archivedClients.length]);
-
-  const handleCreateClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newClientName.trim();
-    if (!cleaned) return;
-    const parsedCap = parseFloat(newClientWeeklyCap);
-    const weeklyHourCap =
-      Number.isFinite(parsedCap) && parsedCap > 0 ? Math.min(168, parsedCap) : undefined;
-    const clientId = await createClient(cleaned, {
-      timeZone: newClientTimeZone || undefined,
-      weeklyHourCap,
-    });
-    setNewClientName('');
-    setNewClientTimeZone('');
-    setNewClientWeeklyCap('');
-    setAddingClient(false);
-    // Drill straight into the new client so the user can add its first project immediately
-    setActiveClientId(clientId);
-    setAddingProject(true);
-    setNewProjName('');
-    setNewProjBillingType('fixed');
-    setNewProjAmount('1500');
-    setNewProjDeadline('');
-    setNewProjWeeklyCap('');
-    setNewProjKeywords('');
-  };
-
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeClientGroup) return;
-    const cleaned = newProjName.trim();
-    if (!cleaned) return;
-
-    const color = PROJECT_PALETTE[newProjColorIndex % PROJECT_PALETTE.length];
-    const parsedAmount = Math.max(0, parseFloat(newProjAmount) || 0);
-    const parsedCap = parseFloat(newProjWeeklyCap);
-    const weeklyHourCap =
-      Number.isFinite(parsedCap) && parsedCap > 0 ? Math.min(168, parsedCap) : undefined;
-
-    const id = await createProject({
-      name: cleaned,
-      client: activeClientGroup.name,
-      clientId: activeClientGroup.id === '__unassigned__' ? undefined : activeClientGroup.id,
-      color,
-      billingType: newProjBillingType,
-      hourlyRate: newProjBillingType === 'hourly' ? parsedAmount : 0,
-      fixedAmount: newProjBillingType === 'fixed' ? parsedAmount : 0,
-      budgetHours: 0,
-      weeklyHourCap,
-      matchKeywords: parseMatchKeywords(newProjKeywords),
-      deadline: newProjDeadline,
-    });
-
-    setNewProjName('');
-    setNewProjDeadline('');
-    setNewProjWeeklyCap('');
-    setNewProjKeywords('');
-    setNewProjColorIndex((i) => (i + 1) % PROJECT_PALETTE.length);
-    setAddingProject(false);
-    onSelectProject(id);
-    onSelectTab('focus');
-    onCloseMobile();
-  };
 
   const managedClientIds = useMemo(
     () => clientGroups.filter((g) => g.id !== '__unassigned__').map((g) => g.id),
@@ -370,75 +277,6 @@ export function Sidebar({
     const nextIds = [...projectIds];
     [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
     await reorderProjects(nextIds);
-  };
-
-  const renderTimeZonePicker = (
-    value: string,
-    onChange: (next: string) => void,
-    ariaLabel: string
-  ) => {
-    const hasCustomLegacyValue =
-      Boolean(value) && !CLIENT_TIME_ZONE_OPTIONS.some((tz) => tz.value === value);
-    const preview = value ? getClientLocalTimeInfo(value) : null;
-
-    return (
-      <div className="space-y-1">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onChange(stepTimeZoneByHours(value, -1))}
-            title="Decrease by 1 hour"
-            aria-label="Decrease time zone by 1 hour"
-            className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-slate-50 dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] transition-colors shrink-0"
-          >
-            <Minus className="w-3 h-3" />
-          </button>
-          <select
-            aria-label={ariaLabel}
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            className="flex-1 min-w-0 h-7 px-1.5 text-sm font-mono bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:border-blue-500"
-          >
-            <option value="">Time Zone (UTC ±h)</option>
-            {hasCustomLegacyValue && <option value={value}>{value}</option>}
-            {CLIENT_TIME_ZONE_OPTIONS.map((tz) => (
-              <option key={tz.value} value={tz.value}>
-                {tz.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => onChange(stepTimeZoneByHours(value, 1))}
-            title="Increase by 1 hour"
-            aria-label="Increase time zone by 1 hour"
-            className="w-7 h-7 inline-flex items-center justify-center rounded-md bg-slate-50 dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] transition-colors shrink-0"
-          >
-            <Plus className="w-3 h-3" />
-          </button>
-        </div>
-        {preview && (
-          <div className="flex items-center justify-between px-1 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  preview.isBusinessHours ? 'bg-emerald-500' : 'bg-amber-400'
-                }`}
-                aria-hidden="true"
-              />
-              <span>{preview.formattedTime}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => onChange('')}
-              className="font-sans text-sm text-slate-400 hover:text-slate-700 dark:hover:text-slate-100"
-            >
-              Clear
-            </button>
-          </div>
-        )}
-      </div>
-    );
   };
 
   const content = (
@@ -475,7 +313,6 @@ export function Sidebar({
             onSelectProject('all');
             setActiveClientId(null);
             setViewingArchived(false);
-            setAddingProject(false);
             onCloseMobile();
           }}
           className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
@@ -615,81 +452,13 @@ export function Sidebar({
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  setAddingClient((v) => !v);
-                  setNewClientName('');
-                }}
+                onClick={() => onOpenAddClient?.()}
                 className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3 h-3" />
                 <span>Add Client</span>
               </button>
             </div>
-
-            {addingClient && (
-              <form
-                onSubmit={(e) => void handleCreateClient(e)}
-                className="mb-3 p-2.5 rounded-lg bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.08] space-y-2"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  maxLength={FIELD_LIMITS.PROJECT_CLIENT_MAX}
-                  value={newClientName}
-                  onChange={(e) => setNewClientName(e.target.value)}
-                  placeholder="Client name..."
-                  className="w-full text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none"
-                />
-                {renderTimeZonePicker(
-                  newClientTimeZone,
-                  setNewClientTimeZone,
-                  'Client time zone (UTC +/- hour)'
-                )}
-                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
-                  <label
-                    htmlFor="sidebar-new-client-cap"
-                    className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
-                  >
-                    Weekly Cap <span className="opacity-65">(opt)</span>
-                  </label>
-                  <div className="inline-flex items-center gap-0.5">
-                    <input
-                      id="sidebar-new-client-cap"
-                      type="number"
-                      min="0"
-                      max="168"
-                      step="0.5"
-                      value={newClientWeeklyCap}
-                      onChange={(e) => setNewClientWeeklyCap(e.target.value)}
-                      placeholder="—"
-                      className="w-12 text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
-                    <span className="text-[12.5px] text-slate-400">h/w</span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddingClient(false);
-                      setNewClientName('');
-                      setNewClientTimeZone('');
-                      setNewClientWeeklyCap('');
-                    }}
-                    className="px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!newClientName.trim()}
-                    className="px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded transition-colors"
-                  >
-                    Add
-                  </button>
-                </div>
-              </form>
-            )}
 
             {clientGroups.length === 0 ? (
               <p className="px-2.5 py-3 text-[12.5px] text-slate-400 dark:text-slate-400 leading-[1.55]">
@@ -724,7 +493,6 @@ export function Sidebar({
                           type="button"
                           onClick={() => {
                             setActiveClientId(group.id);
-                            setAddingProject(false);
                           }}
                           className="flex-1 min-w-0 h-9 flex items-center justify-between gap-1.5 pl-2.5 pr-1 text-left"
                         >
@@ -838,7 +606,6 @@ export function Sidebar({
               type="button"
               onClick={() => {
                 setActiveClientId(null);
-                setAddingProject(false);
               }}
               className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
             >
@@ -870,15 +637,11 @@ export function Sidebar({
               <div className="flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    setAddingProject((v) => !v);
-                    setNewProjName('');
-                    setNewProjBillingType('fixed');
-                    setNewProjAmount('1500');
-                    setNewProjDeadline('');
-                    setNewProjWeeklyCap('');
-                    setNewProjKeywords('');
-                  }}
+                  onClick={() =>
+                    onOpenAddProject?.(
+                      activeClientGroup.id === '__unassigned__' ? null : activeClientGroup.id
+                    )
+                  }
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3 h-3" />
@@ -886,157 +649,6 @@ export function Sidebar({
                 </button>
               </div>
             </div>
-
-            {addingProject && (
-              <form
-                onSubmit={(e) => void handleCreateProject(e)}
-                className="mb-3 p-2.5 rounded-lg bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.08] space-y-2.5"
-              >
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setNewProjColorIndex((i) => (i + 1) % PROJECT_PALETTE.length)
-                    }
-                    className="w-3.5 h-3.5 rounded-full shrink-0 ring-2 ring-slate-200 dark:ring-white/15"
-                    style={{
-                      backgroundColor:
-                        PROJECT_PALETTE[newProjColorIndex % PROJECT_PALETTE.length],
-                    }}
-                    aria-label="Cycle project color"
-                    title="Change color"
-                  />
-                  <input
-                    type="text"
-                    autoFocus
-                    maxLength={FIELD_LIMITS.PROJECT_NAME_MAX}
-                    value={newProjName}
-                    onChange={(e) => setNewProjName(e.target.value)}
-                    placeholder="Project name..."
-                    className="flex-1 min-w-0 text-sm bg-transparent text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-1 p-0.5 bg-slate-100 dark:bg-white/[0.05] rounded-md">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewProjBillingType('fixed');
-                      if (
-                        !newProjAmount ||
-                        newProjAmount === String(settings.defaultHourlyRate)
-                      ) {
-                        setNewProjAmount('1500');
-                      }
-                    }}
-                    className={`py-1 text-sm font-medium rounded transition-colors ${
-                      newProjBillingType === 'fixed'
-                        ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    Fixed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewProjBillingType('hourly');
-                      if (!newProjAmount || newProjAmount === '1500') {
-                        setNewProjAmount(String(settings.defaultHourlyRate));
-                      }
-                    }}
-                    className={`py-1 text-sm font-medium rounded transition-colors ${
-                      newProjBillingType === 'hourly'
-                        ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-slate-100'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    Hourly
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
-                  <span className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                    {newProjBillingType === 'fixed' ? 'Value ($)' : 'Rate ($/h)'}
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={newProjAmount}
-                    onChange={(e) => setNewProjAmount(e.target.value)}
-                    className="w-20 text-right font-mono tabular-nums text-sm font-medium bg-transparent text-slate-900 dark:text-slate-100 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
-                  <label
-                    htmlFor="sidebar-new-proj-deadline"
-                    className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
-                  >
-                    Deadline <span className="opacity-65">(opt)</span>
-                  </label>
-                  <input
-                    id="sidebar-new-proj-deadline"
-                    type="date"
-                    value={newProjDeadline}
-                    onChange={(e) => setNewProjDeadline(e.target.value)}
-                    className="w-[112px] text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
-                  <label
-                    htmlFor="sidebar-new-proj-cap"
-                    className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap"
-                  >
-                    Weekly Cap <span className="opacity-65">(opt)</span>
-                  </label>
-                  <div className="inline-flex items-center gap-0.5">
-                    <input
-                      id="sidebar-new-proj-cap"
-                      type="number"
-                      min="0"
-                      max="168"
-                      step="0.5"
-                      value={newProjWeeklyCap}
-                      onChange={(e) => setNewProjWeeklyCap(e.target.value)}
-                      placeholder="—"
-                      className="w-12 text-right font-mono tabular-nums text-sm bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
-                    <span className="text-[12.5px] text-slate-400">h/w</span>
-                  </div>
-                </div>
-
-                <div className="bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] rounded-md px-2 py-1">
-                  <input
-                    type="text"
-                    value={newProjKeywords}
-                    onChange={(e) => setNewProjKeywords(e.target.value)}
-                    placeholder="Auto-track keywords (e.g. Revit, LTHW)"
-                    aria-label="Window match keywords"
-                    className="w-full text-[13px] bg-transparent text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setAddingProject(false)}
-                    className="px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!newProjName.trim()}
-                    className="px-2.5 py-1 text-sm font-medium text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded transition-colors"
-                  >
-                    Create
-                  </button>
-                </div>
-              </form>
-            )}
 
             {activeClientGroup.projects.length === 0 &&
             activeClientGroup.archivedProjects.length === 0 ? (
