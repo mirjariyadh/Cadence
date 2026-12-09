@@ -52,9 +52,36 @@
     color-scheme: light;
   }
 
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
   body,
-  .dark body {
+  .dark body,
+  .dark .print-surface {
     background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .dark .print-full section,
+  .dark .print-full .rounded-xl,
+  .dark .print-full .rounded-lg,
+  .dark .print-full thead tr,
+  .dark .print-full tfoot tr {
+    background-color: #ffffff !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .dark .print-full h1,
+  .dark .print-full h2,
+  .dark .print-full h3,
+  .dark .print-full h4,
+  .dark .print-full p,
+  .dark .print-full span,
+  .dark .print-full td,
+  .dark .print-full th {
     color: #0f172a !important;
   }
 

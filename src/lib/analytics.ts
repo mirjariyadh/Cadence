@@ -19,7 +19,9 @@ import {
   type BillingType,
   type Client,
   type Project,
+  type ProjectStatus,
   type Task,
+  type TaskPriority,
   type TaskStatus,
   type TimeEntry,
   type UserSettings,
@@ -41,6 +43,25 @@ export type ReportPeriodMode =
   | 'all';
 export type ReportBillableFilter = 'all' | 'billable' | 'non_billable';
 export type ReportTaskStatusFilter = 'all' | TaskStatus;
+export type ReportTaskPriorityFilter = 'all' | TaskPriority;
+export type ReportProjectStatusFilter = 'all' | ProjectStatus;
+export type ReportProjectBillingFilter = 'all' | BillingType;
+export type ReportArchivedEntriesFilter = 'exclude' | 'include' | 'only';
+export type ReportActivityFilter = 'all' | 'with_activity' | 'active_50' | 'active_80';
+export type ReportEntrySort = 'newest' | 'oldest' | 'longest' | 'shortest' | 'value_desc';
+
+export const REPORT_PERIOD_OPTIONS: Array<{ value: ReportPeriodMode; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last_7_days', label: 'Last 7 Days' },
+  { value: 'week', label: 'This Week' },
+  { value: 'last_week', label: 'Last Week' },
+  { value: 'month', label: 'This Month' },
+  { value: 'last_month', label: 'Last Month' },
+  { value: 'year', label: 'This Year' },
+  { value: 'all', label: 'All Time' },
+  { value: 'custom', label: 'Custom Range' },
+];
 
 export interface ReportFilterOptions {
   periodMode?: ReportPeriodMode;
@@ -48,10 +69,20 @@ export interface ReportFilterOptions {
   customEnd?: string; // YYYY-MM-DD
   clientId?: string; // 'all' | client.id | '__unassigned__'
   projectId?: string; // 'all' | project.id
+  projectStatus?: ReportProjectStatusFilter;
+  projectBillingType?: ReportProjectBillingFilter;
   taskId?: string; // 'all' | 'unassigned' | task.id
   workType?: 'all' | WorkType;
+  workTypes?: WorkType[]; // Optional multi-select categories
   billable?: ReportBillableFilter;
   taskStatus?: ReportTaskStatusFilter;
+  taskPriority?: ReportTaskPriorityFilter;
+  weekdays?: number[]; // 0 (Sun) - 6 (Sat)
+  minDurationMinutes?: number | null;
+  maxDurationMinutes?: number | null;
+  archivedEntries?: ReportArchivedEntriesFilter;
+  activityFilter?: ReportActivityFilter;
+  sortBy?: ReportEntrySort;
   searchQuery?: string;
   clients?: Client[];
 }
@@ -245,10 +276,33 @@ export function buildWeeklyReport(
   const periodMode: ReportPeriodMode = options?.periodMode ?? 'week';
   const clientFilter = options?.clientId ?? 'all';
   const projectFilter = options?.projectId ?? 'all';
+  const projectStatusFilter: ReportProjectStatusFilter = options?.projectStatus ?? 'all';
+  const projectBillingFilter: ReportProjectBillingFilter = options?.projectBillingType ?? 'all';
   const taskFilter = options?.taskId ?? 'all';
   const workTypeFilter = options?.workType ?? 'all';
+  const workTypesFilter = options?.workTypes && options.workTypes.length > 0 ? options.workTypes : null;
   const billableFilter: ReportBillableFilter = options?.billable ?? 'all';
   const taskStatusFilter: ReportTaskStatusFilter = options?.taskStatus ?? 'all';
+  const taskPriorityFilter: ReportTaskPriorityFilter = options?.taskPriority ?? 'all';
+  const weekdaysFilter =
+    options?.weekdays && options.weekdays.length > 0 && options.weekdays.length < 7
+      ? options.weekdays
+      : null;
+  const minDurationMinutes =
+    typeof options?.minDurationMinutes === 'number' &&
+    Number.isFinite(options.minDurationMinutes) &&
+    options.minDurationMinutes > 0
+      ? options.minDurationMinutes
+      : null;
+  const maxDurationMinutes =
+    typeof options?.maxDurationMinutes === 'number' &&
+    Number.isFinite(options.maxDurationMinutes) &&
+    options.maxDurationMinutes > 0
+      ? options.maxDurationMinutes
+      : null;
+  const archivedEntriesFilter: ReportArchivedEntriesFilter = options?.archivedEntries ?? 'exclude';
+  const activityFilter: ReportActivityFilter = options?.activityFilter ?? 'all';
+  const sortBy: ReportEntrySort = options?.sortBy ?? 'newest';
   const searchQuery = (options?.searchQuery ?? '').trim().toLowerCase();
   const clientsList = options?.clients ?? [];
 
@@ -273,7 +327,9 @@ export function buildWeeklyReport(
 
   // Non-date attribute filter for entries
   const matchesEntryFilters = (e: TimeEntry): boolean => {
-    if (e.archived) return false;
+    if (archivedEntriesFilter === 'exclude' && e.archived) return false;
+    if (archivedEntriesFilter === 'only' && !e.archived) return false;
+
     const proj = projectMap.get(e.projectId);
     if (clientFilter !== 'all' && !projectMatchesClient(proj, clientFilter, clientsList)) {
       return false;
@@ -281,12 +337,20 @@ export function buildWeeklyReport(
     if (projectFilter !== 'all' && e.projectId !== projectFilter) {
       return false;
     }
+    if (projectStatusFilter !== 'all') {
+      if (!proj || proj.status !== projectStatusFilter) return false;
+    }
+    if (projectBillingFilter !== 'all') {
+      if (!proj || proj.billingType !== projectBillingFilter) return false;
+    }
     if (taskFilter === 'unassigned') {
       if (e.taskId) return false;
     } else if (taskFilter !== 'all') {
       if (e.taskId !== taskFilter) return false;
     }
-    if (workTypeFilter !== 'all' && e.workType !== workTypeFilter) {
+    if (workTypesFilter) {
+      if (!workTypesFilter.includes(e.workType)) return false;
+    } else if (workTypeFilter !== 'all' && e.workType !== workTypeFilter) {
       return false;
     }
     if (billableFilter === 'billable' && !e.billable) return false;
@@ -297,6 +361,35 @@ export function buildWeeklyReport(
       if (!linkedTask || linkedTask.status !== taskStatusFilter) {
         return false;
       }
+    }
+    if (taskPriorityFilter !== 'all') {
+      const linkedTask = e.taskId ? taskMap.get(e.taskId) : undefined;
+      if (!linkedTask || linkedTask.priority !== taskPriorityFilter) {
+        return false;
+      }
+    }
+
+    if (weekdaysFilter) {
+      const parsed = parseISO(e.dateKey);
+      if (Number.isNaN(parsed.getTime()) || !weekdaysFilter.includes(parsed.getDay())) {
+        return false;
+      }
+    }
+
+    const durationMins = e.durationSeconds / 60;
+    if (minDurationMinutes !== null && durationMins < minDurationMinutes) {
+      return false;
+    }
+    if (maxDurationMinutes !== null && durationMins > maxDurationMinutes) {
+      return false;
+    }
+
+    if (activityFilter !== 'all') {
+      const act = e.activity;
+      if (!act || e.durationSeconds <= 0) return false;
+      const pct = Math.min(100, Math.round((act.activeSeconds / e.durationSeconds) * 100));
+      if (activityFilter === 'active_50' && pct < 50) return false;
+      if (activityFilter === 'active_80' && pct < 80) return false;
     }
 
     if (searchQuery) {
@@ -453,13 +546,33 @@ export function buildWeeklyReport(
     periodDays = 7;
   }
 
+  const getEffectiveProjectRate = (projectId: string): number => {
+    const proj = projectMap.get(projectId);
+    if (!proj) return settings?.defaultHourlyRate ?? 0;
+    if (proj.billingType === 'fixed') {
+      const lifetimeSecs = lifetimeSecondsByProject.get(projectId) ?? 0;
+      const lifetimeHrs = lifetimeSecs / 3600;
+      return lifetimeHrs > 0 ? proj.fixedAmount / lifetimeHrs : 0;
+    }
+    return proj.hourlyRate ?? 0;
+  };
+
+  const entryValue = (e: TimeEntry): number =>
+    e.billable ? (e.durationSeconds / 3600) * getEffectiveProjectRate(e.projectId) : 0;
+
   const weekEntries = attributeFilteredEntries
     .filter((e) =>
       periodMode === 'all'
         ? true
         : e.dateKey >= rangeStartKey && e.dateKey <= rangeEndKey
     )
-    .sort((a, b) => b.startTime.localeCompare(a.startTime));
+    .sort((a, b) => {
+      if (sortBy === 'oldest') return a.startTime.localeCompare(b.startTime);
+      if (sortBy === 'longest') return b.durationSeconds - a.durationSeconds;
+      if (sortBy === 'shortest') return a.durationSeconds - b.durationSeconds;
+      if (sortBy === 'value_desc') return entryValue(b) - entryValue(a);
+      return b.startTime.localeCompare(a.startTime);
+    });
 
   const prevWeekEntries =
     prevStartKey && prevEndKey
@@ -487,17 +600,6 @@ export function buildWeeklyReport(
     totalSeconds > 0 ? Math.round((deepWorkSeconds / totalSeconds) * 100) : 0;
   const prevDeepWorkPercent =
     prevTotalSeconds > 0 ? Math.round((prevDeepWorkSeconds / prevTotalSeconds) * 100) : 0;
-
-  const getEffectiveProjectRate = (projectId: string): number => {
-    const proj = projectMap.get(projectId);
-    if (!proj) return settings?.defaultHourlyRate ?? 0;
-    if (proj.billingType === 'fixed') {
-      const lifetimeSecs = lifetimeSecondsByProject.get(projectId) ?? 0;
-      const lifetimeHrs = lifetimeSecs / 3600;
-      return lifetimeHrs > 0 ? proj.fixedAmount / lifetimeHrs : 0;
-    }
-    return proj.hourlyRate ?? 0;
-  };
 
   let billableSeconds = 0;
   let billableAmount = 0;
@@ -527,7 +629,7 @@ export function buildWeeklyReport(
   const targetAttainmentPercent =
     targetSeconds > 0 ? Math.round((totalSeconds / targetSeconds) * 100) : 0;
 
-  // Matching tasks (filtered by client, project, task, taskStatus, search; excluding archived)
+  // Matching tasks (filtered by client, project, task, taskStatus, taskPriority, projectStatus, search; excluding archived)
   const matchingTasks = tasks.filter((t) => {
     if (t.archived) return false;
     const proj = projectMap.get(t.projectId);
@@ -537,6 +639,12 @@ export function buildWeeklyReport(
     if (projectFilter !== 'all' && t.projectId !== projectFilter) {
       return false;
     }
+    if (projectStatusFilter !== 'all' && (!proj || proj.status !== projectStatusFilter)) {
+      return false;
+    }
+    if (projectBillingFilter !== 'all' && (!proj || proj.billingType !== projectBillingFilter)) {
+      return false;
+    }
     if (taskFilter === 'unassigned') {
       return false;
     }
@@ -544,6 +652,9 @@ export function buildWeeklyReport(
       return false;
     }
     if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) {
+      return false;
+    }
+    if (taskPriorityFilter !== 'all' && t.priority !== taskPriorityFilter) {
       return false;
     }
     if (searchQuery) {
@@ -955,13 +1066,27 @@ export function buildWeeklyReport(
     const pName = projectMap.get(projectFilter)?.name ?? 'Selected Project';
     activeFilterSummary.push(`Project: ${pName}`);
   }
+  if (projectStatusFilter !== 'all') {
+    activeFilterSummary.push(
+      `Project Status: ${projectStatusFilter === 'active' ? 'Active' : 'Archived'}`
+    );
+  }
+  if (projectBillingFilter !== 'all') {
+    activeFilterSummary.push(
+      `Billing Model: ${projectBillingFilter === 'fixed' ? 'Fixed Price' : 'Hourly'}`
+    );
+  }
   if (taskFilter === 'unassigned') {
     activeFilterSummary.push('To-do: General / Unassigned');
   } else if (taskFilter !== 'all') {
     const tTitle = taskMap.get(taskFilter)?.title ?? 'Selected To-do';
     activeFilterSummary.push(`To-do: ${tTitle}`);
   }
-  if (workTypeFilter !== 'all') {
+  if (workTypesFilter && workTypesFilter.length < 4) {
+    activeFilterSummary.push(
+      `Categories: ${workTypesFilter.map((wt) => WORK_TYPE_META[wt].shortLabel).join(', ')}`
+    );
+  } else if (workTypeFilter !== 'all') {
     activeFilterSummary.push(`Category: ${WORK_TYPE_META[workTypeFilter].label}`);
   }
   if (billableFilter === 'billable') {
@@ -976,6 +1101,37 @@ export function buildWeeklyReport(
       done: 'Done',
     };
     activeFilterSummary.push(`To-do Status: ${statusMap[taskStatusFilter]}`);
+  }
+  if (taskPriorityFilter !== 'all') {
+    const prioMap: Record<TaskPriority, string> = {
+      high: 'High',
+      medium: 'Medium',
+      low: 'Low',
+    };
+    activeFilterSummary.push(`Priority: ${prioMap[taskPriorityFilter]}`);
+  }
+  if (weekdaysFilter) {
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    activeFilterSummary.push(
+      `Days: ${weekdaysFilter.map((d) => dayNames[d]).join(', ')}`
+    );
+  }
+  if (minDurationMinutes !== null || maxDurationMinutes !== null) {
+    const minStr = minDurationMinutes !== null ? `${minDurationMinutes}m` : '0m';
+    const maxStr = maxDurationMinutes !== null ? `${maxDurationMinutes}m` : '∞';
+    activeFilterSummary.push(`Duration: ${minStr}–${maxStr}`);
+  }
+  if (archivedEntriesFilter === 'include') {
+    activeFilterSummary.push('Including Archived Logs');
+  } else if (archivedEntriesFilter === 'only') {
+    activeFilterSummary.push('Archived Logs Only');
+  }
+  if (activityFilter === 'with_activity') {
+    activeFilterSummary.push('With Input Activity');
+  } else if (activityFilter === 'active_50') {
+    activeFilterSummary.push('Active ≥ 50%');
+  } else if (activityFilter === 'active_80') {
+    activeFilterSummary.push('Active ≥ 80%');
   }
   if (searchQuery) {
     activeFilterSummary.push(`Search: "${options?.searchQuery?.trim()}"`);

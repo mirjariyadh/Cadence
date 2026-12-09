@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Square,
@@ -137,6 +138,11 @@ export function OverviewView({
     [projects]
   );
 
+  const taskMap = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
+
   const isAllScope = selectedProjectId === 'all';
   const scopedProject = !isAllScope ? projectMap.get(selectedProjectId) || null : null;
   const scopedClient = useMemo(
@@ -199,6 +205,7 @@ export function OverviewView({
   const [clientFilter, setClientFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sessionViewMode, setSessionViewMode] = useState<'by_todo' | 'instances'>('by_todo');
   const [showAllSessions, setShowAllSessions] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -219,7 +226,7 @@ export function OverviewView({
 
   useEffect(() => {
     setShowAllSessions(false);
-  }, [periodMode, billableFilter, workTypeFilter, clientFilter, projectFilter, selectedProjectId, searchQuery]);
+  }, [periodMode, billableFilter, workTypeFilter, clientFilter, projectFilter, selectedProjectId, searchQuery, sessionViewMode]);
 
   const effectiveClientId = isAllScope ? clientFilter : 'all';
   const effectiveProjectId = isAllScope ? projectFilter : selectedProjectId;
@@ -352,6 +359,68 @@ export function OverviewView({
       )
       .sort((a, b) => a.meta.dateKey.localeCompare(b.meta.dateKey));
   }, [isAllScope, activeProjects, effectiveProjectId, effectiveClientId, projectMap, clients]);
+
+  const groupedTodoSessions = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        taskId: string | null;
+        title: string;
+        projectId: string;
+        totalSeconds: number;
+        billableSeconds: number;
+        nonBillableSeconds: number;
+        sessionCount: number;
+        latestDateKey: string;
+        latestEntryId: string;
+      }
+    >();
+
+    for (const entry of report.weekEntries) {
+      const linkedTask = entry.taskId ? taskMap.get(entry.taskId) : undefined;
+      const fallbackName = (entry.description || '').trim() || 'Working session';
+      const title = linkedTask ? linkedTask.title : fallbackName;
+      const key = linkedTask
+        ? `task:${linkedTask.id}`
+        : `desc:${entry.projectId}:${fallbackName.toLowerCase()}`;
+
+      const existing = groups.get(key);
+      if (existing) {
+        existing.totalSeconds += entry.durationSeconds;
+        if (entry.billable) {
+          existing.billableSeconds += entry.durationSeconds;
+        } else {
+          existing.nonBillableSeconds += entry.durationSeconds;
+        }
+        existing.sessionCount += 1;
+        if (entry.dateKey > existing.latestDateKey) {
+          existing.latestDateKey = entry.dateKey;
+          existing.latestEntryId = entry.id;
+        }
+      } else {
+        groups.set(key, {
+          key,
+          taskId: linkedTask ? linkedTask.id : null,
+          title,
+          projectId: entry.projectId,
+          totalSeconds: entry.durationSeconds,
+          billableSeconds: entry.billable ? entry.durationSeconds : 0,
+          nonBillableSeconds: entry.billable ? 0 : entry.durationSeconds,
+          sessionCount: 1,
+          latestDateKey: entry.dateKey,
+          latestEntryId: entry.id,
+        });
+      }
+    }
+
+    return Array.from(groups.values()).sort(
+      (a, b) =>
+        b.totalSeconds - a.totalSeconds ||
+        b.latestDateKey.localeCompare(a.latestDateKey) ||
+        a.title.localeCompare(b.title)
+    );
+  }, [report.weekEntries, taskMap]);
 
   const hasActiveFilters =
     periodMode !== 'week' ||
@@ -491,12 +560,16 @@ export function OverviewView({
     ? report.weekEntries
     : report.weekEntries.slice(0, 8);
 
+  const displayedTodoGroups = showAllSessions
+    ? groupedTodoSessions
+    : groupedTodoSessions.slice(0, 8);
+
   const scopedDeadlineMeta = scopedProject
     ? getDeadlineMeta(scopedProject.deadline, scopedProject.status === 'archived')
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 print-full">
       {/* Header Row: Clear Title, Context Metadata & Direct Data Actions */}
       <section className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
@@ -617,7 +690,7 @@ export function OverviewView({
           <button
             type="button"
             onClick={onOpenWrapUp}
-            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap no-print"
           >
             <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
             <span>Daily Wrap-Up</span>
@@ -626,7 +699,7 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => void handleCopySummary()}
-            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap no-print"
           >
             {copiedSummary ? (
               <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
@@ -638,6 +711,16 @@ export function OverviewView({
 
           <button
             type="button"
+            onClick={() => window.print()}
+            title="Print or Save Overview as PDF"
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap no-print"
+          >
+            <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-[#94A3B8] shrink-0" />
+            <span>Print / PDF</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportCsv}
             disabled={report.weekEntries.length === 0}
             title={
@@ -645,7 +728,7 @@ export function OverviewView({
                 ? 'No sessions match the current filters to export'
                 : `Download CSV of ${report.weekEntries.length} filtered sessions`
             }
-            className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap"
+            className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap no-print"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>Export CSV</span>
@@ -654,7 +737,7 @@ export function OverviewView({
       </section>
 
       {/* Clean Filter Bar: Date Range, Billable/Non-Billable Toggle, Client/Project, Category & Search */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5 no-print">
         <div className="flex flex-wrap items-center gap-3">
           {/* Date Range Select */}
           <div className="flex items-center gap-2">
@@ -802,7 +885,7 @@ export function OverviewView({
 
       {/* Active Live Timer Banner (Only shown when a timer is actively running) */}
       {activeTimer && (
-        <section className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <section className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
               <span className="font-medium text-blue-600 dark:text-blue-400">
@@ -848,7 +931,7 @@ export function OverviewView({
       )}
 
       {/* 4 Clear Summary KPIs: Total, Billable, Non-Billable, Value & Tasks */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 print-break-avoid">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
           <p className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
             Total Hours · {periodOptionLabel}
@@ -930,7 +1013,7 @@ export function OverviewView({
         {/* Left: Hours Chart + Project Breakdown Table */}
         <div className="lg:col-span-7 space-y-6">
           {/* Hours Chart */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 print-break-avoid">
             <div className="flex items-center justify-between gap-4 mb-5">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
@@ -943,7 +1026,7 @@ export function OverviewView({
               <button
                 type="button"
                 onClick={() => onNavigate('reports')}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0 no-print"
               >
                 Full Report
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -1042,7 +1125,7 @@ export function OverviewView({
           </section>
 
           {/* Project Breakdown Table (Billable vs Non-Billable vs Value) */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden print-break-avoid">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
@@ -1144,44 +1227,164 @@ export function OverviewView({
         <div className="lg:col-span-5 space-y-6">
           {/* Matching Sessions */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
-                  Logged Sessions
-                </h2>
-                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 tabular-nums">
-                  {report.weekEntries.length} matching{' '}
-                  {report.weekEntries.length === 1 ? 'entry' : 'entries'}
-                </p>
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                    Logged Sessions
+                  </h2>
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 tabular-nums">
+                    {sessionViewMode === 'by_todo'
+                      ? `${groupedTodoSessions.length} ${groupedTodoSessions.length === 1 ? 'to-do' : 'to-dos'} · ${report.weekEntries.length} ${report.weekEntries.length === 1 ? 'session' : 'sessions'}`
+                      : `${report.weekEntries.length} matching ${report.weekEntries.length === 1 ? 'session' : 'sessions'}`}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 shrink-0 no-print">
+                  <button
+                    type="button"
+                    onClick={() => onOpenManualEntry(null)}
+                    className="text-sm font-medium text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] whitespace-nowrap"
+                  >
+                    Log Hours
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('timer')}
+                    className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+                  >
+                    All Logs
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
+
+              <div
+                role="group"
+                aria-label="Logged sessions view mode"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 no-print"
+              >
                 <button
                   type="button"
-                  onClick={() => onOpenManualEntry(null)}
-                  className="text-sm font-medium text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] whitespace-nowrap"
+                  onClick={() => setSessionViewMode('by_todo')}
+                  aria-pressed={sessionViewMode === 'by_todo'}
+                  className={`h-8 px-3 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                    sessionViewMode === 'by_todo'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] shadow-xs'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                  }`}
                 >
-                  Log Hours
+                  By To-Do (Sum)
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate('timer')}
-                  className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+                  onClick={() => setSessionViewMode('instances')}
+                  aria-pressed={sessionViewMode === 'instances'}
+                  className={`h-8 px-3 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                    sessionViewMode === 'instances'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] shadow-xs'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                  }`}
                 >
-                  All Logs
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  Session Instances
                 </button>
               </div>
             </div>
 
-            {displayedSessions.length === 0 ? (
+            {report.weekEntries.length === 0 ? (
               <div className="p-8 text-center text-sm text-slate-500 dark:text-[#94A3B8]">
                 No sessions found for the selected filters. Log manual hours or adjust the date range.
               </div>
+            ) : sessionViewMode === 'by_todo' ? (
+              <>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {displayedTodoGroups.map((group) => {
+                    const project = projectMap.get(group.projectId);
+                    const billingLabel =
+                      group.billableSeconds > 0 && group.nonBillableSeconds > 0
+                        ? 'Mixed'
+                        : group.billableSeconds > 0
+                          ? 'Billable'
+                          : 'Non-billable';
+                    return (
+                      <div
+                        key={group.key}
+                        onClick={() =>
+                          onInspectItem?.(
+                            group.taskId
+                              ? { kind: 'task', id: group.taskId }
+                              : { kind: 'timeEntry', id: group.latestEntryId }
+                          )
+                        }
+                        title={
+                          group.taskId
+                            ? 'Click to inspect to-do details'
+                            : 'Click to inspect latest session details'
+                        }
+                        className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
+                            {group.title}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                            <span className="inline-flex items-center gap-1.5 truncate">
+                              <span
+                                className="w-2 h-2 rounded-[2px] shrink-0"
+                                style={{ backgroundColor: project?.color ?? '#64748B' }}
+                                aria-hidden="true"
+                              />
+                              {project?.name ?? 'Project'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="tabular-nums">
+                              {group.sessionCount}{' '}
+                              {group.sessionCount === 1 ? 'session' : 'sessions'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={
+                                billingLabel === 'Billable'
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-slate-500 dark:text-[#94A3B8]'
+                              }
+                            >
+                              {billingLabel}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                            {formatHoursMinutes(group.totalSeconds)}
+                          </p>
+                          <p className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                            {formatDecimalHours(group.totalSeconds)}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {groupedTodoSessions.length > 8 && (
+                  <div className="px-6 py-3 border-t border-slate-100 dark:border-slate-800/80 text-center no-print">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSessions((v) => !v)}
+                      className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {showAllSessions
+                        ? 'Show fewer to-dos'
+                        : `Show all ${groupedTodoSessions.length} to-dos`}
+                    </button>
+                  </div>
+                )}
+              </>
             ) : (
               <>
                 <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {displayedSessions.map((entry) => {
                     const project = projectMap.get(entry.projectId);
+                    const linkedTask = entry.taskId ? taskMap.get(entry.taskId) : undefined;
                     return (
                       <div
                         key={entry.id}
@@ -1191,7 +1394,7 @@ export function OverviewView({
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
-                            {entry.description || 'Working session'}
+                            {entry.description || linkedTask?.title || 'Working session'}
                           </p>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
                             <span className="inline-flex items-center gap-1.5 truncate">
@@ -1225,7 +1428,7 @@ export function OverviewView({
                 </div>
 
                 {report.weekEntries.length > 8 && (
-                  <div className="px-6 py-3 border-t border-slate-100 dark:border-slate-800/80 text-center">
+                  <div className="px-6 py-3 border-t border-slate-100 dark:border-slate-800/80 text-center no-print">
                     <button
                       type="button"
                       onClick={() => setShowAllSessions((v) => !v)}
@@ -1469,7 +1672,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('reports')}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap no-print"
         >
           Detailed Analytics
           <ArrowRight className="w-3.5 h-3.5" />
