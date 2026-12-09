@@ -47,18 +47,24 @@ import type {
   WorkspaceTab,
 } from './types/models';
 
-const TOP_WORKSPACE_TABS: Array<{
-  id: WorkspaceTab;
-  label: string;
-  icon: typeof Watch;
-}> = [
-  { id: 'focus', label: 'Focus Watch', icon: Watch },
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'timer', label: 'Time Logs', icon: Clock },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
-  { id: 'email', label: 'Email Reply', icon: Mail },
-  { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
-  { id: 'finance', label: 'Finance', icon: Wallet },
+const TOP_WORKSPACE_TAB_ROWS: Array<
+  Array<{
+    id: WorkspaceTab;
+    label: string;
+    icon: typeof Watch;
+  }>
+> = [
+  [
+    { id: 'focus', label: 'Focus Watch', icon: Watch },
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'timer', label: 'Time Logs', icon: Clock },
+  ],
+  [
+    { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'email', label: 'Email Reply', icon: Mail },
+    { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
+    { id: 'finance', label: 'Finance', icon: Wallet },
+  ],
 ];
 
 function WorkspaceShell() {
@@ -306,9 +312,9 @@ function WorkspaceShell() {
       />
 
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Workspace Horizontal Navigation Tabs */}
-        <header className="sticky top-0 z-30 h-[52px] px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 h-full overflow-x-auto no-scrollbar">
+        {/* Top Workspace Two-Line Navigation Tabs + Right-Pinned Timer & Status */}
+        <header className="sticky top-0 z-30 min-h-[68px] py-2 px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -319,53 +325,60 @@ function WorkspaceShell() {
             </button>
 
             <nav
-              className="flex items-center gap-1 sm:gap-1.5 h-full"
+              className="flex flex-col gap-1 min-w-0"
               aria-label="Workspace sections"
             >
-              {TOP_WORKSPACE_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`relative h-full inline-flex items-center gap-2 px-2.5 sm:px-3 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      isActive
-                        ? 'text-slate-900 dark:text-[#F1F5F9]'
-                        : 'text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
-                    }`}
-                  >
-                    <Icon
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        isActive
-                          ? 'text-blue-600 dark:text-blue-400'
-                          : 'text-slate-400 dark:text-[#94A3B8]'
-                      }`}
-                    />
-                    <span>{tab.label}</span>
-                    {isActive && (
-                      <span
-                        className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+              {TOP_WORKSPACE_TAB_ROWS.map((row, rowIndex) => (
+                <div
+                  key={rowIndex}
+                  className="flex items-center flex-wrap gap-1"
+                >
+                  {row.map((tab) => {
+                    const Icon = tab.icon;
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`relative h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          isActive
+                            ? 'bg-blue-50 text-slate-900 dark:bg-white/[0.08] dark:text-[#F1F5F9]'
+                            : 'text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isActive
+                              ? 'text-blue-600 dark:text-blue-400'
+                              : 'text-slate-400 dark:text-[#94A3B8]'
+                          }`}
+                        />
+                        <span>{tab.label}</span>
+                        {isActive && (
+                          <span
+                            className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
           </div>
 
-          {/* Right Context Indicator: Live Auto-Display Tracking Status + Toggle + Selected Project/Client + Local Time */}
-          <div className="flex items-center gap-2.5 shrink-0 text-[12.5px]">
-            {/* Live Auto-Display Tracking Status & Quick ON/OFF Toggle */}
-            <div className="hidden md:flex items-center gap-1.5 shrink-0">
+          {/* Right Context Indicator: Always-Pinned Live Timer + Auto-Display Tracking Status + Client Local Time */}
+          <div className="flex flex-col items-end justify-center gap-1 shrink-0 text-[12.5px]">
+            {/* Row 1: Auto-Display Tracking Status + Quick ON/OFF Toggle + Live Timer Clock */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setActiveTab('focus')}
                 title={autoStatusMeta.tooltip}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[190px] sm:max-w-[240px] xl:max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
@@ -394,14 +407,35 @@ function WorkspaceShell() {
                 ) : (
                   <MonitorOff className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span className="hidden xl:inline">
+                <span className="hidden lg:inline">
                   {autoDisplayEnabled ? 'Auto: ON' : 'Auto: OFF'}
                 </span>
               </button>
+
+              {activeTimer && activeTab !== 'focus' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('focus')}
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-blue-500/35 bg-blue-500/10 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      activeTimer.isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {formatTimerClock(elapsedSeconds)}
+                  {activeTimer.autoPausedIdle && (
+                    <span className="text-[12.5px] font-sans font-medium text-amber-500">
+                      · Idle
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
 
-            {/* Selected Project/Client + Client Local Time */}
-            <div className="hidden lg:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[280px] pl-2.5 border-l border-slate-200/80 dark:border-white/[0.1]">
+            {/* Row 2: Selected Project/Client + Client Local Time */}
+            <div className="hidden sm:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[300px] h-7">
               {selectedProject ? (
                 <button
                   type="button"
@@ -450,27 +484,6 @@ function WorkspaceShell() {
                 </span>
               )}
             </div>
-
-            {activeTimer && activeTab !== 'focus' && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('focus')}
-                className="inline-flex items-center gap-1.5 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    activeTimer.isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'
-                  }`}
-                  aria-hidden="true"
-                />
-                {formatTimerClock(elapsedSeconds)}
-                {activeTimer.autoPausedIdle && (
-                  <span className="text-[12.5px] font-sans font-medium text-amber-500">
-                    · Idle
-                  </span>
-                )}
-              </button>
-            )}
           </div>
         </header>
 

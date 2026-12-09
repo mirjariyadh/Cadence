@@ -4,8 +4,11 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
+  Check,
   CheckCircle2,
   Circle,
+  Copy,
+  Download,
   Keyboard,
   Mail,
   MousePointer2,
@@ -14,6 +17,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Search,
   Square,
 } from 'lucide-react';
 import {
@@ -29,13 +33,16 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  buildWeeklyCsv,
   buildWeeklyReport,
   getWeekBounds,
   projectMatchesClient,
+  type ReportBillableFilter,
   type ReportPeriodMode,
 } from '../lib/analytics';
 import {
   formatCompactCount,
+  formatCurrency,
   formatCursorDistance,
   formatDecimalHours,
   formatHoursMinutes,
@@ -50,7 +57,6 @@ import {
   resolveClientForProject,
 } from '../lib/productivityUtils';
 import {
-  FIELD_LIMITS,
   WORK_TYPE_META,
   type CheckInDraftRequest,
   type InspectableEntity,
@@ -69,6 +75,25 @@ interface OverviewViewProps {
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
   onInspectItem?: (item: InspectableEntity) => void;
 }
+
+const PERIOD_OPTIONS: Array<{ value: ReportPeriodMode; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last_7_days', label: 'Last 7 Days' },
+  { value: 'week', label: 'This Week' },
+  { value: 'last_week', label: 'Last Week' },
+  { value: 'month', label: 'This Month' },
+  { value: 'last_month', label: 'Last Month' },
+  { value: 'year', label: 'This Year' },
+  { value: 'all', label: 'All Time' },
+  { value: 'custom', label: 'Custom Range' },
+];
+
+const BILLABLE_OPTIONS: Array<{ value: ReportBillableFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'billable', label: 'Billable' },
+  { value: 'non_billable', label: 'Non-Billable' },
+];
 
 export function OverviewView({
   selectedProjectId,
@@ -90,7 +115,6 @@ export function OverviewView({
     activeTimer,
     elapsedSeconds,
     liveActivity,
-    startTimer,
     pauseTimer,
     resumeTimer,
     stopAndSaveTimer,
@@ -162,9 +186,7 @@ export function OverviewView({
     });
   }, [scopedProject, timeEntries, activeTimer, replyHistoryVersion]);
 
-  // All-scope dynamic filters (Client, Project, Date Range)
-  const [clientFilter, setClientFilter] = useState<string>('all');
-  const [projectFilter, setProjectFilter] = useState<string>('all');
+  // Unified filters (available for BOTH All Projects and Single Project views)
   const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
   const [customStart, setCustomStart] = useState<string>(() =>
     getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey
@@ -172,10 +194,13 @@ export function OverviewView({
   const [customEnd, setCustomEnd] = useState<string>(() =>
     getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
   );
-
-  const [quickProjectId, setQuickProjectId] = useState('');
-  const [quickDesc, setQuickDesc] = useState('');
-  const [quickWorkType, setQuickWorkType] = useState<WorkType>('deep_work');
+  const [billableFilter, setBillableFilter] = useState<ReportBillableFilter>('all');
+  const [workTypeFilter, setWorkTypeFilter] = useState<'all' | WorkType>('all');
+  const [clientFilter, setClientFilter] = useState<string>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showAllSessions, setShowAllSessions] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
   const availableFilterProjects = useMemo(() => {
@@ -192,16 +217,12 @@ export function OverviewView({
     }
   }, [availableFilterProjects, projectFilter]);
 
+  useEffect(() => {
+    setShowAllSessions(false);
+  }, [periodMode, billableFilter, workTypeFilter, clientFilter, projectFilter, selectedProjectId, searchQuery]);
+
   const effectiveClientId = isAllScope ? clientFilter : 'all';
   const effectiveProjectId = isAllScope ? projectFilter : selectedProjectId;
-  const effectivePeriodMode: ReportPeriodMode = isAllScope ? periodMode : 'week';
-
-  const resolvedQuickProjectId =
-    (!isAllScope ? selectedProjectId : '') ||
-    (projectFilter !== 'all' ? projectFilter : '') ||
-    quickProjectId ||
-    activeProjects[0]?.id ||
-    '';
 
   const matchesScope = (projId: string) => {
     if (effectiveProjectId !== 'all') return projId === effectiveProjectId;
@@ -212,22 +233,18 @@ export function OverviewView({
   };
 
   const todayKey = toDateKey(new Date());
-  const todaySeconds = useMemo(
-    () =>
-      timeEntries
-        .filter((e) => !e.archived && e.dateKey === todayKey && matchesScope(e.projectId))
-        .reduce((sum, e) => sum + e.durationSeconds, 0),
-    [timeEntries, todayKey, effectiveProjectId, effectiveClientId, projectMap, clients]
-  );
 
-  const weekReport = useMemo(
+  const report = useMemo(
     () =>
       buildWeeklyReport(new Date(), timeEntries, tasks, projects, settings, {
-        periodMode: effectivePeriodMode,
+        periodMode,
         customStart,
         customEnd,
         clientId: effectiveClientId,
         projectId: effectiveProjectId,
+        workType: workTypeFilter,
+        billable: billableFilter,
+        searchQuery,
         clients,
       }),
     [
@@ -235,24 +252,36 @@ export function OverviewView({
       tasks,
       projects,
       settings,
-      effectivePeriodMode,
+      periodMode,
       customStart,
       customEnd,
       effectiveClientId,
       effectiveProjectId,
+      workTypeFilter,
+      billableFilter,
+      searchQuery,
       clients,
     ]
   );
 
+  const nonBillablePercent =
+    report.totalSeconds > 0
+      ? Math.max(0, 100 - report.billablePercent)
+      : 0;
+
   const includeLiveActivityInScope = Boolean(
     activeTimer &&
       matchesScope(activeTimer.projectId) &&
-      (effectivePeriodMode === 'all' ||
-        (todayKey >= weekReport.weekStart && todayKey <= weekReport.weekEnd))
+      (periodMode === 'all' ||
+        (todayKey >= report.weekStart && todayKey <= report.weekEnd)) &&
+      (billableFilter === 'all' ||
+        (billableFilter === 'billable' && activeTimer.billable) ||
+        (billableFilter === 'non_billable' && !activeTimer.billable)) &&
+      (workTypeFilter === 'all' || activeTimer.workType === workTypeFilter)
   );
 
   const scopedActivity = useMemo(() => {
-    const base = weekReport.activitySummary;
+    const base = report.activitySummary;
     if (!includeLiveActivityInScope) return base;
 
     const totalMouseMoves = base.totalMouseMoves + liveActivity.mouseMoves;
@@ -285,7 +314,7 @@ export function OverviewView({
       avgKeysPerMin: minutes > 0 ? Math.round(totalKeyPresses / minutes) : 0,
       sessionsWithActivity: base.sessionsWithActivity + 1,
     };
-  }, [weekReport.activitySummary, includeLiveActivityInScope, liveActivity, elapsedSeconds]);
+  }, [report.activitySummary, includeLiveActivityInScope, liveActivity, elapsedSeconds]);
 
   const openTasks = useMemo(() => {
     const priorityRank = { high: 0, medium: 1, low: 2 };
@@ -305,30 +334,6 @@ export function OverviewView({
       .slice(0, 6);
   }, [tasks, projectMap, effectiveProjectId, effectiveClientId, clients, isAllScope]);
 
-  const recentEntries = useMemo(
-    () =>
-      timeEntries
-        .filter((e) => {
-          if (e.archived) return false;
-          if (!matchesScope(e.projectId)) return false;
-          if (effectivePeriodMode !== 'all') {
-            return e.dateKey >= weekReport.weekStart && e.dateKey <= weekReport.weekEnd;
-          }
-          return true;
-        })
-        .slice(0, 6),
-    [
-      timeEntries,
-      effectiveProjectId,
-      effectiveClientId,
-      effectivePeriodMode,
-      weekReport.weekStart,
-      weekReport.weekEnd,
-      projectMap,
-      clients,
-    ]
-  );
-
   const upcomingProjectDeadlines = useMemo(() => {
     if (!isAllScope) return [];
     return activeProjects
@@ -338,32 +343,87 @@ export function OverviewView({
         meta: getDeadlineMeta(p.deadline, false),
       }))
       .filter(
-        (item): item is { project: (typeof activeProjects)[number]; meta: NonNullable<ReturnType<typeof getDeadlineMeta>> } =>
-          item.meta !== null
+        (
+          item
+        ): item is {
+          project: (typeof activeProjects)[number];
+          meta: NonNullable<ReturnType<typeof getDeadlineMeta>>;
+        } => item.meta !== null
       )
       .sort((a, b) => a.meta.dateKey.localeCompare(b.meta.dateKey));
   }, [isAllScope, activeProjects, effectiveProjectId, effectiveClientId, projectMap, clients]);
 
-  const hasAllFilters =
-    isAllScope &&
-    (clientFilter !== 'all' || projectFilter !== 'all' || periodMode !== 'week');
+  const hasActiveFilters =
+    periodMode !== 'week' ||
+    billableFilter !== 'all' ||
+    workTypeFilter !== 'all' ||
+    searchQuery.trim().length > 0 ||
+    (isAllScope && (clientFilter !== 'all' || projectFilter !== 'all'));
 
+  const handleResetFilters = () => {
+    setPeriodMode('week');
+    setBillableFilter('all');
+    setWorkTypeFilter('all');
+    setSearchQuery('');
+    if (isAllScope) {
+      setClientFilter('all');
+      setProjectFilter('all');
+    }
+  };
+
+  const periodOptionLabel =
+    PERIOD_OPTIONS.find((p) => p.value === periodMode)?.label ?? 'Selected Range';
+
+  const isMonthlyChart = periodMode === 'year' || report.periodDays > 62;
   const dailyGoalHours = settings?.dailyTargetHours ?? 8;
-  const todayPercent = Math.min(
-    100,
-    Math.round((todaySeconds / (dailyGoalHours * 3600)) * 100)
-  );
 
-  const handleQuickStart = async () => {
-    await startTimer({
-      projectId: resolvedQuickProjectId,
-      taskId: '',
-      description: quickDesc.trim() || 'Focused working session',
-      workType: quickWorkType,
-      billable: true,
-      mode: 'stopwatch',
-    });
-    setQuickDesc('');
+  const handleCopySummary = async () => {
+    const scopeName = scopedProject
+      ? `${scopedProject.client ? `${scopedProject.client} · ` : ''}${scopedProject.name}`
+      : report.activeFilterSummary.length > 0
+        ? report.activeFilterSummary.join(' · ')
+        : 'All Projects';
+
+    const lines = [
+      `Cadence Overview — ${report.weekLabel}`,
+      `Scope: ${scopeName}`,
+      `Total Hours: ${formatHoursMinutes(report.totalSeconds)} (${formatDecimalHours(report.totalSeconds)}) across ${report.sessionCount} ${report.sessionCount === 1 ? 'session' : 'sessions'}`,
+      `Billable: ${formatHoursMinutes(report.billableSeconds)} (${report.billablePercent}%) · Value: ${formatCurrency(report.billableAmount, 2)}`,
+      `Non-Billable: ${formatHoursMinutes(report.nonBillableSeconds)} (${nonBillablePercent}%)`,
+      '',
+      'By Project:',
+      ...(report.projectAllocations.length > 0
+        ? report.projectAllocations.map((p) => {
+            const nonBill = Math.max(0, p.seconds - p.billableSeconds);
+            return `- ${p.client ? `${p.client} · ` : ''}${p.name}: ${formatDecimalHours(p.seconds)} total (Billable ${formatDecimalHours(p.billableSeconds)}, Non-billable ${formatDecimalHours(nonBill)}, Value ${formatCurrency(p.billableAmount, 2)})`;
+          })
+        : ['- No logged hours for this selection.']),
+    ];
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedSummary(true);
+      window.setTimeout(() => setCopiedSummary(false), 2000);
+    } catch {
+      // Clipboard fallback ignored if blocked
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csv = buildWeeklyCsv(report, projects, tasks);
+    const slugPeriod = periodMode.replace(/_/g, '-');
+    const slugBilling =
+      billableFilter === 'all' ? 'all' : billableFilter.replace(/_/g, '-');
+    const fileName = `cadence-${slugPeriod}-${slugBilling}-${todayKey}.csv`;
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const handleSeed = async () => {
@@ -378,10 +438,13 @@ export function OverviewView({
   if (dataLoading) {
     return (
       <div className="space-y-6 animate-pulse">
-        <div className="h-20 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
+        <div className="h-24 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="h-28 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl" />
+            <div
+              key={n}
+              className="h-28 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl"
+            />
           ))}
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -396,11 +459,11 @@ export function OverviewView({
   if (projects.length === 0 && timeEntries.length === 0) {
     return (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 max-w-2xl mx-auto mt-8 text-center">
-        <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100 mb-2">
+        <h2 className="text-xl font-semibold text-slate-900 dark:text-[#F1F5F9] mb-2">
           Your workspace is ready
         </h2>
-        <p className="text-sm text-slate-600 dark:text-slate-400 leading-[1.55] max-w-md mx-auto mb-8">
-          Create your first project to organize tasks and start logging hours, or load a sample 2-week workspace to preview live timers and automated weekly productivity reports.
+        <p className="text-sm text-slate-600 dark:text-[#CBD5E1] leading-[1.55] max-w-md mx-auto mb-8">
+          Create your first project to organize tasks and start logging hours, or load a sample workspace to explore your overview and reports.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
@@ -415,7 +478,7 @@ export function OverviewView({
             type="button"
             disabled={seeding}
             onClick={() => void handleSeed()}
-            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
           >
             {seeding ? 'Populating Workspace...' : 'Load Sample Workspace'}
           </button>
@@ -424,593 +487,547 @@ export function OverviewView({
     );
   }
 
+  const displayedSessions = showAllSessions
+    ? report.weekEntries
+    : report.weekEntries.slice(0, 8);
+
+  const scopedDeadlineMeta = scopedProject
+    ? getDeadlineMeta(scopedProject.deadline, scopedProject.status === 'archived')
+    : null;
+
   return (
     <div className="space-y-6">
-      {/* Scope Header or All-Projects Filter Bar */}
-      {isAllScope ? (
-        <section className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Overview
-            </h1>
-            <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {weekReport.weekLabel}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter overview by client"
-              value={clientFilter}
-              onChange={(e) => setClientFilter(e.target.value)}
-              className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
-            >
-              <option value="all">All Clients ({activeClients.length})</option>
-              {activeClients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Filter overview by project"
-              value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
-              className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
-            >
-              <option value="all">All Projects ({availableFilterProjects.length})</option>
-              {availableFilterProjects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
-                  {p.name}
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Filter overview by date range"
-              value={periodMode}
-              onChange={(e) => setPeriodMode(e.target.value as ReportPeriodMode)}
-              className="h-8 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:border-blue-500"
-            >
-              <option value="week">This Week</option>
-              <option value="month">This Month</option>
-              <option value="all">All Time</option>
-              <option value="custom">Custom Range</option>
-            </select>
-
-            {periodMode === 'custom' && (
-              <div className="inline-flex items-center gap-1.5">
-                <input
-                  type="date"
-                  aria-label="Overview start date"
-                  value={customStart}
-                  onChange={(e) => setCustomStart(e.target.value)}
-                  className="h-8 px-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
-                />
-                <span className="text-[12.5px] text-slate-400">to</span>
-                <input
-                  type="date"
-                  aria-label="Overview end date"
-                  value={customEnd}
-                  onChange={(e) => setCustomEnd(e.target.value)}
-                  className="h-8 px-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-lg"
-                />
-              </div>
-            )}
-
-            {hasAllFilters && (
-              <button
-                type="button"
-                onClick={() => {
-                  setClientFilter('all');
-                  setProjectFilter('all');
-                  setPeriodMode('week');
-                }}
-                className="inline-flex items-center gap-1 px-2 h-8 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset</span>
-              </button>
-            )}
-
+      {/* Header Row: Clear Title, Context Metadata & Direct Data Actions */}
+      <section className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          {scopedProject ? (
             <button
               type="button"
-              onClick={onOpenWrapUp}
-              className="h-8 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
+              onClick={() => onInspectItem?.({ kind: 'project', id: scopedProject.id })}
+              title="Click to inspect, edit, archive, or delete project"
+              className="group flex items-center gap-2.5 min-w-0 text-left"
             >
-              <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>Daily Wrap-Up</span>
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: scopedProject.color }}
+                aria-hidden="true"
+              />
+              <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
+                {scopedProject.name}
+              </h1>
             </button>
-          </div>
-        </section>
-      ) : (
-        scopedProject && (() => {
-          const deadlineMeta = getDeadlineMeta(
-            scopedProject.deadline,
-            scopedProject.status === 'archived'
-          );
-          return (
-            <section className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => onInspectItem?.({ kind: 'project', id: scopedProject.id })}
-                title="Click to inspect, edit, archive, or delete project"
-                className="group flex items-center gap-2.5 min-w-0 text-left"
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: scopedProject.color }}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0">
-                  <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
-                    {scopedProject.name}
-                  </h1>
-                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                    {scopedProject.client || 'Personal'} · {weekReport.weekLabel}
-                  </p>
-                </div>
-              </button>
-
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                {scopedWeeklyCap && (
-                  <div
-                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800"
-                    title={`Weekly cap: ${scopedWeeklyCap.loggedHours.toFixed(1)}h / ${scopedWeeklyCap.capHours}h`}
-                  >
-                    <span
-                      className={`font-mono tabular-nums text-[12.5px] font-medium ${
-                        scopedWeeklyCap.tone === 'red'
-                          ? 'text-red-600 dark:text-red-400'
-                          : scopedWeeklyCap.tone === 'amber'
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-slate-700 dark:text-slate-100'
-                      }`}
-                    >
-                      {scopedWeeklyCap.loggedHours.toFixed(1)}h / {scopedWeeklyCap.capHours}h
-                    </span>
-                    <span className="w-16 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden shrink-0">
-                      <span
-                        className={`block h-full rounded-full ${
-                          scopedWeeklyCap.tone === 'red'
-                            ? 'bg-red-500'
-                            : scopedWeeklyCap.tone === 'amber'
-                              ? 'bg-amber-400'
-                              : 'bg-blue-500'
-                        }`}
-                        style={{ width: `${Math.min(100, scopedWeeklyCap.percent)}%` }}
-                      />
-                    </span>
-                  </div>
-                )}
-
-                {scopedStaleness?.isStale && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onDraftCheckIn({
-                        projectId: scopedProject.id,
-                        projectName: scopedProject.name,
-                        clientName: scopedClient?.name || scopedProject.client || '',
-                        daysSinceActivity: scopedStaleness.daysSinceActivity,
-                      })
-                    }
-                    title={`No activity or reply for ${scopedStaleness.daysSinceActivity} days`}
-                    className="h-8 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200/80 dark:border-amber-500/25 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <Mail className="w-3.5 h-3.5 shrink-0" />
-                    <span>Draft Check-In</span>
-                  </button>
-                )}
-
-                {deadlineMeta && (
-                  <div
-                    className={`inline-flex items-center gap-1.5 text-[12.5px] font-medium shrink-0 ${
-                      deadlineMeta.tone === 'overdue'
-                        ? 'text-red-600 dark:text-red-400'
-                        : deadlineMeta.tone === 'soon'
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : deadlineMeta.tone === 'archived'
-                            ? 'text-slate-400 dark:text-slate-400'
-                            : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    <Calendar className="w-3.5 h-3.5 shrink-0" />
-                    <span className="font-mono tabular-nums">
-                      Due {deadlineMeta.formattedDate}
-                    </span>
-                    <span className="opacity-80">({deadlineMeta.relativeLabel})</span>
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={onOpenWrapUp}
-                  className="h-8 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                  <span>Daily Wrap-Up</span>
-                </button>
-              </div>
-            </section>
-          );
-        })()
-      )}
-
-      {/* Quick Focus Timer Strip */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-        {activeTimer ? (
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500 dark:text-slate-400 mb-1">
-                <span className="font-medium text-blue-700 dark:text-blue-400">
-                  {activeTimer.isPaused ? 'Paused Session' : 'Tracking Live'}
+          ) : (
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9]">
+              Overview
+            </h1>
+          )}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-slate-500 dark:text-[#94A3B8] mt-1">
+            {scopedProject && (
+              <>
+                <span className="text-slate-700 dark:text-[#CBD5E1]">
+                  {scopedProject.client || 'Personal'}
                 </span>
-                {activeTimer.autoPausedIdle && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12.5px] font-medium bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/25">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" aria-hidden="true" />
-                    <span>Auto-Paused · Idle</span>
-                  </span>
-                )}
                 <span aria-hidden="true">·</span>
-                <span>{projectMap.get(activeTimer.projectId)?.name ?? 'General Work'}</span>
+              </>
+            )}
+            <span>{report.weekLabel}</span>
+            {billableFilter !== 'all' && (
+              <>
                 <span aria-hidden="true">·</span>
-                <span>{WORK_TYPE_META[activeTimer.workType].shortLabel}</span>
-              </div>
-              <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                {activeTimer.description || 'Focused working session'}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3 shrink-0">
-              <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight pr-2">
-                {formatTimerClock(elapsedSeconds)}
-              </span>
-              <button
-                type="button"
-                onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
-              >
-                {activeTimer.isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-                {activeTimer.isPaused ? 'Resume' : 'Pause'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void stopAndSaveTimer()}
-                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                Stop &amp; Save
-              </button>
-            </div>
+                <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
+                  {billableFilter === 'billable' ? 'Billable Only' : 'Non-Billable Only'}
+                </span>
+              </>
+            )}
+            {workTypeFilter !== 'all' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{WORK_TYPE_META[workTypeFilter].shortLabel}</span>
+              </>
+            )}
           </div>
-        ) : (
-          <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-            <input
-              type="text"
-              maxLength={FIELD_LIMITS.ENTRY_DESCRIPTION_MAX}
-              value={quickDesc}
-              onChange={(e) => setQuickDesc(e.target.value)}
-              placeholder={
-                scopedProject
-                  ? `What are you working on for ${scopedProject.name}?`
-                  : 'What are you working on right now?'
-              }
-              className="flex-1 min-h-[40px] px-3.5 py-2 text-sm bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-slate-700 rounded-lg focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-            />
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
-              {isAllScope && (
-                <select
-                  aria-label="Select project for quick timer"
-                  value={resolvedQuickProjectId}
-                  onChange={(e) => setQuickProjectId(e.target.value)}
-                  className="min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 max-w-[190px]"
-                >
-                  {activeProjects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <select
-                aria-label="Select work category"
-                value={quickWorkType}
-                onChange={(e) => setQuickWorkType(e.target.value as WorkType)}
-                className="min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {scopedWeeklyCap && (
+            <div
+              className="inline-flex items-center gap-2 h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+              title={`Weekly cap: ${scopedWeeklyCap.loggedHours.toFixed(1)}h / ${scopedWeeklyCap.capHours}h`}
+            >
+              <span
+                className={`font-mono tabular-nums text-[12.5px] font-medium ${
+                  scopedWeeklyCap.tone === 'red'
+                    ? 'text-red-600 dark:text-red-400'
+                    : scopedWeeklyCap.tone === 'amber'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-slate-700 dark:text-[#F1F5F9]'
+                }`}
               >
-                {(Object.keys(WORK_TYPE_META) as WorkType[]).map((wt) => (
-                  <option key={wt} value={wt}>
-                    {WORK_TYPE_META[wt].shortLabel}
+                {scopedWeeklyCap.loggedHours.toFixed(1)}h / {scopedWeeklyCap.capHours}h
+              </span>
+              <span className="w-14 h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden shrink-0">
+                <span
+                  className={`block h-full rounded-full ${
+                    scopedWeeklyCap.tone === 'red'
+                      ? 'bg-red-500'
+                      : scopedWeeklyCap.tone === 'amber'
+                        ? 'bg-amber-400'
+                        : 'bg-blue-500'
+                  }`}
+                  style={{ width: `${Math.min(100, scopedWeeklyCap.percent)}%` }}
+                />
+              </span>
+            </div>
+          )}
+
+          {scopedProject && scopedStaleness?.isStale && (
+            <button
+              type="button"
+              onClick={() =>
+                onDraftCheckIn({
+                  projectId: scopedProject.id,
+                  projectName: scopedProject.name,
+                  clientName: scopedClient?.name || scopedProject.client || '',
+                  daysSinceActivity: scopedStaleness.daysSinceActivity,
+                })
+              }
+              title={`No activity or reply for ${scopedStaleness.daysSinceActivity} days`}
+              className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-200 dark:border-amber-500/30 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Mail className="w-3.5 h-3.5 shrink-0" />
+              <span>Draft Check-In</span>
+            </button>
+          )}
+
+          {scopedDeadlineMeta && (
+            <div
+              className={`inline-flex items-center gap-1.5 text-[12.5px] font-medium px-2 shrink-0 ${
+                scopedDeadlineMeta.tone === 'overdue'
+                  ? 'text-red-600 dark:text-red-400'
+                  : scopedDeadlineMeta.tone === 'soon'
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-slate-600 dark:text-[#CBD5E1]'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-mono tabular-nums">Due {scopedDeadlineMeta.formattedDate}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenWrapUp}
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span>Daily Wrap-Up</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopySummary()}
+            className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+          >
+            {copiedSummary ? (
+              <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            ) : (
+              <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-[#94A3B8] shrink-0" />
+            )}
+            <span>{copiedSummary ? 'Copied' : 'Copy Summary'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={report.weekEntries.length === 0}
+            title={
+              report.weekEntries.length === 0
+                ? 'No sessions match the current filters to export'
+                : `Download CSV of ${report.weekEntries.length} filtered sessions`
+            }
+            className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Export CSV</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Clean Filter Bar: Date Range, Billable/Non-Billable Toggle, Client/Project, Category & Search */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Date Range Select */}
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="overview-period-select"
+              className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8] whitespace-nowrap"
+            >
+              Date Range
+            </label>
+            <select
+              id="overview-period-select"
+              value={periodMode}
+              onChange={(e) => setPeriodMode(e.target.value as ReportPeriodMode)}
+              className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+            >
+              {PERIOD_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Custom Date Inputs */}
+          {periodMode === 'custom' && (
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                aria-label="Start date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="h-9 px-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+              />
+              <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">to</span>
+              <input
+                type="date"
+                aria-label="End date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="h-9 px-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+              />
+            </div>
+          )}
+
+          {/* 1-Click Billable / Non-Billable Segmented Filter */}
+          <div
+            role="group"
+            aria-label="Filter by billing type"
+            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+          >
+            {BILLABLE_OPTIONS.map((opt) => {
+              const active = billableFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setBillableFilter(opt.value)}
+                  aria-pressed={active}
+                  className={`h-8 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] shadow-xs'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Client & Project filters (when in All Projects view) */}
+          {isAllScope && (
+            <>
+              <select
+                aria-label="Filter by client"
+                value={clientFilter}
+                onChange={(e) => setClientFilter(e.target.value)}
+                className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 max-w-[190px]"
+              >
+                <option value="all">All Clients ({activeClients.length})</option>
+                {activeClients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                onClick={() => void handleQuickStart()}
-                className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+
+              <select
+                aria-label="Filter by project"
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 max-w-[210px]"
               >
-                <Play className="w-4 h-4 fill-current" />
-                Start Timer
-              </button>
-            </div>
+                <option value="all">All Projects ({availableFilterProjects.length})</option>
+                {availableFilterProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {/* Category Filter */}
+          <select
+            aria-label="Filter by work category"
+            value={workTypeFilter}
+            onChange={(e) => setWorkTypeFilter(e.target.value as 'all' | WorkType)}
+            className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+          >
+            <option value="all">All Categories</option>
+            {(Object.keys(WORK_TYPE_META) as WorkType[]).map((wt) => (
+              <option key={wt} value={wt}>
+                {WORK_TYPE_META[wt].shortLabel}
+              </option>
+            ))}
+          </select>
+
+          {/* Compact Search */}
+          <div className="relative flex-1 min-w-[160px] max-w-[240px]">
+            <Search className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search sessions..."
+              aria-label="Search sessions in overview"
+              className="w-full h-9 pl-8 pr-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+            />
           </div>
-        )}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="h-9 px-2.5 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
       </section>
 
-      {/* 4-column Tabular KPI Strip */}
+      {/* Active Live Timer Banner (Only shown when a timer is actively running) */}
+      {activeTimer && (
+        <section className="bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/30 rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+              <span className="font-medium text-blue-600 dark:text-blue-400">
+                {activeTimer.isPaused
+                  ? activeTimer.autoPausedIdle
+                    ? 'Auto-Paused · Idle'
+                    : 'Paused Session'
+                  : 'Tracking Live'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="text-slate-700 dark:text-[#CBD5E1]">
+                {projectMap.get(activeTimer.projectId)?.name ?? 'General Work'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{activeTimer.billable ? 'Billable' : 'Non-Billable'}</span>
+            </div>
+            <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate mt-0.5">
+              {activeTimer.description || 'Focused working session'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-[#F1F5F9] pr-1">
+              {formatTimerClock(elapsedSeconds)}
+            </span>
+            <button
+              type="button"
+              onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
+              className="h-9 inline-flex items-center gap-1.5 px-3 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              {activeTimer.isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              {activeTimer.isPaused ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void stopAndSaveTimer()}
+              className="h-9 inline-flex items-center gap-1.5 px-3 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              Stop &amp; Save
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 4 Clear Summary KPIs: Total, Billable, Non-Billable, Value & Tasks */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">Logged Today</p>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {formatHoursMinutes(todaySeconds)}
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+            Total Hours · {periodOptionLabel}
+          </p>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-[#F1F5F9]">
+              {formatHoursMinutes(report.totalSeconds)}
             </span>
-            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-              / {dailyGoalHours}h goal
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+              {formatDecimalHours(report.totalSeconds)}
+            </span>
+          </div>
+          <p className="mt-2.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] tabular-nums">
+            {report.sessionCount} {report.sessionCount === 1 ? 'session' : 'sessions'} ·{' '}
+            {report.daysActive} active {report.daysActive === 1 ? 'day' : 'days'}
+          </p>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+            Billable Hours
+          </p>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-[#F1F5F9]">
+              {formatHoursMinutes(report.billableSeconds)}
+            </span>
+            <span className="font-mono tabular-nums text-[12.5px] font-medium text-emerald-600 dark:text-emerald-400">
+              {report.billablePercent}%
             </span>
           </div>
           <div className="mt-3 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-blue-600 dark:bg-blue-500 rounded-full transition-all"
-              style={{ width: `${todayPercent}%` }}
+              className="h-full bg-emerald-600 dark:bg-emerald-500 rounded-full transition-all"
+              style={{ width: `${report.billablePercent}%` }}
             />
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-            {effectivePeriodMode === 'week'
-              ? 'This Week'
-              : effectivePeriodMode === 'month'
-              ? 'This Month'
-              : effectivePeriodMode === 'custom'
-              ? 'Selected Range'
-              : 'All Time'}
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+            Non-Billable Hours
           </p>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {formatDecimalHours(weekReport.totalSeconds)}
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-[#F1F5F9]">
+              {formatHoursMinutes(report.nonBillableSeconds)}
             </span>
-            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-              {effectivePeriodMode === 'week' && !scopedProject && !hasAllFilters
-                ? `${weekReport.targetAttainmentPercent}% of ${weekReport.targetHours}h`
-                : `${weekReport.sessionCount} ${weekReport.sessionCount === 1 ? 'session' : 'sessions'}`}
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+              {nonBillablePercent}%
             </span>
           </div>
           <div className="mt-3 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
             <div
-              className="h-full bg-slate-900 dark:bg-slate-200 rounded-full transition-all"
-              style={{ width: `${Math.min(100, weekReport.targetAttainmentPercent)}%` }}
+              className="h-full bg-slate-500 dark:bg-slate-400 rounded-full transition-all"
+              style={{ width: `${nonBillablePercent}%` }}
             />
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">Deep Work Share</p>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {weekReport.deepWorkPercent}%
+          <p className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+            Billable Value
+          </p>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-[#F1F5F9]">
+              {formatCurrency(report.billableAmount, 0)}
             </span>
-            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-              {formatHoursMinutes(weekReport.deepWorkSeconds)}
+            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+              {report.deepWorkPercent}% deep work
             </span>
           </div>
-          <p className="mt-2.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-            Avg block {formatHoursMinutes(weekReport.avgSessionSeconds)}
-          </p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-          <p className="text-[12.5px] font-medium text-slate-500 dark:text-slate-400 mb-2">
-            Tasks Completed
-          </p>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {weekReport.completedTasks.length}
-            </span>
-            <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-              {openTasks.length} open
-            </span>
-          </div>
-          <p className="mt-2.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-            {scopedProject
-              ? `In ${scopedProject.name}`
-              : `Across ${activeProjects.length} active ${activeProjects.length === 1 ? 'project' : 'projects'}`}
+          <p className="mt-2.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] tabular-nums">
+            {report.completedTasks.length} completed · {openTasks.length} open tasks
           </p>
         </div>
       </section>
 
-      {/* Input Activity Analytics Summary */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Input Activity
-            </h2>
-            <span className="text-[12.5px] text-slate-400 dark:text-slate-400">·</span>
-            <span className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
-              {weekReport.weekLabel}
-            </span>
-            {includeLiveActivityInScope && activeTimer && !activeTimer.isPaused && (
-              <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-blue-600 dark:text-blue-400 ml-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400 animate-pulse" />
-                Live
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('reports')}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
-          >
-            Input Analytics
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-              <MousePointer2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span>Mouse Movements</span>
-            </div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {formatCompactCount(scopedActivity.totalMouseMoves)}
-              </span>
-              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-                {formatCursorDistance(scopedActivity.totalMouseDistancePx)}
-              </span>
-            </div>
-            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              {scopedActivity.avgMovesPerMin}/min avg
-            </p>
-          </div>
-
-          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-              <MousePointerClick className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>Mouse Clicks</span>
-            </div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {formatCompactCount(scopedActivity.totalMouseClicks)}
-              </span>
-              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-                {scopedActivity.avgClicksPerMin}/min
-              </span>
-            </div>
-            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400">
-              Across {scopedActivity.sessionsWithActivity}{' '}
-              {scopedActivity.sessionsWithActivity === 1 ? 'session' : 'sessions'}
-            </p>
-          </div>
-
-          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-              <Keyboard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>Keyboard Presses</span>
-            </div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {formatCompactCount(scopedActivity.totalKeyPresses)}
-              </span>
-              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-                {scopedActivity.avgKeysPerMin}/min
-              </span>
-            </div>
-            <p className="mt-1 text-[12.5px] text-slate-500 dark:text-slate-400">
-              Key counts only (private)
-            </p>
-          </div>
-
-          <div className="rounded-lg bg-slate-50/80 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-3.5">
-            <div className="flex items-center gap-1.5 text-[12.5px] text-slate-500 dark:text-slate-400">
-              <Activity className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Active Input Rate</span>
-            </div>
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <span className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {scopedActivity.activityScorePercent}%
-              </span>
-              <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
-                {formatHoursMinutes(scopedActivity.trackedActiveSeconds)}
-              </span>
-            </div>
-            <div className="mt-2 h-1.5 w-full bg-slate-200/80 dark:bg-slate-700/80 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-600 dark:bg-emerald-500 rounded-full transition-all"
-                style={{ width: `${scopedActivity.activityScorePercent}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Main 2-column Dashboard Grid */}
+      {/* Main 2-Column Overview Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Weekly Pace Chart + Recent Logs */}
+        {/* Left: Hours Chart + Project Breakdown Table */}
         <div className="lg:col-span-7 space-y-6">
+          {/* Hours Chart */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
             <div className="flex items-center justify-between gap-4 mb-5">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Weekly Working Hours
+                <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  {isMonthlyChart ? 'Monthly Hours' : 'Hours Breakdown'}
                 </h2>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">{weekReport.weekLabel}</p>
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                  {report.weekLabel}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('reports')}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
-                Full Weekly Report
+                Full Report
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="h-60 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={weekReport.dailySeries}
-                  margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke={isDark ? '#1e293b' : '#e2e8f0'}
-                  />
-                  <XAxis
-                    dataKey="dayLabel"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
-                    tickFormatter={(v: number) => `${v}h`}
-                  />
-                  <Tooltip
-                    cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.12)' : '#f1f5f9' }}
-                    contentStyle={{
-                      backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                      borderColor: isDark ? '#334155' : '#e2e8f0',
-                      color: isDark ? '#f1f5f9' : '#0f172a',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
-                    labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a', fontWeight: 600 }}
-                    itemStyle={{ color: isDark ? '#cbd5e1' : '#334155' }}
-                    formatter={(value, name) => [
-                      `${Number(value ?? 0).toFixed(2)}h`,
-                      WORK_TYPE_META[String(name) as WorkType]?.shortLabel ?? String(name ?? ''),
-                    ]}
-                  />
-                  <ReferenceLine
-                    y={dailyGoalHours}
-                    stroke={isDark ? '#64748b' : '#94a3b8'}
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `${dailyGoalHours}h target`,
-                      position: 'insideTopRight',
-                      fill: isDark ? '#94a3b8' : '#64748b',
-                      fontSize: 11,
-                    }}
-                  />
-                  <Bar dataKey="deep_work" stackId="a" fill="#2563EB" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="planning" stackId="a" fill="#0D9488" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="meetings" stackId="a" fill="#D97706" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="admin" stackId="a" fill="#64748B" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            {report.totalSeconds === 0 ? (
+              <div className="h-56 flex flex-col items-center justify-center text-center px-4">
+                <p className="text-sm text-slate-500 dark:text-[#94A3B8]">
+                  No hours recorded for this selection yet.
+                </p>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="mt-3 text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    Reset filters to This Week
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="h-60 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={report.dailySeries}
+                    margin={{ top: 8, right: 8, left: -18, bottom: 0 }}
+                  >
+                    <CartesianGrid
+                      strokeDasharray="3 3"
+                      vertical={false}
+                      stroke={isDark ? '#1e293b' : '#e2e8f0'}
+                    />
+                    <XAxis
+                      dataKey="dayLabel"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
+                    />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
+                      tickFormatter={(v: number) => `${v}h`}
+                    />
+                    <Tooltip
+                      cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.12)' : '#f1f5f9' }}
+                      contentStyle={{
+                        backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                        borderColor: isDark ? '#334155' : '#e2e8f0',
+                        color: isDark ? '#f1f5f9' : '#0f172a',
+                        borderRadius: '8px',
+                        fontSize: '12.5px',
+                      }}
+                      labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a', fontWeight: 600 }}
+                      itemStyle={{ color: isDark ? '#cbd5e1' : '#334155' }}
+                      formatter={(value, name) => [
+                        `${Number(value ?? 0).toFixed(2)}h`,
+                        WORK_TYPE_META[String(name) as WorkType]?.shortLabel ?? String(name ?? ''),
+                      ]}
+                    />
+                    {!isMonthlyChart && (
+                      <ReferenceLine
+                        y={dailyGoalHours}
+                        stroke={isDark ? '#64748b' : '#94a3b8'}
+                        strokeDasharray="4 4"
+                        label={{
+                          value: `${dailyGoalHours}h daily goal`,
+                          position: 'insideTopRight',
+                          fill: isDark ? '#94a3b8' : '#64748b',
+                          fontSize: 11,
+                        }}
+                      />
+                    )}
+                    <Bar dataKey="deep_work" stackId="a" fill="#2563EB" radius={[0, 0, 0, 0]} />
+                    <Bar dataKey="planning" stackId="a" fill="#0D9488" radius={[0, 0, 0, 0]} />
+                    <Bar dataKey="meetings" stackId="a" fill="#D97706" radius={[0, 0, 0, 0]} />
+                    <Bar dataKey="admin" stackId="a" fill="#64748B" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
 
-            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-slate-600 dark:text-slate-400">
+            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-slate-600 dark:text-[#94A3B8]">
               {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
                 <span key={key} className="inline-flex items-center gap-2">
                   <span
@@ -1024,87 +1041,217 @@ export function OverviewView({
             </div>
           </section>
 
+          {/* Project Breakdown Table (Billable vs Non-Billable vs Value) */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Recent Sessions</h2>
-              <div className="flex items-center gap-4">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Hours by Project
+                </h2>
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                  Billable vs non-billable split for the selected range
+                </p>
+              </div>
+              <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
+                {report.projectAllocations.length}{' '}
+                {report.projectAllocations.length === 1 ? 'project' : 'projects'}
+              </span>
+            </div>
+
+            {report.projectAllocations.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500 dark:text-[#94A3B8]">
+                No project hours match these filters. Try widening the date range or switching Billing to All.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+                      <th className="py-3 px-6">Project</th>
+                      <th className="py-3 px-3 text-right">Billable</th>
+                      <th className="py-3 px-3 text-right">Non-Billable</th>
+                      <th className="py-3 px-3 text-right">Total</th>
+                      <th className="py-3 px-6 text-right">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
+                    {report.projectAllocations.map((row) => {
+                      const rowNonBillableSecs = Math.max(0, row.seconds - row.billableSeconds);
+                      return (
+                        <tr
+                          key={row.projectId}
+                          onClick={() => onInspectItem?.({ kind: 'project', id: row.projectId })}
+                          title="Click to inspect project details"
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        >
+                          <td className="py-3.5 px-6">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                                style={{ backgroundColor: row.color }}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
+                                  {row.name}
+                                </p>
+                                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+                                  {row.client} · {row.sharePercent}%
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {row.billableSeconds > 0 ? formatHoursMinutes(row.billableSeconds) : '—'}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap">
+                            {rowNonBillableSecs > 0 ? formatHoursMinutes(rowNonBillableSecs) : '—'}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
+                            {formatHoursMinutes(row.seconds)}
+                          </td>
+                          <td className="py-3.5 px-6 text-right font-mono tabular-nums text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
+                            {row.billableAmount > 0 ? formatCurrency(row.billableAmount, 0) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-sm font-semibold">
+                      <td className="py-3 px-6 text-slate-900 dark:text-[#F1F5F9]">Total</td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                        {formatHoursMinutes(report.billableSeconds)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-[#CBD5E1] whitespace-nowrap">
+                        {formatHoursMinutes(report.nonBillableSeconds)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
+                        {formatHoursMinutes(report.totalSeconds)}
+                      </td>
+                      <td className="py-3 px-6 text-right font-mono tabular-nums text-slate-900 dark:text-[#F1F5F9] whitespace-nowrap">
+                        {formatCurrency(report.billableAmount, 0)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Right: Matching Sessions + Deadlines + Priority Tasks */}
+        <div className="lg:col-span-5 space-y-6">
+          {/* Matching Sessions */}
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Logged Sessions
+                </h2>
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 tabular-nums">
+                  {report.weekEntries.length} matching{' '}
+                  {report.weekEntries.length === 1 ? 'entry' : 'entries'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => onOpenManualEntry(null)}
-                  className="text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap"
+                  className="text-sm font-medium text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] whitespace-nowrap"
                 >
-                  Log Manual Hours
+                  Log Hours
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('timer')}
                   className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
                 >
-                  View All
+                  All Logs
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            {recentEntries.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                No sessions recorded yet. Start the timer above or log manual hours.
+            {displayedSessions.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500 dark:text-[#94A3B8]">
+                No sessions found for the selected filters. Log manual hours or adjust the date range.
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {recentEntries.map((entry) => {
-                  const project = projectMap.get(entry.projectId);
-                  return (
-                    <div
-                      key={entry.id}
-                      onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
-                      title="Click to inspect, edit, archive, or delete session"
-                      className="group px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
-                          {entry.description || 'Working session'}
-                        </p>
-                        <div className="flex items-center gap-2 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                          <span className="inline-flex items-center gap-1.5 truncate">
+              <>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {displayedSessions.map((entry) => {
+                    const project = projectMap.get(entry.projectId);
+                    return (
+                      <div
+                        key={entry.id}
+                        onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
+                        title="Click to inspect, edit, archive, or delete session"
+                        className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
+                            {entry.description || 'Working session'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                            <span className="inline-flex items-center gap-1.5 truncate">
+                              <span
+                                className="w-2 h-2 rounded-[2px] shrink-0"
+                                style={{ backgroundColor: project?.color ?? '#64748B' }}
+                                aria-hidden="true"
+                              />
+                              {project?.name ?? 'Project'}
+                            </span>
+                            <span aria-hidden="true">·</span>
                             <span
-                              className="w-2 h-2 rounded-[2px] shrink-0"
-                              style={{ backgroundColor: project?.color ?? '#64748B' }}
-                              aria-hidden="true"
-                            />
-                            {project?.name ?? 'Project'}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{WORK_TYPE_META[entry.workType].shortLabel}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatShortDate(entry.dateKey)}</span>
+                              className={
+                                entry.billable
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-slate-500 dark:text-[#94A3B8]'
+                              }
+                            >
+                              {entry.billable ? 'Billable' : 'Non-billable'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatShortDate(entry.dateKey)}</span>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-[#F1F5F9]">
+                        <span className="font-mono tabular-nums text-sm font-medium text-slate-900 dark:text-[#F1F5F9] shrink-0">
                           {formatHoursMinutes(entry.durationSeconds)}
                         </span>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+
+                {report.weekEntries.length > 8 && (
+                  <div className="px-6 py-3 border-t border-slate-100 dark:border-slate-800/80 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSessions((v) => !v)}
+                      className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {showAllSessions
+                        ? 'Show fewer sessions'
+                        : `Show all ${report.weekEntries.length} sessions`}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </section>
-        </div>
 
-        {/* Right: Upcoming Project Deadlines (if any) + Priority Project Tasks Queue */}
-        <div className="lg:col-span-5 space-y-6">
+          {/* Upcoming Project Deadlines */}
           {upcomingProjectDeadlines.length > 0 && (
             <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
               <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-slate-400 dark:text-slate-400" />
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <Calendar className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
                     Project Deadlines
                   </h2>
                 </div>
-                <span className="text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400">
+                <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
                   {upcomingProjectDeadlines.length}
                 </span>
               </div>
@@ -1123,11 +1270,11 @@ export function OverviewView({
                         aria-hidden="true"
                       />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                        <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
                           {project.name}
                         </p>
                         {project.client && (
-                          <p className="text-[12.5px] text-slate-500 dark:text-slate-400 truncate">
+                          <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
                             {project.client}
                           </p>
                         )}
@@ -1140,7 +1287,7 @@ export function OverviewView({
                             ? 'text-red-600 dark:text-red-400'
                             : meta.tone === 'soon'
                               ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-slate-700 dark:text-slate-100'
+                              : 'text-slate-700 dark:text-[#F1F5F9]'
                         }`}
                       >
                         {meta.formattedDate}
@@ -1151,7 +1298,7 @@ export function OverviewView({
                             ? 'text-red-600/80 dark:text-red-400/80'
                             : meta.tone === 'soon'
                               ? 'text-amber-600/80 dark:text-amber-400/80'
-                              : 'text-slate-400 dark:text-slate-400'
+                              : 'text-slate-500 dark:text-[#94A3B8]'
                         }`}
                       >
                         {meta.relativeLabel}
@@ -1163,12 +1310,15 @@ export function OverviewView({
             </section>
           )}
 
+          {/* Priority Tasks */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Priority Tasks</h2>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Start a live timer directly from any task
+                <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Open Priority Tasks
+                </h2>
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                  Start a timer or click any task to inspect details
                 </p>
               </div>
               <button
@@ -1176,20 +1326,20 @@ export function OverviewView({
                 onClick={() => onNavigate('focus')}
                 className="inline-flex items-center gap-1 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0"
               >
-                Open Workspace
+                Focus Watch
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {openTasks.length === 0 ? (
               <div className="p-8 text-center">
-                <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
-                  All caught up. Add a new task in Focus Watch.
+                <p className="text-sm text-slate-500 dark:text-[#94A3B8] mb-4">
+                  All caught up. Add a new task in Focus Watch when ready.
                 </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('focus')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#F1F5F9] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add Task
@@ -1215,7 +1365,7 @@ export function OverviewView({
                             void setTaskStatus(task.id, 'done');
                           }}
                           aria-label={`Mark ${task.title} complete`}
-                          className="mt-0.5 text-slate-400 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
+                          className="mt-0.5 text-slate-400 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
                         >
                           {task.status === 'done' ? (
                             <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -1224,10 +1374,10 @@ export function OverviewView({
                           )}
                         </button>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-snug">
+                          <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] leading-snug">
                             {task.title}
                           </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-slate-400 mt-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1">
                             <span className="inline-flex items-center gap-1.5">
                               <span
                                 className="w-2 h-2 rounded-[2px] shrink-0"
@@ -1243,7 +1393,7 @@ export function OverviewView({
                                   ? 'text-red-600 dark:text-red-400 font-medium'
                                   : task.priority === 'medium'
                                     ? 'text-amber-700 dark:text-amber-400'
-                                    : 'text-slate-500 dark:text-slate-400'
+                                    : 'text-slate-500 dark:text-[#94A3B8]'
                               }
                             >
                               {task.priority === 'high'
@@ -1269,11 +1419,15 @@ export function OverviewView({
                           onStartTaskTimer(task);
                         }}
                         disabled={isRunningThisTask}
-                        title={isRunningThisTask ? 'Timer running on this task' : 'Start timer for this task'}
+                        title={
+                          isRunningThisTask
+                            ? 'Timer running on this task'
+                            : 'Start timer for this task'
+                        }
                         className={`p-2 rounded-lg transition-colors shrink-0 ${
                           isRunningThisTask
                             ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60'
-                            : 'text-slate-400 dark:text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60'
+                            : 'text-slate-400 dark:text-[#94A3B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60'
                         }`}
                         aria-label={`Start timer for ${task.title}`}
                       >
@@ -1287,6 +1441,40 @@ export function OverviewView({
           </section>
         </div>
       </div>
+
+      {/* Quiet Compact Input Activity Summary Strip */}
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-slate-600 dark:text-[#CBD5E1]">
+          <span className="font-medium text-slate-900 dark:text-[#F1F5F9]">
+            Input Activity
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <MousePointer2 className="w-3.5 h-3.5 text-teal-500" />
+            {formatCompactCount(scopedActivity.totalMouseMoves)} moves ({formatCursorDistance(scopedActivity.totalMouseDistancePx)})
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <MousePointerClick className="w-3.5 h-3.5 text-amber-500" />
+            {formatCompactCount(scopedActivity.totalMouseClicks)} clicks
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <Keyboard className="w-3.5 h-3.5 text-blue-500" />
+            {formatCompactCount(scopedActivity.totalKeyPresses)} keys
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <Activity className="w-3.5 h-3.5 text-emerald-500" />
+            {scopedActivity.activityScorePercent}% active
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('reports')}
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
+        >
+          Detailed Analytics
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </section>
     </div>
   );
 }

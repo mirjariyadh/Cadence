@@ -3,12 +3,16 @@ import {
   differenceInCalendarDays,
   endOfMonth,
   endOfWeek,
+  endOfYear,
   format,
   parseISO,
   startOfMonth,
   startOfWeek,
+  startOfYear,
+  subDays,
   subMonths,
   subWeeks,
+  subYears,
 } from 'date-fns';
 import {
   WORK_TYPE_META,
@@ -24,7 +28,17 @@ import {
 } from '../types/models';
 import { formatDecimalHours, formatHoursMinutes } from './formatters';
 
-export type ReportPeriodMode = 'week' | 'month' | 'custom' | 'all';
+export type ReportPeriodMode =
+  | 'today'
+  | 'yesterday'
+  | 'last_7_days'
+  | 'week'
+  | 'last_week'
+  | 'month'
+  | 'last_month'
+  | 'year'
+  | 'custom'
+  | 'all';
 export type ReportBillableFilter = 'all' | 'billable' | 'non_billable';
 export type ReportTaskStatusFilter = 'all' | TaskStatus;
 
@@ -147,6 +161,7 @@ export interface WeeklyReportData {
   deepWorkPercent: number;
   prevDeepWorkPercent: number;
   billableSeconds: number;
+  nonBillableSeconds: number;
   billablePercent: number;
   billableAmount: number;
   sessionCount: number;
@@ -312,7 +327,60 @@ export function buildWeeklyReport(
   let periodDays = 7;
   let rangeStartDate: Date;
 
-  if (periodMode === 'month') {
+  if (periodMode === 'today') {
+    const todayStart = new Date(
+      referenceDate.getFullYear(),
+      referenceDate.getMonth(),
+      referenceDate.getDate()
+    );
+    const yesterdayDate = subDays(todayStart, 1);
+    rangeStartKey = format(todayStart, 'yyyy-MM-dd');
+    rangeEndKey = rangeStartKey;
+    rangeLabel = `Today · ${format(todayStart, 'EEE, MMM d, yyyy')}`;
+    prevStartKey = format(yesterdayDate, 'yyyy-MM-dd');
+    prevEndKey = prevStartKey;
+    rangeStartDate = todayStart;
+    periodDays = 1;
+  } else if (periodMode === 'yesterday') {
+    const yesterdayDate = subDays(
+      new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate()),
+      1
+    );
+    const dayBefore = subDays(yesterdayDate, 1);
+    rangeStartKey = format(yesterdayDate, 'yyyy-MM-dd');
+    rangeEndKey = rangeStartKey;
+    rangeLabel = `Yesterday · ${format(yesterdayDate, 'EEE, MMM d, yyyy')}`;
+    prevStartKey = format(dayBefore, 'yyyy-MM-dd');
+    prevEndKey = prevStartKey;
+    rangeStartDate = yesterdayDate;
+    periodDays = 1;
+  } else if (periodMode === 'last_7_days') {
+    const endDate = new Date(
+      referenceDate.getFullYear(),
+      referenceDate.getMonth(),
+      referenceDate.getDate()
+    );
+    const startDate = subDays(endDate, 6);
+    const prevEnd = subDays(startDate, 1);
+    const prevStart = subDays(prevEnd, 6);
+    rangeStartKey = format(startDate, 'yyyy-MM-dd');
+    rangeEndKey = format(endDate, 'yyyy-MM-dd');
+    rangeLabel = `Last 7 Days · ${format(startDate, 'MMM d')} – ${format(endDate, 'MMM d, yyyy')}`;
+    prevStartKey = format(prevStart, 'yyyy-MM-dd');
+    prevEndKey = format(prevEnd, 'yyyy-MM-dd');
+    rangeStartDate = startDate;
+    periodDays = 7;
+  } else if (periodMode === 'last_week') {
+    const lastWeekBounds = getWeekBounds(subWeeks(referenceDate, 1), workweekStart);
+    const priorWeekBounds = getWeekBounds(subWeeks(referenceDate, 2), workweekStart);
+    rangeStartKey = lastWeekBounds.startKey;
+    rangeEndKey = lastWeekBounds.endKey;
+    rangeLabel = `Last Week · ${lastWeekBounds.label}`;
+    prevStartKey = priorWeekBounds.startKey;
+    prevEndKey = priorWeekBounds.endKey;
+    rangeStartDate = lastWeekBounds.start;
+    periodDays = 7;
+  } else if (periodMode === 'month') {
     const currentMonth = getMonthBounds(referenceDate);
     const prevMonth = getMonthBounds(subMonths(referenceDate, 1));
     rangeStartKey = currentMonth.startKey;
@@ -322,6 +390,28 @@ export function buildWeeklyReport(
     prevEndKey = prevMonth.endKey;
     rangeStartDate = currentMonth.start;
     periodDays = differenceInCalendarDays(currentMonth.end, currentMonth.start) + 1;
+  } else if (periodMode === 'last_month') {
+    const lastMonth = getMonthBounds(subMonths(referenceDate, 1));
+    const priorMonth = getMonthBounds(subMonths(referenceDate, 2));
+    rangeStartKey = lastMonth.startKey;
+    rangeEndKey = lastMonth.endKey;
+    rangeLabel = lastMonth.label;
+    prevStartKey = priorMonth.startKey;
+    prevEndKey = priorMonth.endKey;
+    rangeStartDate = lastMonth.start;
+    periodDays = differenceInCalendarDays(lastMonth.end, lastMonth.start) + 1;
+  } else if (periodMode === 'year') {
+    const yearStart = startOfYear(referenceDate);
+    const yearEnd = endOfYear(referenceDate);
+    const prevYearStart = startOfYear(subYears(referenceDate, 1));
+    const prevYearEnd = endOfYear(subYears(referenceDate, 1));
+    rangeStartKey = format(yearStart, 'yyyy-MM-dd');
+    rangeEndKey = format(yearEnd, 'yyyy-MM-dd');
+    rangeLabel = `Year ${format(yearStart, 'yyyy')}`;
+    prevStartKey = format(prevYearStart, 'yyyy-MM-dd');
+    prevEndKey = format(prevYearEnd, 'yyyy-MM-dd');
+    rangeStartDate = yearStart;
+    periodDays = differenceInCalendarDays(yearEnd, yearStart) + 1;
   } else if (periodMode === 'custom') {
     const fallbackBounds = getWeekBounds(referenceDate, workweekStart);
     const rawStart = options?.customStart || fallbackBounds.startKey;
@@ -333,7 +423,10 @@ export function buildWeeklyReport(
     rangeStartDate = Number.isNaN(parsedStart.getTime()) ? fallbackBounds.start : parsedStart;
     const safeEnd = Number.isNaN(parsedEnd.getTime()) ? fallbackBounds.end : parsedEnd;
     periodDays = Math.max(1, differenceInCalendarDays(safeEnd, rangeStartDate) + 1);
-    rangeLabel = `${format(rangeStartDate, 'MMM d, yyyy')} – ${format(safeEnd, 'MMM d, yyyy')}`;
+    rangeLabel =
+      rangeStartKey === rangeEndKey
+        ? format(rangeStartDate, 'EEE, MMM d, yyyy')
+        : `${format(rangeStartDate, 'MMM d, yyyy')} – ${format(safeEnd, 'MMM d, yyyy')}`;
   } else if (periodMode === 'all') {
     const sortedDates = attributeFilteredEntries.map((e) => e.dateKey).sort();
     const todayKey = format(new Date(), 'yyyy-MM-dd');
@@ -417,15 +510,18 @@ export function buildWeeklyReport(
     }
   }
 
+  const nonBillableSeconds = Math.max(0, totalSeconds - billableSeconds);
   const billablePercent =
     totalSeconds > 0 ? Math.round((billableSeconds / totalSeconds) * 100) : 0;
 
   const targetHours =
-    periodMode === 'week'
-      ? weeklyTargetHours
-      : periodMode === 'month'
-        ? Math.round((weeklyTargetHours / 7) * periodDays)
-        : Math.max(1, Math.round((weeklyTargetHours / 7) * Math.min(periodDays, 365)));
+    periodMode === 'today' || periodMode === 'yesterday'
+      ? dailyTargetHours
+      : periodMode === 'week' || periodMode === 'last_week' || periodMode === 'last_7_days'
+        ? weeklyTargetHours
+        : periodMode === 'month' || periodMode === 'last_month'
+          ? Math.round((weeklyTargetHours / 7) * periodDays)
+          : Math.max(1, Math.round((weeklyTargetHours / 7) * Math.min(periodDays, 365)));
 
   const targetSeconds = targetHours * 3600;
   const targetAttainmentPercent =
@@ -524,15 +620,107 @@ export function buildWeeklyReport(
     };
   };
 
-  if (periodMode === 'week' || (periodMode !== 'all' && periodDays <= 35)) {
-    const labelFmt = periodDays <= 7 ? 'EEE' : 'MMM d';
+  const buildBucketPoint = (
+    bucketKey: string,
+    dayLabel: string,
+    fullLabel: string,
+    bucketEntries: TimeEntry[]
+  ): DailyChartPoint => {
+    const byType: Record<WorkType, number> = {
+      deep_work: 0,
+      meetings: 0,
+      planning: 0,
+      admin: 0,
+    };
+    const byProject: Record<string, number> = {};
+    let mouseMoves = 0;
+    let mouseDistancePx = 0;
+    let mouseClicks = 0;
+    let keyPresses = 0;
+    let activeSecs = 0;
+    let activityDurationSecs = 0;
+
+    for (const e of bucketEntries) {
+      const hrs = e.durationSeconds / 3600;
+      byType[e.workType] += hrs;
+      byProject[e.projectId] = Number(((byProject[e.projectId] ?? 0) + hrs).toFixed(2));
+      if (e.activity) {
+        mouseMoves += e.activity.mouseMoves;
+        mouseDistancePx += e.activity.mouseDistancePx;
+        mouseClicks += e.activity.mouseClicks;
+        keyPresses += e.activity.keyPresses;
+        activeSecs += Math.min(e.durationSeconds, e.activity.activeSeconds);
+        activityDurationSecs += e.durationSeconds;
+      }
+    }
+
+    const totalHours = Number(
+      (bucketEntries.reduce((s, e) => s + e.durationSeconds, 0) / 3600).toFixed(2)
+    );
+    const activityScore =
+      activityDurationSecs > 0
+        ? Math.min(100, Math.round((activeSecs / activityDurationSecs) * 100))
+        : 0;
+
+    return {
+      dateKey: bucketKey,
+      dayLabel,
+      fullLabel,
+      totalHours,
+      deep_work: Number(byType.deep_work.toFixed(2)),
+      meetings: Number(byType.meetings.toFixed(2)),
+      planning: Number(byType.planning.toFixed(2)),
+      admin: Number(byType.admin.toFixed(2)),
+      byProject,
+      mouseMoves,
+      mouseDistancePx,
+      mouseClicks,
+      keyPresses,
+      activityScore,
+    };
+  };
+
+  if (periodMode === 'year') {
+    const yearNum = rangeStartDate.getFullYear();
+    for (let m = 0; m < 12; m++) {
+      const monthDate = new Date(yearNum, m, 1);
+      const monthPrefix = format(monthDate, 'yyyy-MM');
+      const monthEntries = weekEntries.filter((e) => e.dateKey.startsWith(monthPrefix));
+      dailySeries.push(
+        buildBucketPoint(
+          `${monthPrefix}-01`,
+          format(monthDate, 'MMM'),
+          format(monthDate, 'MMMM yyyy'),
+          monthEntries
+        )
+      );
+    }
+  } else if (periodMode !== 'all' && periodDays <= 35) {
+    const labelFmt = periodDays === 1 ? 'MMM d' : periodDays <= 7 ? 'EEE' : 'MMM d';
     for (let i = 0; i < periodDays; i++) {
       const dayDate = addDays(rangeStartDate, i);
       const dateKey = format(dayDate, 'yyyy-MM-dd');
       dailySeries.push(buildDayPoint(dateKey, dayDate, labelFmt));
     }
+  } else if (periodDays > 62) {
+    // Group multi-month custom ranges or multi-month All Time cleanly by month
+    const monthKeys = Array.from(new Set(weekEntries.map((e) => e.dateKey.slice(0, 7)))).sort();
+    for (const monthPrefix of monthKeys) {
+      const parsedMonth = parseISO(`${monthPrefix}-01`);
+      if (!Number.isNaN(parsedMonth.getTime())) {
+        const monthEntries = weekEntries.filter((e) => e.dateKey.startsWith(monthPrefix));
+        dailySeries.push(
+          buildBucketPoint(
+            `${monthPrefix}-01`,
+            format(parsedMonth, 'MMM yy'),
+            format(parsedMonth, 'MMMM yyyy'),
+            monthEntries
+          )
+        );
+      }
+    }
   } else {
-    // For longer custom ranges or All Time, plot all unique active dates chronologically
+    // Plot unique active dates chronologically for 36–62 day spans
     const uniqueDates = Array.from(new Set(weekEntries.map((e) => e.dateKey))).sort();
     for (const dateKey of uniqueDates) {
       const parsed = parseISO(dateKey);
@@ -920,6 +1108,7 @@ export function buildWeeklyReport(
     deepWorkPercent,
     prevDeepWorkPercent,
     billableSeconds,
+    nonBillableSeconds,
     billablePercent,
     billableAmount,
     sessionCount,
