@@ -1626,11 +1626,11 @@ function createTray() {
 function createMainWindow() {
   const windowIcon = fs.existsSync(ICON_PATH) ? ICON_PATH : ensureTrayIcons().idle;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
-  const maxW = Math.max(960, Math.floor(workArea.width * 0.88));
-  const maxH = Math.max(540, Math.floor(workArea.height * 0.88));
-  // Default to an exact 16:9 window (1280x720), scaled proportionally in 16:9 on smaller displays
-  let width = 1280;
-  let height = 720;
+  const maxW = Math.max(960, workArea.width - 24);
+  const maxH = Math.max(540, workArea.height - 24);
+  // Default to an exact 16:9 window (1600x900), scaled proportionally in 16:9 on smaller displays
+  let width = 1600;
+  let height = 900;
   if (width > maxW || height > maxH) {
     const scale = Math.min(maxW / 16, maxH / 9);
     width = Math.max(960, Math.round(scale * 16));
