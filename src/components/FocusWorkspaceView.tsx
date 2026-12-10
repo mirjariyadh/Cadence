@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
-  ArrowDown,
-  ArrowUp,
   BookOpen,
   Calendar,
   Check,
@@ -12,6 +10,7 @@ import {
   Circle,
   Folder,
   FolderOpen,
+  GripVertical,
   Info,
   Keyboard,
   Mail,
@@ -424,14 +423,34 @@ export function FocusWorkspaceView({
     setNewTaskTitle('');
   };
 
-  const handleMoveTask = async (taskId: string, direction: 'up' | 'down') => {
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [taskDropTarget, setTaskDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const justDraggedTaskRef = useRef(false);
+
+  const markTaskDragFinished = () => {
+    justDraggedTaskRef.current = true;
+    window.setTimeout(() => {
+      justDraggedTaskRef.current = false;
+    }, 120);
+  };
+
+  const handleDropTask = async (targetTaskId: string, position: 'before' | 'after') => {
+    const sourceId = draggedTaskId;
+    setDraggedTaskId(null);
+    setTaskDropTarget(null);
+    if (!sourceId || sourceId === targetTaskId) return;
     const ids = openTasks.map((t) => t.id);
-    const idx = ids.indexOf(taskId);
-    if (idx === -1) return;
-    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= ids.length) return;
+    const fromIdx = ids.indexOf(sourceId);
+    if (fromIdx === -1 || !ids.includes(targetTaskId)) return;
     const nextIds = [...ids];
-    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
+    nextIds.splice(fromIdx, 1);
+    const updatedTargetIdx = nextIds.indexOf(targetTaskId);
+    const insertAt = position === 'before' ? updatedTargetIdx : updatedTargetIdx + 1;
+    nextIds.splice(insertAt, 0, sourceId);
+    if (nextIds.every((id, idx) => id === ids[idx])) return;
     await reorderTasks(nextIds);
   };
 
@@ -1406,27 +1425,103 @@ export function FocusWorkspaceView({
                   {/* Open Tasks */}
                   {openTasks.length > 0 && (
                     <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                      {openTasks.map((task, taskIndex) => {
+                      {openTasks.map((task) => {
                         const isRunningThis =
                           activeTimer?.taskId === task.id && !activeTimer.isPaused;
                         const isPausedThis =
                           activeTimer?.taskId === task.id && activeTimer.isPaused;
                         const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                        const isFirstTask = taskIndex === 0;
-                        const isLastTask = taskIndex === openTasks.length - 1;
                         const isTaskBillable = task.billable !== false;
+                        const canDragTasks = openTasks.length > 1;
+                        const isDraggingThis = draggedTaskId === task.id;
+                        const dropPos =
+                          taskDropTarget?.id === task.id ? taskDropTarget.position : null;
 
                         return (
                           <li
                             key={task.id}
-                            onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
-                            title="Click to inspect, edit, archive, or delete task"
-                            className={`group flex items-center gap-2.5 py-3 px-2 -mx-2 rounded-lg transition-colors cursor-pointer ${
+                            draggable={canDragTasks}
+                            onDragStart={(e) => {
+                              if (!canDragTasks) return;
+                              setDraggedTaskId(task.id);
+                              setTaskDropTarget(null);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', task.id);
+                            }}
+                            onDragOver={(e) => {
+                              if (!canDragTasks || !draggedTaskId || draggedTaskId === task.id) {
+                                return;
+                              }
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const position: 'before' | 'after' =
+                                e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                              setTaskDropTarget((prev) =>
+                                prev?.id === task.id && prev.position === position
+                                  ? prev
+                                  : { id: task.id, position }
+                              );
+                            }}
+                            onDragLeave={(e) => {
+                              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                setTaskDropTarget((prev) => (prev?.id === task.id ? null : prev));
+                              }
+                            }}
+                            onDrop={(e) => {
+                              if (!canDragTasks || !draggedTaskId) return;
+                              e.preventDefault();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const position: 'before' | 'after' =
+                                e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                              markTaskDragFinished();
+                              void handleDropTask(task.id, position);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedTaskId(null);
+                              setTaskDropTarget(null);
+                              markTaskDragFinished();
+                            }}
+                            onClick={() => {
+                              if (justDraggedTaskRef.current) return;
+                              onInspectItem?.({ kind: 'task', id: task.id });
+                            }}
+                            title={
+                              canDragTasks
+                                ? 'Click to inspect · Drag to reorder priority'
+                                : 'Click to inspect, edit, archive, or delete task'
+                            }
+                            className={`relative group flex items-center gap-2.5 py-3 px-2 -mx-2 rounded-lg transition-colors ${
+                              canDragTasks
+                                ? 'cursor-grab active:cursor-grabbing'
+                                : 'cursor-pointer'
+                            } ${isDraggingThis ? 'opacity-40' : ''} ${
                               isRunningThis
                                 ? 'bg-blue-50/60 dark:bg-blue-500/[0.07]'
                                 : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                             }`}
                           >
+                            {dropPos === 'before' && (
+                              <div
+                                className="pointer-events-none absolute -top-px left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                                aria-hidden="true"
+                              />
+                            )}
+                            {dropPos === 'after' && (
+                              <div
+                                className="pointer-events-none absolute -bottom-px left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                                aria-hidden="true"
+                              />
+                            )}
+
+                            {/* Drag Handle */}
+                            {canDragTasks && (
+                              <GripVertical
+                                className="w-4 h-4 -mr-1 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                                aria-hidden="true"
+                              />
+                            )}
+
                             {/* Checkbox */}
                             <button
                               type="button"
@@ -1535,35 +1630,6 @@ export function FocusWorkspaceView({
                                 <Play className="w-3.5 h-3.5 fill-current" />
                               )}
                             </button>
-
-                            {/* Priority Reorder Controls (Up / Down) */}
-                            {openTasks.length > 1 && (
-                              <div
-                                className="inline-flex items-center gap-0.5 shrink-0"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  type="button"
-                                  disabled={isFirstTask}
-                                  onClick={() => void handleMoveTask(task.id, 'up')}
-                                  aria-label={`Move "${task.title}" up`}
-                                  title="Move up (higher priority)"
-                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-[#F1F5F9] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
-                                >
-                                  <ArrowUp className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isLastTask}
-                                  onClick={() => void handleMoveTask(task.id, 'down')}
-                                  aria-label={`Move "${task.title}" down`}
-                                  title="Move down (lower priority)"
-                                  className="w-6 h-7 inline-flex items-center justify-center rounded-md text-slate-400 dark:text-[#94A3B8] hover:text-slate-800 dark:hover:text-[#F1F5F9] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
                           </li>
                         );
                       })}

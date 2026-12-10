@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
   ArrowLeft,
-  ArrowUp,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderOpen,
+  GripVertical,
   Info,
   Layers,
   Moon,
@@ -255,28 +254,67 @@ export function Sidebar({
     [clientGroups]
   );
 
-  const handleMoveClient = async (clientId: string, direction: 'up' | 'down') => {
-    const idx = managedClientIds.indexOf(clientId);
-    if (idx === -1) return;
-    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= managedClientIds.length) return;
-    const nextIds = [...managedClientIds];
-    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
-    await reorderClients(nextIds);
+  const [draggedClientId, setDraggedClientId] = useState<string | null>(null);
+  const [clientDropTarget, setClientDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null);
+  const [projectDropTarget, setProjectDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const justDraggedRef = useRef(false);
+
+  const markDragFinished = () => {
+    justDraggedRef.current = true;
+    window.setTimeout(() => {
+      justDraggedRef.current = false;
+    }, 120);
   };
 
-  const handleMoveProject = async (
+  const computeReorderedIds = (
+    ids: string[],
+    sourceId: string,
+    targetId: string,
+    position: 'before' | 'after'
+  ): string[] | null => {
+    if (sourceId === targetId) return null;
+    const fromIdx = ids.indexOf(sourceId);
+    if (fromIdx === -1 || !ids.includes(targetId)) return null;
+    const next = [...ids];
+    next.splice(fromIdx, 1);
+    const updatedTargetIdx = next.indexOf(targetId);
+    const insertAt = position === 'before' ? updatedTargetIdx : updatedTargetIdx + 1;
+    next.splice(insertAt, 0, sourceId);
+    if (next.every((id, idx) => id === ids[idx])) return null;
+    return next;
+  };
+
+  const handleDropClient = async (targetClientId: string, position: 'before' | 'after') => {
+    const sourceId = draggedClientId;
+    setDraggedClientId(null);
+    setClientDropTarget(null);
+    if (!sourceId) return;
+    const nextIds = computeReorderedIds(managedClientIds, sourceId, targetClientId, position);
+    if (nextIds) {
+      await reorderClients(nextIds);
+    }
+  };
+
+  const handleDropProject = async (
     projectIds: string[],
-    projectId: string,
-    direction: 'up' | 'down'
+    targetProjectId: string,
+    position: 'before' | 'after'
   ) => {
-    const idx = projectIds.indexOf(projectId);
-    if (idx === -1) return;
-    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (targetIdx < 0 || targetIdx >= projectIds.length) return;
-    const nextIds = [...projectIds];
-    [nextIds[idx], nextIds[targetIdx]] = [nextIds[targetIdx], nextIds[idx]];
-    await reorderProjects(nextIds);
+    const sourceId = draggedProjectId;
+    setDraggedProjectId(null);
+    setProjectDropTarget(null);
+    if (!sourceId) return;
+    const nextIds = computeReorderedIds(projectIds, sourceId, targetProjectId, position);
+    if (nextIds) {
+      await reorderProjects(nextIds);
+    }
   };
 
   const content = (
@@ -475,13 +513,72 @@ export function Sidebar({
                   );
                   const hasStaleProject = group.projects.some((p) => staleProjectMap.has(p.id));
                   const canManageClient = group.id !== '__unassigned__';
-                  const managedIdx = canManageClient ? managedClientIds.indexOf(group.id) : -1;
                   const canReorderClients = canManageClient && managedClientIds.length > 1;
-                  const isFirstClient = managedIdx === 0;
-                  const isLastClient = managedIdx === managedClientIds.length - 1;
+                  const isDraggingThis = draggedClientId === group.id;
+                  const dropPos =
+                    clientDropTarget?.id === group.id ? clientDropTarget.position : null;
 
                   return (
-                    <li key={group.id}>
+                    <li
+                      key={group.id}
+                      draggable={canReorderClients}
+                      onDragStart={(e) => {
+                        if (!canReorderClients) return;
+                        setDraggedClientId(group.id);
+                        setClientDropTarget(null);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', group.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!canReorderClients || !draggedClientId || draggedClientId === group.id) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                        setClientDropTarget((prev) =>
+                          prev?.id === group.id && prev.position === position
+                            ? prev
+                            : { id: group.id, position }
+                        );
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setClientDropTarget((prev) => (prev?.id === group.id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!canReorderClients || !draggedClientId) return;
+                        e.preventDefault();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                        markDragFinished();
+                        void handleDropClient(group.id, position);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedClientId(null);
+                        setClientDropTarget(null);
+                        markDragFinished();
+                      }}
+                      className={`relative rounded-md transition-opacity ${
+                        isDraggingThis ? 'opacity-40' : ''
+                      }`}
+                    >
+                      {dropPos === 'before' && (
+                        <div
+                          className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {dropPos === 'after' && (
+                        <div
+                          className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                          aria-hidden="true"
+                        />
+                      )}
                       <div
                         className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                           hasSelectedProject
@@ -489,14 +586,31 @@ export function Sidebar({
                             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
                         }`}
                       >
-                        <button
-                          type="button"
+                        <div
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
+                            if (justDraggedRef.current) return;
                             setActiveClientId(group.id);
                           }}
-                          className="flex-1 min-w-0 h-9 flex items-center justify-between gap-1.5 pl-2.5 pr-1 text-left"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setActiveClientId(group.id);
+                            }
+                          }}
+                          title={canReorderClients ? 'Click to open · Drag to reorder' : undefined}
+                          className={`flex-1 min-w-0 h-9 flex items-center justify-between gap-1.5 pr-1 text-left ${
+                            canReorderClients ? 'pl-1.5 cursor-grab active:cursor-grabbing' : 'pl-2.5 cursor-pointer'
+                          }`}
                         >
-                          <span className="flex items-center gap-2 min-w-0">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            {canReorderClients && (
+                              <GripVertical
+                                className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                                aria-hidden="true"
+                              />
+                            )}
                             <span
                               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                 hasActiveTimer
@@ -522,40 +636,10 @@ export function Sidebar({
                             <span>{group.projects.length}</span>
                             <ChevronRight className="w-3.5 h-3.5 opacity-60" />
                           </span>
-                        </button>
+                        </div>
 
                         {canManageClient && (
                           <div className="mr-1 flex items-center gap-0.5 shrink-0">
-                            {canReorderClients && (
-                              <div className="inline-flex items-center">
-                                <button
-                                  type="button"
-                                  disabled={isFirstClient}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleMoveClient(group.id, 'up');
-                                  }}
-                                  aria-label={`Move client ${group.name} up`}
-                                  title="Move up"
-                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
-                                >
-                                  <ArrowUp className="w-3 h-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isLastClient}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleMoveClient(group.id, 'down');
-                                  }}
-                                  aria-label={`Move client ${group.name} down`}
-                                  title="Move down"
-                                  className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
-                                >
-                                  <ArrowDown className="w-3 h-3" />
-                                </button>
-                              </div>
-                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -663,7 +747,7 @@ export function Sidebar({
                   </p>
                 ) : (
               <ul className="space-y-0.5">
-                {activeClientGroup.projects.map((project, projIdx) => {
+                {activeClientGroup.projects.map((project) => {
                   const isSelected = selectedProjectId === project.id;
                   const totalSecs = projectSecondsMap.get(project.id) || 0;
                   const isTrackingThis =
@@ -672,11 +756,75 @@ export function Sidebar({
                   const staleDays = staleProjectMap.get(project.id) || 0;
                   const clientActiveProjectIds = activeClientGroup.projects.map((p) => p.id);
                   const canReorderProjects = clientActiveProjectIds.length > 1;
-                  const isFirstProject = projIdx === 0;
-                  const isLastProject = projIdx === clientActiveProjectIds.length - 1;
+                  const isDraggingThis = draggedProjectId === project.id;
+                  const dropPos =
+                    projectDropTarget?.id === project.id ? projectDropTarget.position : null;
 
                   return (
-                    <li key={project.id}>
+                    <li
+                      key={project.id}
+                      draggable={canReorderProjects}
+                      onDragStart={(e) => {
+                        if (!canReorderProjects) return;
+                        setDraggedProjectId(project.id);
+                        setProjectDropTarget(null);
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', project.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (
+                          !canReorderProjects ||
+                          !draggedProjectId ||
+                          draggedProjectId === project.id
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                        setProjectDropTarget((prev) =>
+                          prev?.id === project.id && prev.position === position
+                            ? prev
+                            : { id: project.id, position }
+                        );
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setProjectDropTarget((prev) => (prev?.id === project.id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!canReorderProjects || !draggedProjectId) return;
+                        e.preventDefault();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                        markDragFinished();
+                        void handleDropProject(clientActiveProjectIds, project.id, position);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedProjectId(null);
+                        setProjectDropTarget(null);
+                        markDragFinished();
+                      }}
+                      className={`relative rounded-md transition-opacity ${
+                        isDraggingThis ? 'opacity-40' : ''
+                      }`}
+                    >
+                      {dropPos === 'before' && (
+                        <div
+                          className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {dropPos === 'after' && (
+                        <div
+                          className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                          aria-hidden="true"
+                        />
+                      )}
                       <div
                         className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                           isSelected
@@ -684,17 +832,35 @@ export function Sidebar({
                             : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
                         }`}
                       >
-                        <button
-                          type="button"
+                        <div
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
+                            if (justDraggedRef.current) return;
                             onSelectProject(project.id);
                             onCloseMobile();
                           }}
-                          className={`flex-1 min-w-0 flex items-center justify-between gap-2 pl-2.5 pr-1 text-left ${
-                            deadlineMeta ? 'py-1.5' : 'h-9'
-                          }`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onSelectProject(project.id);
+                              onCloseMobile();
+                            }
+                          }}
+                          title={canReorderProjects ? 'Click to select · Drag to reorder' : undefined}
+                          className={`flex-1 min-w-0 flex items-center justify-between gap-2 pr-1 text-left ${
+                            canReorderProjects
+                              ? 'pl-1.5 cursor-grab active:cursor-grabbing'
+                              : 'pl-2.5 cursor-pointer'
+                          } ${deadlineMeta ? 'py-1.5' : 'h-9'}`}
                         >
-                          <span className="flex items-center gap-2 min-w-0">
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            {canReorderProjects && (
+                              <GripVertical
+                                className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                                aria-hidden="true"
+                              />
+                            )}
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: project.color }}
@@ -739,47 +905,9 @@ export function Sidebar({
                           >
                             {formatDecimalHours(totalSecs, 1)}
                           </span>
-                        </button>
+                        </div>
 
                         <div className="mr-1 flex items-center gap-0.5 shrink-0">
-                          {canReorderProjects && (
-                            <div className="inline-flex items-center">
-                              <button
-                                type="button"
-                                disabled={isFirstProject}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleMoveProject(
-                                    clientActiveProjectIds,
-                                    project.id,
-                                    'up'
-                                  );
-                                }}
-                                aria-label={`Move project ${project.name} up`}
-                                title="Move up"
-                                className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
-                              >
-                                <ArrowUp className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isLastProject}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleMoveProject(
-                                    clientActiveProjectIds,
-                                    project.id,
-                                    'down'
-                                  );
-                                }}
-                                aria-label={`Move project ${project.name} down`}
-                                title="Move down"
-                                className="w-5 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] disabled:opacity-25 disabled:pointer-events-none transition-colors"
-                              >
-                                <ArrowDown className="w-3 h-3" />
-                              </button>
-                            </div>
-                          )}
                           <button
                             type="button"
                             onClick={(e) => {
