@@ -85,6 +85,10 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     ipcRenderer.send('cadence:set-auto-display-tracking', Boolean(enabled));
   },
 
+  setAutoMeetingMinutes(enabled) {
+    ipcRenderer.send('cadence:set-auto-meeting-minutes', Boolean(enabled));
+  },
+
   pickBackupFolder(currentPath) {
     return ipcRenderer.invoke('cadence:pick-backup-folder', currentPath || '');
   },

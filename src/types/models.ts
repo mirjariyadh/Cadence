@@ -101,6 +101,7 @@ export interface UserSettings {
   jsonAutoSyncEnabled: boolean; // Automatically pull/push JSON backup changes
   autoPauseIdleEnabled?: boolean; // 1-minute system-wide idle auto-pause (default true)
   autoDisplayTrackingEnabled?: boolean; // Full-display window auto-time tracker (default true)
+  autoMeetingMinutesEnabled?: boolean; // Auto-start Meeting Minutes on Teams/Zoom/Google Meet calls (default true)
   desktopIdleWatts?: number; // Configurable Desktop PC base/idle wattage profile (default 65W)
   desktopMaxWatts?: number; // Configurable Desktop PC full-load wattage profile (default 220W)
   electricityRateBdtPerKwh?: number; // BDT per kWh for estimated electricity cost (default 10)

@@ -34,6 +34,10 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TimerLogsView } from './components/TimerLogsView';
 import { WeeklyReportView } from './components/WeeklyReportView';
+import {
+  MeetingRecorderProvider,
+  useMeetingRecorder,
+} from './context/MeetingRecorderContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
@@ -89,6 +93,16 @@ function WorkspaceShell() {
     toggleAutoDisplayTracking,
   } = useWorkspace();
 
+  const {
+    isListening: isMeetingListening,
+    stoppingAndSummarizing: isMeetingStopping,
+    generatingMinutes: isMeetingGenerating,
+    elapsedSeconds: meetingElapsedSeconds,
+    autoStartedMeeting,
+    detectedMeeting,
+    setWorkspaceSelectedProjectId,
+  } = useMeetingRecorder();
+
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
   const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>('all');
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
@@ -109,6 +123,11 @@ function WorkspaceShell() {
     const id = window.setInterval(() => setClockTick(Date.now()), 30000);
     return () => window.clearInterval(id);
   }, []);
+
+  // Keep background MeetingRecorderContext aware of the sidebar's active project selection
+  useEffect(() => {
+    setWorkspaceSelectedProjectId(selectedProjectId);
+  }, [selectedProjectId, setWorkspaceSelectedProjectId]);
 
   // Preserve 'all' explicitly; only fall back to 'all' if a specific selected project was deleted
   useEffect(() => {
@@ -365,6 +384,13 @@ function WorkspaceShell() {
                           }`}
                         />
                         <span>{tab.label}</span>
+                        {tab.id === 'meetings' && isMeetingListening && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                            title="Live Meeting Minutes recording active"
+                            aria-hidden="true"
+                          />
+                        )}
                         {isActive && (
                           <span
                             className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
@@ -381,8 +407,41 @@ function WorkspaceShell() {
 
           {/* Right Context Indicator: Always-Pinned Live Timer + Auto-Display Tracking Status + Client Local Time */}
           <div className="flex flex-col items-end justify-center gap-1 shrink-0 text-[12.5px]">
-            {/* Row 1: Auto-Display Tracking Status + Quick ON/OFF Toggle + Live Timer Clock */}
+            {/* Row 1: Live Meeting Minutes Indicator + Auto-Display Tracking Status + Quick ON/OFF Toggle + Live Timer Clock */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('meetings')}
+                  title={
+                    isMeetingListening
+                      ? `${
+                          (autoStartedMeeting || detectedMeeting)?.platformLabel || 'Meeting Minutes'
+                        } live transcription active — click to open Meeting Minutes`
+                      : 'Generating Meeting Minutes...'
+                  }
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 text-[12.5px] font-medium text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {isMeetingListening
+                      ? `${
+                          (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
+                            ? 'Teams'
+                            : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
+                              ? 'Zoom'
+                              : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
+                                ? 'Meet'
+                                : 'Meeting'
+                        } · ${formatTimerClock(meetingElapsedSeconds)}`
+                      : 'Summarizing...'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setActiveTab('focus')}
@@ -681,7 +740,9 @@ export default function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <WorkspaceProvider>
-          <WorkspaceShell />
+          <MeetingRecorderProvider>
+            <WorkspaceShell />
+          </MeetingRecorderProvider>
         </WorkspaceProvider>
       </ThemeProvider>
     </ErrorBoundary>

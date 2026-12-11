@@ -131,6 +131,7 @@ export interface CadenceDesktopBridge {
     callback: (context: CadenceDesktopDisplayContext) => void
   ) => () => void;
   setAutoDisplayTracking?: (enabled: boolean) => void;
+  setAutoMeetingMinutes?: (enabled: boolean) => void;
   pickBackupFolder?: (currentPath?: string) => Promise<CadenceDesktopFolderPickResult>;
   exportJsonBackup?: (payload: {
     jsonText: string;

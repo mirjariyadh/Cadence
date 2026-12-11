@@ -121,6 +121,7 @@ interface WorkspaceContextValue {
   resumeTimer: () => Promise<void>;
   toggleAutoPauseIdle: (enabled?: boolean) => Promise<void>;
   toggleAutoDisplayTracking: (enabled?: boolean) => Promise<void>;
+  toggleAutoMeetingMinutes: (enabled?: boolean) => Promise<void>;
   updateLiveTimer: (
     meta: Pick<ActiveTimer, 'projectId' | 'taskId' | 'description' | 'workType' | 'billable' | 'mode'>
   ) => Promise<void>;
@@ -655,6 +656,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       window.clearInterval(webIdleInterval);
     };
   }, [Boolean(store.activeTimer), store.settings.autoPauseIdleEnabled, consumePendingActivity]);
+
+  // Keep Electron display scanner aware of Auto Meeting Minutes preference
+  useEffect(() => {
+    const enabled = store.settings.autoMeetingMinutesEnabled !== false;
+    window.cadenceDesktop?.setAutoMeetingMinutes?.(enabled);
+  }, [store.settings.autoMeetingMinutesEnabled]);
 
   // Smart Full-Display Auto-Time Tracker (30s Switch Buffer + 1-Minute Idle Guard + Misc Fallback)
   useEffect(() => {
@@ -1457,6 +1464,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         settings: {
           ...prev.settings,
           autoDisplayTrackingEnabled: next,
+          updatedAt: nowIso,
+        },
+      };
+    });
+  }, []);
+
+  const toggleAutoMeetingMinutes = useCallback(async (enabled?: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => {
+      const current = prev.settings.autoMeetingMinutesEnabled !== false;
+      const next = typeof enabled === 'boolean' ? enabled : !current;
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          autoMeetingMinutesEnabled: next,
           updatedAt: nowIso,
         },
       };
@@ -2889,6 +2912,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
           autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
           autoDisplayTrackingEnabled: store.settings.autoDisplayTrackingEnabled !== false,
+          autoMeetingMinutesEnabled: store.settings.autoMeetingMinutesEnabled !== false,
           desktopIdleWatts: store.settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS,
           desktopMaxWatts: store.settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS,
           electricityRateBdtPerKwh:
@@ -2914,6 +2938,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.reminderIntervalMinutes,
       store.settings.autoPauseIdleEnabled,
       store.settings.autoDisplayTrackingEnabled,
+      store.settings.autoMeetingMinutesEnabled,
       store.settings.desktopIdleWatts,
       store.settings.desktopMaxWatts,
       store.settings.electricityRateBdtPerKwh,
@@ -3021,6 +3046,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       resumeTimer,
       toggleAutoPauseIdle,
       toggleAutoDisplayTracking,
+      toggleAutoMeetingMinutes,
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,
@@ -3077,6 +3103,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       resumeTimer,
       toggleAutoPauseIdle,
       toggleAutoDisplayTracking,
+      toggleAutoMeetingMinutes,
       updateLiveTimer,
       stopAndSaveTimer,
       discardTimer,

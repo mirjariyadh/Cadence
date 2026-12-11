@@ -214,6 +214,7 @@ export function createDefaultSettings(): UserSettings {
     jsonAutoSyncEnabled: false,
     autoPauseIdleEnabled: true,
     autoDisplayTrackingEnabled: true,
+    autoMeetingMinutesEnabled: true,
     desktopIdleWatts: 65,
     desktopMaxWatts: 220,
     electricityRateBdtPerKwh: 10,
@@ -337,6 +338,10 @@ export function normalizeWorkspaceData(
     autoDisplayTrackingEnabled:
       typeof parsed.settings?.autoDisplayTrackingEnabled === 'boolean'
         ? parsed.settings.autoDisplayTrackingEnabled
+        : true,
+    autoMeetingMinutesEnabled:
+      typeof parsed.settings?.autoMeetingMinutesEnabled === 'boolean'
+        ? parsed.settings.autoMeetingMinutesEnabled
         : true,
     desktopIdleWatts: clampNumber(
       Math.round(Number(parsed.settings?.desktopIdleWatts ?? defaults.desktopIdleWatts ?? 65)),

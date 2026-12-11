@@ -76,8 +76,13 @@ let pendingDesktopActivity = {
 let lastActivityFlushMs = 0;
 let lastActiveTickSec = 0;
 let autoDisplayTrackingEnabled = true;
+let autoMeetingMinutesEnabled = true;
 let displayContextInterval = null;
 let isDisplayScanInFlight = false;
+
+function shouldRunDisplayContextMonitor() {
+  return Boolean(autoDisplayTrackingEnabled || autoMeetingMinutesEnabled);
+}
 let isScannerHelperCompiling = false;
 let scannerHelperExePath = null;
 let scannerHelperCompileFailed = false;
@@ -1205,7 +1210,7 @@ function emitDisplayContext(overrideIdleSeconds) {
 }
 
 function runAsyncDisplayScan() {
-  if (!autoDisplayTrackingEnabled) return;
+  if (!shouldRunDisplayContextMonitor()) return;
   if (!mainWindow || mainWindow.isDestroyed()) return;
   // Strict overlap lock: never launch a new scan while a previous scan is still running
   if (isDisplayScanInFlight) return;
@@ -1233,7 +1238,7 @@ function runAsyncDisplayScan() {
                 latestDisplaySnapshot = parsed;
               }
             }
-            if (autoDisplayTrackingEnabled) {
+            if (shouldRunDisplayContextMonitor()) {
               emitDisplayContext();
             }
           }
@@ -1258,7 +1263,7 @@ function runAsyncDisplayScan() {
                 latestDisplaySnapshot = parsed;
               }
             }
-            if (autoDisplayTrackingEnabled) {
+            if (shouldRunDisplayContextMonitor()) {
               emitDisplayContext();
             }
           }
@@ -1284,7 +1289,7 @@ function runAsyncDisplayScan() {
             latestDisplaySnapshot = parsed;
           }
         }
-        if (autoDisplayTrackingEnabled) {
+        if (shouldRunDisplayContextMonitor()) {
           emitDisplayContext();
         }
       }
@@ -1306,7 +1311,7 @@ function stopDisplayContextMonitor() {
 }
 
 function startDisplayContextMonitor() {
-  if (!autoDisplayTrackingEnabled) {
+  if (!shouldRunDisplayContextMonitor()) {
     stopDisplayContextMonitor();
     return;
   }
@@ -1317,7 +1322,7 @@ function startDisplayContextMonitor() {
   // Kick off an immediate non-blocking scan, then poll every 4 seconds
   runAsyncDisplayScan();
   displayContextInterval = setInterval(() => {
-    if (!autoDisplayTrackingEnabled) {
+    if (!shouldRunDisplayContextMonitor()) {
       stopDisplayContextMonitor();
       return;
     }
@@ -2044,7 +2049,17 @@ ipcMain.on('cadence:set-power-profile', (_event, profile) => {
 
 ipcMain.on('cadence:set-auto-display-tracking', (_event, enabled) => {
   autoDisplayTrackingEnabled = Boolean(enabled);
-  if (autoDisplayTrackingEnabled) {
+  if (shouldRunDisplayContextMonitor()) {
+    startDisplayContextMonitor();
+    emitDisplayContext();
+  } else {
+    stopDisplayContextMonitor();
+  }
+});
+
+ipcMain.on('cadence:set-auto-meeting-minutes', (_event, enabled) => {
+  autoMeetingMinutesEnabled = Boolean(enabled);
+  if (shouldRunDisplayContextMonitor()) {
     startDisplayContextMonitor();
     emitDisplayContext();
   } else {
@@ -2234,6 +2249,11 @@ ipcMain.handle('cadence:sync-gmail-bank-emails', async (_event, payload) => {
   return syncGmailBankEmails(payload);
 });
 
+// Allow background-triggered Web Audio capture (auto-started Meeting Minutes) without user gesture blocks
+if (app?.commandLine?.appendSwitch) {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+}
+
 // Single-instance lock so double-clicking Cadence focuses the existing app
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -2248,6 +2268,21 @@ if (!gotLock) {
     app.userAgentFallback = app.userAgentFallback
       .replace(/\s*Electron\/[^\s]+/i, '')
       .replace(/\s*cadence-desktop\/[^\s]+/i, '');
+
+    // Auto-grant microphone / audio capture permissions for hands-free Meeting Minutes
+    if (session?.defaultSession?.setPermissionRequestHandler) {
+      session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+        if (
+          permission === 'media' ||
+          permission === 'audioCapture' ||
+          permission === 'display-capture'
+        ) {
+          callback(true);
+          return;
+        }
+        callback(true);
+      });
+    }
 
     // Enable PC system audio loopback for in-memory Live Transcript capture
     if (session?.defaultSession?.setDisplayMediaRequestHandler) {
@@ -2274,7 +2309,7 @@ if (!gotLock) {
     createMainWindow();
     createTray();
     startPowerMonitor();
-    if (autoDisplayTrackingEnabled) {
+    if (shouldRunDisplayContextMonitor()) {
       startDisplayContextMonitor();
     }
 
@@ -2292,7 +2327,7 @@ if (!gotLock) {
       if (latestTimerState.active && !latestTimerState.isPaused) {
         sendSystemIdleState(60, 'lock');
       }
-      if (autoDisplayTrackingEnabled) {
+      if (shouldRunDisplayContextMonitor()) {
         emitDisplayContext(60);
       }
     };
@@ -2304,7 +2339,7 @@ if (!gotLock) {
       if (latestTimerState.active) {
         sendSystemIdleState(0, 'resume');
       }
-      if (autoDisplayTrackingEnabled) {
+      if (shouldRunDisplayContextMonitor()) {
         emitDisplayContext(0);
       }
     };
