@@ -129,6 +129,15 @@ export interface CadenceInboxHubScanResult {
   error?: string;
 }
 
+export interface CadenceInboxHubAuthStatus {
+  state: 'google_blocked' | 'browser_open' | 'importing' | 'imported' | 'signed_in' | 'error';
+  platform?: CadenceAgentPlatform;
+  browserName?: string;
+  importedCount?: number;
+  message?: string;
+  timestampMs?: number;
+}
+
 export interface CadenceDesktopPowerTelemetry {
   deviceId: string;
   deviceType: 'laptop' | 'desktop';
@@ -203,6 +212,19 @@ export interface CadenceDesktopBridge {
     platform?: CadenceAgentPlatform;
     action: 'reload' | 'back' | 'home' | 'open_external' | 'reset_google_auth';
   }) => Promise<{ ok: boolean; url?: string }>;
+  inboxHubStartExternalLogin?: (payload?: {
+    platform?: CadenceAgentPlatform;
+  }) => Promise<{ ok: boolean; browserName?: string; platform?: CadenceAgentPlatform; error?: string }>;
+  inboxHubFinishExternalLogin?: (payload?: {
+    platform?: CadenceAgentPlatform;
+  }) => Promise<{
+    ok: boolean;
+    importedCount?: number;
+    browserName?: string;
+    platform?: CadenceAgentPlatform;
+    error?: string;
+  }>;
+  onInboxHubAuthStatus?: (callback: (payload: CadenceInboxHubAuthStatus) => void) => () => void;
   inboxHubGetStatus?: () => Promise<CadenceInboxHubStatus>;
   inboxHubScanAll?: (payload?: {
     platforms?: CadenceAgentPlatform[];

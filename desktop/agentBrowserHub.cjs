@@ -1,5 +1,9 @@
 const { Notification, session, shell, WebContentsView } = require('electron');
+const { execFile, spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
+const net = require('net');
 const path = require('path');
 
 const AGENT_PARTITION = 'persist:cadence-agent';
@@ -38,8 +42,6 @@ const AGENT_PLATFORMS = {
 };
 
 const PLATFORM_IDS = Object.keys(AGENT_PLATFORMS);
-
-const AGENT_VIEW_PRELOAD_PATH = path.join(__dirname, 'agentViewPreload.cjs');
 
 function getChromeVersionInfo() {
   const full = String((process.versions && process.versions.chrome) || '134.0.6998.179').trim();
@@ -140,6 +142,521 @@ async function clearGoogleAuthCookies(ses) {
   } catch {
     // Ignore cookie removal errors
   }
+}
+
+// ============================================================================
+// TWO-PHASE REAL BROWSER SIGN-IN & HEADLESS CDP COOKIE IMPORT
+// Phase 1: Launch user's genuine installed Chrome / Edge with ONLY a dedicated
+//          --user-data-dir (ZERO debug or automation flags) so Google Sign-In
+//          passes 100% natively (password, 2FA, passkeys, Google SSO).
+// Phase 2: After that window closes, briefly launch the SAME browser headless
+//          on about:blank with a localhost ephemeral CDP port so Chrome/Edge
+//          decrypts its own Windows DPAPI/v20 cookie store, read cookies via
+//          CDP Storage.getCookies / Network.getAllCookies, and import them
+//          into Electron's persistent persist:cadence-agent session.
+// ============================================================================
+
+function findInstalledRealBrowser() {
+  const candidates = [];
+
+  if (process.platform === 'win32') {
+    const programFiles = process.env.PROGRAMFILES || 'C:\\Program Files';
+    const programFilesX86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+    const localAppData = process.env.LOCALAPPDATA || '';
+
+    candidates.push(
+      { name: 'Google Chrome', executablePath: path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe') },
+      { name: 'Google Chrome', executablePath: path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe') },
+      ...(localAppData
+        ? [{ name: 'Google Chrome', executablePath: path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') }]
+        : []),
+      { name: 'Microsoft Edge', executablePath: path.join(programFilesX86, 'Microsoft', 'Edge', 'Application', 'msedge.exe') },
+      { name: 'Microsoft Edge', executablePath: path.join(programFiles, 'Microsoft', 'Edge', 'Application', 'msedge.exe') },
+      ...(localAppData
+        ? [{ name: 'Microsoft Edge', executablePath: path.join(localAppData, 'Microsoft', 'Edge', 'Application', 'msedge.exe') }]
+        : []),
+      { name: 'Brave', executablePath: path.join(programFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') },
+      ...(localAppData
+        ? [{ name: 'Brave', executablePath: path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') }]
+        : [])
+    );
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      { name: 'Google Chrome', executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' },
+      { name: 'Microsoft Edge', executablePath: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge' },
+      { name: 'Brave', executablePath: '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser' }
+    );
+  } else {
+    candidates.push(
+      { name: 'Google Chrome', executablePath: '/usr/bin/google-chrome' },
+      { name: 'Google Chrome', executablePath: '/usr/bin/google-chrome-stable' },
+      { name: 'Chromium', executablePath: '/usr/bin/chromium' },
+      { name: 'Chromium', executablePath: '/usr/bin/chromium-browser' },
+      { name: 'Microsoft Edge', executablePath: '/usr/bin/microsoft-edge' },
+      { name: 'Brave', executablePath: '/usr/bin/brave-browser' }
+    );
+  }
+
+  for (const item of candidates) {
+    try {
+      if (item.executablePath && fs.existsSync(item.executablePath)) {
+        return item;
+      }
+    } catch {
+      // Keep scanning
+    }
+  }
+  return null;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getFreeLocalhostPort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = addr && typeof addr === 'object' ? addr.port : 0;
+      server.close(() => {
+        if (port > 0) resolve(port);
+        else reject(new Error('Could not allocate ephemeral port'));
+      });
+    });
+  });
+}
+
+function httpGetJsonLocalhost(urlStr, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(urlStr, { timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => {
+        body += chunk;
+      });
+      res.on('end', () => {
+        if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(err);
+          }
+        } else {
+          reject(new Error(`HTTP ${res.statusCode || 0}`));
+        }
+      });
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('HTTP timeout'));
+    });
+    req.on('error', reject);
+  });
+}
+
+function encodeWsClientFrame(opcode, payloadBuf) {
+  const len = payloadBuf.length;
+  let headerLen = 2;
+  if (len >= 126 && len < 65536) headerLen = 4;
+  else if (len >= 65536) headerLen = 10;
+
+  const maskKey = crypto.randomBytes(4);
+  const frame = Buffer.alloc(headerLen + 4 + len);
+  frame[0] = 0x80 | (opcode & 0x0f); // FIN=1
+
+  let offset = 2;
+  if (len < 126) {
+    frame[1] = 0x80 | len;
+  } else if (len < 65536) {
+    frame[1] = 0x80 | 126;
+    frame.writeUInt16BE(len, 2);
+    offset = 4;
+  } else {
+    frame[1] = 0x80 | 127;
+    frame.writeBigUInt64BE(BigInt(len), 2);
+    offset = 10;
+  }
+
+  maskKey.copy(frame, offset);
+  offset += 4;
+  for (let i = 0; i < len; i++) {
+    frame[offset + i] = payloadBuf[i] ^ maskKey[i & 3];
+  }
+  return frame;
+}
+
+/**
+ * Minimal pure-Node RFC 6455 localhost WebSocket RPC for Chrome DevTools Protocol.
+ * Handles fragmented messages and large (>64KB) cookie payloads with zero external deps.
+ */
+function sendCdpCommand(wsUrl, method, params = {}, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(wsUrl);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
+    const wsKey = crypto.randomBytes(16).toString('base64');
+    const reqId = 1;
+    let settled = false;
+    let socket = null;
+
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (socket && !socket.destroyed) {
+        try {
+          socket.write(encodeWsClientFrame(0x8, Buffer.alloc(0)));
+        } catch {
+          // Ignore close frame errors
+        }
+        try {
+          socket.destroy();
+        } catch {
+          // Ignore destroy errors
+        }
+      }
+      if (err) reject(err);
+      else resolve(value);
+    };
+
+    const timer = setTimeout(() => {
+      finish(new Error(`CDP ${method} timed out`));
+    }, timeoutMs);
+
+    const req = http.request({
+      hostname: parsed.hostname || '127.0.0.1',
+      port: Number(parsed.port) || 80,
+      path: `${parsed.pathname || '/'}${parsed.search || ''}`,
+      method: 'GET',
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': wsKey,
+      },
+    });
+
+    req.on('error', (err) => finish(err));
+
+    req.on('response', (res) => {
+      finish(new Error(`Unexpected HTTP response ${res.statusCode} during WebSocket upgrade`));
+    });
+
+    req.on('upgrade', (_res, sock, head) => {
+      socket = sock;
+      let recvBuf = head && head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
+      const textChunks = [];
+      let inFragmentedText = false;
+
+      const processFrames = () => {
+        while (recvBuf.length >= 2) {
+          const byte0 = recvBuf[0];
+          const byte1 = recvBuf[1];
+          const fin = (byte0 & 0x80) !== 0;
+          const opcode = byte0 & 0x0f;
+          const masked = (byte1 & 0x80) !== 0;
+          let payloadLen = byte1 & 0x7f;
+          let headerOffset = 2;
+
+          if (payloadLen === 126) {
+            if (recvBuf.length < 4) return;
+            payloadLen = recvBuf.readUInt16BE(2);
+            headerOffset = 4;
+          } else if (payloadLen === 127) {
+            if (recvBuf.length < 10) return;
+            payloadLen = Number(recvBuf.readBigUInt64BE(2));
+            headerOffset = 10;
+          }
+
+          const maskBytesLen = masked ? 4 : 0;
+          const totalLen = headerOffset + maskBytesLen + payloadLen;
+          if (recvBuf.length < totalLen) return;
+
+          let payload = recvBuf.subarray(headerOffset + maskBytesLen, totalLen);
+          if (masked) {
+            const mask = recvBuf.subarray(headerOffset, headerOffset + 4);
+            const unmasked = Buffer.allocUnsafe(payload.length);
+            for (let i = 0; i < payload.length; i++) {
+              unmasked[i] = payload[i] ^ mask[i & 3];
+            }
+            payload = unmasked;
+          }
+          recvBuf = recvBuf.subarray(totalLen);
+
+          if (opcode === 0x9) {
+            // Ping -> Pong
+            try {
+              sock.write(encodeWsClientFrame(0xa, payload));
+            } catch {
+              // Ignore
+            }
+            continue;
+          }
+          if (opcode === 0x8) {
+            finish(new Error('CDP WebSocket closed before response'));
+            return;
+          }
+          if (opcode === 0x1 || (opcode === 0x0 && inFragmentedText)) {
+            if (opcode === 0x1) {
+              textChunks.length = 0;
+              inFragmentedText = !fin;
+            }
+            textChunks.push(Buffer.from(payload));
+            if (fin) {
+              inFragmentedText = false;
+              const rawText = Buffer.concat(textChunks).toString('utf8');
+              textChunks.length = 0;
+              try {
+                const msg = JSON.parse(rawText);
+                if (msg && msg.id === reqId) {
+                  if (msg.error) {
+                    finish(new Error(msg.error.message || `CDP ${method} failed`));
+                  } else {
+                    finish(null, msg.result || {});
+                  }
+                  return;
+                }
+              } catch {
+                // Ignore non-JSON or unrelated events
+              }
+            }
+          }
+        }
+      };
+
+      sock.on('data', (chunk) => {
+        recvBuf = recvBuf.length > 0 ? Buffer.concat([recvBuf, chunk]) : chunk;
+        processFrames();
+      });
+
+      sock.on('error', (err) => finish(err));
+      sock.on('close', () => {
+        if (!settled) finish(new Error('CDP WebSocket closed unexpectedly'));
+      });
+
+      // Send CDP request
+      const payload = Buffer.from(JSON.stringify({ id: reqId, method, params }), 'utf8');
+      try {
+        sock.write(encodeWsClientFrame(0x1, payload));
+      } catch (err) {
+        finish(err);
+        return;
+      }
+
+      if (recvBuf.length > 0) {
+        processFrames();
+      }
+    });
+
+    req.end();
+  });
+}
+
+function terminateBrowserProcessGracefully(child, force = false) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null || child.killed) {
+      resolve();
+      return;
+    }
+
+    let resolved = false;
+    const done = () => {
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      resolve();
+    };
+
+    child.once('exit', done);
+
+    if (process.platform === 'win32' && child.pid) {
+      const args = force
+        ? ['/F', '/PID', String(child.pid), '/T']
+        : ['/PID', String(child.pid), '/T'];
+      execFile('taskkill', args, { windowsHide: true, timeout: 3000 }, () => {
+        // Exit listener will fire if process terminates
+      });
+    } else {
+      try {
+        child.kill(force ? 'SIGKILL' : 'SIGTERM');
+      } catch {
+        done();
+      }
+    }
+
+    const timer = setTimeout(() => {
+      if (!force) {
+        terminateBrowserProcessGracefully(child, true).then(done);
+      } else {
+        done();
+      }
+    }, force ? 1200 : 3200);
+  });
+}
+
+async function fetchCookiesViaHeadlessCdp(executablePath, profileDir) {
+  const port = await getFreeLocalhostPort();
+  const headlessProc = spawn(
+    executablePath,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      `--user-data-dir=${profileDir}`,
+      `--remote-debugging-port=${port}`,
+      'about:blank',
+    ],
+    {
+      windowsHide: true,
+      stdio: 'ignore',
+    }
+  );
+
+  try {
+    let versionInfo = null;
+    const deadline = Date.now() + 9000;
+    while (Date.now() < deadline) {
+      if (headlessProc.exitCode !== null) {
+        throw new Error('Headless browser exited before opening debugging port');
+      }
+      try {
+        versionInfo = await httpGetJsonLocalhost(`http://127.0.0.1:${port}/json/version`, 900);
+        if (versionInfo && versionInfo.webSocketDebuggerUrl) {
+          break;
+        }
+      } catch {
+        // Still booting
+      }
+      await sleep(220);
+    }
+
+    if (!versionInfo || !versionInfo.webSocketDebuggerUrl) {
+      throw new Error('Could not connect to browser cookie store');
+    }
+
+    let cookies = [];
+    try {
+      const res = await sendCdpCommand(versionInfo.webSocketDebuggerUrl, 'Storage.getCookies', {}, 6000);
+      if (res && Array.isArray(res.cookies)) {
+        cookies = res.cookies;
+      }
+    } catch {
+      // Fallback to page target Network.getAllCookies below
+    }
+
+    if (cookies.length === 0) {
+      try {
+        const targets = await httpGetJsonLocalhost(`http://127.0.0.1:${port}/json/list`, 1500);
+        const pageTarget = Array.isArray(targets)
+          ? targets.find((t) => t && t.webSocketDebuggerUrl && (t.type === 'page' || !t.type))
+          : null;
+        if (pageTarget && pageTarget.webSocketDebuggerUrl) {
+          const res = await sendCdpCommand(
+            pageTarget.webSocketDebuggerUrl,
+            'Network.getAllCookies',
+            {},
+            6000
+          );
+          if (res && Array.isArray(res.cookies)) {
+            cookies = res.cookies;
+          }
+        }
+      } catch {
+        // Keep whatever cookies we got
+      }
+    }
+
+    return cookies;
+  } finally {
+    await terminateBrowserProcessGracefully(headlessProc, true);
+  }
+}
+
+async function importCdpCookiesToSession(ses, cookies) {
+  if (!ses || !ses.cookies || !Array.isArray(cookies) || cookies.length === 0) {
+    return { imported: 0, skipped: 0 };
+  }
+
+  let imported = 0;
+  let skipped = 0;
+
+  for (const c of cookies) {
+    try {
+      const rawDomain = String(c?.domain || '').trim();
+      const name = String(c?.name || '').trim();
+      if (!rawDomain || !name) {
+        skipped += 1;
+        continue;
+      }
+
+      const isHostOnly = !rawDomain.startsWith('.');
+      const cleanDomain = rawDomain.replace(/^\.+/, '');
+      if (!cleanDomain || cleanDomain === 'localhost' || cleanDomain === '127.0.0.1') {
+        skipped += 1;
+        continue;
+      }
+
+      const isHostPrefix = name.startsWith('__Host-');
+      const isSecurePrefix = name.startsWith('__Secure-');
+
+      let sameSite;
+      if (c.sameSite === 'Strict') sameSite = 'strict';
+      else if (c.sameSite === 'Lax') sameSite = 'lax';
+      else if (c.sameSite === 'None') sameSite = 'no_restriction';
+
+      const secure = Boolean(
+        c.secure || isHostPrefix || isSecurePrefix || sameSite === 'no_restriction'
+      );
+      const protocol = secure ? 'https' : 'http';
+      const rawPath = String(c.path || '/').trim() || '/';
+      const cookiePath = isHostPrefix ? '/' : rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+      const url = `${protocol}://${cleanDomain}${cookiePath}`;
+
+      const details = {
+        url,
+        name,
+        value: String(c.value ?? ''),
+        path: cookiePath,
+        secure,
+        httpOnly: Boolean(c.httpOnly),
+      };
+
+      // Host-only cookies and __Host-* cookies MUST omit the domain field in Electron
+      if (!isHostOnly && !isHostPrefix) {
+        details.domain = rawDomain;
+      }
+      if (sameSite) {
+        details.sameSite = sameSite;
+      }
+      if (typeof c.expires === 'number' && Number.isFinite(c.expires) && c.expires > 0) {
+        details.expirationDate = c.expires;
+      }
+
+      await ses.cookies.set(details);
+      imported += 1;
+    } catch {
+      skipped += 1;
+    }
+  }
+
+  try {
+    if (typeof ses.cookies.flushStore === 'function') {
+      await ses.cookies.flushStore();
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  return { imported, skipped };
 }
 
 function isAuthPopupUrl(rawUrl) {
@@ -751,6 +1268,78 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     }
   }
 
+  let externalLoginSession = null;
+
+  const realBrowserProfileDir = () =>
+    path.join(app.getPath('userData'), 'cadence-real-browser-auth');
+
+  function emitAuthStatus(payload) {
+    const mainWindow = getMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cadence:inbox-hub-auth-status', {
+        timestampMs: Date.now(),
+        ...payload,
+      });
+    }
+  }
+
+  async function detectGoogleBlockInWebContents(wc, platformId) {
+    if (!wc || wc.isDestroyed()) return;
+    const currentUrl = String(wc.getURL() || '');
+    const lowerUrl = currentUrl.toLowerCase();
+
+    if (lowerUrl.includes('mail.google.com/mail/')) {
+      emitAuthStatus({
+        state: 'signed_in',
+        platform: platformId,
+        message: 'Signed in to Gmail.',
+      });
+      return;
+    }
+
+    if (!lowerUrl.includes('accounts.google.com')) return;
+
+    const urlSignalsBlock =
+      /\/signin\/rejected|\/v3\/signin\/rejected|rejected\?|disallowed_useragent/i.test(lowerUrl);
+
+    if (urlSignalsBlock) {
+      emitAuthStatus({
+        state: 'google_blocked',
+        platform: platformId,
+        message:
+          'Google blocked embedded sign-in. Click "Sign In via Chrome / Edge" to sign in safely with your real browser and sync automatically.',
+      });
+      return;
+    }
+
+    try {
+      const blocked = await wc.executeJavaScript(
+        `(() => {
+          try {
+            const txt = String((document.body && document.body.innerText) || '').toLowerCase();
+            return (
+              txt.includes('this browser or app may not be secure') ||
+              (txt.includes("couldn't sign you in") && txt.includes('supported browser'))
+            );
+          } catch {
+            return false;
+          }
+        })()`,
+        true
+      );
+      if (blocked) {
+        emitAuthStatus({
+          state: 'google_blocked',
+          platform: platformId,
+          message:
+            'Google blocked embedded sign-in. Click "Sign In via Chrome / Edge" to sign in safely with your real browser and sync automatically.',
+        });
+      }
+    } catch {
+      // Ignore transient navigation errors
+    }
+  }
+
   function ensurePlatformView(platformId) {
     if (!PLATFORM_IDS.includes(platformId)) {
       throw new Error(`Unsupported platform: ${platformId}`);
@@ -768,7 +1357,6 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     const view = new WebContentsView({
       webPreferences: {
         partition: AGENT_PARTITION,
-        preload: AGENT_VIEW_PRELOAD_PATH,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -789,7 +1377,6 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
             autoHideMenuBar: true,
             webPreferences: {
               partition: AGENT_PARTITION,
-              preload: AGENT_VIEW_PRELOAD_PATH,
               contextIsolation: true,
               nodeIntegration: false,
               sandbox: true,
@@ -804,6 +1391,9 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     view.webContents.on('did-create-window', (childWindow) => {
       if (childWindow && !childWindow.isDestroyed()) {
         childWindow.webContents.setUserAgent(chromeUa);
+        childWindow.webContents.on('did-finish-load', () => {
+          void detectGoogleBlockInWebContents(childWindow.webContents, platformId);
+        });
       }
     });
 
@@ -822,6 +1412,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
       record.loaded = true;
       record.url = view.webContents.getURL() || meta.url;
       record.title = view.webContents.getTitle() || meta.label;
+      void detectGoogleBlockInWebContents(view.webContents, platformId);
     });
 
     view.webContents.on('did-navigate-in-page', (_e, url) => {
@@ -845,6 +1436,207 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     });
 
     return record;
+  }
+
+  async function runExternalCookieImport(sessionObj) {
+    if (!sessionObj || sessionObj.importPromise) {
+      return sessionObj?.importPromise || { ok: false, error: 'No active browser login session' };
+    }
+
+    const doImport = async () => {
+      const { browser, profileDir, platform } = sessionObj;
+      emitAuthStatus({
+        state: 'importing',
+        platform,
+        browserName: browser.name,
+        message: `Syncing signed-in session from ${browser.name} into Cadence...`,
+      });
+
+      // Allow Chrome/Edge to release SQLite cookie database locks after closing
+      await sleep(750);
+
+      let cookies = [];
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          cookies = await fetchCookiesViaHeadlessCdp(browser.executablePath, profileDir);
+          lastError = null;
+          break;
+        } catch (err) {
+          lastError = err;
+          await sleep(1100);
+        }
+      }
+
+      if (lastError && cookies.length === 0) {
+        const errMsg =
+          lastError instanceof Error ? lastError.message : 'Failed to read browser cookies';
+        emitAuthStatus({
+          state: 'error',
+          platform,
+          browserName: browser.name,
+          message: `Could not import cookies from ${browser.name}: ${errMsg}. Close all ${browser.name} sign-in windows and try again.`,
+        });
+        return { ok: false, error: errMsg };
+      }
+
+      ensureAgentSessionConfigured();
+      const ses = session.fromPartition(AGENT_PARTITION);
+      const { imported } = await importCdpCookiesToSession(ses, cookies);
+
+      if (imported === 0) {
+        emitAuthStatus({
+          state: 'error',
+          platform,
+          browserName: browser.name,
+          message: `No signed-in cookies were found in ${browser.name}. Please complete sign-in before closing the browser window.`,
+        });
+        return { ok: false, importedCount: 0, error: 'No cookies found to import' };
+      }
+
+      // Reload the target inbox tab with the freshly imported cookies
+      const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+      const rec = ensurePlatformView(target);
+      if (rec && rec.view && !rec.view.webContents.isDestroyed()) {
+        void rec.view.webContents.loadURL(AGENT_PLATFORMS[target].url, {
+          userAgent: getStandardChromeUserAgent(),
+        });
+      }
+
+      showMainWindow();
+      emitAuthStatus({
+        state: 'imported',
+        platform: target,
+        browserName: browser.name,
+        importedCount: imported,
+        message: `Synced ${imported} session cookies from ${browser.name}. Reloading ${AGENT_PLATFORMS[target].label}...`,
+      });
+
+      return { ok: true, importedCount: imported, browserName: browser.name, platform: target };
+    };
+
+    sessionObj.importPromise = doImport().finally(() => {
+      if (externalLoginSession === sessionObj) {
+        externalLoginSession = null;
+      }
+    });
+
+    return sessionObj.importPromise;
+  }
+
+  async function startExternalBrowserLogin({ platform } = {}) {
+    const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+    const browser = findInstalledRealBrowser();
+    if (!browser) {
+      const msg =
+        'Could not find Google Chrome, Microsoft Edge, or Brave installed on this computer.';
+      emitAuthStatus({ state: 'error', platform: target, message: msg });
+      return { ok: false, error: msg };
+    }
+
+    // If an old external login window is still open, close it cleanly before launching a new one
+    if (externalLoginSession && externalLoginSession.child) {
+      const oldSession = externalLoginSession;
+      externalLoginSession = null;
+      await terminateBrowserProcessGracefully(oldSession.child, false);
+      await sleep(500);
+    }
+
+    const profileDir = realBrowserProfileDir();
+    try {
+      fs.mkdirSync(profileDir, { recursive: true });
+    } catch {
+      // Ignore if already exists
+    }
+
+    const targetUrl = AGENT_PLATFORMS[target]?.url || AGENT_PLATFORMS.gmail.url;
+
+    // CRITICAL: Launch genuine Chrome/Edge with ZERO debugging or automation flags
+    // so Google Sign-In passes 100% natively without "browser may not be secure".
+    const child = spawn(
+      browser.executablePath,
+      [
+        '--no-first-run',
+        '--no-default-browser-check',
+        `--user-data-dir=${profileDir}`,
+        targetUrl,
+      ],
+      {
+        stdio: 'ignore',
+      }
+    );
+
+    const sessionObj = {
+      child,
+      browser,
+      profileDir,
+      platform: target,
+      importPromise: null,
+      cancelled: false,
+    };
+    externalLoginSession = sessionObj;
+
+    emitAuthStatus({
+      state: 'browser_open',
+      platform: target,
+      browserName: browser.name,
+      message: `${browser.name} opened — sign in normally, then close that window (or click "Import Login Now") to sync into Cadence.`,
+    });
+
+    child.once('error', (err) => {
+      if (externalLoginSession === sessionObj) {
+        externalLoginSession = null;
+      }
+      emitAuthStatus({
+        state: 'error',
+        platform: target,
+        browserName: browser.name,
+        message: `Failed to launch ${browser.name}: ${err?.message || 'Unknown error'}`,
+      });
+    });
+
+    child.once('exit', () => {
+      if (sessionObj.cancelled) return;
+      void runExternalCookieImport(sessionObj);
+    });
+
+    return {
+      ok: true,
+      browserName: browser.name,
+      platform: target,
+    };
+  }
+
+  async function finishExternalBrowserLogin({ platform } = {}) {
+    const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+
+    if (externalLoginSession) {
+      const sessionObj = externalLoginSession;
+      if (sessionObj.child && sessionObj.child.exitCode === null) {
+        await terminateBrowserProcessGracefully(sessionObj.child, false);
+      }
+      return runExternalCookieImport(sessionObj);
+    }
+
+    // Even if the user closed the browser earlier or wants to re-sync from the saved profile
+    const browser = findInstalledRealBrowser();
+    const profileDir = realBrowserProfileDir();
+    if (!browser || !fs.existsSync(profileDir)) {
+      const msg = 'Click "Sign In via Chrome / Edge" first to sign in with your real browser.';
+      emitAuthStatus({ state: 'error', platform: target, message: msg });
+      return { ok: false, error: msg };
+    }
+
+    const adHocSession = {
+      child: null,
+      browser,
+      profileDir,
+      platform: target,
+      importPromise: null,
+      cancelled: false,
+    };
+    externalLoginSession = adHocSession;
+    return runExternalCookieImport(adHocSession);
   }
 
   function applyBoundsToActiveView() {
@@ -1087,6 +1879,13 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
 
   function destroyAll() {
     isHubOpen = false;
+    if (externalLoginSession) {
+      externalLoginSession.cancelled = true;
+      if (externalLoginSession.child) {
+        void terminateBrowserProcessGracefully(externalLoginSession.child, true);
+      }
+      externalLoginSession = null;
+    }
     const mainWindow = getMainWindow();
     for (const rec of views.values()) {
       try {
@@ -1108,6 +1907,8 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     setBounds,
     closeHub,
     navigate,
+    startExternalBrowserLogin,
+    finishExternalBrowserLogin,
     scanPlatforms,
     focusThread,
     showDesktopNotification,
@@ -1119,7 +1920,6 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
 module.exports = {
   AGENT_PARTITION,
   AGENT_PLATFORMS,
-  AGENT_VIEW_PRELOAD_PATH,
   clearGoogleAuthCookies,
   configureSessionForGoogleAuth,
   createAgentBrowserHub,

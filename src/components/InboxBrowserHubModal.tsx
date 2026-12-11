@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
+  Chrome,
+  Download,
   ExternalLink,
   Globe,
   Home,
@@ -17,7 +21,7 @@ import {
   AGENT_PLATFORM_MAP,
   type AgentPlatform,
 } from '../lib/agentInboxService';
-import type { CadenceInboxHubBounds } from '../types/desktop';
+import type { CadenceInboxHubAuthStatus, CadenceInboxHubBounds } from '../types/desktop';
 
 export function InboxBrowserHubModal() {
   const {
@@ -39,6 +43,9 @@ export function InboxBrowserHubModal() {
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const lastBoundsRef = useRef<CadenceInboxHubBounds | null>(null);
+  const [authStatus, setAuthStatus] = useState<CadenceInboxHubAuthStatus | null>(null);
+  const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
+  const [isImportingCookies, setIsImportingCookies] = useState(false);
 
   const measureBounds = useCallback((): CadenceInboxHubBounds | null => {
     const el = viewportRef.current;
@@ -141,6 +148,59 @@ export function InboxBrowserHubModal() {
     };
   }, [hubOpen, isDesktopHubAvailable, measureBounds]);
 
+  // Listen for Google block detection and external Chrome/Edge cookie sync updates
+  useEffect(() => {
+    if (!isDesktopHubAvailable || !window.cadenceDesktop?.onInboxHubAuthStatus) return;
+    let dismissTimer: number | null = null;
+
+    const unsub = window.cadenceDesktop.onInboxHubAuthStatus((payload) => {
+      if (dismissTimer) {
+        window.clearTimeout(dismissTimer);
+        dismissTimer = null;
+      }
+
+      if (payload.state === 'signed_in') {
+        setAuthStatus((prev) =>
+          prev && (prev.state === 'google_blocked' || prev.state === 'error') ? null : prev
+        );
+        void refreshHubStatus();
+        return;
+      }
+
+      setAuthStatus(payload);
+
+      if (payload.state === 'importing') {
+        setIsImportingCookies(true);
+      } else {
+        setIsImportingCookies(false);
+      }
+
+      if (payload.state === 'imported') {
+        void refreshHubStatus();
+        dismissTimer = window.setTimeout(() => {
+          setAuthStatus((prev) => (prev?.state === 'imported' ? null : prev));
+        }, 6500);
+      }
+    });
+
+    return () => {
+      unsub();
+      if (dismissTimer) window.clearTimeout(dismissTimer);
+    };
+  }, [isDesktopHubAvailable, refreshHubStatus]);
+
+  // Re-sync native WebContentsView bounds whenever the status banner appears or hides
+  useEffect(() => {
+    if (!hubOpen || !isDesktopHubAvailable || !window.cadenceDesktop?.inboxHubSetBounds) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const bounds = measureBounds();
+      if (!bounds) return;
+      lastBoundsRef.current = bounds;
+      window.cadenceDesktop?.inboxHubSetBounds?.(bounds);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [hubOpen, isDesktopHubAvailable, authStatus, measureBounds]);
+
   // Ensure native WebContentsView hides cleanly on unmount
   useEffect(() => {
     return () => {
@@ -173,6 +233,44 @@ export function InboxBrowserHubModal() {
       platform: activePlatform,
       action,
     });
+  };
+
+  const handleStartExternalLogin = async () => {
+    if (!window.cadenceDesktop?.inboxHubStartExternalLogin || isLaunchingExternal) return;
+    setIsLaunchingExternal(true);
+    try {
+      const res = await window.cadenceDesktop.inboxHubStartExternalLogin({
+        platform: activePlatform,
+      });
+      if (!res?.ok && res?.error) {
+        setAuthStatus({
+          state: 'error',
+          platform: activePlatform,
+          message: res.error,
+        });
+      }
+    } finally {
+      setIsLaunchingExternal(false);
+    }
+  };
+
+  const handleFinishExternalLogin = async () => {
+    if (!window.cadenceDesktop?.inboxHubFinishExternalLogin || isImportingCookies) return;
+    setIsImportingCookies(true);
+    try {
+      const res = await window.cadenceDesktop.inboxHubFinishExternalLogin({
+        platform: activePlatform,
+      });
+      if (!res?.ok && res?.error) {
+        setAuthStatus({
+          state: 'error',
+          platform: activePlatform,
+          message: res.error,
+        });
+      }
+    } finally {
+      setIsImportingCookies(false);
+    }
   };
 
   return (
@@ -344,12 +442,21 @@ export function InboxBrowserHubModal() {
               <>
                 <button
                   type="button"
-                  onClick={() => handleNav('reset_google_auth')}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-white/[0.1] text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap"
-                  title="Clears cached Google sign-in cookies and reloads this tab if Google shows a browser security warning (keeps your other tabs signed in)"
+                  disabled={isLaunchingExternal || isImportingCookies}
+                  onClick={() => void handleStartExternalLogin()}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
+                    authStatus?.state === 'google_blocked'
+                      ? 'bg-amber-500 text-slate-950 border-amber-400 hover:bg-amber-400 shadow-xs'
+                      : 'bg-blue-600/10 text-blue-700 dark:text-blue-300 border-blue-500/30 hover:bg-blue-600/18'
+                  }`}
+                  title="Opens your real Chrome or Edge browser to sign in without Google security blocks, then automatically imports your session into Cadence"
                 >
-                  <RotateCw className="w-3 h-3" />
-                  <span>Reset Google Login</span>
+                  {isLaunchingExternal ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Chrome className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>Sign In via Chrome / Edge</span>
                 </button>
                 <button
                   type="button"
@@ -364,6 +471,72 @@ export function InboxBrowserHubModal() {
             )}
           </div>
         </div>
+
+        {/* Inline External Browser Sign-In Status Banner (above WebContentsView bounds so always visible) */}
+        {isDesktopHubAvailable && authStatus && authStatus.state !== 'signed_in' && (
+          <div
+            className={`px-4 py-2 border-b text-[12.5px] flex flex-wrap items-center justify-between gap-2.5 shrink-0 ${
+              authStatus.state === 'google_blocked'
+                ? 'bg-amber-50 dark:bg-amber-950/45 border-amber-200 dark:border-amber-500/30 text-amber-950 dark:text-amber-200'
+                : authStatus.state === 'imported'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
+                  : authStatus.state === 'error'
+                    ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-500/30 text-rose-900 dark:text-rose-200'
+                    : 'bg-blue-50 dark:bg-blue-950/45 border-blue-200 dark:border-blue-500/30 text-blue-950 dark:text-blue-200'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {authStatus.state === 'importing' ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : authStatus.state === 'imported' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : authStatus.state === 'google_blocked' || authStatus.state === 'error' ? (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              ) : (
+                <Chrome className="w-4 h-4 shrink-0" />
+              )}
+              <span className="font-medium leading-snug">{authStatus.message}</span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {authStatus.state === 'google_blocked' && (
+                <button
+                  type="button"
+                  disabled={isLaunchingExternal}
+                  onClick={() => void handleStartExternalLogin()}
+                  className="px-2.5 py-1 rounded-md text-[12px] font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors whitespace-nowrap"
+                >
+                  Open Chrome / Edge to Sign In
+                </button>
+              )}
+              {authStatus.state === 'browser_open' && (
+                <button
+                  type="button"
+                  disabled={isImportingCookies}
+                  onClick={() => void handleFinishExternalLogin()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap disabled:opacity-60"
+                >
+                  {isImportingCookies ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>Import Login Now</span>
+                </button>
+              )}
+              {authStatus.state !== 'importing' && (
+                <button
+                  type="button"
+                  onClick={() => setAuthStatus(null)}
+                  aria-label="Dismiss banner"
+                  className="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Embedded Electron WebContentsView Anchor Region */}
         <div

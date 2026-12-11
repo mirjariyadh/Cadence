@@ -121,6 +121,20 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:inbox-hub-navigate', payload || {});
   },
 
+  inboxHubStartExternalLogin(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-external-login', payload || {});
+  },
+
+  inboxHubFinishExternalLogin(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-finish-external-login', payload || {});
+  },
+
+  onInboxHubAuthStatus(callback) {
+    const listener = (_event, payload) => callback(payload || {});
+    ipcRenderer.on('cadence:inbox-hub-auth-status', listener);
+    return () => ipcRenderer.removeListener('cadence:inbox-hub-auth-status', listener);
+  },
+
   inboxHubGetStatus() {
     return ipcRenderer.invoke('cadence:inbox-hub-status');
   },

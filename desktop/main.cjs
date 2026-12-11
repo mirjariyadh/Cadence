@@ -1688,7 +1688,6 @@ function createMainWindow() {
           height: 680,
           autoHideMenuBar: true,
           webPreferences: {
-            preload: AGENT_VIEW_PRELOAD_PATH,
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
@@ -2256,7 +2255,6 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
 });
 
 const {
-  AGENT_VIEW_PRELOAD_PATH,
   configureSessionForGoogleAuth,
   createAgentBrowserHub,
   getStandardChromeUserAgent,
@@ -2283,6 +2281,14 @@ ipcMain.handle('cadence:inbox-hub-close', async () => {
 
 ipcMain.handle('cadence:inbox-hub-navigate', async (_event, payload) => {
   return agentBrowserHub.navigate(payload || {});
+});
+
+ipcMain.handle('cadence:inbox-hub-external-login', async (_event, payload) => {
+  return agentBrowserHub.startExternalBrowserLogin(payload || {});
+});
+
+ipcMain.handle('cadence:inbox-hub-finish-external-login', async (_event, payload) => {
+  return agentBrowserHub.finishExternalBrowserLogin(payload || {});
 });
 
 ipcMain.handle('cadence:inbox-hub-status', async () => {
