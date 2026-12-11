@@ -206,6 +206,11 @@ export function EmailReplyView({
     return clientIdByNameLower.get(lowerName) || `client_name:${lowerName}`;
   }, [activeContextProject, clientIdByNameLower]);
 
+  const activeClient = useMemo(
+    () => (activeClientId ? clients.find((c) => c.id === activeClientId) || null : null),
+    [activeClientId, clients]
+  );
+
   const selectableProjects = useMemo(() => {
     const active = projects.filter((p) => p.status === 'active');
     const archived = projects.filter((p) => p.status === 'archived');
@@ -270,6 +275,7 @@ export function EmailReplyView({
         chatMode,
         clientId: activeClientId || undefined,
         clientName: activeClientName || undefined,
+        clientContextNote: activeClient?.contextNote || undefined,
         projectName: activeContextProject?.name || undefined,
         projectDeadline: activeContextProject?.deadline || undefined,
         signature,

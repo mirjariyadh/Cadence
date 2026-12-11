@@ -105,7 +105,41 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:read-default-json-backup', payload);
   },
 
-  syncGmailBankEmails(payload) {
-    return ipcRenderer.invoke('cadence:sync-gmail-bank-emails', payload);
+  inboxHubOpen(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-open', payload || {});
+  },
+
+  inboxHubSetBounds(bounds) {
+    ipcRenderer.send('cadence:inbox-hub-bounds', bounds || {});
+  },
+
+  inboxHubClose() {
+    return ipcRenderer.invoke('cadence:inbox-hub-close');
+  },
+
+  inboxHubNavigate(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-navigate', payload || {});
+  },
+
+  inboxHubGetStatus() {
+    return ipcRenderer.invoke('cadence:inbox-hub-status');
+  },
+
+  inboxHubScanAll(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-scan-all', payload || {});
+  },
+
+  inboxHubFocusThread(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-focus-thread', payload || {});
+  },
+
+  showDesktopNotification(payload) {
+    return ipcRenderer.invoke('cadence:show-desktop-notification', payload || {});
+  },
+
+  onOpenAgentInbox(callback) {
+    const listener = (_event, payload) => callback(payload || {});
+    ipcRenderer.on('cadence:open-agent-inbox', listener);
+    return () => ipcRenderer.removeListener('cadence:open-agent-inbox', listener);
   },
 });

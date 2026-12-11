@@ -129,12 +129,17 @@ interface WorkspaceContextValue {
   discardTimer: () => Promise<void>;
   createClient: (
     name: string,
-    options?: { timeZone?: string; weeklyHourCap?: number }
+    options?: { timeZone?: string; weeklyHourCap?: number; contextNote?: string }
   ) => Promise<string>;
   renameClient: (clientId: string, name: string) => Promise<void>;
   updateClient: (
     clientId: string,
-    updates: { name?: string; timeZone?: string; weeklyHourCap?: number | null }
+    updates: {
+      name?: string;
+      timeZone?: string;
+      weeklyHourCap?: number | null;
+      contextNote?: string | null;
+    }
   ) => Promise<void>;
   toggleClientArchived: (clientId: string, archived: boolean) => Promise<void>;
   reorderClients: (orderedClientIds: string[]) => Promise<void>;
@@ -1613,12 +1618,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   // Client actions
   const createClient = useCallback(
-    async (rawName: string, options?: { timeZone?: string; weeklyHourCap?: number }) => {
+    async (
+      rawName: string,
+      options?: { timeZone?: string; weeklyHourCap?: number; contextNote?: string }
+    ) => {
       const name = cleanText(rawName, FIELD_LIMITS.PROJECT_CLIENT_MAX);
       if (!name) throw new Error('Client name is required.');
       const id = createValidId('client');
       const nowIso = new Date().toISOString();
       const timeZone = cleanTimeZone(options?.timeZone);
+      const contextNote =
+        typeof options?.contextNote === 'string'
+          ? options.contextNote.trim().slice(0, 1200)
+          : '';
       const capNum = Number(options?.weeklyHourCap);
       const weeklyHourCap =
         Number.isFinite(capNum) && capNum > 0
@@ -1643,6 +1655,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           name,
           ...(timeZone ? { timeZone } : {}),
           ...(weeklyHourCap !== undefined ? { weeklyHourCap } : {}),
+          ...(contextNote ? { contextNote } : {}),
           ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -1675,7 +1688,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const updateClient = useCallback(
     async (
       clientId: string,
-      updates: { name?: string; timeZone?: string; weeklyHourCap?: number | null }
+      updates: {
+        name?: string;
+        timeZone?: string;
+        weeklyHourCap?: number | null;
+        contextNote?: string | null;
+      }
     ) => {
       const nowIso = new Date().toISOString();
       setStore((prev) => {
@@ -1692,6 +1710,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           hasCapUpdate && updates.weeklyHourCap !== null && Number.isFinite(capNum) && capNum > 0
             ? clampNumber(Math.round(capNum * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
             : undefined;
+        const hasContextUpdate = updates.contextNote !== undefined;
+        const cleanedContext =
+          hasContextUpdate && typeof updates.contextNote === 'string'
+            ? updates.contextNote.trim().slice(0, 1200)
+            : '';
 
         return {
           ...prev,
@@ -1710,6 +1733,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               if (hasCapUpdate) {
                 if (cleanedCap !== undefined) updated.weeklyHourCap = cleanedCap;
                 else delete updated.weeklyHourCap;
+              }
+              if (hasContextUpdate) {
+                if (cleanedContext) updated.contextNote = cleanedContext;
+                else delete updated.contextNote;
               }
               return updated;
             })

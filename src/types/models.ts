@@ -115,6 +115,7 @@ export interface Client {
   name: string;
   timeZone?: string; // Optional IANA time zone (e.g., America/Chicago)
   weeklyHourCap?: number; // Optional weekly cap in hours across client projects
+  contextNote?: string; // Optional client preferences / background context for AI replies
   archived?: boolean;
   sortOrder?: number;
   createdAt?: string;

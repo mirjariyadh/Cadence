@@ -162,6 +162,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const [clientName, setClientName] = useState('');
   const [clientTz, setClientTz] = useState('');
   const [clientCap, setClientCap] = useState('');
+  const [clientContextNote, setClientContextNote] = useState('');
 
   // Project
   const [projName, setProjName] = useState('');
@@ -216,6 +217,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       setClientName(resolvedClient.name);
       setClientTz(resolvedClient.timeZone || '');
       setClientCap(resolvedClient.weeklyHourCap ? String(resolvedClient.weeklyHourCap) : '');
+      setClientContextNote(resolvedClient.contextNote || '');
     } else if (resolvedProject) {
       setProjName(resolvedProject.name);
       setProjClientId(resolvedProject.clientId || '');
@@ -315,6 +317,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
           name: clientName.trim(),
           timeZone: clientTz,
           weeklyHourCap: capNum !== null && Number.isFinite(capNum) && capNum > 0 ? capNum : null,
+          contextNote: clientContextNote.trim() || null,
         });
       } else if (resolvedProject) {
         if (!projName.trim()) {
@@ -607,6 +610,14 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   </div>
                 </div>
               </div>
+              {resolvedClient.contextNote && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Client Context Note (Used by AI Replies)</div>
+                  <p className="mt-1.5 text-[13.5px] text-slate-200 whitespace-pre-wrap leading-relaxed">
+                    {resolvedClient.contextNote}
+                  </p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
                 <div>Created: {formatTimestamp(resolvedClient.createdAt)}</div>
                 <div>Updated: {formatTimestamp(resolvedClient.updatedAt)}</div>
@@ -680,6 +691,20 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   onChange={(e) => setClientCap(e.target.value)}
                   placeholder="e.g. 20"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Context Note (optional — used for AI email &amp; chat drafts)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={1200}
+                  value={clientContextNote}
+                  onChange={(e) => setClientContextNote(e.target.value)}
+                  placeholder="e.g. Prefers short direct updates, BIM coordination in Revit 2024, contact name is Alex..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[13.5px] text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none resize-y"
                 />
               </div>
             </div>

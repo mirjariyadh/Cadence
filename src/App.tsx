@@ -3,17 +3,22 @@ import {
   BarChart3,
   Bell,
   Clock,
+  Globe,
+  Inbox,
   LayoutDashboard,
+  Loader2,
   Mail,
   Menu,
   Mic,
   Monitor,
   MonitorOff,
+  RefreshCw,
   Wallet,
   Watch,
   X,
   Zap,
 } from 'lucide-react';
+import { AgentInboxDrawer } from './components/AgentInboxDrawer';
 import {
   CreateClientProjectModal,
   type CreateEntityModalState,
@@ -24,6 +29,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FinanceView } from './components/FinanceView';
 import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
+import { InboxBrowserHubModal } from './components/InboxBrowserHubModal';
 import { ItemDetailsModal } from './components/ItemDetailsModal';
 import { ManualEntryModal } from './components/ManualEntryModal';
 import { MeetingMinutesView } from './components/MeetingMinutesView';
@@ -34,6 +40,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TimerLogsView } from './components/TimerLogsView';
 import { WeeklyReportView } from './components/WeeklyReportView';
+import { AgentInboxProvider, useAgentInbox } from './context/AgentInboxContext';
 import {
   MeetingRecorderProvider,
   useMeetingRecorder,
@@ -41,12 +48,6 @@ import {
 import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
-import {
-  FINANCE_SETTINGS_UPDATED_EVENT,
-  getStoredGmailImapSettings,
-  runGmailBankEmailSync,
-} from './lib/financeService';
-import { getStoredGeminiApiKey } from './lib/geminiEmailService';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
 import type {
   CheckInDraftRequest,
@@ -103,6 +104,16 @@ function WorkspaceShell() {
     setWorkspaceSelectedProjectId,
   } = useMeetingRecorder();
 
+  const {
+    pendingDraftCount,
+    hubOpen,
+    isScanning: isInboxScanning,
+    openInboxHub,
+    closeInboxHub,
+    openAgentDrawer,
+    checkAllInboxes,
+  } = useAgentInbox();
+
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
   const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>('all');
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
@@ -146,42 +157,15 @@ function WorkspaceShell() {
     setSelectedClientId(matchedProject.clientId || null);
   }, [lastAutoSelectedProject, projects]);
 
-  // Optional 15-minute background Gmail IMAP bank email auto-sync (Electron desktop only)
+  // Ensure native Electron WebContentsView closes if another modal opens
   useEffect(() => {
-    if (!window.cadenceDesktop?.syncGmailBankEmails) return;
-
-    let timerId: number | null = null;
-
-    const triggerIfEnabled = () => {
-      const imap = getStoredGmailImapSettings();
-      if (!imap.autoSyncEnabled || !imap.email || !imap.appPassword) return;
-      if (!getStoredGeminiApiKey()) return;
-      void runGmailBankEmailSync().catch(() => {
-        // Silent background sync — errors surface on manual sync in Finance tab
-      });
-    };
-
-    const schedule = () => {
-      if (timerId !== null) {
-        window.clearInterval(timerId);
-        timerId = null;
-      }
-      const imap = getStoredGmailImapSettings();
-      if (imap.autoSyncEnabled && imap.email && imap.appPassword) {
-        timerId = window.setInterval(triggerIfEnabled, 15 * 60 * 1000);
-      }
-    };
-
-    schedule();
-    window.addEventListener(FINANCE_SETTINGS_UPDATED_EVENT, schedule);
-    window.addEventListener('cadence:email-settings-updated', schedule);
-
-    return () => {
-      if (timerId !== null) window.clearInterval(timerId);
-      window.removeEventListener(FINANCE_SETTINGS_UPDATED_EVENT, schedule);
-      window.removeEventListener('cadence:email-settings-updated', schedule);
-    };
-  }, []);
+    if (
+      hubOpen &&
+      (settingsOpen || wrapUpOpen || manualModalOpen || Boolean(inspectedItem) || Boolean(createModal))
+    ) {
+      closeInboxHub();
+    }
+  }, [hubOpen, settingsOpen, wrapUpOpen, manualModalOpen, inspectedItem, createModal, closeInboxHub]);
 
   const selectedProject = useMemo(
     () =>
@@ -405,10 +389,55 @@ function WorkspaceShell() {
             </nav>
           </div>
 
-          {/* Right Context Indicator: Always-Pinned Live Timer + Auto-Display Tracking Status + Client Local Time */}
+          {/* Right Context Indicator: Always-Pinned Live Timer + Unified Agent Inbox + Auto-Display Tracking Status */}
           <div className="flex flex-col items-end justify-center gap-1 shrink-0 text-[12.5px]">
-            {/* Row 1: Live Meeting Minutes Indicator + Auto-Display Tracking Status + Quick ON/OFF Toggle + Live Timer Clock */}
+            {/* Row 1: Unified Check All Inboxes + Inbox Hub + Agent Inbox + Meeting Indicator + Auto-Display Tracking */}
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={isInboxScanning}
+                onClick={() => void checkAllInboxes({ openDrawerOnNew: true })}
+                title="Scan all logged-in tabs (Gmail, Zoho Mail, Fiverr, Upwork, WhatsApp) for unread messages and draft replies"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isInboxScanning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                )}
+                <span className="hidden xl:inline">
+                  {isInboxScanning ? 'Checking...' : 'Check All Inboxes'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openInboxHub()}
+                title="Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork, WhatsApp Web)"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                <span className="hidden lg:inline">Inbox Hub</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openAgentDrawer()}
+                title="Open unified Agent Inbox reply drafts drawer"
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  pendingDraftCount > 0
+                    ? 'border-blue-500/45 bg-blue-500/12 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Inbox className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Agent Inbox</span>
+                {pendingDraftCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded text-[11px] font-mono tabular-nums bg-blue-600 text-white">
+                    {pendingDraftCount}
+                  </span>
+                )}
+              </button>
               {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
                 <button
                   type="button"
@@ -647,6 +676,7 @@ function WorkspaceShell() {
                 <FinanceView
                   onOpenSettings={() => setSettingsOpen(true)}
                   onInspectItem={setInspectedItem}
+                  onOpenInboxHub={(platform) => openInboxHub(platform)}
                 />
               )}
             </div>
@@ -730,6 +760,10 @@ function WorkspaceShell() {
 
       <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
 
+      <InboxBrowserHubModal />
+
+      <AgentInboxDrawer onOpenSettings={() => setSettingsOpen(true)} />
+
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
   );
@@ -741,7 +775,9 @@ export default function App() {
       <ThemeProvider>
         <WorkspaceProvider>
           <MeetingRecorderProvider>
-            <WorkspaceShell />
+            <AgentInboxProvider>
+              <WorkspaceShell />
+            </AgentInboxProvider>
           </MeetingRecorderProvider>
         </WorkspaceProvider>
       </ThemeProvider>

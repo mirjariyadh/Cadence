@@ -59,7 +59,6 @@ import {
   getLastBankEmailSyncAt,
   getStoredBdtTransactions,
   getStoredCategoryBudgets,
-  getStoredGmailImapSettings,
   runGmailBankEmailSync,
   TRACKED_BANKS,
   updateCategoryBudget,
@@ -69,6 +68,7 @@ import {
   type CategoryBudgets,
   type FinanceTimeframe,
 } from '../lib/financeService';
+import type { AgentPlatform } from '../lib/agentInboxService';
 import {
   DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
   ENERGY_DATA_UPDATED_EVENT,
@@ -81,6 +81,7 @@ import type { DailyEnergyLog, InspectableEntity } from '../types/models';
 interface FinanceViewProps {
   onOpenSettings: () => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  onOpenInboxHub?: (platform?: AgentPlatform) => void;
 }
 
 type FinanceCurrencySubView = 'bdt' | 'usd';
@@ -103,7 +104,7 @@ function getTodayKey(): string {
   return format(new Date(), 'yyyy-MM-dd');
 }
 
-export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps) {
+export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: FinanceViewProps) {
   const { projects, clients, timeEntries, settings, deviceId, livePowerTelemetry } = useWorkspace();
 
   const [currencyTab, setCurrencyTab] = useState<FinanceCurrencySubView>('bdt');
@@ -118,14 +119,7 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudgets>(() =>
     getStoredCategoryBudgets()
   );
-  const [imapConfigured, setImapConfigured] = useState(() => {
-    const s = getStoredGmailImapSettings();
-    return Boolean(s.email && s.appPassword);
-  });
   const [geminiConfigured, setGeminiConfigured] = useState(() => Boolean(getStoredGeminiApiKey()));
-  const [autoSyncOn, setAutoSyncOn] = useState(
-    () => getStoredGmailImapSettings().autoSyncEnabled
-  );
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => getLastBankEmailSyncAt());
 
   // BDT Timeframe & Navigation
@@ -174,9 +168,6 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
   }, []);
 
   const refreshSettings = useCallback(() => {
-    const s = getStoredGmailImapSettings();
-    setImapConfigured(Boolean(s.email && s.appPassword));
-    setAutoSyncOn(Boolean(s.autoSyncEnabled));
     setGeminiConfigured(Boolean(getStoredGeminiApiKey()));
   }, []);
 
@@ -199,7 +190,7 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
   const handleSyncBankEmails = async () => {
     setSyncNotice(null);
     setSyncing(true);
-    setSyncStatus('Connecting to Gmail IMAP...');
+    setSyncStatus('Scanning Gmail in Inbox Browser Hub...');
     try {
       const summary = await runGmailBankEmailSync((msg) => setSyncStatus(msg));
       refreshFromStorage();
@@ -713,7 +704,7 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
     };
   }, [projects, clients, timeEntries, settings.defaultHourlyRate, usdRange]);
 
-  const isDesktop = Boolean(window.cadenceDesktop?.syncGmailBankEmails);
+  const isDesktop = Boolean(window.cadenceDesktop?.inboxHubScanAll);
 
   return (
     <div className="space-y-6">
@@ -726,7 +717,7 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
           </h1>
           <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
             {currencyTab === 'bdt'
-              ? 'Local BDT banking & expenses (Prime Bank, UCB, DBBL) via Gmail IMAP.'
+              ? 'Local BDT banking & expenses (Prime Bank, UCB, DBBL) via your Inbox Browser Hub Gmail session.'
               : 'USD earnings calculated directly from Cadence logged hours & project rates.'}
           </p>
         </div>
@@ -800,26 +791,33 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
       {currencyTab === 'bdt' && (
         <div className="space-y-6">
           {/* Setup / Sync Status Strip */}
-          {(!imapConfigured || !geminiConfigured) && (
+          {!geminiConfigured && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.08]">
               <div className="text-[12.5px] text-slate-600 dark:text-slate-300">
                 <span className="font-medium text-slate-900 dark:text-slate-100">
-                  Gmail IMAP Bank Sync setup required:
+                  Gemini API Key needed for Bank Email Sync:
                 </span>{' '}
-                {!imapConfigured && !geminiConfigured
-                  ? 'Add your Gmail Address, 16-Character Gmail App Password, and Google AI Studio API Key in Settings.'
-                  : !imapConfigured
-                    ? 'Add your Gmail Address and 16-Character Gmail App Password in Settings to auto-import Prime Bank, UCB, and DBBL emails.'
-                    : 'Add your Google AI Studio API Key in Settings so Cadence can parse bank emails into BDT entries.'}
+                Add your Google AI Studio API Key in Settings and sign into Gmail once inside Inbox Browser Hub.
               </div>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 rounded-lg transition-colors whitespace-nowrap shrink-0"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span>Open Settings</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {onOpenInboxHub && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInboxHub('gmail')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#171B26] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <span>Open Gmail Hub</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>Open Settings</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -900,8 +898,14 @@ export function FinanceView({ onOpenSettings, onInspectItem }: FinanceViewProps)
 
             <div className="text-[12.5px] text-slate-400 dark:text-slate-400 flex items-center gap-2">
               <span>Last bank sync: {formatShortSyncTime(lastSyncAt)}</span>
-              {autoSyncOn && isDesktop && (
-                <span className="text-emerald-600 dark:text-emerald-400">· Auto 15m ON</span>
+              {isDesktop && onOpenInboxHub && (
+                <button
+                  type="button"
+                  onClick={() => onOpenInboxHub('gmail')}
+                  className="text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  · Gmail Session
+                </button>
               )}
             </div>
           </div>

@@ -4,7 +4,7 @@ import {
   markAppPreferencesUpdated,
   notifyAiMemoryUpdated,
 } from './geminiEmailService';
-import type { CadenceGmailBankEmailItem } from '../types/desktop';
+import type { CadenceScannedGmailBankAlert } from '../types/desktop';
 
 export type BdtBankName = 'Prime Bank' | 'UCB' | 'DBBL' | 'Cash / Manual';
 export type BdtEmailBankName = 'Prime Bank' | 'UCB' | 'DBBL';
@@ -37,12 +37,6 @@ export interface BdtTransaction {
 
 export type CategoryBudgets = Record<string, number>;
 
-export interface GmailImapSettings {
-  email: string;
-  appPassword: string;
-  autoSyncEnabled: boolean;
-}
-
 export interface GmailBankSyncSummary {
   importedCount: number;
   skippedDuplicates: number;
@@ -51,12 +45,7 @@ export interface GmailBankSyncSummary {
   syncedAt: string;
 }
 
-// Local-only device keys — NEVER exported in cadence-backup.json or Google Drive backups
-export const GMAIL_IMAP_EMAIL_STORAGE_KEY = 'cadence_gmail_imap_email_v1';
-export const GMAIL_IMAP_APP_PASSWORD_STORAGE_KEY = 'cadence_gmail_imap_app_password_v1';
-
 // Syncable preference keys — included in cadence-backup.json
-export const GMAIL_IMAP_AUTOSYNC_STORAGE_KEY = 'cadence_gmail_imap_autosync_v1';
 export const GMAIL_IMAP_LAST_SYNC_STORAGE_KEY = 'cadence_gmail_imap_last_sync_v1';
 
 // Backup-synced finance keys — included in cadence-backup.json
@@ -179,58 +168,8 @@ export function createFinanceId(prefix = 'bdt'): string {
 }
 
 // ============================================================================
-// LOCAL-ONLY GMAIL IMAP CREDENTIALS (NEVER INCLUDED IN BACKUPS)
+// BANK EMAIL SYNC TIMESTAMP (UNIFIED PERSISTENT GMAIL WEB SESSION)
 // ============================================================================
-
-export function getStoredGmailImapSettings(): GmailImapSettings {
-  try {
-    return {
-      email: (window.localStorage.getItem(GMAIL_IMAP_EMAIL_STORAGE_KEY) || '').trim(),
-      appPassword: (window.localStorage.getItem(GMAIL_IMAP_APP_PASSWORD_STORAGE_KEY) || '').trim(),
-      autoSyncEnabled: window.localStorage.getItem(GMAIL_IMAP_AUTOSYNC_STORAGE_KEY) === 'true',
-    };
-  } catch {
-    return { email: '', appPassword: '', autoSyncEnabled: false };
-  }
-}
-
-export function saveStoredGmailImapSettings(
-  settings: Partial<GmailImapSettings>,
-  options?: { silent?: boolean }
-): void {
-  try {
-    const prevAutoSync = getStoredGmailImapSettings().autoSyncEnabled;
-    if (settings.email !== undefined) {
-      const cleaned = settings.email.trim();
-      if (cleaned) {
-        window.localStorage.setItem(GMAIL_IMAP_EMAIL_STORAGE_KEY, cleaned);
-      } else {
-        window.localStorage.removeItem(GMAIL_IMAP_EMAIL_STORAGE_KEY);
-      }
-    }
-    if (settings.appPassword !== undefined) {
-      const cleaned = settings.appPassword.replace(/\s+/g, '').trim();
-      if (cleaned) {
-        window.localStorage.setItem(GMAIL_IMAP_APP_PASSWORD_STORAGE_KEY, cleaned);
-      } else {
-        window.localStorage.removeItem(GMAIL_IMAP_APP_PASSWORD_STORAGE_KEY);
-      }
-    }
-    if (settings.autoSyncEnabled !== undefined) {
-      window.localStorage.setItem(
-        GMAIL_IMAP_AUTOSYNC_STORAGE_KEY,
-        settings.autoSyncEnabled ? 'true' : 'false'
-      );
-      if (!options?.silent && settings.autoSyncEnabled !== prevAutoSync) {
-        markAppPreferencesUpdated();
-        notifyAiMemoryUpdated();
-      }
-    }
-    notifyFinanceSettingsUpdated();
-  } catch {
-    // Ignore storage quota errors
-  }
-}
 
 export function getLastBankEmailSyncAt(): string | null {
   try {
@@ -935,7 +874,7 @@ interface ParsedBankEmailTx {
 }
 
 async function callGeminiBankParser(
-  email: CadenceGmailBankEmailItem,
+  email: CadenceScannedGmailBankAlert,
   apiKey: string
 ): Promise<ParsedBankEmailTx | null> {
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
@@ -1019,7 +958,7 @@ async function callGeminiBankParser(
   const rawTxId = String(parsed.transactionId || '').trim();
   const txId =
     rawTxId ||
-    `${bankRaw.replace(/\s+/g, '').toUpperCase()}-${date}-${Math.round(amountVal * 100)}-${email.uid}`;
+    `${bankRaw.replace(/\s+/g, '').toUpperCase()}-${date}-${Math.round(amountVal * 100)}-${email.id}`;
 
   return {
     transactionId: txId,
@@ -1032,6 +971,10 @@ async function callGeminiBankParser(
   };
 }
 
+function sleepBankDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 let activeSyncPromise: Promise<GmailBankSyncSummary> | null = null;
 
 export async function runGmailBankEmailSync(
@@ -1042,16 +985,9 @@ export async function runGmailBankEmailSync(
   }
 
   const run = async (): Promise<GmailBankSyncSummary> => {
-    if (!window.cadenceDesktop?.syncGmailBankEmails) {
+    if (!window.cadenceDesktop?.inboxHubScanAll) {
       throw new Error(
-        'Gmail IMAP Bank Sync requires the Cadence desktop app (Node TLS IMAP bridge).'
-      );
-    }
-
-    const imapSettings = getStoredGmailImapSettings();
-    if (!imapSettings.email || !imapSettings.appPassword) {
-      throw new Error(
-        'Configure your Gmail Address and 16-Character Gmail App Password in Targets & Backup Settings first.'
+        'Bank Email Sync requires the Cadence desktop app (unified Inbox Browser Hub).'
       );
     }
 
@@ -1062,21 +998,30 @@ export async function runGmailBankEmailSync(
       );
     }
 
-    onProgress?.('Connecting to Gmail IMAP (Prime Bank, UCB, DBBL)...');
+    onProgress?.('Scanning Gmail in Inbox Browser Hub (Prime Bank, UCB, DBBL)...');
 
     const processedIds = getStoredProcessedImapIds();
-    const imapResult = await window.cadenceDesktop.syncGmailBankEmails({
-      email: imapSettings.email,
-      appPassword: imapSettings.appPassword,
-      processedIds,
+    const processedSet = new Set(processedIds);
+
+    const scanRes = await window.cadenceDesktop.inboxHubScanAll({
+      platforms: ['gmail'],
+      includeBankAlerts: true,
     });
 
-    if (!imapResult.ok) {
-      throw new Error(imapResult.error || 'Failed to connect to Gmail IMAP.');
+    if (!scanRes?.ok) {
+      throw new Error(scanRes?.error || 'Failed to read Gmail from Inbox Browser Hub.');
     }
 
-    const emails = imapResult.emails || [];
-    const newlyCheckedIds = imapResult.checkedIds || [];
+    const gmailStatus = scanRes.statuses?.gmail;
+    if (gmailStatus && !gmailStatus.loggedIn) {
+      throw new Error(
+        'Sign into Gmail once inside Inbox Browser Hub first, then click Sync Bank Emails.'
+      );
+    }
+
+    const allAlerts = scanRes.bankAlerts || [];
+    const emails = allAlerts.filter((item) => !processedSet.has(item.id));
+    const newlyCheckedIds = emails.map((item) => item.id);
 
     const existingTransactions = getStoredBdtTransactions();
     const existingTxIdSet = new Set<string>(
@@ -1089,6 +1034,10 @@ export async function runGmailBankEmailSync(
 
     for (let i = 0; i < emails.length; i += 1) {
       const email = emails[i];
+      if (i > 0) {
+        onProgress?.(`Rate-limit pacing (4.5s) before bank email ${i + 1} of ${emails.length}...`);
+        await sleepBankDelay(4500);
+      }
       onProgress?.(`Analyzing bank email ${i + 1} of ${emails.length} (${email.bankHint})...`);
 
       const parsed = await callGeminiBankParser(email, apiKey);
@@ -1119,13 +1068,13 @@ export async function runGmailBankEmailSync(
         description: parsed.description,
         category: parsed.category,
         source: 'imap',
-        imapMessageId: email.messageId,
+        imapMessageId: email.id,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
     }
 
-    // Persist newly checked Gmail UIDs / Message-IDs so old emails are not re-processed
+    // Persist newly checked alert IDs so old bank alerts are not re-processed
     const mergedProcessedIds = Array.from(new Set([...processedIds, ...newlyCheckedIds])).slice(
       -MAX_PROCESSED_IMAP_IDS
     );

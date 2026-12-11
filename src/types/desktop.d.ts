@@ -66,9 +66,48 @@ export interface CadenceDesktopReadDefaultJsonResult {
   error?: string;
 }
 
-export interface CadenceGmailBankEmailItem {
-  uid: string;
-  messageId: string;
+export type CadenceAgentPlatform = 'gmail' | 'zoho' | 'fiverr' | 'upwork' | 'whatsapp';
+
+export interface CadenceInboxHubBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CadenceInboxHubPlatformStatus {
+  id: CadenceAgentPlatform;
+  label: string;
+  url: string;
+  title: string;
+  opened: boolean;
+  activated: boolean;
+  loaded: boolean;
+  loggedIn: boolean;
+  unreadCount: number;
+  lastScannedAt: string | null;
+}
+
+export interface CadenceInboxHubStatus {
+  isOpen: boolean;
+  activePlatform: CadenceAgentPlatform | null;
+  partition: string;
+  platforms: Record<CadenceAgentPlatform, CadenceInboxHubPlatformStatus>;
+}
+
+export interface CadenceScannedInboxMessage {
+  platform: CadenceAgentPlatform;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  preview: string;
+  bodyText: string;
+  threadKey?: string;
+  timestamp?: string;
+}
+
+export interface CadenceScannedGmailBankAlert {
+  id: string;
   from: string;
   subject: string;
   date: string;
@@ -76,11 +115,17 @@ export interface CadenceGmailBankEmailItem {
   text: string;
 }
 
-export interface CadenceSyncGmailBankEmailsResult {
+export interface CadenceInboxHubScanResult {
   ok: boolean;
-  emails?: CadenceGmailBankEmailItem[];
-  checkedIds?: string[];
-  totalMatchedInboxCount?: number;
+  scannedPlatforms: Array<{
+    platform: CadenceAgentPlatform;
+    loggedIn: boolean;
+    unreadCount: number;
+    error?: string;
+  }>;
+  messages: CadenceScannedInboxMessage[];
+  bankAlerts: CadenceScannedGmailBankAlert[];
+  statuses: Record<CadenceAgentPlatform, CadenceInboxHubPlatformStatus>;
   error?: string;
 }
 
@@ -148,11 +193,36 @@ export interface CadenceDesktopBridge {
     defaultDir?: string;
     fileName?: string;
   }) => Promise<CadenceDesktopReadDefaultJsonResult>;
-  syncGmailBankEmails?: (payload: {
-    email: string;
-    appPassword: string;
-    processedIds: string[];
-  }) => Promise<CadenceSyncGmailBankEmailsResult>;
+  inboxHubOpen?: (payload: {
+    platform?: CadenceAgentPlatform;
+    bounds?: CadenceInboxHubBounds;
+  }) => Promise<CadenceInboxHubStatus>;
+  inboxHubSetBounds?: (bounds: CadenceInboxHubBounds) => void;
+  inboxHubClose?: () => Promise<CadenceInboxHubStatus>;
+  inboxHubNavigate?: (payload: {
+    platform?: CadenceAgentPlatform;
+    action: 'reload' | 'back' | 'home' | 'open_external';
+  }) => Promise<{ ok: boolean; url?: string }>;
+  inboxHubGetStatus?: () => Promise<CadenceInboxHubStatus>;
+  inboxHubScanAll?: (payload?: {
+    platforms?: CadenceAgentPlatform[];
+    includeBankAlerts?: boolean;
+  }) => Promise<CadenceInboxHubScanResult>;
+  inboxHubFocusThread?: (payload: {
+    platform: CadenceAgentPlatform;
+    sender?: string;
+    subject?: string;
+    bounds?: CadenceInboxHubBounds;
+  }) => Promise<CadenceInboxHubStatus>;
+  showDesktopNotification?: (payload: {
+    title: string;
+    body: string;
+    platform?: CadenceAgentPlatform;
+    draftId?: string;
+  }) => Promise<{ ok: boolean }>;
+  onOpenAgentInbox?: (
+    callback: (payload: { platform?: CadenceAgentPlatform | null; draftId?: string | null }) => void
+  ) => () => void;
 }
 
 declare global {

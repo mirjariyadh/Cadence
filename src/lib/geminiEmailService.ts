@@ -802,6 +802,7 @@ export interface GenerateEmailReplyParams {
   chatMode?: boolean;
   clientId?: string;
   clientName?: string;
+  clientContextNote?: string;
   projectName?: string;
   projectDeadline?: string;
   signature?: string;
@@ -1071,11 +1072,14 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
 
   const sections: string[] = [];
 
-  if (params.clientName || params.projectName) {
+  if (params.clientName || params.projectName || params.clientContextNote?.trim()) {
     const contextParts: string[] = [];
     if (params.clientName) contextParts.push(`Client: ${params.clientName}`);
     if (params.projectName) contextParts.push(`Project: ${params.projectName}`);
     if (params.projectDeadline) contextParts.push(`Project Deadline: ${params.projectDeadline}`);
+    if (params.clientContextNote?.trim()) {
+      contextParts.push(`Client Context Note: ${params.clientContextNote.trim().slice(0, 1200)}`);
+    }
     sections.push(`Workspace Context:\n${contextParts.join('\n')}`);
   }
 

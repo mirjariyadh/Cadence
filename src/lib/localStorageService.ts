@@ -388,12 +388,17 @@ export function normalizeWorkspaceData(
         Number.isFinite(rawClientCap) && rawClientCap > 0
           ? clampNumber(Math.round(rawClientCap * 100) / 100, 0.5, FIELD_LIMITS.MAX_WEEKLY_HOURS)
           : undefined;
+      const rawContextNote =
+        typeof rawClient.contextNote === 'string'
+          ? rawClient.contextNote.trim().slice(0, 1200)
+          : '';
       const c: Client = {
         id: rawClient.id,
         userId: LOCAL_USER_ID,
         name: cleanedName,
         ...(rawTz ? { timeZone: rawTz } : {}),
         ...(validClientCap !== undefined ? { weeklyHourCap: validClientCap } : {}),
+        ...(rawContextNote ? { contextNote: rawContextNote } : {}),
         ...(rawClient.archived ? { archived: true } : {}),
         ...(typeof rawClient.sortOrder === 'number' && Number.isFinite(rawClient.sortOrder)
           ? { sortOrder: Math.round(rawClient.sortOrder) }

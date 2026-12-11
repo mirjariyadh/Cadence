@@ -2243,10 +2243,45 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
   }
 });
 
-const { syncGmailBankEmails } = require('./gmailImap.cjs');
+const { createAgentBrowserHub } = require('./agentBrowserHub.cjs');
 
-ipcMain.handle('cadence:sync-gmail-bank-emails', async (_event, payload) => {
-  return syncGmailBankEmails(payload);
+const agentBrowserHub = createAgentBrowserHub({
+  app,
+  getMainWindow: () => mainWindow,
+  showMainWindow,
+  iconPath: ICON_PATH,
+});
+
+ipcMain.handle('cadence:inbox-hub-open', async (_event, payload) => {
+  return agentBrowserHub.openHub(payload || {});
+});
+
+ipcMain.on('cadence:inbox-hub-bounds', (_event, bounds) => {
+  agentBrowserHub.setBounds(bounds);
+});
+
+ipcMain.handle('cadence:inbox-hub-close', async () => {
+  return agentBrowserHub.closeHub();
+});
+
+ipcMain.handle('cadence:inbox-hub-navigate', async (_event, payload) => {
+  return agentBrowserHub.navigate(payload || {});
+});
+
+ipcMain.handle('cadence:inbox-hub-status', async () => {
+  return agentBrowserHub.getStatus();
+});
+
+ipcMain.handle('cadence:inbox-hub-scan-all', async (_event, payload) => {
+  return agentBrowserHub.scanPlatforms(payload || {});
+});
+
+ipcMain.handle('cadence:inbox-hub-focus-thread', async (_event, payload) => {
+  return agentBrowserHub.focusThread(payload || {});
+});
+
+ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {
+  return agentBrowserHub.showDesktopNotification(payload || {});
 });
 
 // Allow background-triggered Web Audio capture (auto-started Meeting Minutes) without user gesture blocks
@@ -2355,6 +2390,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    agentBrowserHub.destroyAll();
     stopTrayPulse();
     stopDesktopActivityMonitor();
     stopSystemIdleMonitor();

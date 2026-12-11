@@ -52,7 +52,6 @@ import {
   getStoredBdtTransactions,
   getStoredCategoryBudgets,
   getStoredCategoryBudgetsUpdatedAt,
-  getStoredGmailImapSettings,
   getStoredProcessedImapIds,
   MAX_BDT_TRANSACTIONS,
   MAX_PROCESSED_IMAP_IDS,
@@ -68,11 +67,25 @@ import {
   saveStoredBdtTransactions,
   saveStoredCategoryBudgets,
   saveStoredCategoryBudgetsUpdatedAt,
-  saveStoredGmailImapSettings,
   saveStoredProcessedImapIds,
   type BdtTransaction,
   type CategoryBudgets,
 } from './financeService';
+import {
+  getStoredAgentDraftDeletedIds,
+  getStoredAgentDrafts,
+  getStoredProcessedAgentIds,
+  MAX_AGENT_DRAFTS,
+  MAX_PROCESSED_AGENT_IDS,
+  notifyAgentInboxUpdated,
+  sanitizeAgentDraftDeletedIds,
+  sanitizeAgentDraftsList,
+  sanitizeProcessedAgentIds,
+  saveStoredAgentDraftDeletedIds,
+  saveStoredAgentDrafts,
+  saveStoredProcessedAgentIds,
+  type AgentInboxDraft,
+} from './agentInboxService';
 import {
   getStoredDailyWrapUpDeletedIds,
   getStoredDailyWrapUps,
@@ -90,7 +103,6 @@ export interface SyncedAppPreferences {
   geminiTranscribeModel: string;
   emailSignature: string;
   emailChatMode: boolean;
-  gmailImapAutoSyncEnabled: boolean;
   lastBankEmailSyncAt: string | null;
   updatedAt?: string;
 }
@@ -115,6 +127,9 @@ export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   dailyWrapUps: DailyWrapUpEntry[];
   dailyWrapUpDeletedIds: Record<string, string>;
   dailyEnergyLogs: DailyEnergyLog[];
+  processedAgentIds: string[];
+  agentDrafts: AgentInboxDraft[];
+  agentDraftDeletedIds: Record<string, string>;
   appPreferences: SyncedAppPreferences;
 }
 
@@ -134,7 +149,6 @@ function getLocalSyncedAppPreferences(): SyncedAppPreferences {
     geminiTranscribeModel: getStoredGeminiTranscribeModel(),
     emailSignature: getStoredEmailSignature(),
     emailChatMode: getStoredChatMode(),
-    gmailImapAutoSyncEnabled: getStoredGmailImapSettings().autoSyncEnabled,
     lastBankEmailSyncAt: getLastBankEmailSyncAt(),
     ...(updatedAt ? { updatedAt } : {}),
   };
@@ -162,9 +176,6 @@ function sanitizeSyncedAppPreferences(raw: unknown): Partial<SyncedAppPreference
   }
   if (typeof rec.emailChatMode === 'boolean') {
     out.emailChatMode = rec.emailChatMode;
-  }
-  if (typeof rec.gmailImapAutoSyncEnabled === 'boolean') {
-    out.gmailImapAutoSyncEnabled = rec.gmailImapAutoSyncEnabled;
   }
   if (rec.lastBankEmailSyncAt === null || typeof rec.lastBankEmailSyncAt === 'string') {
     out.lastBankEmailSyncAt =
@@ -204,14 +215,6 @@ function applySyncedAppPreferences(prefs: Partial<SyncedAppPreferences>): {
   if (prefs.emailChatMode !== undefined) {
     saveStoredChatMode(prefs.emailChatMode, { silent: true });
     emailChanged = true;
-  }
-  if (prefs.gmailImapAutoSyncEnabled !== undefined) {
-    // Strictly updates ONLY autoSyncEnabled; NEVER touches local Gmail address or App Password
-    saveStoredGmailImapSettings(
-      { autoSyncEnabled: prefs.gmailImapAutoSyncEnabled },
-      { silent: true }
-    );
-    financeChanged = true;
   }
   if (prefs.lastBankEmailSyncAt !== undefined) {
     const localLast = getLastBankEmailSyncAt() || '';
@@ -335,6 +338,9 @@ export function buildWorkspaceBackupJson(
     dailyWrapUps: getStoredDailyWrapUps(),
     dailyWrapUpDeletedIds: getStoredDailyWrapUpDeletedIds(),
     dailyEnergyLogs: getStoredDailyEnergyLogs(),
+    processedAgentIds: getStoredProcessedAgentIds(),
+    agentDrafts: getStoredAgentDrafts(),
+    agentDraftDeletedIds: getStoredAgentDraftDeletedIds(),
     appPreferences: getLocalSyncedAppPreferences(),
   };
   return JSON.stringify(payload, null, 2);
@@ -432,6 +438,31 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     }
   }
 
+  let agentInboxUpdated = false;
+  if (parsed.agentDraftDeletedIds !== undefined) {
+    const sanitizedDeletedAgent = sanitizeAgentDraftDeletedIds(parsed.agentDraftDeletedIds);
+    if (sanitizedDeletedAgent) {
+      saveStoredAgentDraftDeletedIds(sanitizedDeletedAgent, { silent: true });
+      agentInboxUpdated = true;
+    }
+  }
+
+  if (parsed.processedAgentIds !== undefined) {
+    const sanitizedProcessedAgent = sanitizeProcessedAgentIds(parsed.processedAgentIds);
+    if (sanitizedProcessedAgent) {
+      saveStoredProcessedAgentIds(sanitizedProcessedAgent, { silent: true });
+      agentInboxUpdated = true;
+    }
+  }
+
+  if (parsed.agentDrafts !== undefined) {
+    const sanitizedAgentDrafts = sanitizeAgentDraftsList(parsed.agentDrafts);
+    if (sanitizedAgentDrafts) {
+      saveStoredAgentDrafts(sanitizedAgentDrafts, { silent: true });
+      agentInboxUpdated = true;
+    }
+  }
+
   if (parsed.appPreferences !== undefined) {
     const sanitizedPrefs = sanitizeSyncedAppPreferences(parsed.appPreferences);
     if (sanitizedPrefs) {
@@ -447,6 +478,9 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
   if (financeUpdated) {
     notifyFinanceDataUpdated();
     notifyFinanceSettingsUpdated();
+  }
+  if (agentInboxUpdated) {
+    notifyAgentInboxUpdated();
   }
 }
 
@@ -759,6 +793,67 @@ function mergeDailyWrapUps(
   };
 }
 
+function mergeProcessedAgentIds(
+  local: string[],
+  remote: string[]
+): { merged: string[]; pulledChanges: number } {
+  const localSet = new Set(local);
+  let pulledChanges = 0;
+  for (const id of remote) {
+    if (!localSet.has(id)) {
+      pulledChanges += 1;
+    }
+  }
+  const merged = Array.from(new Set([...local, ...remote])).slice(-MAX_PROCESSED_AGENT_IDS);
+  return { merged, pulledChanges };
+}
+
+function mergeAgentDrafts(
+  local: AgentInboxDraft[],
+  remote: AgentInboxDraft[],
+  deletedIds?: Record<string, string>
+): { merged: AgentInboxDraft[]; pulledChanges: number } {
+  const localMap = new Map(local.map((d) => [d.id, d]));
+  const remoteMap = new Map(remote.map((d) => [d.id, d]));
+  const allIds = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
+  const merged: AgentInboxDraft[] = [];
+  let pulledChanges = 0;
+
+  for (const id of allIds) {
+    const loc = localMap.get(id);
+    const rem = remoteMap.get(id);
+    const deletedAt = deletedIds?.[id] || '';
+    const locTs = loc ? loc.updatedAt || loc.detectedAt || '' : '';
+    const remTs = rem ? rem.updatedAt || rem.detectedAt || '' : '';
+    const newestTs = locTs >= remTs ? locTs : remTs;
+
+    if (deletedAt && (!newestTs || deletedAt >= newestTs)) {
+      if (loc) pulledChanges += 1;
+      continue;
+    }
+
+    if (loc && !rem) {
+      merged.push(loc);
+    } else if (!loc && rem) {
+      merged.push(rem);
+      pulledChanges += 1;
+    } else if (loc && rem) {
+      if (remTs > locTs) {
+        merged.push(rem);
+        pulledChanges += 1;
+      } else {
+        merged.push(loc);
+      }
+    }
+  }
+
+  merged.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
+  return {
+    merged: merged.slice(0, MAX_AGENT_DRAFTS),
+    pulledChanges,
+  };
+}
+
 /**
  * Two-way smart merge of AI learning, meeting minutes, BDT finance data, and app preferences
  * during Auto Sync / Sync JSON.
@@ -925,6 +1020,49 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
+  // Merge unified Agent Inbox processed thread hashes, drafts & deletion tombstones
+  let agentInboxUpdated = false;
+  const localAgentDeleted = getStoredAgentDraftDeletedIds();
+  const remoteAgentDeleted =
+    parsed.agentDraftDeletedIds !== undefined
+      ? sanitizeAgentDraftDeletedIds(parsed.agentDraftDeletedIds) || {}
+      : {};
+  const mergedAgentDeletedRes = mergeDeletedIdMaps(localAgentDeleted, remoteAgentDeleted);
+  if (mergedAgentDeletedRes.changed) {
+    saveStoredAgentDraftDeletedIds(mergedAgentDeletedRes.merged, { silent: true });
+    agentInboxUpdated = true;
+  }
+
+  if (parsed.processedAgentIds !== undefined) {
+    const remoteAgentIds = sanitizeProcessedAgentIds(parsed.processedAgentIds);
+    if (remoteAgentIds) {
+      const localAgentIds = getStoredProcessedAgentIds();
+      const { merged, pulledChanges } = mergeProcessedAgentIds(localAgentIds, remoteAgentIds);
+      if (pulledChanges > 0) {
+        saveStoredProcessedAgentIds(merged, { silent: true });
+        totalPulled += pulledChanges;
+        agentInboxUpdated = true;
+      }
+    }
+  }
+
+  if (parsed.agentDrafts !== undefined) {
+    const remoteDrafts = sanitizeAgentDraftsList(parsed.agentDrafts);
+    if (remoteDrafts) {
+      const localDrafts = getStoredAgentDrafts();
+      const { merged, pulledChanges } = mergeAgentDrafts(
+        localDrafts,
+        remoteDrafts,
+        mergedAgentDeletedRes.merged
+      );
+      if (pulledChanges > 0) {
+        saveStoredAgentDrafts(merged, { silent: true });
+        totalPulled += pulledChanges;
+        agentInboxUpdated = true;
+      }
+    }
+  }
+
   if (parsed.appPreferences !== undefined) {
     const remotePrefs = sanitizeSyncedAppPreferences(parsed.appPreferences);
     if (remotePrefs) {
@@ -954,6 +1092,9 @@ export function mergeAiMemoryFromBackup(
   if (financeUpdated) {
     notifyFinanceDataUpdated();
     notifyFinanceSettingsUpdated();
+  }
+  if (agentInboxUpdated) {
+    notifyAgentInboxUpdated();
   }
 
   return { pulledChanges: totalPulled };

@@ -11,7 +11,6 @@ import {
   KeyRound,
   Laptop,
   LogOut,
-  Mail,
   Monitor,
   Moon,
   RefreshCw,
@@ -74,10 +73,6 @@ import {
   playNotificationSound,
   REMINDER_INTERVAL_OPTIONS,
 } from '../lib/soundService';
-import {
-  getStoredGmailImapSettings,
-  saveStoredGmailImapSettings,
-} from '../lib/financeService';
 import {
   FIELD_LIMITS,
   type NotificationSoundPreset,
@@ -152,10 +147,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     text: string;
   } | null>(null);
   const [emailSignature, setEmailSignature] = useState(DEFAULT_EMAIL_SIGNATURE);
-  const [gmailImapEmail, setGmailImapEmail] = useState('');
-  const [gmailImapAppPassword, setGmailImapAppPassword] = useState('');
-  const [showGmailAppPassword, setShowGmailAppPassword] = useState(false);
-  const [gmailImapAutoSync, setGmailImapAutoSync] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Local JSON backup notice
@@ -219,11 +210,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setAvailableTranscribeModels([]);
     setTranscribeModelsNotice(null);
     setEmailSignature(getStoredEmailSignature());
-    const storedImap = getStoredGmailImapSettings();
-    setGmailImapEmail(storedImap.email);
-    setGmailImapAppPassword(storedImap.appPassword);
-    setShowGmailAppPassword(false);
-    setGmailImapAutoSync(storedImap.autoSyncEnabled);
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -353,11 +339,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       saveStoredGeminiModel(geminiModel);
       saveStoredGeminiTranscribeModel(geminiTranscribeModel);
       saveStoredEmailSignature(emailSignature);
-      saveStoredGmailImapSettings({
-        email: gmailImapEmail,
-        appPassword: gmailImapAppPassword,
-        autoSyncEnabled: gmailImapAutoSync,
-      });
       window.dispatchEvent(new Event('cadence:email-settings-updated'));
       await updateSettings(buildSettingsPayload());
       onClose();
@@ -1564,103 +1545,6 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   placeholder={DEFAULT_EMAIL_SIGNATURE}
                   className="w-full px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
-              </div>
-            </div>
-          </div>
-
-          {/* Gmail IMAP Bank Sync (Prime Bank, UCB, DBBL) */}
-          <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
-            <div>
-              <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] flex items-center gap-1.5">
-                <Mail className="w-4 h-4 text-slate-400" />
-                <span>Gmail IMAP Bank Sync (Prime Bank, UCB, DBBL)</span>
-              </p>
-              <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1 leading-[1.55]">
-                Stored locally on this device only — never included in cadence-backup.json or Google Drive backups. Connects read-only to imap.gmail.com:993 (TLS).
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <label
-                  htmlFor="settings-gmail-imap-email"
-                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
-                >
-                  Gmail Address
-                </label>
-                <input
-                  id="settings-gmail-imap-email"
-                  type="email"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={gmailImapEmail}
-                  onChange={(e) => setGmailImapEmail(e.target.value)}
-                  placeholder="yourname@gmail.com"
-                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="settings-gmail-imap-password"
-                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
-                >
-                  16-Character Gmail App Password
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    id="settings-gmail-imap-password"
-                    type={showGmailAppPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    spellCheck={false}
-                    value={gmailImapAppPassword}
-                    onChange={(e) => setGmailImapAppPassword(e.target.value)}
-                    placeholder="xxxx xxxx xxxx xxxx"
-                    className="w-full pl-3 pr-9 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGmailAppPassword((v) => !v)}
-                    aria-label={showGmailAppPassword ? 'Hide Gmail App Password' : 'Show Gmail App Password'}
-                    title={showGmailAppPassword ? 'Hide Gmail App Password' : 'Show Gmail App Password'}
-                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-[#F1F5F9] rounded"
-                  >
-                    {showGmailAppPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <div>
-                  <p className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9]">
-                    Auto-Sync Bank Emails (Every 15 min)
-                  </p>
-                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 leading-[1.55]">
-                    Periodically imports new Prime Bank, UCB, and DBBL transaction alerts in the background.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={gmailImapAutoSync}
-                  aria-label="Toggle 15-minute Gmail bank email auto-sync"
-                  onClick={() => setGmailImapAutoSync((v) => !v)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                    gmailImapAutoSync
-                      ? 'bg-blue-600'
-                      : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                      gmailImapAutoSync ? 'translate-x-4.5' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
               </div>
             </div>
           </div>

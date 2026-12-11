@@ -36,6 +36,7 @@ export function CreateClientProjectModal({
   const [clientName, setClientName] = useState('');
   const [clientTz, setClientTz] = useState('');
   const [clientCap, setClientCap] = useState('');
+  const [clientContextNote, setClientContextNote] = useState('');
 
   // Project fields
   const [projName, setProjName] = useState('');
@@ -61,6 +62,7 @@ export function CreateClientProjectModal({
       setClientName('');
       setClientTz('');
       setClientCap('');
+      setClientContextNote('');
     } else {
       const nextColor = PROJECT_PALETTE[projects.length % PROJECT_PALETTE.length];
       setProjName('');
@@ -112,6 +114,7 @@ export function CreateClientProjectModal({
         const clientId = await createClient(cleaned, {
           timeZone: clientTz || undefined,
           weeklyHourCap,
+          contextNote: clientContextNote.trim() || undefined,
         });
         onClientCreated?.(clientId);
         onClose();
@@ -287,6 +290,20 @@ export function CreateClientProjectModal({
                   onChange={(e) => setClientCap(e.target.value)}
                   placeholder="e.g. 20"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 placeholder:text-slate-500 tabular-nums focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                  Client Context Note (for AI Replies — optional)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={1200}
+                  value={clientContextNote}
+                  onChange={(e) => setClientContextNote(e.target.value)}
+                  placeholder="e.g. Prefers concise updates, Revit 2024 standards, deliverables due Fridays..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none resize-y"
                 />
               </div>
             </div>
