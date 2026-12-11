@@ -201,7 +201,7 @@ export interface CadenceDesktopBridge {
   inboxHubClose?: () => Promise<CadenceInboxHubStatus>;
   inboxHubNavigate?: (payload: {
     platform?: CadenceAgentPlatform;
-    action: 'reload' | 'back' | 'home' | 'open_external';
+    action: 'reload' | 'back' | 'home' | 'open_external' | 'reset_google_auth';
   }) => Promise<{ ok: boolean; url?: string }>;
   inboxHubGetStatus?: () => Promise<CadenceInboxHubStatus>;
   inboxHubScanAll?: (payload?: {

@@ -8,6 +8,7 @@ files:
   - main.cjs
   - preload.cjs
   - agentBrowserHub.cjs
+  - agentViewPreload.cjs
   - mini-timer.html
   - build/**/*
   - renderer/**/*

@@ -1687,11 +1687,23 @@ function createMainWindow() {
           width: 520,
           height: 680,
           autoHideMenuBar: true,
+          webPreferences: {
+            preload: AGENT_VIEW_PRELOAD_PATH,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
         },
       };
     }
     void shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('did-create-window', (childWindow) => {
+    if (childWindow && !childWindow.isDestroyed()) {
+      childWindow.webContents.setUserAgent(getStandardChromeUserAgent());
+    }
   });
 
   mainWindow.on('close', (event) => {
@@ -2243,7 +2255,12 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
   }
 });
 
-const { createAgentBrowserHub } = require('./agentBrowserHub.cjs');
+const {
+  AGENT_VIEW_PRELOAD_PATH,
+  configureSessionForGoogleAuth,
+  createAgentBrowserHub,
+  getStandardChromeUserAgent,
+} = require('./agentBrowserHub.cjs');
 
 const agentBrowserHub = createAgentBrowserHub({
   app,
@@ -2284,9 +2301,11 @@ ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {
   return agentBrowserHub.showDesktopNotification(payload || {});
 });
 
-// Allow background-triggered Web Audio capture (auto-started Meeting Minutes) without user gesture blocks
+// Allow background-triggered Web Audio capture (auto-started Meeting Minutes)
+// and disable Chromium's AutomationControlled Blink flag so Google Sign-In works cleanly.
 if (app?.commandLine?.appendSwitch) {
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+  app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 }
 
 // Single-instance lock so double-clicking Cadence focuses the existing app
@@ -2299,10 +2318,11 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    // Use standard Chromium UA so Google OAuth popups work cleanly inside Electron
-    app.userAgentFallback = app.userAgentFallback
-      .replace(/\s*Electron\/[^\s]+/i, '')
-      .replace(/\s*cadence-desktop\/[^\s]+/i, '');
+    // Use standard desktop Chrome UA + aligned Client Hints so Google Sign-In & OAuth popups work cleanly
+    app.userAgentFallback = getStandardChromeUserAgent();
+    if (session?.defaultSession) {
+      configureSessionForGoogleAuth(session.defaultSession);
+    }
 
     // Auto-grant microphone / audio capture permissions for hands-free Meeting Minutes
     if (session?.defaultSession?.setPermissionRequestHandler) {

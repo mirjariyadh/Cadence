@@ -167,7 +167,7 @@ export function InboxBrowserHubModal() {
   const currentMeta = AGENT_PLATFORM_MAP[activePlatform];
   const currentStatus = platformStatuses?.[activePlatform];
 
-  const handleNav = (action: 'back' | 'reload' | 'home' | 'open_external') => {
+  const handleNav = (action: 'back' | 'reload' | 'home' | 'open_external' | 'reset_google_auth') => {
     if (!window.cadenceDesktop?.inboxHubNavigate) return;
     void window.cadenceDesktop.inboxHubNavigate({
       platform: activePlatform,
@@ -341,15 +341,26 @@ export function InboxBrowserHubModal() {
             </span>
 
             {isDesktopHubAvailable && (
-              <button
-                type="button"
-                onClick={() => handleNav('open_external')}
-                className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-                title="Open current URL in system browser"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">External</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleNav('reset_google_auth')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-white/[0.1] text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors whitespace-nowrap"
+                  title="Clears cached Google sign-in cookies and reloads this tab if Google shows a browser security warning (keeps your other tabs signed in)"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  <span>Reset Google Login</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleNav('open_external')}
+                  className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+                  title="Open current URL in system browser"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">External</span>
+                </button>
+              </>
             )}
           </div>
         </div>

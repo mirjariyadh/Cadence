@@ -39,14 +39,107 @@ const AGENT_PLATFORMS = {
 
 const PLATFORM_IDS = Object.keys(AGENT_PLATFORMS);
 
+const AGENT_VIEW_PRELOAD_PATH = path.join(__dirname, 'agentViewPreload.cjs');
+
+function getChromeVersionInfo() {
+  const full = String((process.versions && process.versions.chrome) || '134.0.6998.179').trim();
+  const major = full.split('.')[0] || '134';
+  return { full, major };
+}
+
 function getStandardChromeUserAgent() {
+  const { major } = getChromeVersionInfo();
   if (process.platform === 'darwin') {
-    return 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   }
   if (process.platform === 'linux') {
-    return 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+    return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
   }
-  return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
+function getSecChPlatform() {
+  if (process.platform === 'darwin') return '"macOS"';
+  if (process.platform === 'linux') return '"Linux"';
+  return '"Windows"';
+}
+
+function setHeaderCaseInsensitive(headers, name, value) {
+  const lower = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === lower && key !== name) {
+      delete headers[key];
+    }
+  }
+  headers[name] = value;
+}
+
+const configuredSessions = new WeakSet();
+
+/**
+ * Configures an Electron session so HTTP User-Agent and Chromium Client Hints
+ * (`Sec-CH-UA*`) are 100% aligned with standard desktop Google Chrome, preventing
+ * Google's "This browser or app may not be secure" rejection on accounts.google.com.
+ */
+function configureSessionForGoogleAuth(ses) {
+  if (!ses || configuredSessions.has(ses)) return;
+  configuredSessions.add(ses);
+
+  const chromeUa = getStandardChromeUserAgent();
+  const { full, major } = getChromeVersionInfo();
+  const secChUa = `"Chromium";v="${major}", "Not:A-Brand";v="24", "Google Chrome";v="${major}"`;
+  const secChUaFullList = `"Chromium";v="${full}", "Not:A-Brand";v="24.0.0.0", "Google Chrome";v="${full}"`;
+  const secChPlatform = getSecChPlatform();
+
+  ses.setUserAgent(chromeUa);
+
+  if (ses.webRequest && typeof ses.webRequest.onBeforeSendHeaders === 'function') {
+    ses.webRequest.onBeforeSendHeaders({ urls: ['https://*/*'] }, (details, callback) => {
+      const requestHeaders = { ...(details.requestHeaders || {}) };
+      setHeaderCaseInsensitive(requestHeaders, 'User-Agent', chromeUa);
+      setHeaderCaseInsensitive(requestHeaders, 'Sec-CH-UA', secChUa);
+      setHeaderCaseInsensitive(requestHeaders, 'Sec-CH-UA-Mobile', '?0');
+      setHeaderCaseInsensitive(requestHeaders, 'Sec-CH-UA-Platform', secChPlatform);
+
+      // Update high-entropy Client Hints only if Chromium is already sending them
+      for (const key of Object.keys(requestHeaders)) {
+        const lk = key.toLowerCase();
+        if (lk === 'sec-ch-ua-full-version-list') {
+          requestHeaders[key] = secChUaFullList;
+        } else if (lk === 'sec-ch-ua-full-version') {
+          requestHeaders[key] = `"${full}"`;
+        }
+      }
+
+      callback({ cancel: false, requestHeaders });
+    });
+  }
+}
+
+async function clearGoogleAuthCookies(ses) {
+  if (!ses || !ses.cookies) return;
+  try {
+    const allCookies = await ses.cookies.get({});
+    const removals = [];
+    for (const c of allCookies) {
+      const domain = String(c.domain || '').toLowerCase();
+      if (
+        domain === 'accounts.google.com' ||
+        domain.endsWith('.accounts.google.com') ||
+        domain === '.google.com' ||
+        domain === 'google.com' ||
+        domain === 'mail.google.com'
+      ) {
+        const cleanDomain = domain.startsWith('.') ? domain.slice(1) : domain;
+        const protocol = c.secure ? 'https' : 'http';
+        const cookieUrl = `${protocol}://${cleanDomain}${c.path || '/'}`;
+        removals.push(ses.cookies.remove(cookieUrl, c.name).catch(() => {}));
+      }
+    }
+    await Promise.all(removals);
+  } catch {
+    // Ignore cookie removal errors
+  }
 }
 
 function isAuthPopupUrl(rawUrl) {
@@ -58,6 +151,7 @@ function isAuthPopupUrl(rawUrl) {
       host === 'accounts.google.com' ||
       host.endsWith('.accounts.google.com') ||
       host.endsWith('.google.com') ||
+      host.endsWith('.youtube.com') ||
       host.endsWith('.zoho.com') ||
       host.endsWith('.zoho.in') ||
       host.endsWith('.zoho.eu') ||
@@ -622,12 +716,25 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     }
   }
 
+  let sessionCleanupPromise = Promise.resolve();
+
   function ensureAgentSessionConfigured() {
     if (agentSessionInitialized) return;
     agentSessionInitialized = true;
     const ses = session.fromPartition(AGENT_PARTITION);
-    const chromeUa = getStandardChromeUserAgent();
-    ses.setUserAgent(chromeUa);
+    configureSessionForGoogleAuth(ses);
+
+    // Clear any stale Google "not secure" marker cookies once after upgrading to aligned Client Hints
+    try {
+      const markerPath = path.join(app.getPath('userData'), 'cadence-google-auth-fix-v2.marker');
+      if (!fs.existsSync(markerPath)) {
+        fs.writeFileSync(markerPath, new Date().toISOString(), 'utf8');
+        sessionCleanupPromise = clearGoogleAuthCookies(ses).catch(() => {});
+      }
+    } catch {
+      // Ignore marker file errors
+    }
+
     if (ses.setPermissionRequestHandler) {
       ses.setPermissionRequestHandler((_wc, permission, callback) => {
         if (
@@ -661,6 +768,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     const view = new WebContentsView({
       webPreferences: {
         partition: AGENT_PARTITION,
+        preload: AGENT_VIEW_PRELOAD_PATH,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -670,7 +778,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     view.setVisible(false);
     view.webContents.setUserAgent(chromeUa);
 
-    // Allow OAuth/SSO sign-in popups inside the exact same persistent partition
+    // Allow OAuth/SSO sign-in popups inside the exact same persistent partition with matching Chrome identity
     view.webContents.setWindowOpenHandler(({ url }) => {
       if (isAuthPopupUrl(url)) {
         return {
@@ -681,6 +789,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
             autoHideMenuBar: true,
             webPreferences: {
               partition: AGENT_PARTITION,
+              preload: AGENT_VIEW_PRELOAD_PATH,
               contextIsolation: true,
               nodeIntegration: false,
               sandbox: true,
@@ -690,6 +799,12 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
       }
       void shell.openExternal(url);
       return { action: 'deny' };
+    });
+
+    view.webContents.on('did-create-window', (childWindow) => {
+      if (childWindow && !childWindow.isDestroyed()) {
+        childWindow.webContents.setUserAgent(chromeUa);
+      }
     });
 
     const record = {
@@ -723,7 +838,11 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
 
     views.set(platformId, record);
     saveActivatedPlatform(platformId);
-    void view.webContents.loadURL(meta.url, { userAgent: chromeUa });
+    void sessionCleanupPromise.finally(() => {
+      if (!view.webContents.isDestroyed()) {
+        void view.webContents.loadURL(meta.url, { userAgent: chromeUa });
+      }
+    });
 
     return record;
   }
@@ -779,7 +898,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     return getStatus();
   }
 
-  function navigate({ platform, action } = {}) {
+  async function navigate({ platform, action } = {}) {
     const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform;
     if (!target) return { ok: false };
     const rec = ensurePlatformView(target);
@@ -795,6 +914,11 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     } else if (action === 'open_external') {
       const url = wc.getURL() || AGENT_PLATFORMS[target].url;
       void shell.openExternal(url);
+    } else if (action === 'reset_google_auth') {
+      const ses = session.fromPartition(AGENT_PARTITION);
+      await clearGoogleAuthCookies(ses);
+      void wc.loadURL(AGENT_PLATFORMS[target].url, { userAgent: getStandardChromeUserAgent() });
+      return { ok: true, url: AGENT_PLATFORMS[target].url };
     }
     return { ok: true, url: wc.getURL() || AGENT_PLATFORMS[target].url };
   }
@@ -995,5 +1119,9 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
 module.exports = {
   AGENT_PARTITION,
   AGENT_PLATFORMS,
+  AGENT_VIEW_PRELOAD_PATH,
+  clearGoogleAuthCookies,
+  configureSessionForGoogleAuth,
   createAgentBrowserHub,
+  getStandardChromeUserAgent,
 };
