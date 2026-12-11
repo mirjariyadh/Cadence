@@ -1455,7 +1455,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleAutoDisplayTracking = useCallback(async (enabled?: boolean) => {
-    const nowIso = new Date().toISOString();
     setStore((prev) => {
       const current = prev.settings.autoDisplayTrackingEnabled !== false;
       const next = typeof enabled === 'boolean' ? enabled : !current;
@@ -1464,7 +1463,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         settings: {
           ...prev.settings,
           autoDisplayTrackingEnabled: next,
-          updatedAt: nowIso,
         },
       };
     });
@@ -2529,6 +2527,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             ? normalized.settings.jsonBackupFileName
             : prev.settings.jsonBackupFileName,
         jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
+        autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
       },
     }));
   }, []);
@@ -2911,7 +2910,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           notificationVolume: store.settings.notificationVolume,
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
           autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
-          autoDisplayTrackingEnabled: store.settings.autoDisplayTrackingEnabled !== false,
           autoMeetingMinutesEnabled: store.settings.autoMeetingMinutesEnabled !== false,
           desktopIdleWatts: store.settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS,
           desktopMaxWatts: store.settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS,
@@ -2937,7 +2935,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.notificationVolume,
       store.settings.reminderIntervalMinutes,
       store.settings.autoPauseIdleEnabled,
-      store.settings.autoDisplayTrackingEnabled,
       store.settings.autoMeetingMinutesEnabled,
       store.settings.desktopIdleWatts,
       store.settings.desktopMaxWatts,
