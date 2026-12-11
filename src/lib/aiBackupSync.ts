@@ -268,6 +268,8 @@ function stripVolatileBackupFields(raw: Record<string, unknown>): Record<string,
     delete cleanSettings.jsonBackupFileName;
     delete cleanSettings.jsonAutoSyncEnabled;
     delete cleanSettings.autoDisplayTrackingEnabled;
+    delete cleanSettings.desktopIdleWatts;
+    delete cleanSettings.desktopMaxWatts;
     clone.settings = cleanSettings;
   }
   return clone;
@@ -306,8 +308,12 @@ export function buildWorkspaceBackupJson(
   const deviceId = (options?.deviceId || getCurrentDeviceId()).trim();
   const updatedAt = (options?.updatedAt || new Date().toISOString()).trim();
 
-  const { autoDisplayTrackingEnabled: _omitLocalAutoTracking, ...syncableSettings } =
-    store.settings;
+  const {
+    autoDisplayTrackingEnabled: _omitLocalAutoTracking,
+    desktopIdleWatts: _omitLocalDesktopIdleWatts,
+    desktopMaxWatts: _omitLocalDesktopMaxWatts,
+    ...syncableSettings
+  } = store.settings;
 
   const payload: WorkspaceBackupPayload = {
     ...store,

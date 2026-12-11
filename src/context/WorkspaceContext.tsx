@@ -2528,6 +2528,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             : prev.settings.jsonBackupFileName,
         jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
         autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
+        desktopIdleWatts: prev.settings.desktopIdleWatts,
+        desktopMaxWatts: prev.settings.desktopMaxWatts,
       },
     }));
   }, []);
@@ -2911,8 +2913,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
           autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
           autoMeetingMinutesEnabled: store.settings.autoMeetingMinutesEnabled !== false,
-          desktopIdleWatts: store.settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS,
-          desktopMaxWatts: store.settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS,
           electricityRateBdtPerKwh:
             store.settings.electricityRateBdtPerKwh ?? DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
         },
@@ -2936,8 +2936,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.reminderIntervalMinutes,
       store.settings.autoPauseIdleEnabled,
       store.settings.autoMeetingMinutesEnabled,
-      store.settings.desktopIdleWatts,
-      store.settings.desktopMaxWatts,
       store.settings.electricityRateBdtPerKwh,
     ]
   );

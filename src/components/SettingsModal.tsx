@@ -885,6 +885,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 />
               </div>
             </div>
+            <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
+              PC Idle &amp; PC Full Load are saved locally on this device only and are not synced in JSON backups.
+            </p>
           </div>
 
           {/* Appearance Theme Selector */}

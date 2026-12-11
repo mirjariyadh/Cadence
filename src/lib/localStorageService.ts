@@ -653,7 +653,7 @@ export function mergeWorkspaceStores(
     mergedDeletedIds
   );
 
-  // Merge shared settings by updatedAt, always keeping this machine's local backup & auto-tracking preferences
+  // Merge shared settings by updatedAt, always keeping this machine's local backup, auto-tracking, & power profile preferences
   const localSettingsTs = local.settings.updatedAt || local.settings.createdAt || '';
   const remoteSettingsTs = remote.settings.updatedAt || remote.settings.createdAt || '';
   const baseSettings = remoteSettingsTs > localSettingsTs ? remote.settings : local.settings;
@@ -664,6 +664,8 @@ export function mergeWorkspaceStores(
     jsonBackupFileName: local.settings.jsonBackupFileName,
     jsonAutoSyncEnabled: local.settings.jsonAutoSyncEnabled,
     autoDisplayTrackingEnabled: local.settings.autoDisplayTrackingEnabled,
+    desktopIdleWatts: local.settings.desktopIdleWatts,
+    desktopMaxWatts: local.settings.desktopMaxWatts,
   };
 
   const merged = normalizeWorkspaceData({
