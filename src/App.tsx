@@ -164,15 +164,29 @@ function WorkspaceShell() {
     setSelectedClientId(matchedProject.clientId || null);
   }, [lastAutoSelectedProject, projects]);
 
-  // Ensure native Electron WebContentsView closes if another modal opens
+  // Ensure native Electron WebContentsView closes if another modal or mobile sidebar opens
   useEffect(() => {
     if (
       hubOpen &&
-      (settingsOpen || wrapUpOpen || manualModalOpen || Boolean(inspectedItem) || Boolean(createModal))
+      (mobileMenuOpen ||
+        settingsOpen ||
+        wrapUpOpen ||
+        manualModalOpen ||
+        Boolean(inspectedItem) ||
+        Boolean(createModal))
     ) {
       closeInboxHub();
     }
-  }, [hubOpen, settingsOpen, wrapUpOpen, manualModalOpen, inspectedItem, createModal, closeInboxHub]);
+  }, [
+    hubOpen,
+    mobileMenuOpen,
+    settingsOpen,
+    wrapUpOpen,
+    manualModalOpen,
+    inspectedItem,
+    createModal,
+    closeInboxHub,
+  ]);
 
   const selectedProject = useMemo(
     () =>
@@ -345,8 +359,19 @@ function WorkspaceShell() {
     setActiveTab('email');
   };
 
+  const handleSelectWorkspaceTab = (tabId: WorkspaceTab) => {
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setActiveTab(tabId);
+  };
+
   return (
-    <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-[#F1F5F9] transition-colors">
+    <div
+      className={`${
+        hubOpen ? 'h-screen overflow-hidden' : 'min-h-screen'
+      } flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-[#F1F5F9] transition-colors`}
+    >
       <Sidebar
         selectedProjectId={selectedProjectId}
         selectedClientId={selectedClientId}
@@ -360,7 +385,7 @@ function WorkspaceShell() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Top Workspace Two-Line Navigation Tabs + Right-Pinned Timer & Status */}
         <header className="sticky top-0 z-30 min-h-[68px] py-2 px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
@@ -384,12 +409,12 @@ function WorkspaceShell() {
                 >
                   {row.map((tab) => {
                     const Icon = tab.icon;
-                    const isActive = activeTab === tab.id;
+                    const isActive = !hubOpen && activeTab === tab.id;
                     return (
                       <button
                         key={tab.id}
                         type="button"
-                        onClick={() => setActiveTab(tab.id)}
+                        onClick={() => handleSelectWorkspaceTab(tab.id)}
                         aria-current={isActive ? 'page' : undefined}
                         className={`relative h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                           isActive
@@ -449,11 +474,24 @@ function WorkspaceShell() {
 
               <button
                 type="button"
-                onClick={() => openInboxHub()}
-                title="Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)"
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0"
+                onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
+                aria-pressed={hubOpen}
+                title={
+                  hubOpen
+                    ? 'Close Inbox Browser Hub and return to workspace'
+                    : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
+                }
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  hubOpen
+                    ? 'border-blue-500/50 bg-blue-600 text-white hover:bg-blue-700'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                }`}
               >
-                <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                <Globe
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    hubOpen ? 'text-white' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                />
                 <span className="hidden lg:inline">Inbox Hub</span>
               </button>
 
@@ -478,7 +516,7 @@ function WorkspaceShell() {
               {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('meetings')}
+                  onClick={() => handleSelectWorkspaceTab('meetings')}
                   title={
                     isMeetingListening
                       ? `${
@@ -510,7 +548,7 @@ function WorkspaceShell() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('focus')}
+                onClick={() => handleSelectWorkspaceTab('focus')}
                 title={autoStatusMeta.tooltip}
                 className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[190px] sm:max-w-[240px] xl:max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
               >
@@ -546,10 +584,10 @@ function WorkspaceShell() {
                 </span>
               </button>
 
-              {activeTimer && activeTab !== 'focus' && (
+              {activeTimer && (hubOpen || activeTab !== 'focus') && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('focus')}
+                  onClick={() => handleSelectWorkspaceTab('focus')}
                   className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-blue-500/35 bg-blue-500/10 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0"
                 >
                   <span
@@ -649,82 +687,94 @@ function WorkspaceShell() {
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 min-w-0">
-          {activeTab === 'focus' && (
-            <FocusWorkspaceView
-              selectedProjectId={selectedProjectId}
-              onSelectProject={setSelectedProjectId}
-              onOpenManualEntry={handleOpenManualEntry}
-              onOpenPopoutOverlay={() => setPopoutTriggerNonce((n) => n + 1)}
-              isPopoutOpen={isPopoutOpen}
-              onOpenWrapUp={() => setWrapUpOpen(true)}
-              onDraftCheckIn={handleDraftCheckIn}
-              onInspectItem={setInspectedItem}
+        <main className={`flex-1 min-w-0 ${hubOpen ? 'min-h-0 flex flex-col' : ''}`}>
+          {hubOpen ? (
+            <InboxBrowserHubModal
+              onReadyReply={handleReadyReplyFromOpenMessage}
+              onOpenSettings={() => {
+                closeInboxHub();
+                setSettingsOpen(true);
+              }}
             />
-          )}
-
-          {activeTab !== 'focus' && (
-            <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24">
-              {activeTab === 'overview' && (
-                <OverviewView
+          ) : (
+            <>
+              {activeTab === 'focus' && (
+                <FocusWorkspaceView
                   selectedProjectId={selectedProjectId}
-                  onNavigate={setActiveTab}
+                  onSelectProject={setSelectedProjectId}
                   onOpenManualEntry={handleOpenManualEntry}
-                  onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                  onOpenPopoutOverlay={() => setPopoutTriggerNonce((n) => n + 1)}
+                  isPopoutOpen={isPopoutOpen}
                   onOpenWrapUp={() => setWrapUpOpen(true)}
                   onDraftCheckIn={handleDraftCheckIn}
                   onInspectItem={setInspectedItem}
                 />
               )}
-              {activeTab === 'timer' && (
-                <TimerLogsView
-                  selectedProjectId={selectedProjectId}
-                  onOpenManualEntry={handleOpenManualEntry}
-                  onInspectItem={setInspectedItem}
-                />
+
+              {activeTab !== 'focus' && (
+                <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24">
+                  {activeTab === 'overview' && (
+                    <OverviewView
+                      selectedProjectId={selectedProjectId}
+                      onNavigate={setActiveTab}
+                      onOpenManualEntry={handleOpenManualEntry}
+                      onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                      onOpenWrapUp={() => setWrapUpOpen(true)}
+                      onDraftCheckIn={handleDraftCheckIn}
+                      onInspectItem={setInspectedItem}
+                    />
+                  )}
+                  {activeTab === 'timer' && (
+                    <TimerLogsView
+                      selectedProjectId={selectedProjectId}
+                      onOpenManualEntry={handleOpenManualEntry}
+                      onInspectItem={setInspectedItem}
+                    />
+                  )}
+                  {activeTab === 'projects' && (
+                    <ProjectsTasksView
+                      onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                      onInspectItem={setInspectedItem}
+                      onOpenAddClient={() => setCreateModal({ kind: 'client' })}
+                      onOpenAddProject={(clientId) =>
+                        setCreateModal({ kind: 'project', clientId: clientId ?? null })
+                      }
+                    />
+                  )}
+                  {activeTab === 'reports' && (
+                    <WeeklyReportView selectedProjectId={selectedProjectId} />
+                  )}
+                  {activeTab === 'email' && (
+                    <EmailReplyView
+                      selectedProjectId={selectedProjectId}
+                      onOpenSettings={() => setSettingsOpen(true)}
+                      checkInRequest={checkInRequest}
+                      readyReplyRequest={readyReplyRequest}
+                    />
+                  )}
+                  {activeTab === 'meetings' && (
+                    <MeetingMinutesView
+                      selectedProjectId={selectedProjectId}
+                      onOpenSettings={() => setSettingsOpen(true)}
+                    />
+                  )}
+                  {activeTab === 'finance' && (
+                    <FinanceView
+                      onOpenSettings={() => setSettingsOpen(true)}
+                      onInspectItem={setInspectedItem}
+                      onOpenInboxHub={(platform) => openInboxHub(platform)}
+                    />
+                  )}
+                </div>
               )}
-              {activeTab === 'projects' && (
-                <ProjectsTasksView
-                  onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
-                  onInspectItem={setInspectedItem}
-                  onOpenAddClient={() => setCreateModal({ kind: 'client' })}
-                  onOpenAddProject={(clientId) =>
-                    setCreateModal({ kind: 'project', clientId: clientId ?? null })
-                  }
-                />
-              )}
-              {activeTab === 'reports' && (
-                <WeeklyReportView selectedProjectId={selectedProjectId} />
-              )}
-              {activeTab === 'email' && (
-                <EmailReplyView
-                  selectedProjectId={selectedProjectId}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  checkInRequest={checkInRequest}
-                  readyReplyRequest={readyReplyRequest}
-                />
-              )}
-              {activeTab === 'meetings' && (
-                <MeetingMinutesView
-                  selectedProjectId={selectedProjectId}
-                  onOpenSettings={() => setSettingsOpen(true)}
-                />
-              )}
-              {activeTab === 'finance' && (
-                <FinanceView
-                  onOpenSettings={() => setSettingsOpen(true)}
-                  onInspectItem={setInspectedItem}
-                  onOpenInboxHub={(platform) => openInboxHub(platform)}
-                />
-              )}
-            </div>
+            </>
           )}
         </main>
       </div>
 
       {/* Always-on-top compact floating overlay timer */}
       <FloatingTimerOverlay
-        onOpenWatchView={() => setActiveTab('focus')}
+        onOpenWatchView={() => handleSelectWorkspaceTab('focus')}
         popoutTriggerNonce={popoutTriggerNonce}
         onPopoutStateChange={setIsPopoutOpen}
       />
@@ -797,14 +847,6 @@ function WorkspaceShell() {
       />
 
       <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
-
-      <InboxBrowserHubModal
-        onReadyReply={handleReadyReplyFromOpenMessage}
-        onOpenSettings={() => {
-          closeInboxHub();
-          setSettingsOpen(true);
-        }}
-      />
 
       <AgentInboxDrawer
         onOpenSettings={() => setSettingsOpen(true)}

@@ -3,6 +3,8 @@ import {
   getStoredGeminiApiKey,
   getStoredGeminiModel,
   notifyAiMemoryUpdated,
+  sanitizeStructuredInboxSummary,
+  type StructuredInboxSummary,
 } from './geminiEmailService';
 import { playAppNotificationSound } from './soundService';
 import type {
@@ -83,6 +85,7 @@ export interface AgentInboxSummary {
   preview: string;
   messageBody: string;
   summary: string;
+  structuredSummary?: StructuredInboxSummary;
   matchedClientId?: string;
   matchedClientName?: string;
   matchedProjectId?: string;
@@ -232,6 +235,7 @@ export interface OpenInboxExtractedMessage {
 
 export interface OpenInboxSummaryResult extends OpenInboxExtractedMessage {
   summary: string;
+  structuredSummary: StructuredInboxSummary;
   modelUsed: string;
   summarizedAt: string;
 }
@@ -304,7 +308,7 @@ export async function summarizeOpenInboxMessage(params: {
   const platformMeta = AGENT_PLATFORM_MAP[extracted.platform];
   const activeModel = getStoredGeminiModel();
 
-  const summary = await generateInboxSummaryBengaliEnglish({
+  const { structured, plainText } = await generateInboxSummaryBengaliEnglish({
     platformLabel: platformMeta.label,
     sender: extracted.sender,
     senderEmail: extracted.senderEmail,
@@ -317,7 +321,8 @@ export async function summarizeOpenInboxMessage(params: {
 
   return {
     ...extracted,
-    summary,
+    summary: plainText,
+    structuredSummary: structured,
     modelUsed: activeModel,
     summarizedAt: new Date().toISOString(),
   };
@@ -458,6 +463,9 @@ export function sanitizeAgentSummariesList(raw: unknown): AgentInboxSummary[] | 
       preview: typeof rec.preview === 'string' ? rec.preview.trim().slice(0, 500) : '',
       messageBody: typeof rec.messageBody === 'string' ? rec.messageBody.trim().slice(0, 3500) : '',
       summary: summaryText,
+      ...(sanitizeStructuredInboxSummary(rec.structuredSummary, sender)
+        ? { structuredSummary: sanitizeStructuredInboxSummary(rec.structuredSummary, sender)! }
+        : {}),
       ...(typeof rec.matchedClientId === 'string' && rec.matchedClientId.trim()
         ? { matchedClientId: rec.matchedClientId.trim() }
         : {}),
@@ -885,7 +893,7 @@ export async function runUnifiedAgentInboxScan(params: {
       const messageText = (msg.bodyText || msg.preview || msg.subject || '').trim();
 
       try {
-        const summaryText = await generateInboxSummaryBengaliEnglish({
+        const { structured, plainText } = await generateInboxSummaryBengaliEnglish({
           platformLabel: platformMeta.label,
           sender: msg.sender,
           senderEmail: msg.senderEmail,
@@ -908,7 +916,8 @@ export async function runUnifiedAgentInboxScan(params: {
           subject: msg.subject || '(Unread Message)',
           preview: msg.preview || messageText.slice(0, 240),
           messageBody: messageText,
-          summary: summaryText,
+          summary: plainText,
+          structuredSummary: structured,
           ...(match.client
             ? { matchedClientId: match.client.id, matchedClientName: match.client.name }
             : {}),
@@ -934,9 +943,16 @@ export async function runUnifiedAgentInboxScan(params: {
         playAppNotificationSound();
 
         // Native Windows desktop notification
+        const notifPreview = [
+          structured.keyPoints[0] || '',
+          structured.actionNeeded[0] ? `⚡ ${structured.actionNeeded[0]}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+
         void window.cadenceDesktop?.showDesktopNotification?.({
           title: `New message on ${platformMeta.label} from ${msg.sender}`,
-          body: summaryText.replace(/\s+/g, ' ').slice(0, 220),
+          body: (notifPreview || plainText).replace(/\s+/g, ' ').slice(0, 220),
           platform: msg.platform,
           summaryId: summaryItem.id,
           draftId: summaryItem.id,

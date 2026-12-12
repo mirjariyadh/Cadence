@@ -1325,6 +1325,12 @@ export async function analyzeAndLearnUserStyle(
   });
 }
 
+export interface StructuredInboxSummary {
+  from: string;
+  keyPoints: string[];
+  actionNeeded: string[];
+}
+
 export interface GenerateInboxSummaryParams {
   platformLabel: string;
   sender: string;
@@ -1336,20 +1342,208 @@ export interface GenerateInboxSummaryParams {
   model?: string;
 }
 
+export interface GeneratedInboxSummaryOutput {
+  structured: StructuredInboxSummary;
+  plainText: string;
+}
+
+function cleanBulletLine(raw: string): string {
+  return String(raw || '')
+    .replace(/^\s*(?:[-*•▪▸►–—]|\d+[.)]|📌|⚡)\s*/u, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
+export function sanitizeStructuredInboxSummary(
+  raw: unknown,
+  fallbackSender = 'Client'
+): StructuredInboxSummary | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+
+  const from =
+    typeof rec.from === 'string' && rec.from.trim()
+      ? rec.from.trim().slice(0, 140)
+      : fallbackSender.trim() || 'Client';
+
+  const rawKeyPoints = Array.isArray(rec.keyPoints)
+    ? rec.keyPoints
+    : Array.isArray(rec.key_points)
+      ? rec.key_points
+      : [];
+  const rawActionNeeded = Array.isArray(rec.actionNeeded)
+    ? rec.actionNeeded
+    : Array.isArray(rec.action_needed)
+      ? rec.action_needed
+      : [];
+
+  const keyPoints = rawKeyPoints
+    .map((item) => (typeof item === 'string' ? cleanBulletLine(item) : ''))
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const actionNeeded = rawActionNeeded
+    .map((item) => (typeof item === 'string' ? cleanBulletLine(item) : ''))
+    .filter(Boolean)
+    .slice(0, 2);
+
+  if (keyPoints.length === 0 && actionNeeded.length === 0) {
+    return null;
+  }
+
+  return {
+    from,
+    keyPoints,
+    actionNeeded,
+  };
+}
+
+export function parseStructuredInboxSummary(
+  rawText: string,
+  fallbackSender: string
+): StructuredInboxSummary {
+  const cleaned = String(rawText || '')
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  // 1. Primary path: parse JSON object returned by Gemini
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]) as unknown;
+      const sanitized = sanitizeStructuredInboxSummary(parsed, fallbackSender);
+      if (sanitized && sanitized.keyPoints.length > 0) {
+        return {
+          ...sanitized,
+          actionNeeded:
+            sanitized.actionNeeded.length > 0
+              ? sanitized.actionNeeded
+              : ['মেসেজটি দেখে প্রয়োজন অনুযায়ী reply দিন।'],
+        };
+      }
+    } catch {
+      // Fall through to resilient line-based fallback
+    }
+  }
+
+  // 2. Resilient fallback: split lines/sentences into clean scannable bullets (never a dense paragraph)
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const keyPoints: string[] = [];
+  const actionNeeded: string[] = [];
+  let inActionSection = false;
+
+  for (const line of lines) {
+    if (/^(?:⚡|করণীয়|action\s*needed|next\s*step)/i.test(line)) {
+      inActionSection = true;
+      const inline = cleanBulletLine(
+        line.replace(/^(?:⚡\s*)?(?:করণীয়|action\s*needed|next\s*step)\s*(?:\([^)]*\))?\s*[:：-]?\s*/i, '')
+      );
+      if (inline.length >= 4) actionNeeded.push(inline);
+      continue;
+    }
+    if (/^(?:📌|মূল\s*বিষয়|key\s*points|from\s*:)/i.test(line)) {
+      inActionSection = false;
+      continue;
+    }
+
+    const bullet = cleanBulletLine(line);
+    if (!bullet) continue;
+    if (inActionSection || /(?:action|করণীয়|reply|উত্তর|পাঠাতে|আপডেট\s*করতে|দরকার)/i.test(bullet)) {
+      if (actionNeeded.length < 2) {
+        actionNeeded.push(bullet);
+        continue;
+      }
+    }
+    if (keyPoints.length < 4) {
+      keyPoints.push(bullet);
+    }
+  }
+
+  if (keyPoints.length === 0 && cleaned) {
+    const sentences = cleaned
+      .split(/(?<=[.!?।])\s+/)
+      .map(cleanBulletLine)
+      .filter(Boolean);
+    keyPoints.push(...sentences.slice(0, 3));
+  }
+
+  return {
+    from: fallbackSender.trim() || 'Client',
+    keyPoints:
+      keyPoints.length > 0
+        ? keyPoints.slice(0, 4)
+        : ['নতুন ক্লায়েন্ট মেসেজ এসেছে — বিস্তারিত দেখে নিন।'],
+    actionNeeded:
+      actionNeeded.length > 0
+        ? actionNeeded.slice(0, 2)
+        : ['মেসেজটি যাচাই করে দ্রুত confirmation reply দিন।'],
+  };
+}
+
+export function formatStructuredSummaryPlainText(structured: StructuredInboxSummary): string {
+  const parts: string[] = [`From: ${structured.from}`];
+  if (structured.keyPoints.length > 0) {
+    parts.push('📌 মূল বিষয় (Key Points):');
+    for (const kp of structured.keyPoints) {
+      parts.push(`• ${kp}`);
+    }
+  }
+  if (structured.actionNeeded.length > 0) {
+    parts.push('⚡ করণীয় (Action Needed):');
+    for (const act of structured.actionNeeded) {
+      parts.push(`• ${act}`);
+    }
+  }
+  return parts.join('\n');
+}
+
+export function coerceStructuredSummary(
+  summaryText: string,
+  structured: StructuredInboxSummary | undefined,
+  fallbackSender: string
+): StructuredInboxSummary {
+  const valid = sanitizeStructuredInboxSummary(structured, fallbackSender);
+  if (valid) {
+    return {
+      ...valid,
+      actionNeeded:
+        valid.actionNeeded.length > 0
+          ? valid.actionNeeded
+          : ['মেসেজটি দেখে প্রয়োজন অনুযায়ী reply দিন।'],
+    };
+  }
+  return parseStructuredInboxSummary(summaryText, fallbackSender);
+}
+
 /**
- * Generates a crisp 2–3 line Bengali + English mixed summary of an incoming
+ * Generates a structured, scannable Bengali + English mixed summary (JSON) of an incoming
  * Gmail, Zoho Mail, Fiverr, or Upwork message without drafting a full reply yet.
  */
 export async function generateInboxSummaryBengaliEnglish(
   params: GenerateInboxSummaryParams
-): Promise<string> {
+): Promise<GeneratedInboxSummaryOutput> {
+  const fallbackSender = params.clientName || params.sender || 'Client';
+
   const systemInstruction = [
     'You are a personal inbox assistant for a solo CAD/BIM & Engineering freelancer.',
-    'Summarize the incoming client email or message in natural, easy-to-read Bengali + English mixed language (Bangla sentences written in Bengali script, keeping technical CAD/BIM/Revit/AutoCAD/MEP/project terms, file types, deadlines, prices, and names in English).',
-    'STRICT OUTPUT RULES:',
-    '- Write ONLY 2 to 3 crisp, plain lines (no markdown headers, no code fences, no long paragraphs, no email reply draft).',
-    '- Clearly cover three things: (a) কে মেসেজ পাঠিয়েছেন (who sent it), (b) তারা কী চাচ্ছেন বা কী project update দিচ্ছেন (what they are asking/updating, keeping technical CAD/BIM/project terms in English), and (c) রিপ্লাই বা কোনো action লাগবে কি না (whether a reply or action is needed, e.g. "Action: দ্রুত reply দেওয়া দরকার" or "FYI only, এখনই reply না দিলেও চলবে").',
-    '- Do NOT write a reply draft. Only summarize the incoming message.',
+    'Analyze the incoming client email or message and return ONLY a valid JSON object (no markdown fences, no commentary, NEVER a dense paragraph).',
+    'Required JSON schema:',
+    '{',
+    '  "from": "Sender Name",',
+    '  "keyPoints": ["short scannable bullet 1", "short scannable bullet 2"],',
+    '  "actionNeeded": ["crisp next step 1"]',
+    '}',
+    'STRICT FORMATTING RULES:',
+    '- Write natural, easy-to-read Bengali + English mix (Bangla sentences in Bengali script, keeping technical BIM/CAD/Revit/AutoCAD/Navisworks/MEP terms, floor levels, clash/item numbers, file formats, prices, and deadlines in English).',
+    '- "keyPoints": 2 to 4 short, scannable bullets (max ~18-22 words each) highlighting specific levels, clash/item numbers, scope updates, deadlines, or client questions.',
+    '- "actionNeeded": 1 to 2 crisp bullets stating the exact next step (e.g., Revit model update needed, NWC/DWG file requested, confirmation reply required, or FYI only — no reply needed).',
+    '- Do NOT write a full email reply draft. Return ONLY the valid JSON object.',
   ].join('\n');
 
   const contextLines = [
@@ -1358,8 +1552,8 @@ export async function generateInboxSummaryBengaliEnglish(
     params.clientName ? `Matched Client: ${params.clientName}` : '',
     params.projectName ? `Matched Project: ${params.projectName}` : '',
     params.subject && params.subject !== '(No subject)' ? `Subject: ${params.subject}` : '',
-    `Incoming Message Snippet:\n"""\n${(params.messageBody || params.subject || '').trim().slice(0, 2200)}\n"""`,
-    'Write the crisp 2–3 line Bengali + English mixed summary now.',
+    `Incoming Message:\n"""\n${(params.messageBody || params.subject || '').trim().slice(0, 3200)}\n"""`,
+    'Return ONLY the JSON object matching {"from", "keyPoints", "actionNeeded"}.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -1370,8 +1564,11 @@ export async function generateInboxSummaryBengaliEnglish(
     model: params.model || getStoredGeminiModel() || DEFAULT_GEMINI_EMAIL_MODEL,
   });
 
-  return raw
-    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, '').replace(/```/g, ''))
-    .trim();
+  const structured = parseStructuredInboxSummary(raw, fallbackSender);
+  return {
+    structured,
+    plainText: formatStructuredSummaryPlainText(structured),
+  };
 }
+
 

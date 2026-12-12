@@ -2,18 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
-  ExternalLink,
-  FolderKanban,
   Globe,
   Inbox,
   KeyRound,
   Loader2,
-  Mail,
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Trash2,
-  User,
   X,
 } from 'lucide-react';
 import { useAgentInbox } from '../context/AgentInboxContext';
@@ -24,6 +19,7 @@ import {
   type AgentPlatform,
 } from '../lib/agentInboxService';
 import { getStoredGeminiApiKey, getStoredGeminiModel } from '../lib/geminiEmailService';
+import { StructuredSummaryCard } from './StructuredSummaryCard';
 
 interface AgentInboxDrawerProps {
   onOpenSettings: () => void;
@@ -143,7 +139,7 @@ export function AgentInboxDrawer({ onOpenSettings, onReadyReply }: AgentInboxDra
                 )}
               </div>
               <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
-                Bengali + English instant summaries ({selectedModel} · 4.5s queue)
+                Structured Bengali + English summaries ({selectedModel} · 4.5s queue)
               </p>
             </div>
           </div>
@@ -288,7 +284,7 @@ export function AgentInboxDrawer({ onOpenSettings, onReadyReply }: AgentInboxDra
               <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-300/80 dark:border-amber-500/30 flex items-center justify-between gap-3 text-[12.5px] text-amber-800 dark:text-amber-200">
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <KeyRound className="w-4 h-4 shrink-0" />
-                  <span>Add your Google AI Studio API Key to enable instant Bengali-English summaries.</span>
+                  <span>Add your Google AI Studio API Key to enable structured Bengali-English summaries.</span>
                 </span>
                 <button
                   type="button"
@@ -332,8 +328,8 @@ export function AgentInboxDrawer({ onOpenSettings, onReadyReply }: AgentInboxDra
           </div>
         )}
 
-        {/* Summary Cards List */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        {/* Structured Summary Cards List */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
           {filteredSummaries.length === 0 ? (
             <div className="py-12 px-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-white/[0.1] bg-slate-50/60 dark:bg-white/[0.02] space-y-3">
               <div className="w-10 h-10 rounded-xl bg-slate-200/70 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
@@ -348,7 +344,7 @@ export function AgentInboxDrawer({ onOpenSettings, onReadyReply }: AgentInboxDra
                 <p className="text-[12.5px] text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
                   {isDesktopHubAvailable
                     ? 'Sign into Gmail, Zoho Mail, Fiverr, or Upwork once inside Inbox Browser Hub, then click "Check All Inboxes". Promotional emails and newsletters are ignored automatically.'
-                    : 'Launch the Cadence desktop app to monitor Gmail, Zoho Mail, Fiverr, and Upwork with instant Bengali-English summaries.'}
+                    : 'Launch the Cadence desktop app to monitor Gmail, Zoho Mail, Fiverr, and Upwork with structured Bengali-English summaries.'}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-1">
@@ -380,165 +376,84 @@ export function AgentInboxDrawer({ onOpenSettings, onReadyReply }: AgentInboxDra
               return (
                 <article
                   key={item.id}
-                  className={`rounded-xl border bg-white dark:bg-[#141824] transition-colors overflow-hidden ${
+                  className={`space-y-2 rounded-2xl p-2.5 border transition-colors ${
                     isHighlighted
-                      ? 'border-blue-500 ring-1 ring-blue-500/30'
-                      : 'border-slate-200/90 dark:border-white/[0.08]'
+                      ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-500/[0.06] ring-1 ring-blue-500/30'
+                      : 'border-slate-200/80 dark:border-white/[0.07] bg-slate-50/60 dark:bg-white/[0.02]'
                   }`}
                 >
-                  {/* Card Top Meta: Source Pill + Sender + Matched Workspace Context */}
-                  <div className="px-4 py-3 border-b border-slate-100 dark:border-white/[0.06] space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span
-                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11.5px] font-semibold shrink-0 ${plat.pillClass}`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${plat.dotClass}`} />
-                          <span>{plat.label}</span>
-                        </span>
-
-                        <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {item.sender}
-                        </span>
-                        {item.senderEmail && (
-                          <span className="text-[12px] text-slate-400 truncate max-w-[200px]">
-                            {item.senderEmail}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        {item.status === 'routed' && (
-                          <span className="text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
-                            Opened in Reply
-                          </span>
-                        )}
-                        <span className="text-[11.5px] text-slate-400 tabular-nums whitespace-nowrap">
-                          {formatDetectedTime(item.detectedAt)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeSummary(item.id)}
-                          title="Dismiss summary"
-                          aria-label={`Dismiss summary from ${item.sender}`}
-                          className="p-1 text-slate-400 hover:text-red-500 rounded transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                  {/* Platform Source Pill + Subject + Timestamp */}
+                  <div className="px-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11.5px] font-semibold shrink-0 ${plat.pillClass}`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${plat.dotClass}`} />
+                        <span>{plat.label}</span>
+                      </span>
+                      <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        {item.subject}
+                      </span>
                     </div>
 
-                    {/* Matched Client / Project Tags */}
-                    {(item.matchedClientName || item.matchedProjectName) && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                        {item.matchedClientName && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200">
-                            <User className="w-3 h-3 text-slate-400" />
-                            <span>{item.matchedClientName}</span>
-                          </span>
-                        )}
-                        {item.matchedProjectName && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-                            <FolderKanban className="w-3 h-3 text-blue-500 dark:text-blue-400" />
-                            <span>{item.matchedProjectName}</span>
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Original Subject & Expandable Raw Message */}
-                    <div className="pt-0.5">
-                      <p className="text-[13px] font-medium text-slate-800 dark:text-slate-200 leading-snug">
-                        {item.subject}
-                      </p>
-                      {(item.preview || item.messageBody) && (
-                        <div className="mt-1">
-                          <p
-                            className={`text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed whitespace-pre-wrap ${
-                              isBodyExpanded ? '' : 'line-clamp-1'
-                            }`}
-                          >
-                            {isBodyExpanded
-                              ? item.messageBody || item.preview
-                              : item.preview || item.messageBody}
-                          </p>
-                          {(item.messageBody || '').length > 90 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedBodies((prev) => ({
-                                  ...prev,
-                                  [item.id]: !prev[item.id],
-                                }))
-                              }
-                              className="mt-1 inline-flex items-center gap-1 text-[11.5px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                            >
-                              {isBodyExpanded ? (
-                                <>
-                                  <ChevronUp className="w-3 h-3" />
-                                  <span>Hide original message</span>
-                                </>
-                              ) : (
-                                <>
-                                  <ChevronDown className="w-3 h-3" />
-                                  <span>View original message</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {item.status === 'routed' && (
+                        <span className="text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
+                          Opened in Reply
+                        </span>
                       )}
+                      <span className="text-[11.5px] text-slate-400 tabular-nums whitespace-nowrap">
+                        {formatDetectedTime(item.detectedAt)}
+                      </span>
                     </div>
                   </div>
 
-                  {/* Step 1: Bengali + English Mixed Summary & Step 2 Ready Reply Routing */}
-                  <div className="p-4 space-y-3 bg-slate-50/50 dark:bg-[#0D1018]">
-                    <div className="rounded-lg border border-blue-500/20 bg-blue-50/60 dark:bg-blue-500/[0.06] px-3.5 py-2.5 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                          <Sparkles className="w-3 h-3" />
-                          <span>Summary (Bengali + English)</span>
-                        </span>
-                        <span className="text-[11px] font-mono text-slate-400">
-                          {item.modelUsed}
-                        </span>
-                      </div>
-                      <p className="text-[13.5px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">
-                        {item.summary}
-                      </p>
-                    </div>
+                  {/* Structured Scannable Bengali + English Card */}
+                  <StructuredSummaryCard
+                    sender={item.sender}
+                    senderEmail={item.senderEmail}
+                    matchedClientName={item.matchedClientName}
+                    matchedProjectName={item.matchedProjectName}
+                    summaryText={item.summary}
+                    structuredSummary={item.structuredSummary}
+                    modelUsed={item.modelUsed}
+                    onReadyReply={() => onReadyReply(item)}
+                    onDismiss={() => removeSummary(item.id)}
+                    onOpenThread={() => focusSummaryInHub(item)}
+                  />
 
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onReadyReply(item)}
-                          className="h-8 px-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          <Mail className="w-3.5 h-3.5 shrink-0" />
-                          <span>Ready Reply</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => focusSummaryInHub(item)}
-                          className="h-8 px-2.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#171C2A] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-white/[0.12] rounded-lg transition-colors whitespace-nowrap"
-                          title={`Open this thread directly inside ${plat.label}`}
-                        >
-                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          <span>Open Thread</span>
-                        </button>
-                      </div>
-
+                  {/* Optional Expandable Original Raw Message */}
+                  {(item.messageBody || item.preview) && (
+                    <div className="px-1.5">
                       <button
                         type="button"
-                        onClick={() => removeSummary(item.id)}
-                        className="h-8 px-2.5 text-[12.5px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] rounded-lg transition-colors"
+                        onClick={() =>
+                          setExpandedBodies((prev) => ({
+                            ...prev,
+                            [item.id]: !prev[item.id],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-[11.5px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                       >
-                        Dismiss
+                        {isBodyExpanded ? (
+                          <>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                            <span>Hide original message</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            <span>View original message</span>
+                          </>
+                        )}
                       </button>
+                      {isBodyExpanded && (
+                        <p className="mt-1.5 p-3 rounded-lg bg-white dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">
+                          {item.messageBody || item.preview}
+                        </p>
+                      )}
                     </div>
-                  </div>
+                  )}
                 </article>
               );
             })
