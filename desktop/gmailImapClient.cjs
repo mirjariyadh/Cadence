@@ -1,0 +1,947 @@
+const fs = require('fs');
+const path = require('path');
+const tls = require('tls');
+
+const GMAIL_IMAP_HOST = 'imap.gmail.com';
+const GMAIL_IMAP_PORT = 993;
+const IMAP_SOCKET_TIMEOUT_MS = 20000;
+const CREDENTIALS_FILENAME = 'gmail-imap-credentials.json';
+const MAX_MESSAGE_FETCH_BYTES = 262144; // 256 KB cap so large CAD/Revit attachments never stall reading
+const MAX_SCAN_FETCH_BYTES = 24576; // 24 KB cap for fast unread scanning
+
+function normalizeEmail(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/[\r\n\0]/g, '')
+    .slice(0, 200);
+}
+
+function normalizeAppPassword(raw) {
+  return String(raw || '')
+    .replace(/[\r\n\0]/g, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .slice(0, 64);
+}
+
+function isValidEmailAddress(email) {
+  return /^[^\s@"'<>]+@[^\s@"'<>]+\.[^\s@"'<>]+$/.test(email);
+}
+
+function escapeImapQuoted(value) {
+  return String(value || '')
+    .replace(/[\r\n\0]/g, '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+}
+
+function decodeHtmlEntities(input) {
+  if (!input) return '';
+  return String(input)
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'");
+}
+
+function htmlToPlainText(html) {
+  if (!html) return '';
+  let text = String(html);
+  text = text.replace(/<head[\s\S]*?<\/head>/gi, ' ');
+  text = text.replace(/<style[\s\S]*?<\/style>/gi, ' ');
+  text = text.replace(/<script[\s\S]*?<\/script>/gi, ' ');
+  text = text.replace(/<!--[\s\S]*?-->/g, ' ');
+  text = text.replace(/<br\s*\/?>/gi, '\n');
+  text = text.replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote|section|article)>/gi, '\n');
+  text = text.replace(/<li[^>]*>/gi, '• ');
+  text = text.replace(/<[^>]+>/g, '');
+  text = decodeHtmlEntities(text);
+  text = text
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return text;
+}
+
+function decodeQuotedPrintableToBuffer(str) {
+  const cleaned = String(str || '').replace(/=\r?\n/g, '');
+  const bytes = [];
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (ch === '=' && i + 2 < cleaned.length && /^[0-9a-fA-F]{2}$/.test(cleaned.slice(i + 1, i + 3))) {
+      bytes.push(parseInt(cleaned.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      const code = cleaned.charCodeAt(i);
+      bytes.push(code & 0xff);
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function decodeBufferWithCharset(buf, charset) {
+  const cs = String(charset || 'utf-8').toLowerCase().trim();
+  if (cs === 'latin1' || cs === 'iso-8859-1' || cs === 'windows-1252') {
+    return buf.toString('latin1');
+  }
+  return buf.toString('utf8');
+}
+
+function decodeMimeWords(input) {
+  if (!input) return '';
+  // Unfold adjacent encoded words separated only by whitespace per RFC 2047
+  const unfolded = String(input)
+    .replace(/\r?\n[ \t]+/g, ' ')
+    .replace(/\?=\s+=\?/g, '?==?');
+
+  return unfolded.replace(/=\?([^?]+)\?([bqBQ])\?([^?]*)\?=/g, (_match, charset, enc, text) => {
+    try {
+      const mode = String(enc).toUpperCase();
+      if (mode === 'B') {
+        const buf = Buffer.from(String(text).replace(/\s+/g, ''), 'base64');
+        return decodeBufferWithCharset(buf, charset);
+      }
+      if (mode === 'Q') {
+        const qp = String(text).replace(/_/g, ' ');
+        const buf = decodeQuotedPrintableToBuffer(qp);
+        return decodeBufferWithCharset(buf, charset);
+      }
+    } catch {
+      // Keep original text on malformed header
+    }
+    return text;
+  });
+}
+
+function parseHeadersBlock(headerText) {
+  const headers = {};
+  const lines = String(headerText || '').split(/\r?\n/);
+  let currentKey = '';
+  for (const line of lines) {
+    if (/^[ \t]/.test(line) && currentKey) {
+      headers[currentKey] += ' ' + line.trim();
+      continue;
+    }
+    const colonIdx = line.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const key = line.slice(0, colonIdx).trim().toLowerCase();
+    const val = line.slice(colonIdx + 1).trim();
+    if (!key) continue;
+    currentKey = key;
+    if (headers[key]) {
+      headers[key] += ', ' + val;
+    } else {
+      headers[key] = val;
+    }
+  }
+  return headers;
+}
+
+function parseFromAddress(rawFrom) {
+  const decoded = decodeMimeWords(rawFrom || '').trim();
+  if (!decoded) {
+    return { name: 'Unknown Sender', email: '' };
+  }
+
+  const angleMatch = decoded.match(/^(.*?)\s*<([^<>\s]+@[^<>\s]+)>/);
+  if (angleMatch) {
+    const rawName = angleMatch[1].trim().replace(/^["']+|["']+$/g, '').trim();
+    const email = angleMatch[2].trim().toLowerCase();
+    return {
+      name: rawName || email.split('@')[0] || email,
+      email,
+    };
+  }
+
+  const emailOnly = decoded.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+  if (emailOnly) {
+    const email = emailOnly[1].toLowerCase();
+    const cleanedName = decoded.replace(emailOnly[0], '').replace(/[()"'<>]/g, '').trim();
+    return {
+      name: cleanedName || email.split('@')[0] || email,
+      email,
+    };
+  }
+
+  return {
+    name: decoded.replace(/^["']+|["']+$/g, '').trim() || 'Unknown Sender',
+    email: '',
+  };
+}
+
+function extractCharset(contentType) {
+  const m = String(contentType || '').match(/charset\s*=\s*"?([^";\s]+)"?/i);
+  return m ? m[1].trim() : 'utf-8';
+}
+
+function extractBoundary(contentType) {
+  const m = String(contentType || '').match(/boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i);
+  return m ? (m[1] || m[2] || '').trim() : '';
+}
+
+function decodeMimePartBody(bodyText, transferEncoding, charset) {
+  const enc = String(transferEncoding || '').toLowerCase().trim();
+  if (enc === 'base64') {
+    try {
+      const cleaned = String(bodyText || '').replace(/[^A-Za-z0-9+/=]/g, '');
+      const buf = Buffer.from(cleaned, 'base64');
+      return decodeBufferWithCharset(buf, charset);
+    } catch {
+      return String(bodyText || '');
+    }
+  }
+  if (enc === 'quoted-printable') {
+    try {
+      const buf = decodeQuotedPrintableToBuffer(bodyText);
+      return decodeBufferWithCharset(buf, charset);
+    } catch {
+      return String(bodyText || '');
+    }
+  }
+  return String(bodyText || '');
+}
+
+function collectTextFromMimeEntity(rawEntity, depth = 0) {
+  if (!rawEntity || depth > 5) {
+    return { plain: '', html: '' };
+  }
+
+  const sepMatch = rawEntity.match(/\r?\n\r?\n/);
+  const headerPart = sepMatch ? rawEntity.slice(0, sepMatch.index) : '';
+  const bodyPart = sepMatch ? rawEntity.slice(sepMatch.index + sepMatch[0].length) : rawEntity;
+  const headers = parseHeadersBlock(headerPart);
+
+  const contentType = String(headers['content-type'] || 'text/plain; charset=utf-8');
+  const contentTypeLower = contentType.toLowerCase();
+  const disposition = String(headers['content-disposition'] || '').toLowerCase();
+
+  if (disposition.includes('attachment')) {
+    return { plain: '', html: '' };
+  }
+
+  if (contentTypeLower.startsWith('multipart/')) {
+    const boundary = extractBoundary(contentType);
+    if (!boundary) {
+      return { plain: '', html: '' };
+    }
+    const delimiter = `--${boundary}`;
+    const chunks = bodyPart.split(delimiter);
+    let plain = '';
+    let html = '';
+
+    for (let i = 1; i < chunks.length; i += 1) {
+      let chunk = chunks[i];
+      if (!chunk || chunk.startsWith('--')) continue;
+      chunk = chunk.replace(/^\r?\n/, '').replace(/\r?\n$/, '');
+      if (!chunk.trim()) continue;
+      const sub = collectTextFromMimeEntity(chunk, depth + 1);
+      if (sub.plain && !plain) plain = sub.plain;
+      if (sub.html && !html) html = sub.html;
+      if (plain && html) break;
+    }
+    return { plain, html };
+  }
+
+  const charset = extractCharset(contentType);
+  const transferEncoding = headers['content-transfer-encoding'] || '';
+  const decoded = decodeMimePartBody(bodyPart, transferEncoding, charset);
+
+  if (contentTypeLower.includes('text/html')) {
+    return { plain: '', html: decoded };
+  }
+  if (contentTypeLower.includes('text/plain') || !headers['content-type']) {
+    return { plain: decoded, html: '' };
+  }
+
+  return { plain: '', html: '' };
+}
+
+function parseRawMimeMessage(rawMessage) {
+  const sepMatch = String(rawMessage || '').match(/\r?\n\r?\n/);
+  const headerPart = sepMatch ? rawMessage.slice(0, sepMatch.index) : rawMessage;
+  const headers = parseHeadersBlock(headerPart);
+
+  const from = parseFromAddress(headers.from || '');
+  const to = decodeMimeWords(headers.to || '').trim();
+  const subject = decodeMimeWords(headers.subject || '').trim() || '(No subject)';
+  const dateHeader = (headers.date || '').trim();
+  const messageId = (headers['message-id'] || '').trim();
+
+  const extracted = collectTextFromMimeEntity(rawMessage, 0);
+  let bodyText = '';
+  if (extracted.plain && extracted.plain.trim()) {
+    bodyText = extracted.plain
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  } else if (extracted.html && extracted.html.trim()) {
+    bodyText = htmlToPlainText(extracted.html);
+  }
+
+  // Fallback if body was truncated before a closing MIME boundary
+  if (!bodyText && sepMatch) {
+    const rawBody = rawMessage.slice(sepMatch.index + sepMatch[0].length).trim();
+    if (rawBody) {
+      const stripped = rawBody
+        .replace(/--[^\r\n]+/g, '\n')
+        .replace(/^Content-[^\r\n]+$/gim, '')
+        .trim();
+      bodyText = /<[a-z][\s\S]*>/i.test(stripped) ? htmlToPlainText(stripped) : stripped;
+    }
+  }
+
+  bodyText = bodyText.slice(0, 12000);
+  const preview = bodyText.replace(/\s+/g, ' ').trim().slice(0, 260);
+
+  let dateIso = '';
+  if (dateHeader) {
+    const parsedDate = new Date(dateHeader);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      dateIso = parsedDate.toISOString();
+    }
+  }
+
+  return {
+    sender: from.name,
+    senderEmail: from.email,
+    to,
+    subject,
+    date: dateIso || dateHeader,
+    messageId,
+    preview,
+    bodyText,
+  };
+}
+
+/**
+ * Minimal, literal-safe RFC 3501 IMAP over TLS client for imap.gmail.com:993.
+ * Handles byte-exact IMAP literals `{N}\r\n<N bytes>` so binary/UTF-8 messages never corrupt framing.
+ */
+class GmailImapSession {
+  constructor() {
+    this.socket = null;
+    this.buffer = Buffer.alloc(0);
+    this.tagSeq = 0;
+    this.activeCommand = null;
+    this.greetingResolve = null;
+    this.greetingReject = null;
+    this.currentLineParts = [];
+    this.currentLiterals = [];
+    this.expectedLiteralBytes = 0;
+    this.closed = false;
+  }
+
+  connect() {
+    return new Promise((resolve, reject) => {
+      this.greetingResolve = resolve;
+      this.greetingReject = reject;
+
+      const socket = tls.connect({
+        host: GMAIL_IMAP_HOST,
+        port: GMAIL_IMAP_PORT,
+        servername: GMAIL_IMAP_HOST,
+        rejectUnauthorized: true,
+        minVersion: 'TLSv1.2',
+      });
+
+      this.socket = socket;
+      socket.setTimeout(IMAP_SOCKET_TIMEOUT_MS);
+
+      socket.on('data', (chunk) => {
+        this._onData(chunk);
+      });
+
+      socket.on('timeout', () => {
+        this._failAll(new Error('Gmail IMAP connection timed out. Check your internet connection.'));
+        socket.destroy();
+      });
+
+      socket.on('error', (err) => {
+        this._failAll(
+          new Error(err && err.message ? `Gmail IMAP error: ${err.message}` : 'Gmail IMAP connection failed.')
+        );
+      });
+
+      socket.on('close', () => {
+        this.closed = true;
+        this._failAll(new Error('Gmail IMAP connection closed unexpectedly.'));
+      });
+    });
+  }
+
+  _failAll(err) {
+    if (this.greetingReject) {
+      const rej = this.greetingReject;
+      this.greetingResolve = null;
+      this.greetingReject = null;
+      rej(err);
+    }
+    if (this.activeCommand) {
+      const cmd = this.activeCommand;
+      this.activeCommand = null;
+      cmd.reject(err);
+    }
+  }
+
+  _onData(chunk) {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    this._processBuffer();
+  }
+
+  _processBuffer() {
+    while (this.buffer.length > 0) {
+      if (this.expectedLiteralBytes > 0) {
+        if (this.buffer.length < this.expectedLiteralBytes) {
+          return;
+        }
+        const literalBuf = this.buffer.subarray(0, this.expectedLiteralBytes);
+        this.buffer = this.buffer.subarray(this.expectedLiteralBytes);
+        this.expectedLiteralBytes = 0;
+        this.currentLiterals.push(literalBuf);
+        continue;
+      }
+
+      const crlfIdx = this.buffer.indexOf('\r\n');
+      if (crlfIdx === -1) {
+        return;
+      }
+
+      const lineStr = this.buffer.subarray(0, crlfIdx).toString('utf8');
+      this.buffer = this.buffer.subarray(crlfIdx + 2);
+      this.currentLineParts.push(lineStr);
+
+      const literalMatch = lineStr.match(/\{(\d+)\}$/);
+      if (literalMatch) {
+        const size = parseInt(literalMatch[1], 10);
+        if (!Number.isFinite(size) || size < 0 || size > 2 * 1024 * 1024) {
+          this._failAll(new Error('Gmail IMAP response exceeded safe size limit.'));
+          if (this.socket) this.socket.destroy();
+          return;
+        }
+        this.expectedLiteralBytes = size;
+        if (this.expectedLiteralBytes > 0) {
+          continue;
+        }
+      }
+
+      const fullHeaderLine = this.currentLineParts.join('\r\n');
+      const literals = this.currentLiterals;
+      this.currentLineParts = [];
+      this.currentLiterals = [];
+
+      this._handleLogicalResponse({ line: fullHeaderLine, literals });
+    }
+  }
+
+  _handleLogicalResponse(resp) {
+    const firstLine = resp.line.split('\r\n')[0] || '';
+
+    if (this.greetingResolve) {
+      if (firstLine.startsWith('* OK')) {
+        const res = this.greetingResolve;
+        this.greetingResolve = null;
+        this.greetingReject = null;
+        res(firstLine);
+        return;
+      }
+      if (firstLine.startsWith('* BYE') || firstLine.startsWith('* NO')) {
+        const rej = this.greetingReject;
+        this.greetingResolve = null;
+        this.greetingReject = null;
+        rej(new Error(`Gmail IMAP refused connection: ${firstLine}`));
+        return;
+      }
+      return;
+    }
+
+    if (!this.activeCommand) return;
+
+    const { tag } = this.activeCommand;
+    if (firstLine.startsWith(`${tag} `)) {
+      const rest = firstLine.slice(tag.length + 1);
+      const cmd = this.activeCommand;
+      this.activeCommand = null;
+
+      if (rest.startsWith('OK')) {
+        cmd.resolve({ status: 'OK', text: rest, responses: cmd.responses });
+      } else {
+        cmd.reject(new Error(rest || 'Gmail IMAP command failed.'));
+      }
+      return;
+    }
+
+    this.activeCommand.responses.push(resp);
+  }
+
+  sendCommand(commandStr) {
+    if (!this.socket || this.closed) {
+      return Promise.reject(new Error('Gmail IMAP socket is not connected.'));
+    }
+    this.tagSeq += 1;
+    const tag = `A${String(this.tagSeq).padStart(4, '0')}`;
+
+    return new Promise((resolve, reject) => {
+      this.activeCommand = {
+        tag,
+        resolve,
+        reject,
+        responses: [],
+      };
+      this.socket.write(`${tag} ${commandStr}\r\n`, 'utf8');
+    });
+  }
+
+  async login(email, appPassword) {
+    const safeEmail = escapeImapQuoted(email);
+    const safePass = escapeImapQuoted(appPassword);
+    try {
+      await this.sendCommand(`LOGIN "${safeEmail}" "${safePass}"`);
+    } catch (err) {
+      const msg = err && err.message ? String(err.message) : '';
+      if (/AUTHENTICATIONFAILED|Invalid credentials|Application-specific password|WebLoginRequired/i.test(msg)) {
+        throw new Error(
+          'Gmail rejected the email or App Password. Make sure 2-Step Verification is enabled and you entered a 16-character Google App Password (not your normal password).'
+        );
+      }
+      throw new Error(msg || 'Gmail IMAP login failed.');
+    }
+  }
+
+  async close() {
+    if (!this.socket || this.closed) return;
+    try {
+      await Promise.race([
+        this.sendCommand('LOGOUT'),
+        new Promise((r) => setTimeout(r, 1500)),
+      ]);
+    } catch {
+      // Ignore logout errors
+    } finally {
+      try {
+        this.socket.end();
+        this.socket.destroy();
+      } catch {
+        // Ignore close errors
+      }
+      this.closed = true;
+    }
+  }
+}
+
+function parseFetchResponseMeta(resp) {
+  const firstLine = resp.line.split('\r\n')[0] || '';
+  const uidMatch = firstLine.match(/\bUID\s+(\d+)/i);
+  const uid = uidMatch ? parseInt(uidMatch[1], 10) : 0;
+
+  const flagsMatch = firstLine.match(/\bFLAGS\s+\(([^)]*)\)/i);
+  const flagsStr = flagsMatch ? flagsMatch[1] : '';
+  const isUnread = !/\\Seen\b/i.test(flagsStr);
+
+  const internalDateMatch = firstLine.match(/\bINTERNALDATE\s+"([^"]+)"/i);
+  const internalDate = internalDateMatch ? internalDateMatch[1] : '';
+
+  const rawBuf =
+    Array.isArray(resp.literals) && resp.literals.length > 0
+      ? Buffer.concat(resp.literals)
+      : Buffer.alloc(0);
+  const rawText = rawBuf.toString('utf8');
+
+  return {
+    uid,
+    isUnread,
+    internalDate,
+    rawText,
+  };
+}
+
+function createGmailImapClient({ app, safeStorage }) {
+  function getCredentialsPath() {
+    return path.join(app.getPath('userData'), CREDENTIALS_FILENAME);
+  }
+
+  function readStoredCredentials() {
+    const filePath = getCredentialsPath();
+    if (!fs.existsSync(filePath)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      const email = normalizeEmail(parsed.email);
+      if (!email || !isValidEmailAddress(email)) return null;
+
+      if (!parsed.encryptedPassword || !safeStorage || !safeStorage.isEncryptionAvailable()) {
+        return null;
+      }
+      const cipherBuf = Buffer.from(String(parsed.encryptedPassword), 'base64');
+      const appPassword = normalizeAppPassword(safeStorage.decryptString(cipherBuf));
+      if (!appPassword) return null;
+      return { email, appPassword, encrypted: true };
+    } catch {
+      return null;
+    }
+  }
+
+  function getConfig() {
+    const creds = readStoredCredentials();
+    return {
+      configured: Boolean(creds),
+      email: creds ? creds.email : '',
+      encrypted: creds ? creds.encrypted : Boolean(safeStorage && safeStorage.isEncryptionAvailable()),
+    };
+  }
+
+  async function withAuthenticatedSession(creds, fn) {
+    const imap = new GmailImapSession();
+    try {
+      await imap.connect();
+      await imap.login(creds.email, creds.appPassword);
+      return await fn(imap);
+    } finally {
+      await imap.close();
+    }
+  }
+
+  async function saveConfig({ email, appPassword } = {}) {
+    const cleanEmail = normalizeEmail(email);
+    const cleanPass = normalizeAppPassword(appPassword);
+
+    if (!cleanEmail || !isValidEmailAddress(cleanEmail)) {
+      return { ok: false, error: 'Enter a valid Gmail address (e.g. yourname@gmail.com).' };
+    }
+    if (!cleanPass || cleanPass.length < 12) {
+      return {
+        ok: false,
+        error: 'Enter your 16-character Google App Password (spaces are optional).',
+      };
+    }
+
+    // Verify real TLS IMAP authentication against imap.gmail.com before saving
+    try {
+      await withAuthenticatedSession({ email: cleanEmail, appPassword: cleanPass }, async (imap) => {
+        await imap.sendCommand('EXAMINE INBOX');
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Could not sign into Gmail IMAP.',
+      };
+    }
+
+    const useSafeStorage = Boolean(safeStorage && safeStorage.isEncryptionAvailable());
+    if (!useSafeStorage) {
+      return {
+        ok: false,
+        error:
+          'OS credential encryption is unavailable on this system, so Cadence refused to store your Gmail App Password unencrypted.',
+      };
+    }
+
+    const filePath = getCredentialsPath();
+    const payload = {
+      email: cleanEmail,
+      encryptedPassword: safeStorage.encryptString(cleanPass).toString('base64'),
+      updatedAt: new Date().toISOString(),
+    };
+
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+
+    return {
+      ok: true,
+      configured: true,
+      email: cleanEmail,
+      encrypted: true,
+    };
+  }
+
+  function clearConfig() {
+    try {
+      const filePath = getCredentialsPath();
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch {
+      // Ignore unlink errors
+    }
+    return { ok: true, configured: false, email: '' };
+  }
+
+  async function listMessages({ limit = 25, unreadOnly = false } = {}) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return { ok: false, configured: false, error: 'Gmail App Password is not configured.', messages: [], unreadCount: 0 };
+    }
+
+    const safeLimit = Math.max(1, Math.min(40, Math.floor(Number(limit) || 25)));
+
+    try {
+      const data = await withAuthenticatedSession(creds, async (imap) => {
+        const examineRes = await imap.sendCommand('EXAMINE INBOX');
+        let totalExists = 0;
+        for (const r of examineRes.responses) {
+          const existsMatch = r.line.match(/^\*\s+(\d+)\s+EXISTS\b/i);
+          if (existsMatch) {
+            totalExists = parseInt(existsMatch[1], 10);
+          }
+        }
+
+        const unseenSearch = await imap.sendCommand('UID SEARCH UNSEEN');
+        const unseenUids = [];
+        for (const r of unseenSearch.responses) {
+          const m = r.line.match(/^\*\s+SEARCH(?:\s+(.*))?$/i);
+          if (m && m[1]) {
+            for (const token of m[1].trim().split(/\s+/)) {
+              const n = parseInt(token, 10);
+              if (Number.isInteger(n) && n > 0) unseenUids.push(n);
+            }
+          }
+        }
+        unseenUids.sort((a, b) => a - b);
+        const unreadCount = unseenUids.length;
+
+        let fetchRes;
+        if (unreadOnly) {
+          const targetUids = unseenUids.slice(-safeLimit);
+          if (targetUids.length === 0) {
+            return { messages: [], unreadCount, email: creds.email };
+          }
+          fetchRes = await imap.sendCommand(
+            `UID FETCH ${targetUids.join(',')} (UID FLAGS INTERNALDATE BODY.PEEK[]<0.${MAX_SCAN_FETCH_BYTES}>)`
+          );
+        } else {
+          if (totalExists === 0) {
+            return { messages: [], unreadCount: 0, email: creds.email };
+          }
+          const startSeq = Math.max(1, totalExists - safeLimit + 1);
+          fetchRes = await imap.sendCommand(
+            `FETCH ${startSeq}:${totalExists} (UID FLAGS INTERNALDATE BODY.PEEK[]<0.${MAX_SCAN_FETCH_BYTES}>)`
+          );
+        }
+
+        const messages = [];
+        for (const r of fetchRes.responses) {
+          if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+          const meta = parseFetchResponseMeta(r);
+          if (!meta.uid) continue;
+          const parsed = parseRawMimeMessage(meta.rawText);
+          let dateIso = parsed.date;
+          if (!dateIso && meta.internalDate) {
+            const d = new Date(meta.internalDate);
+            if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
+          }
+
+          messages.push({
+            uid: meta.uid,
+            isUnread: meta.isUnread,
+            sender: parsed.sender,
+            senderEmail: parsed.senderEmail,
+            to: parsed.to,
+            subject: parsed.subject,
+            date: dateIso,
+            messageId: parsed.messageId,
+            preview: parsed.preview,
+            bodyText: parsed.bodyText,
+            threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
+              parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
+            )}`,
+          });
+        }
+
+        // Newest UID first
+        messages.sort((a, b) => b.uid - a.uid);
+
+        return { messages, unreadCount, email: creds.email };
+      });
+
+      return {
+        ok: true,
+        configured: true,
+        email: data.email,
+        unreadCount: data.unreadCount,
+        messages: data.messages,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        configured: true,
+        email: creds.email,
+        error: err && err.message ? String(err.message) : 'Could not fetch Gmail inbox.',
+        messages: [],
+        unreadCount: 0,
+      };
+    }
+  }
+
+  async function getMessageByUid(uidInput) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return { ok: false, error: 'Gmail App Password is not configured.' };
+    }
+    const uid = Number(uidInput);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return { ok: false, error: 'Invalid email UID.' };
+    }
+
+    try {
+      const msg = await withAuthenticatedSession(creds, async (imap) => {
+        await imap.sendCommand('EXAMINE INBOX');
+        const fetchRes = await imap.sendCommand(
+          `UID FETCH ${uid} (UID FLAGS INTERNALDATE BODY.PEEK[]<0.${MAX_MESSAGE_FETCH_BYTES}>)`
+        );
+        for (const r of fetchRes.responses) {
+          if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+          const meta = parseFetchResponseMeta(r);
+          if (meta.uid !== uid && !meta.rawText) continue;
+          const parsed = parseRawMimeMessage(meta.rawText);
+          let dateIso = parsed.date;
+          if (!dateIso && meta.internalDate) {
+            const d = new Date(meta.internalDate);
+            if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
+          }
+          return {
+            uid: meta.uid || uid,
+            isUnread: meta.isUnread,
+            sender: parsed.sender,
+            senderEmail: parsed.senderEmail,
+            to: parsed.to,
+            subject: parsed.subject,
+            date: dateIso,
+            messageId: parsed.messageId,
+            preview: parsed.preview,
+            bodyText: parsed.bodyText,
+            threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
+              parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
+            )}`,
+          };
+        }
+        return null;
+      });
+
+      if (!msg) {
+        return { ok: false, error: 'Email message could not be found in Gmail Inbox.' };
+      }
+      return { ok: true, message: msg };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Could not load Gmail message.',
+      };
+    }
+  }
+
+  async function markMessageAsRead(uidInput) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return { ok: false, error: 'Gmail App Password is not configured.' };
+    }
+    const uid = Number(uidInput);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return { ok: false, error: 'Invalid email UID.' };
+    }
+
+    try {
+      await withAuthenticatedSession(creds, async (imap) => {
+        await imap.sendCommand('SELECT INBOX');
+        await imap.sendCommand(`UID STORE ${uid} +FLAGS.SILENT (\\Seen)`);
+      });
+      return { ok: true, uid };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Could not mark message as read.',
+      };
+    }
+  }
+
+  /**
+   * Used by agentBrowserHub.scanPlatforms() whenever Gmail App Password is configured,
+   * so both background inbox alerts and Finance bank alert scans never suffer Gmail sign-outs.
+   */
+  async function scanUnreadForHub({ includeBankAlerts = false } = {}) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return null;
+    }
+
+    const res = await listMessages({ limit: 20, unreadOnly: !includeBankAlerts });
+    if (!res.ok) {
+      return {
+        loggedIn: false,
+        unreadCount: 0,
+        messages: [],
+        bankAlerts: [],
+        error: res.error,
+      };
+    }
+
+    const bankRegex =
+      /(prime\s*bank|ucbplc|united\s*commercial\s*bank|dutch-bangla|dbbl|nexuspay|city\s*bank|brac\s*bank|eastern\s*bank|ebl|bank\s*alert|transaction\s*alert|credited|debited)/i;
+
+    const messages = [];
+    const bankAlerts = [];
+
+    for (const m of res.messages) {
+      const headerBlob = `${m.sender} ${m.senderEmail} ${m.subject} ${m.preview}`;
+      if (includeBankAlerts && bankRegex.test(headerBlob)) {
+        bankAlerts.push({
+          id: `imap_${m.uid}`,
+          sender: m.sender,
+          subject: m.subject,
+          snippet: m.preview,
+          dateText: m.date || '',
+          bodyText: m.bodyText || m.preview,
+        });
+      }
+
+      if (m.isUnread) {
+        messages.push({
+          platform: 'gmail',
+          sender: m.sender,
+          senderEmail: m.senderEmail,
+          subject: m.subject,
+          preview: m.preview,
+          bodyText: m.bodyText || m.preview,
+          threadKey: `imap_uid_${m.uid}`,
+          threadUrl: m.threadUrl,
+        });
+      }
+    }
+
+    return {
+      loggedIn: true,
+      email: creds.email,
+      unreadCount: res.unreadCount,
+      messages,
+      bankAlerts,
+    };
+  }
+
+  return {
+    getConfig,
+    saveConfig,
+    clearConfig,
+    listMessages,
+    getMessageByUid,
+    markMessageAsRead,
+    scanUnreadForHub,
+  };
+}
+
+module.exports = {
+  createGmailImapClient,
+};

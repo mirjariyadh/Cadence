@@ -1622,12 +1622,18 @@ function buildLocateThreadScript({
   })()`;
 }
 
-function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath }) {
+function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, gmailImapClient }) {
   const views = new Map(); // platformId -> { view, loaded, lastScannedAt, loggedIn, unreadCount, url, title }
   let activePlatform = null;
   let currentBounds = null;
   let isHubOpen = false;
   let agentSessionInitialized = false;
+  let lastImapGmailState = {
+    loggedIn: false,
+    unreadCount: 0,
+    lastScannedAt: null,
+    email: '',
+  };
 
   const stateFilePath = () => path.join(app.getPath('userData'), 'cadence-agent-platforms.json');
 
@@ -2159,12 +2165,15 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
   async function scanPlatforms({ platforms, includeBankAlerts } = {}) {
     const activated = loadActivatedPlatforms();
     const openedIds = Array.from(views.keys());
+    const gmailImapConfigured = Boolean(gmailImapClient && gmailImapClient.getConfig().configured);
 
     let targetIds;
     if (Array.isArray(platforms) && platforms.length > 0) {
       targetIds = platforms.filter((id) => PLATFORM_IDS.includes(id));
     } else {
-      targetIds = Array.from(new Set([...openedIds, ...activated]));
+      targetIds = Array.from(
+        new Set([...openedIds, ...activated, ...(gmailImapConfigured ? ['gmail'] : [])])
+      );
     }
 
     if (targetIds.length === 0) {
@@ -2182,6 +2191,43 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     const scannedPlatforms = [];
 
     for (const id of targetIds) {
+      if (id === 'gmail' && gmailImapConfigured) {
+        try {
+          const imapRes = await gmailImapClient.scanUnreadForHub({
+            includeBankAlerts: Boolean(includeBankAlerts),
+          });
+          if (imapRes) {
+            lastImapGmailState = {
+              loggedIn: Boolean(imapRes.loggedIn),
+              unreadCount: Number(imapRes.unreadCount || 0),
+              lastScannedAt: new Date().toISOString(),
+              email: imapRes.email || '',
+            };
+            if (Array.isArray(imapRes.messages) && imapRes.messages.length > 0) {
+              allMessages.push(...imapRes.messages);
+            }
+            if (Array.isArray(imapRes.bankAlerts) && imapRes.bankAlerts.length > 0) {
+              allBankAlerts.push(...imapRes.bankAlerts);
+            }
+            scannedPlatforms.push({
+              platform: 'gmail',
+              loggedIn: Boolean(imapRes.loggedIn),
+              unreadCount: Number(imapRes.unreadCount || 0),
+              ...(imapRes.error ? { error: imapRes.error } : {}),
+            });
+            continue;
+          }
+        } catch (err) {
+          scannedPlatforms.push({
+            platform: 'gmail',
+            loggedIn: false,
+            unreadCount: 0,
+            error: err instanceof Error ? err.message : 'Gmail IMAP scan failed',
+          });
+          continue;
+        }
+      }
+
       try {
         const rec = ensurePlatformView(id);
         await waitForViewReady(rec, 8500);
@@ -2375,8 +2421,24 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
 
   function getStatus() {
     const activated = new Set(loadActivatedPlatforms());
+    const gmailImapCfg = gmailImapClient ? gmailImapClient.getConfig() : null;
     const platforms = {};
     for (const id of PLATFORM_IDS) {
+      if (id === 'gmail' && gmailImapCfg && gmailImapCfg.configured) {
+        platforms[id] = {
+          id,
+          label: AGENT_PLATFORMS[id].label,
+          url: 'imap://imap.gmail.com',
+          title: gmailImapCfg.email || 'Gmail (App Password)',
+          opened: true,
+          activated: true,
+          loaded: true,
+          loggedIn: true,
+          unreadCount: lastImapGmailState.unreadCount || 0,
+          lastScannedAt: lastImapGmailState.lastScannedAt || null,
+        };
+        continue;
+      }
       const rec = views.get(id);
       platforms[id] = {
         id,

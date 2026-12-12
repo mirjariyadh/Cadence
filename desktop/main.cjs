@@ -7,6 +7,7 @@ const {
   Menu,
   nativeImage,
   powerMonitor,
+  safeStorage,
   screen,
   session,
   shell,
@@ -2260,12 +2261,19 @@ const {
   createAgentBrowserHub,
   getStandardChromeUserAgent,
 } = require('./agentBrowserHub.cjs');
+const { createGmailImapClient } = require('./gmailImapClient.cjs');
+
+const gmailImapClient = createGmailImapClient({
+  app,
+  safeStorage,
+});
 
 const agentBrowserHub = createAgentBrowserHub({
   app,
   getMainWindow: () => mainWindow,
   showMainWindow,
   iconPath: ICON_PATH,
+  gmailImapClient,
 });
 
 ipcMain.handle('cadence:inbox-hub-open', async (_event, payload) => {
@@ -2306,6 +2314,30 @@ ipcMain.handle('cadence:inbox-hub-focus-thread', async (_event, payload) => {
 
 ipcMain.handle('cadence:inbox-hub-read-open-thread', async (_event, payload) => {
   return agentBrowserHub.readOpenThread(payload || {});
+});
+
+ipcMain.handle('cadence:gmail-imap-get-config', async () => {
+  return gmailImapClient.getConfig();
+});
+
+ipcMain.handle('cadence:gmail-imap-save-config', async (_event, payload) => {
+  return gmailImapClient.saveConfig(payload || {});
+});
+
+ipcMain.handle('cadence:gmail-imap-clear-config', async () => {
+  return gmailImapClient.clearConfig();
+});
+
+ipcMain.handle('cadence:gmail-imap-list', async (_event, payload) => {
+  return gmailImapClient.listMessages(payload || {});
+});
+
+ipcMain.handle('cadence:gmail-imap-get-message', async (_event, uid) => {
+  return gmailImapClient.getMessageByUid(uid);
+});
+
+ipcMain.handle('cadence:gmail-imap-mark-read', async (_event, uid) => {
+  return gmailImapClient.markMessageAsRead(uid);
 });
 
 ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {

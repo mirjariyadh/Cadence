@@ -9,6 +9,7 @@ import {
 import { playAppNotificationSound } from './soundService';
 import type {
   CadenceAgentPlatform,
+  CadenceGmailImapMessage,
   CadenceInboxHubPlatformStatus,
   CadenceScannedGmailBankAlert,
   CadenceScannedInboxMessage,
@@ -266,8 +267,16 @@ export async function extractOpenInboxMessage(params: {
     );
   }
 
-  const msg = readRes.message;
-  const match = matchMessageToWorkspace(msg, params.clients, params.projects);
+  return buildOpenInboxMessageFromScanned(readRes.message, params.clients, params.projects, readRes.url);
+}
+
+function buildOpenInboxMessageFromScanned(
+  msg: CadenceScannedInboxMessage,
+  clients: Client[],
+  projects: Project[],
+  fallbackUrl?: string
+): OpenInboxExtractedMessage {
+  const match = matchMessageToWorkspace(msg, clients, projects);
   const messageBody = (msg.bodyText || msg.preview || msg.subject || '').trim();
 
   return {
@@ -279,7 +288,7 @@ export async function extractOpenInboxMessage(params: {
     messageBody,
     incomingMessage: formatScannedMessageForEmailReply(msg),
     threadKey: msg.threadKey,
-    threadUrl: msg.threadUrl || readRes.url,
+    threadUrl: msg.threadUrl || fallbackUrl,
     matchedClientId: match.client?.id,
     matchedClientName: match.client?.name,
     matchedProjectId: match.project?.id,
@@ -288,15 +297,31 @@ export async function extractOpenInboxMessage(params: {
   };
 }
 
-/**
- * On-demand single-thread Bengali + English mixed summary for the currently opened
- * email or chat conversation inside Inbox Browser Hub (no queue delay).
- */
-export async function summarizeOpenInboxMessage(params: {
-  platform: AgentPlatform;
-  clients: Client[];
-  projects: Project[];
-}): Promise<OpenInboxSummaryResult> {
+export function buildOpenInboxMessageFromGmailImap(
+  msg: CadenceGmailImapMessage,
+  clients: Client[],
+  projects: Project[]
+): OpenInboxExtractedMessage {
+  return buildOpenInboxMessageFromScanned(
+    {
+      platform: 'gmail',
+      sender: msg.sender,
+      senderEmail: msg.senderEmail,
+      subject: msg.subject,
+      preview: msg.preview,
+      bodyText: msg.bodyText || msg.preview,
+      threadKey: `imap_uid_${msg.uid}`,
+      threadUrl: msg.threadUrl,
+    },
+    clients,
+    projects,
+    msg.threadUrl
+  );
+}
+
+export async function summarizeExtractedInboxMessage(
+  extracted: OpenInboxExtractedMessage
+): Promise<OpenInboxSummaryResult> {
   const apiKey = getStoredGeminiApiKey();
   if (!apiKey) {
     throw new Error(
@@ -304,7 +329,6 @@ export async function summarizeOpenInboxMessage(params: {
     );
   }
 
-  const extracted = await extractOpenInboxMessage(params);
   const platformMeta = AGENT_PLATFORM_MAP[extracted.platform];
   const activeModel = getStoredGeminiModel();
 
@@ -326,6 +350,26 @@ export async function summarizeOpenInboxMessage(params: {
     modelUsed: activeModel,
     summarizedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * On-demand single-thread Bengali + English mixed summary for the currently opened
+ * email or chat conversation inside Inbox Browser Hub (no queue delay).
+ */
+export async function summarizeOpenInboxMessage(params: {
+  platform: AgentPlatform;
+  clients: Client[];
+  projects: Project[];
+}): Promise<OpenInboxSummaryResult> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'Add your Google AI Studio API Key in Settings & Backup to summarize the open message.'
+    );
+  }
+
+  const extracted = await extractOpenInboxMessage(params);
+  return summarizeExtractedInboxMessage(extracted);
 }
 
 export function sanitizeProcessedAgentIds(raw: unknown): string[] | null {

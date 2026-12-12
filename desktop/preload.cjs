@@ -151,6 +151,30 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:inbox-hub-read-open-thread', payload || {});
   },
 
+  gmailImapGetConfig() {
+    return ipcRenderer.invoke('cadence:gmail-imap-get-config');
+  },
+
+  gmailImapSaveConfig(payload) {
+    return ipcRenderer.invoke('cadence:gmail-imap-save-config', payload || {});
+  },
+
+  gmailImapClearConfig() {
+    return ipcRenderer.invoke('cadence:gmail-imap-clear-config');
+  },
+
+  gmailImapListMessages(payload) {
+    return ipcRenderer.invoke('cadence:gmail-imap-list', payload || {});
+  },
+
+  gmailImapGetMessage(uid) {
+    return ipcRenderer.invoke('cadence:gmail-imap-get-message', uid);
+  },
+
+  gmailImapMarkRead(uid) {
+    return ipcRenderer.invoke('cadence:gmail-imap-mark-read', uid);
+  },
+
   showDesktopNotification(payload) {
     return ipcRenderer.invoke('cadence:show-desktop-notification', payload || {});
   },

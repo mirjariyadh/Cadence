@@ -253,6 +253,36 @@ export interface CadenceDesktopBridge {
   inboxHubReadOpenThread?: (payload?: {
     platform?: CadenceAgentPlatform;
   }) => Promise<CadenceOpenThreadReadResult>;
+  gmailImapGetConfig?: () => Promise<CadenceGmailImapConfig>;
+  gmailImapSaveConfig?: (payload: {
+    email: string;
+    appPassword: string;
+  }) => Promise<{
+    ok: boolean;
+    configured?: boolean;
+    email?: string;
+    encrypted?: boolean;
+    error?: string;
+  }>;
+  gmailImapClearConfig?: () => Promise<{
+    ok: boolean;
+    configured: boolean;
+    email: string;
+  }>;
+  gmailImapListMessages?: (payload?: {
+    limit?: number;
+    unreadOnly?: boolean;
+  }) => Promise<CadenceGmailImapListResult>;
+  gmailImapGetMessage?: (uid: number) => Promise<{
+    ok: boolean;
+    message?: CadenceGmailImapMessage;
+    error?: string;
+  }>;
+  gmailImapMarkRead?: (uid: number) => Promise<{
+    ok: boolean;
+    uid?: number;
+    error?: string;
+  }>;
   showDesktopNotification?: (payload: {
     title: string;
     body: string;
@@ -268,6 +298,35 @@ export interface CadenceDesktopBridge {
       draftId?: string | null;
     }) => void
   ) => () => void;
+}
+
+export interface CadenceGmailImapConfig {
+  configured: boolean;
+  email: string;
+  encrypted: boolean;
+}
+
+export interface CadenceGmailImapMessage {
+  uid: number;
+  isUnread: boolean;
+  sender: string;
+  senderEmail: string;
+  to?: string;
+  subject: string;
+  date: string;
+  messageId?: string;
+  preview: string;
+  bodyText: string;
+  threadUrl: string;
+}
+
+export interface CadenceGmailImapListResult {
+  ok: boolean;
+  configured: boolean;
+  email?: string;
+  unreadCount: number;
+  messages: CadenceGmailImapMessage[];
+  error?: string;
 }
 
 declare global {

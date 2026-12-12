@@ -18,7 +18,10 @@ import {
   type InboxNewMessageAlert,
   type OpenInboxExtractedMessage,
 } from '../lib/agentInboxService';
-import type { CadenceInboxHubPlatformStatus } from '../types/desktop';
+import type {
+  CadenceGmailImapConfig,
+  CadenceInboxHubPlatformStatus,
+} from '../types/desktop';
 
 export interface PendingHubFocusTarget {
   platform: AgentPlatform;
@@ -55,6 +58,8 @@ interface AgentInboxContextValue {
   clearPendingFocusTarget: () => void;
   clearReadyReplyRequest: () => void;
   refreshHubStatus: () => Promise<void>;
+  gmailImapConfig: CadenceGmailImapConfig | null;
+  refreshGmailImapConfig: () => Promise<CadenceGmailImapConfig | null>;
   triggerReadyReplyFromOpenMessage: (extracted: OpenInboxExtractedMessage) => AgentReadyReplyRequest;
 }
 
@@ -78,6 +83,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     AgentPlatform,
     CadenceInboxHubPlatformStatus
   > | null>(null);
+  const [gmailImapConfig, setGmailImapConfig] = useState<CadenceGmailImapConfig | null>(null);
   const [hubOpen, setHubOpen] = useState(false);
   const [activePlatform, setActivePlatform] = useState<AgentPlatform>('gmail');
   const [pendingFocusTarget, setPendingFocusTarget] = useState<PendingHubFocusTarget | null>(null);
@@ -149,11 +155,23 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
+  const refreshGmailImapConfig = useCallback(async () => {
+    if (!window.cadenceDesktop?.gmailImapGetConfig) return null;
+    try {
+      const cfg = await window.cadenceDesktop.gmailImapGetConfig();
+      setGmailImapConfig(cfg);
+      return cfg;
+    } catch {
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     if (isDesktopHubAvailable) {
       void refreshHubStatus();
+      void refreshGmailImapConfig();
     }
-  }, [isDesktopHubAvailable, refreshHubStatus]);
+  }, [isDesktopHubAvailable, refreshHubStatus, refreshGmailImapConfig]);
 
   const clearAlertsForPlatform = useCallback((platform: AgentPlatform) => {
     setUnreadAlerts((prev) => prev.filter((item) => item.platform !== platform));
@@ -381,6 +399,8 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       clearPendingFocusTarget: () => setPendingFocusTarget(null),
       clearReadyReplyRequest: () => setReadyReplyRequest(null),
       refreshHubStatus,
+      gmailImapConfig,
+      refreshGmailImapConfig,
       triggerReadyReplyFromOpenMessage,
     }),
     [
@@ -404,6 +424,8 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       closeInboxHub,
       selectHubPlatform,
       refreshHubStatus,
+      gmailImapConfig,
+      refreshGmailImapConfig,
       triggerReadyReplyFromOpenMessage,
     ]
   );

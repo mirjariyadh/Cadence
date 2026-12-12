@@ -108,8 +108,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     autoScanEnabled,
     isBackgroundChecking,
     lastBackgroundCheckAt,
+    gmailImapConfig,
     setAutoScanEnabled,
     runBackgroundInboxCheck,
+    refreshGmailImapConfig,
+    refreshHubStatus,
   } = useAgentInbox();
   const {
     settings,
@@ -159,6 +162,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [emailSignature, setEmailSignature] = useState(DEFAULT_EMAIL_SIGNATURE);
   const [saving, setSaving] = useState(false);
   const [inboxCheckNotice, setInboxCheckNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [gmailAppEmail, setGmailAppEmail] = useState('');
+  const [gmailAppPassword, setGmailAppPassword] = useState('');
+  const [showGmailAppPassword, setShowGmailAppPassword] = useState(false);
+  const [gmailImapBusy, setGmailImapBusy] = useState(false);
+  const [gmailImapNotice, setGmailImapNotice] = useState<{
     type: 'ok' | 'err';
     text: string;
   } | null>(null);
@@ -225,6 +236,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setTranscribeModelsNotice(null);
     setEmailSignature(getStoredEmailSignature());
     setInboxCheckNotice(null);
+    setGmailAppEmail(gmailImapConfig?.email || '');
+    setGmailAppPassword('');
+    setShowGmailAppPassword(false);
+    setGmailImapNotice(null);
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -1133,6 +1148,159 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               >
                 {inboxCheckNotice.text}
               </p>
+            )}
+
+            {/* Gmail App Password (Stays Signed In via IMAP) */}
+            {isDesktopHubAvailable && (
+              <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                      <span>Gmail App Password (Never Signs Out)</span>
+                    </p>
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      Connect Gmail via TLS IMAP using a 16-character{' '}
+                      <a
+                        href="https://myaccount.google.com/apppasswords"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-blue-600 dark:text-blue-400 underline underline-offset-2"
+                      >
+                        Google App Password
+                      </a>{' '}
+                      so Gmail stays signed in permanently. Encrypted locally on this PC only.
+                    </p>
+                  </div>
+                </div>
+
+                {gmailImapConfig?.configured ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50/75 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-500/30 text-[12.5px]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                      <span className="font-medium text-emerald-900 dark:text-emerald-200 truncate">
+                        Connected: {gmailImapConfig.email}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={gmailImapBusy}
+                      onClick={() => {
+                        if (!window.cadenceDesktop?.gmailImapClearConfig) return;
+                        setGmailImapBusy(true);
+                        setGmailImapNotice(null);
+                        void window.cadenceDesktop
+                          .gmailImapClearConfig()
+                          .then(async () => {
+                            await refreshGmailImapConfig();
+                            await refreshHubStatus();
+                            setGmailAppPassword('');
+                            setGmailImapNotice({
+                              type: 'ok',
+                              text: 'Disconnected Gmail App Password.',
+                            });
+                          })
+                          .finally(() => setGmailImapBusy(false));
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white/70 dark:hover:bg-white/[0.06] disabled:opacity-50"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Disconnect</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="email"
+                        placeholder="yourname@gmail.com"
+                        value={gmailAppEmail}
+                        onChange={(e) => setGmailAppEmail(e.target.value)}
+                        className="w-full px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                      />
+                      <div className="relative">
+                        <input
+                          type={showGmailAppPassword ? 'text' : 'password'}
+                          autoComplete="off"
+                          placeholder="16-char App Password"
+                          value={gmailAppPassword}
+                          onChange={(e) => setGmailAppPassword(e.target.value)}
+                          className="w-full pl-3 pr-9 py-1.5 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowGmailAppPassword((v) => !v)}
+                          aria-label={showGmailAppPassword ? 'Hide App Password' : 'Show App Password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                        >
+                          {showGmailAppPassword ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={gmailImapBusy || !gmailAppEmail.trim() || !gmailAppPassword.trim()}
+                      onClick={() => {
+                        if (!window.cadenceDesktop?.gmailImapSaveConfig) return;
+                        setGmailImapBusy(true);
+                        setGmailImapNotice(null);
+                        void window.cadenceDesktop
+                          .gmailImapSaveConfig({
+                            email: gmailAppEmail.trim(),
+                            appPassword: gmailAppPassword.trim(),
+                          })
+                          .then(async (res) => {
+                            if (!res.ok) {
+                              setGmailImapNotice({
+                                type: 'err',
+                                text: res.error || 'Could not verify Gmail App Password.',
+                              });
+                              return;
+                            }
+                            setGmailAppPassword('');
+                            await refreshGmailImapConfig();
+                            await refreshHubStatus();
+                            setGmailImapNotice({
+                              type: 'ok',
+                              text: `Connected ${res.email || gmailAppEmail.trim()} via encrypted Gmail App Password.`,
+                            });
+                          })
+                          .catch((err) => {
+                            setGmailImapNotice({
+                              type: 'err',
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Could not verify Gmail App Password.',
+                            });
+                          })
+                          .finally(() => setGmailImapBusy(false));
+                      }}
+                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>{gmailImapBusy ? 'Verifying...' : 'Verify & Connect Gmail'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {gmailImapNotice && (
+                  <p
+                    className={`text-[12px] leading-snug ${
+                      gmailImapNotice.type === 'err'
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {gmailImapNotice.text}
+                  </p>
+                )}
+              </div>
             )}
           </div>
 
