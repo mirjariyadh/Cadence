@@ -332,7 +332,7 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
       });
       const monthMap = new Map(months.map((m) => [m.key, m]));
       for (const tx of periodTransactions) {
-        const bucket = monthMap.get(tx.date.slice(0, 7));
+        const bucket = monthMap.get((tx.date || '').slice(0, 7));
         if (!bucket) continue;
         if (tx.type === 'Credit') bucket.credit += tx.amount;
         else if (tx.type === 'Debit') bucket.debit += tx.amount;
@@ -670,7 +670,7 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
 
     for (const entry of timeEntries) {
       if (entry.archived) continue;
-      const bucket = trendMap.get(entry.dateKey.slice(0, 7));
+      const bucket = trendMap.get((entry.dateKey || '').slice(0, 7));
       if (!bucket || !entry.billable) continue;
       const project = projectMap.get(entry.projectId);
       bucket.hours += entry.durationSeconds / 3600;

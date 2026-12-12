@@ -878,7 +878,10 @@ function createGmailImapClient({ app, safeStorage }) {
       return null;
     }
 
-    const res = await listMessages({ limit: 20, unreadOnly: !includeBankAlerts });
+    const res = await listMessages({
+      limit: includeBankAlerts ? 40 : 20,
+      unreadOnly: !includeBankAlerts,
+    });
     if (!res.ok) {
       return {
         loggedIn: false,
@@ -890,7 +893,7 @@ function createGmailImapClient({ app, safeStorage }) {
     }
 
     const bankRegex =
-      /(prime\s*bank|ucbplc|united\s*commercial\s*bank|dutch-bangla|dbbl|nexuspay|city\s*bank|brac\s*bank|eastern\s*bank|ebl|bank\s*alert|transaction\s*alert|credited|debited)/i;
+      /(prime\s*bank|primebank|ucb|united\s*commercial\s*bank|ucbplc|dbbl|dutch[\s-]*bangla|nexuspay)/i;
 
     const messages = [];
     const bankAlerts = [];
@@ -898,13 +901,27 @@ function createGmailImapClient({ app, safeStorage }) {
     for (const m of res.messages) {
       const headerBlob = `${m.sender} ${m.senderEmail} ${m.subject} ${m.preview}`;
       if (includeBankAlerts && bankRegex.test(headerBlob)) {
+        const lowerCombined = headerBlob.toLowerCase();
+        let bankHint = 'Prime Bank';
+        if (lowerCombined.includes('ucb') || lowerCombined.includes('united commercial')) {
+          bankHint = 'UCB';
+        } else if (
+          lowerCombined.includes('dbbl') ||
+          lowerCombined.includes('dutch-bangla') ||
+          lowerCombined.includes('dutch bangla') ||
+          lowerCombined.includes('nexuspay')
+        ) {
+          bankHint = 'DBBL';
+        }
+
+        const fullText = [m.subject, m.bodyText || m.preview].filter(Boolean).join('\n').trim();
         bankAlerts.push({
           id: `imap_${m.uid}`,
-          sender: m.sender,
-          subject: m.subject,
-          snippet: m.preview,
-          dateText: m.date || '',
-          bodyText: m.bodyText || m.preview,
+          from: m.senderEmail ? `${m.sender} <${m.senderEmail}>` : m.sender || 'Bank Alert',
+          subject: m.subject || '(Bank Alert)',
+          date: m.date || '',
+          bankHint,
+          text: fullText || m.subject || '',
         });
       }
 

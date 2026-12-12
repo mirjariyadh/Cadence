@@ -878,14 +878,26 @@ async function callGeminiBankParser(
   apiKey: string
 ): Promise<ParsedBankEmailTx | null> {
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const legacy = email as unknown as {
+    sender?: string;
+    dateText?: string;
+    bodyText?: string;
+    snippet?: string;
+  };
+  const safeFrom = String(email.from || legacy.sender || '').trim();
+  const safeSubject = String(email.subject || '').trim();
+  const safeDate = String(email.date || legacy.dateText || '').trim();
+  const safeBankHint = String(email.bankHint || '').trim();
+  const safeBody = String(email.text || legacy.bodyText || legacy.snippet || safeSubject || '');
+
   const prompt = [
-    `From: ${email.from}`,
-    `Subject: ${email.subject}`,
-    `Date Header: ${email.date}`,
-    `Detected Bank Hint: ${email.bankHint}`,
+    `From: ${safeFrom}`,
+    `Subject: ${safeSubject}`,
+    `Date Header: ${safeDate}`,
+    `Detected Bank Hint: ${safeBankHint}`,
     '',
     'Email Body:',
-    email.text.slice(0, 4000),
+    safeBody.slice(0, 4000),
   ].join('\n');
 
   const selectedModel = getStoredGeminiModel();
