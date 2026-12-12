@@ -2307,7 +2307,8 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
   }
 
   async function readOpenThread({ platform } = {}) {
-    const id = normalizePlatform(platform || activePlatform || 'gmail');
+    const candidate = platform || activePlatform || 'gmail';
+    const id = AGENT_PLATFORMS[candidate] ? candidate : 'gmail';
     const rec = views.get(id);
     if (!rec || !rec.view || rec.view.webContents.isDestroyed()) {
       return {
