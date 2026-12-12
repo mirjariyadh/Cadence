@@ -4,12 +4,19 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
-import type {
-  AgentPlatform,
-  AgentReadyReplyRequest,
-  OpenInboxExtractedMessage,
+import { useWorkspace } from './WorkspaceContext';
+import {
+  AGENT_INBOX_UPDATED_EVENT,
+  checkInboxesForNewAlerts,
+  getStoredAgentAutoScanEnabled,
+  saveStoredAgentAutoScanEnabled,
+  type AgentPlatform,
+  type AgentReadyReplyRequest,
+  type InboxNewMessageAlert,
+  type OpenInboxExtractedMessage,
 } from '../lib/agentInboxService';
 import type { CadenceInboxHubPlatformStatus } from '../types/desktop';
 
@@ -31,9 +38,20 @@ interface AgentInboxContextValue {
   activePlatform: AgentPlatform;
   pendingFocusTarget: PendingHubFocusTarget | null;
   readyReplyRequest: AgentReadyReplyRequest | null;
+  autoScanEnabled: boolean;
+  isBackgroundChecking: boolean;
+  lastBackgroundCheckAt: string | null;
+  unreadAlerts: InboxNewMessageAlert[];
+  unreadAlertCount: number;
+  unreadAlertCountByPlatform: Record<AgentPlatform, number>;
+  activePopupAlert: InboxNewMessageAlert | null;
+  setAutoScanEnabled: (enabled: boolean) => void;
+  runBackgroundInboxCheck: () => Promise<{ newCount: number; loggedInCount: number; error?: string }>;
   openInboxHub: (platform?: AgentPlatform) => void;
+  openAlertInInboxHub: (alert: InboxNewMessageAlert) => void;
   closeInboxHub: () => void;
   selectHubPlatform: (platform: AgentPlatform) => void;
+  dismissPopupAlert: () => void;
   clearPendingFocusTarget: () => void;
   clearReadyReplyRequest: () => void;
   refreshHubStatus: () => Promise<void>;
@@ -42,7 +60,18 @@ interface AgentInboxContextValue {
 
 const AgentInboxContext = createContext<AgentInboxContextValue | null>(null);
 
+// Base 7-minute interval with +/- 45s random jitter (~6m15s to 7m45s)
+const BASE_AUTO_SCAN_MS = 7 * 60 * 1000;
+const AUTO_SCAN_JITTER_MS = 45 * 1000;
+const POPUP_AUTO_DISMISS_MS = 14000;
+
+function computeNextAutoScanDelayMs(): number {
+  const offset = Math.round((Math.random() * 2 - 1) * AUTO_SCAN_JITTER_MS);
+  return BASE_AUTO_SCAN_MS + offset;
+}
+
 export function AgentInboxProvider({ children }: { children: React.ReactNode }) {
+  const { clients, projects } = useWorkspace();
   const isDesktopHubAvailable = Boolean(window.cadenceDesktop?.inboxHubOpen);
 
   const [platformStatuses, setPlatformStatuses] = useState<Record<
@@ -53,6 +82,60 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
   const [activePlatform, setActivePlatform] = useState<AgentPlatform>('gmail');
   const [pendingFocusTarget, setPendingFocusTarget] = useState<PendingHubFocusTarget | null>(null);
   const [readyReplyRequest, setReadyReplyRequest] = useState<AgentReadyReplyRequest | null>(null);
+  const [autoScanEnabled, setAutoScanEnabledState] = useState<boolean>(() =>
+    getStoredAgentAutoScanEnabled()
+  );
+  const [isBackgroundChecking, setIsBackgroundChecking] = useState(false);
+  const [lastBackgroundCheckAt, setLastBackgroundCheckAt] = useState<string | null>(null);
+  const [unreadAlerts, setUnreadAlerts] = useState<InboxNewMessageAlert[]>([]);
+  const [activePopupAlert, setActivePopupAlert] = useState<InboxNewMessageAlert | null>(null);
+
+  const clientsRef = useRef(clients);
+  const projectsRef = useRef(projects);
+  const hubOpenRef = useRef(hubOpen);
+  const activePlatformRef = useRef(activePlatform);
+  const unreadAlertsRef = useRef(unreadAlerts);
+  const isCheckingRef = useRef(false);
+
+  useEffect(() => {
+    clientsRef.current = clients;
+  }, [clients]);
+
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
+
+  useEffect(() => {
+    hubOpenRef.current = hubOpen;
+  }, [hubOpen]);
+
+  useEffect(() => {
+    activePlatformRef.current = activePlatform;
+  }, [activePlatform]);
+
+  useEffect(() => {
+    unreadAlertsRef.current = unreadAlerts;
+  }, [unreadAlerts]);
+
+  // Keep autoScanEnabled synced across events/storage
+  useEffect(() => {
+    const sync = () => setAutoScanEnabledState(getStoredAgentAutoScanEnabled());
+    window.addEventListener(AGENT_INBOX_UPDATED_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(AGENT_INBOX_UPDATED_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  // Auto-hide the floating in-app toast after 14s (Inbox Hub glowing badge stays lit until opened)
+  useEffect(() => {
+    if (!activePopupAlert) return;
+    const timer = window.setTimeout(() => {
+      setActivePopupAlert((curr) => (curr?.id === activePopupAlert.id ? null : curr));
+    }, POPUP_AUTO_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [activePopupAlert]);
 
   const refreshHubStatus = useCallback(async () => {
     if (!window.cadenceDesktop?.inboxHubGetStatus) return;
@@ -72,6 +155,99 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     }
   }, [isDesktopHubAvailable, refreshHubStatus]);
 
+  const clearAlertsForPlatform = useCallback((platform: AgentPlatform) => {
+    setUnreadAlerts((prev) => prev.filter((item) => item.platform !== platform));
+    setActivePopupAlert((curr) => (curr?.platform === platform ? null : curr));
+  }, []);
+
+  const setAutoScanEnabled = useCallback((enabled: boolean) => {
+    setAutoScanEnabledState(enabled);
+    saveStoredAgentAutoScanEnabled(enabled);
+  }, []);
+
+  const runBackgroundInboxCheck = useCallback(async () => {
+    if (isCheckingRef.current) {
+      return { newCount: 0, loggedInCount: 0 };
+    }
+    if (!window.cadenceDesktop?.inboxHubScanAll) {
+      return {
+        newCount: 0,
+        loggedInCount: 0,
+        error: 'Background inbox check requires the Cadence desktop app.',
+      };
+    }
+
+    isCheckingRef.current = true;
+    setIsBackgroundChecking(true);
+    try {
+      const res = await checkInboxesForNewAlerts({
+        clients: clientsRef.current,
+        projects: projectsRef.current,
+      });
+
+      if (res.statuses) {
+        setPlatformStatuses(res.statuses);
+      }
+      setLastBackgroundCheckAt(new Date().toISOString());
+
+      if (res.newAlerts.length > 0) {
+        // Ignore badge/toast only for the currently visible platform if the user is actively looking at it inside Inbox Hub
+        const relevantAlerts = res.newAlerts.filter(
+          (alert) => !(hubOpenRef.current && activePlatformRef.current === alert.platform)
+        );
+        if (relevantAlerts.length > 0) {
+          setUnreadAlerts((prev) => {
+            const seenHashes = new Set(prev.map((p) => p.threadHash));
+            const uniqueNew = relevantAlerts.filter((a) => !seenHashes.has(a.threadHash));
+            return [...uniqueNew, ...prev].slice(0, 40);
+          });
+          setActivePopupAlert(relevantAlerts[0]);
+        }
+      }
+
+      return {
+        newCount: res.newAlerts.length,
+        loggedInCount: res.loggedInPlatformCount,
+      };
+    } catch (err) {
+      return {
+        newCount: 0,
+        loggedInCount: 0,
+        error: err instanceof Error ? err.message : 'Could not check inboxes.',
+      };
+    } finally {
+      isCheckingRef.current = false;
+      setIsBackgroundChecking(false);
+    }
+  }, []);
+
+  // Background check every ~7 minutes with +/- 45s random jitter when enabled in Settings
+  useEffect(() => {
+    if (!autoScanEnabled || !isDesktopHubAvailable) return;
+    let cancelled = false;
+    let timeoutId: number | null = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delay = computeNextAutoScanDelayMs();
+      timeoutId = window.setTimeout(() => {
+        if (cancelled) return;
+        void runBackgroundInboxCheck().finally(() => {
+          scheduleNext();
+        });
+      }, delay);
+    };
+
+    scheduleNext();
+
+    return () => {
+      cancelled = true;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+  }, [autoScanEnabled, isDesktopHubAvailable, runBackgroundInboxCheck]);
+
   const closeInboxHub = useCallback(() => {
     setHubOpen(false);
     setPendingFocusTarget(null);
@@ -80,23 +256,58 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  const openInboxHub = useCallback((platform?: AgentPlatform) => {
-    if (platform) {
+  const openInboxHub = useCallback(
+    (platform?: AgentPlatform) => {
+      const targetPlatform = platform || unreadAlertsRef.current[0]?.platform || activePlatformRef.current;
+      setActivePlatform(targetPlatform);
+      setHubOpen(true);
+      clearAlertsForPlatform(targetPlatform);
+    },
+    [clearAlertsForPlatform]
+  );
+
+  const openAlertInInboxHub = useCallback(
+    (alert: InboxNewMessageAlert) => {
+      setActivePlatform(alert.platform);
+      setPendingFocusTarget({
+        platform: alert.platform,
+        sender: alert.sender,
+        senderEmail: alert.senderEmail,
+        subject: alert.subject,
+        preview: alert.preview,
+        threadKey: alert.threadKey,
+        threadUrl: alert.threadUrl,
+        nonce: Date.now(),
+      });
+      setHubOpen(true);
+      clearAlertsForPlatform(alert.platform);
+    },
+    [clearAlertsForPlatform]
+  );
+
+  const selectHubPlatform = useCallback(
+    (platform: AgentPlatform) => {
       setActivePlatform(platform);
-    }
-    setHubOpen(true);
-  }, []);
+      clearAlertsForPlatform(platform);
+    },
+    [clearAlertsForPlatform]
+  );
 
-  const selectHubPlatform = useCallback((platform: AgentPlatform) => {
-    setActivePlatform(platform);
-  }, []);
-
+  // Clicking a Windows desktop notification opens Inbox Hub directly to that platform
   useEffect(() => {
     if (!window.cadenceDesktop?.onOpenAgentInbox) return;
-    return window.cadenceDesktop.onOpenAgentInbox(() => {
-      openInboxHub();
+    return window.cadenceDesktop.onOpenAgentInbox((payload) => {
+      const targetPlatform = payload?.platform as AgentPlatform | undefined;
+      if (targetPlatform) {
+        const matchingAlert = unreadAlertsRef.current.find((a) => a.platform === targetPlatform);
+        if (matchingAlert) {
+          openAlertInInboxHub(matchingAlert);
+          return;
+        }
+      }
+      openInboxHub(targetPlatform);
     });
-  }, [openInboxHub]);
+  }, [openInboxHub, openAlertInInboxHub]);
 
   const triggerReadyReplyFromOpenMessage = useCallback(
     (extracted: OpenInboxExtractedMessage): AgentReadyReplyRequest => {
@@ -128,6 +339,23 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     []
   );
 
+  const unreadAlertCountByPlatform = useMemo<Record<AgentPlatform, number>>(() => {
+    const counts: Record<AgentPlatform, number> = {
+      gmail: 0,
+      zoho: 0,
+      fiverr: 0,
+      upwork: 0,
+    };
+    for (const alert of unreadAlerts) {
+      if (counts[alert.platform] !== undefined) {
+        counts[alert.platform] += 1;
+      }
+    }
+    return counts;
+  }, [unreadAlerts]);
+
+  const unreadAlertCount = unreadAlerts.length;
+
   const value = useMemo<AgentInboxContextValue>(
     () => ({
       isDesktopHubAvailable,
@@ -136,9 +364,20 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       activePlatform,
       pendingFocusTarget,
       readyReplyRequest,
+      autoScanEnabled,
+      isBackgroundChecking,
+      lastBackgroundCheckAt,
+      unreadAlerts,
+      unreadAlertCount,
+      unreadAlertCountByPlatform,
+      activePopupAlert,
+      setAutoScanEnabled,
+      runBackgroundInboxCheck,
       openInboxHub,
+      openAlertInInboxHub,
       closeInboxHub,
       selectHubPlatform,
+      dismissPopupAlert: () => setActivePopupAlert(null),
       clearPendingFocusTarget: () => setPendingFocusTarget(null),
       clearReadyReplyRequest: () => setReadyReplyRequest(null),
       refreshHubStatus,
@@ -151,7 +390,17 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       activePlatform,
       pendingFocusTarget,
       readyReplyRequest,
+      autoScanEnabled,
+      isBackgroundChecking,
+      lastBackgroundCheckAt,
+      unreadAlerts,
+      unreadAlertCount,
+      unreadAlertCountByPlatform,
+      activePopupAlert,
+      setAutoScanEnabled,
+      runBackgroundInboxCheck,
       openInboxHub,
+      openAlertInInboxHub,
       closeInboxHub,
       selectHubPlatform,
       refreshHubStatus,

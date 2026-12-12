@@ -45,7 +45,10 @@ import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
-import type { OpenInboxExtractedMessage } from './lib/agentInboxService';
+import {
+  AGENT_PLATFORM_MAP,
+  type OpenInboxExtractedMessage,
+} from './lib/agentInboxService';
 import type {
   CheckInDraftRequest,
   InspectableEntity,
@@ -104,8 +107,12 @@ function WorkspaceShell() {
   const {
     hubOpen,
     readyReplyRequest,
+    unreadAlertCount,
+    activePopupAlert,
     openInboxHub,
+    openAlertInInboxHub,
     closeInboxHub,
+    dismissPopupAlert,
     triggerReadyReplyFromOpenMessage,
   } = useAgentInbox();
 
@@ -444,20 +451,39 @@ function WorkspaceShell() {
                 title={
                   hubOpen
                     ? 'Close Inbox Browser Hub and return to workspace'
-                    : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
+                    : unreadAlertCount > 0
+                      ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
+                      : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
                 }
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-all whitespace-nowrap shrink-0 ${
                   hubOpen
                     ? 'border-blue-500/50 bg-blue-600 text-white hover:bg-blue-700'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                    : unreadAlertCount > 0
+                      ? 'border-blue-500/70 bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200 hover:bg-blue-600/20 dark:hover:bg-blue-500/30 ring-2 ring-blue-500/35 shadow-[0_0_16px_rgba(59,130,246,0.5)]'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
                 }`}
               >
+                {unreadAlertCount > 0 && !hubOpen && (
+                  <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-85" />
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.95)]" />
+                  </span>
+                )}
                 <Globe
                   className={`w-3.5 h-3.5 shrink-0 ${
-                    hubOpen ? 'text-white' : 'text-slate-500 dark:text-slate-400'
+                    hubOpen
+                      ? 'text-white'
+                      : unreadAlertCount > 0
+                        ? 'text-blue-600 dark:text-blue-300'
+                        : 'text-slate-500 dark:text-slate-400'
                   }`}
                 />
                 <span>Inbox Hub</span>
+                {unreadAlertCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[11px] font-mono font-semibold tabular-nums bg-blue-600 text-white shadow-[0_0_10px_rgba(59,130,246,0.85)] animate-pulse">
+                    {unreadAlertCount}
+                  </span>
+                )}
               </button>
               {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
                 <button
@@ -748,6 +774,82 @@ function WorkspaceShell() {
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* In-app pop-up notification when background inbox check detects a new email or message */}
+      {!hubOpen && activePopupAlert && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed ${
+            activeReminder ? 'top-36' : 'top-20'
+          } right-4 z-50 w-80 sm:w-96 bg-white dark:bg-[#141926] border border-blue-500/45 rounded-xl p-3.5 shadow-[0_12px_32px_-8px_rgba(37,99,235,0.45)] ring-1 ring-blue-500/20 no-print`}
+        >
+          <div className="flex items-start gap-3">
+            <span className="relative flex h-2.5 w-2.5 mt-1.5 shrink-0" aria-hidden="true">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-80" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-blue-500" />
+            </span>
+
+            <div className="flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold border ${
+                    AGENT_PLATFORM_MAP[activePopupAlert.platform].pillClass
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      AGENT_PLATFORM_MAP[activePopupAlert.platform].dotClass
+                    }`}
+                  />
+                  <span>{activePopupAlert.platformLabel}</span>
+                </span>
+                {activePopupAlert.matchedProjectName && (
+                  <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25 truncate max-w-[140px]">
+                    {activePopupAlert.matchedProjectName}
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-1.5 text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                New message from {activePopupAlert.sender}
+              </p>
+              <p className="mt-0.5 text-[12.5px] text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
+                {activePopupAlert.subject !== '(New Message)'
+                  ? activePopupAlert.subject
+                  : activePopupAlert.preview || 'Click to open in Inbox Hub'}
+              </p>
+
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openAlertInInboxHub(activePopupAlert)}
+                  className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+                >
+                  <Globe className="w-3 h-3" />
+                  <span>Open in Inbox Hub</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissPopupAlert}
+                  className="h-7 px-2 rounded-md text-[12px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={dismissPopupAlert}
+              aria-label="Close message notification"
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 

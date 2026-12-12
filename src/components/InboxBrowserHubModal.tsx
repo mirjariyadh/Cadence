@@ -48,6 +48,7 @@ export function InboxBrowserHubModal({
     hubOpen,
     activePlatform,
     platformStatuses,
+    unreadAlertCountByPlatform,
     pendingFocusTarget,
     selectHubPlatform,
     closeInboxHub,
@@ -414,7 +415,8 @@ export function InboxBrowserHubModal({
             {AGENT_PLATFORM_LIST.map((plat) => {
               const isSelected = activePlatform === plat.id;
               const st = platformStatuses?.[plat.id as AgentPlatform];
-              const unreadCount = st?.unreadCount || 0;
+              const newAlertCount = unreadAlertCountByPlatform[plat.id as AgentPlatform] || 0;
+              const unreadCount = Math.max(st?.unreadCount || 0, newAlertCount);
               return (
                 <button
                   key={plat.id}
@@ -422,31 +424,43 @@ export function InboxBrowserHubModal({
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => selectHubPlatform(plat.id)}
-                  className={`h-8 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  className={`h-8 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium rounded-lg transition-all whitespace-nowrap ${
                     isSelected
                       ? 'bg-white dark:bg-[#1B2030] text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      : newAlertCount > 0
+                        ? 'bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200 ring-1 ring-blue-500/45 shadow-[0_0_12px_rgba(59,130,246,0.4)]'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                   }`}
                 >
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${
-                      st?.loggedIn
-                        ? 'bg-emerald-500'
-                        : st?.activated
-                          ? plat.dotClass
-                          : 'bg-slate-400/70 dark:bg-slate-600'
+                      newAlertCount > 0
+                        ? 'bg-blue-500 animate-pulse shadow-[0_0_8px_rgba(59,130,246,0.9)]'
+                        : st?.loggedIn
+                          ? 'bg-emerald-500'
+                          : st?.activated
+                            ? plat.dotClass
+                            : 'bg-slate-400/70 dark:bg-slate-600'
                     }`}
                     title={
-                      st?.loggedIn
-                        ? 'Signed in'
-                        : st?.activated
-                          ? 'Opened — sign in if needed'
-                          : 'Not opened yet'
+                      newAlertCount > 0
+                        ? `${newAlertCount} new message${newAlertCount === 1 ? '' : 's'}`
+                        : st?.loggedIn
+                          ? 'Signed in'
+                          : st?.activated
+                            ? 'Opened — sign in if needed'
+                            : 'Not opened yet'
                     }
                   />
                   <span>{plat.label}</span>
                   {unreadCount > 0 && (
-                    <span className="ml-0.5 px-1.5 py-0.2 rounded-md text-[11px] font-mono tabular-nums bg-blue-600/15 text-blue-700 dark:text-blue-300">
+                    <span
+                      className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums ${
+                        newAlertCount > 0
+                          ? 'bg-blue-600 text-white shadow-[0_0_8px_rgba(59,130,246,0.85)]'
+                          : 'bg-blue-600/15 text-blue-700 dark:text-blue-300'
+                      }`}
+                    >
                       {unreadCount}
                     </span>
                   )}

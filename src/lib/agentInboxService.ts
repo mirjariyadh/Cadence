@@ -991,3 +991,178 @@ export async function runUnifiedAgentInboxScan(params: {
 
   return activeAgentScanPromise;
 }
+
+export interface InboxNewMessageAlert {
+  id: string;
+  threadHash: string;
+  platform: AgentPlatform;
+  platformLabel: string;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  preview: string;
+  threadKey?: string;
+  threadUrl?: string;
+  matchedProjectName?: string;
+  matchedClientName?: string;
+  detectedAt: string;
+}
+
+export interface BackgroundInboxCheckResult {
+  scannedPlatformCount: number;
+  loggedInPlatformCount: number;
+  newAlerts: InboxNewMessageAlert[];
+  skippedAlreadySeen: number;
+  skippedPromotional: number;
+  statuses?: Record<AgentPlatform, CadenceInboxHubPlatformStatus>;
+}
+
+let activeBackgroundAlertCheckPromise: Promise<BackgroundInboxCheckResult> | null = null;
+
+/**
+ * Lightweight background check (~7 min + jitter) across logged-in Gmail, Zoho Mail,
+ * Fiverr, and Upwork tabs. Detects new unread non-promotional messages without calling
+ * Gemini, plays notification sound, triggers a native desktop pop-up notification, and
+ * returns new alerts so Inbox Hub can show a glowing badge and in-app pop-up.
+ */
+export async function checkInboxesForNewAlerts(params: {
+  clients: Client[];
+  projects: Project[];
+  platforms?: AgentPlatform[];
+}): Promise<BackgroundInboxCheckResult> {
+  if (activeBackgroundAlertCheckPromise) {
+    return activeBackgroundAlertCheckPromise;
+  }
+
+  const run = async (): Promise<BackgroundInboxCheckResult> => {
+    if (!window.cadenceDesktop?.inboxHubScanAll) {
+      return {
+        scannedPlatformCount: 0,
+        loggedInPlatformCount: 0,
+        newAlerts: [],
+        skippedAlreadySeen: 0,
+        skippedPromotional: 0,
+      };
+    }
+
+    const requestedPlatforms: AgentPlatform[] =
+      params.platforms && params.platforms.length > 0
+        ? params.platforms.filter((p) => Boolean(AGENT_PLATFORM_MAP[p]))
+        : AGENT_PLATFORM_LIST.map((p) => p.id);
+
+    const scanRes = await window.cadenceDesktop.inboxHubScanAll({
+      platforms: requestedPlatforms,
+      includeBankAlerts: false,
+    });
+
+    if (!scanRes || !scanRes.ok) {
+      throw new Error(scanRes?.error || 'Failed to check persistent inbox tabs.');
+    }
+
+    const scannedPlatforms = (scanRes.scannedPlatforms || []).filter((p) =>
+      Boolean(AGENT_PLATFORM_MAP[p.platform])
+    );
+    const loggedInPlatformCount = scannedPlatforms.filter((p) => p.loggedIn).length;
+    const rawMessages = (scanRes.messages || []).filter((m) =>
+      Boolean(AGENT_PLATFORM_MAP[m.platform])
+    );
+
+    const processedIds = getStoredProcessedAgentIds();
+    const processedSet = new Set(processedIds);
+    const newAlerts: InboxNewMessageAlert[] = [];
+    let skippedAlreadySeen = 0;
+    let skippedPromotional = 0;
+    const nowIso = new Date().toISOString();
+
+    for (const msg of rawMessages) {
+      const threadHash = buildAgentThreadHash(msg);
+      if (processedSet.has(threadHash)) {
+        skippedAlreadySeen += 1;
+        continue;
+      }
+
+      const match = matchMessageToWorkspace(msg, params.clients, params.projects);
+      if (isLikelyPromotionalOrAutomated(msg, match)) {
+        processedSet.add(threadHash);
+        skippedPromotional += 1;
+        continue;
+      }
+
+      processedSet.add(threadHash);
+      const platformMeta = AGENT_PLATFORM_MAP[msg.platform];
+      const preview = (msg.preview || msg.bodyText || msg.subject || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 220);
+
+      newAlerts.push({
+        id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        threadHash,
+        platform: msg.platform,
+        platformLabel: platformMeta.label,
+        sender: (msg.sender || 'New Message').trim(),
+        ...(msg.senderEmail ? { senderEmail: msg.senderEmail } : {}),
+        subject: (msg.subject || '').trim() || '(New Message)',
+        preview,
+        ...(msg.threadKey ? { threadKey: msg.threadKey } : {}),
+        ...(msg.threadUrl ? { threadUrl: msg.threadUrl } : {}),
+        ...(match.project ? { matchedProjectName: match.project.name } : {}),
+        ...(match.client ? { matchedClientName: match.client.name } : {}),
+        detectedAt: nowIso,
+      });
+    }
+
+    const finalProcessedIds = Array.from(processedSet);
+    if (finalProcessedIds.length !== processedIds.length) {
+      saveStoredProcessedAgentIds(finalProcessedIds);
+    }
+
+    if (newAlerts.length > 0) {
+      playAppNotificationSound();
+
+      // Show up to 2 individual OS notifications + consolidated summary if more arrived at once
+      const toNotify = newAlerts.length <= 3 ? newAlerts : newAlerts.slice(0, 2);
+      for (const alert of toNotify) {
+        const bodyParts = [
+          alert.matchedProjectName ? `[${alert.matchedProjectName}]` : '',
+          alert.subject && alert.subject !== '(New Message)' ? alert.subject : '',
+          alert.preview && alert.preview !== alert.subject ? alert.preview : '',
+        ].filter(Boolean);
+
+        void window.cadenceDesktop?.showDesktopNotification?.({
+          title: `New message on ${alert.platformLabel} from ${alert.sender}`,
+          body: (bodyParts.join(' — ') || 'Open Inbox Hub to read and summarize.').slice(0, 220),
+          platform: alert.platform,
+          summaryId: alert.id,
+          silent: true,
+        });
+      }
+
+      if (newAlerts.length > 3) {
+        const extra = newAlerts.length - 2;
+        void window.cadenceDesktop?.showDesktopNotification?.({
+          title: `${newAlerts.length} new messages in Inbox Hub`,
+          body: `Plus ${extra} more unread messages across your logged-in inboxes.`,
+          platform: newAlerts[0].platform,
+          summaryId: newAlerts[0].id,
+          silent: true,
+        });
+      }
+    }
+
+    return {
+      scannedPlatformCount: scannedPlatforms.length,
+      loggedInPlatformCount,
+      newAlerts,
+      skippedAlreadySeen,
+      skippedPromotional,
+      statuses: scanRes.statuses,
+    };
+  };
+
+  activeBackgroundAlertCheckPromise = run().finally(() => {
+    activeBackgroundAlertCheckPromise = null;
+  });
+
+  return activeBackgroundAlertCheckPromise;
+}

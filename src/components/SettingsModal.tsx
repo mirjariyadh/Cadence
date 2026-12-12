@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Globe,
   KeyRound,
   Laptop,
   LogOut,
@@ -21,6 +22,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { useAgentInbox } from '../context/AgentInboxContext';
 import { useTheme, type ThemePreference } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
@@ -102,6 +104,14 @@ function formatModifiedTime(iso?: string): string {
 export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const { theme, setTheme } = useTheme();
   const {
+    isDesktopHubAvailable,
+    autoScanEnabled,
+    isBackgroundChecking,
+    lastBackgroundCheckAt,
+    setAutoScanEnabled,
+    runBackgroundInboxCheck,
+  } = useAgentInbox();
+  const {
     settings,
     deviceId,
     livePowerTelemetry,
@@ -148,6 +158,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   } | null>(null);
   const [emailSignature, setEmailSignature] = useState(DEFAULT_EMAIL_SIGNATURE);
   const [saving, setSaving] = useState(false);
+  const [inboxCheckNotice, setInboxCheckNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   // Local JSON backup notice
   const [backupBusy, setBackupBusy] = useState(false);
@@ -210,6 +224,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     setAvailableTranscribeModels([]);
     setTranscribeModelsNotice(null);
     setEmailSignature(getStoredEmailSignature());
+    setInboxCheckNotice(null);
     setBackupNotice(null);
     setDriveNotice(null);
     setPendingConfirm(null);
@@ -1025,6 +1040,100 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 className="w-full accent-blue-600 disabled:opacity-40 cursor-pointer"
               />
             </div>
+          </div>
+
+          {/* Inbox Hub Background Check (~7 min + jitter) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                  <span>Inbox Hub Background Check (~7 min + jitter)</span>
+                </p>
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                  Automatically checks logged-in Gmail, Zoho Mail, Fiverr, and Upwork tabs every ~7 minutes (with random jitter). Plays a sound, shows a pop-up notification, and glows the Inbox Hub badge when a new email or message arrives.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoScanEnabled}
+                aria-label="Toggle Inbox Hub background check"
+                onClick={() => {
+                  setAutoScanEnabled(!autoScanEnabled);
+                  setInboxCheckNotice(null);
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors mt-0.5 ${
+                  autoScanEnabled
+                    ? 'bg-blue-600'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                    autoScanEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400">
+              <span>
+                {!isDesktopHubAvailable
+                  ? 'Available in the Cadence desktop app (persistent browser session).'
+                  : lastBackgroundCheckAt
+                    ? `Last checked ${formatModifiedTime(lastBackgroundCheckAt)}`
+                    : autoScanEnabled
+                      ? 'Active — checking every ~6.5–7.5 min in the background.'
+                      : 'Paused — saved locally on this device.'}
+              </span>
+
+              {isDesktopHubAvailable && (
+                <button
+                  type="button"
+                  disabled={isBackgroundChecking}
+                  onClick={() => {
+                    setInboxCheckNotice(null);
+                    void runBackgroundInboxCheck().then((res) => {
+                      if (res.error) {
+                        setInboxCheckNotice({ type: 'err', text: res.error });
+                      } else if (res.loggedInCount === 0) {
+                        setInboxCheckNotice({
+                          type: 'ok',
+                          text: 'No logged-in tabs yet — sign into Gmail, Zoho, Fiverr, or Upwork inside Inbox Hub first.',
+                        });
+                      } else if (res.newCount > 0) {
+                        setInboxCheckNotice({
+                          type: 'ok',
+                          text: `Found ${res.newCount} new message${res.newCount === 1 ? '' : 's'} across ${res.loggedInCount} logged-in inbox${res.loggedInCount === 1 ? '' : 'es'}.`,
+                        });
+                      } else {
+                        setInboxCheckNotice({
+                          type: 'ok',
+                          text: `Checked ${res.loggedInCount} logged-in inbox${res.loggedInCount === 1 ? '' : 'es'} — no new messages.`,
+                        });
+                      }
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isBackgroundChecking ? 'animate-spin' : ''}`} />
+                  <span>{isBackgroundChecking ? 'Checking...' : 'Check Now'}</span>
+                </button>
+              )}
+            </div>
+
+            {inboxCheckNotice && (
+              <p
+                className={`text-[12px] leading-snug ${
+                  inboxCheckNotice.type === 'err'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {inboxCheckNotice.text}
+              </p>
+            )}
           </div>
 
           {/* Optional Google Drive Cloud Backup */}
