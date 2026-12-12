@@ -10,7 +10,6 @@ import {
   ExternalLink,
   Globe,
   Home,
-  Inbox,
   KeyRound,
   Loader2,
   Mail,
@@ -49,14 +48,9 @@ export function InboxBrowserHubModal({
     hubOpen,
     activePlatform,
     platformStatuses,
-    newSummaryCount,
     pendingFocusTarget,
-    isScanning,
-    scanStatusText,
     selectHubPlatform,
     closeInboxHub,
-    openAgentDrawer,
-    checkAllInboxes,
     refreshHubStatus,
     clearPendingFocusTarget,
   } = useAgentInbox();
@@ -491,12 +485,6 @@ export function InboxBrowserHubModal({
               <Home className="w-3.5 h-3.5" />
             </button>
           </div>
-
-          {isScanning && scanStatusText && (
-            <span className="text-[12px] text-blue-600 dark:text-blue-400 font-medium truncate max-w-[260px]">
-              {scanStatusText}
-            </span>
-          )}
         </div>
 
         {/* Right: Primary On-Demand Actions + Sign-In + Close Hub */}
@@ -576,35 +564,6 @@ export function InboxBrowserHubModal({
               </button>
             </>
           )}
-
-          <button
-            type="button"
-            disabled={isScanning}
-            onClick={() => void checkAllInboxes()}
-            title="Scan all logged-in tabs (Gmail, Zoho Mail, Fiverr, Upwork) for unread client messages"
-            className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1B2030] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-white/[0.1] disabled:opacity-60 transition-colors whitespace-nowrap"
-          >
-            {isScanning ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-            )}
-            <span className="hidden 2xl:inline">{isScanning ? 'Scanning...' : 'Scan All'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openAgentDrawer()}
-            title="Open Agent Inbox drawer"
-            className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1B2030] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-white/[0.1] transition-colors whitespace-nowrap"
-          >
-            <Inbox className="w-3.5 h-3.5 shrink-0" />
-            {newSummaryCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-md text-[11px] font-mono tabular-nums bg-blue-600 text-white">
-                {newSummaryCount}
-              </span>
-            )}
-          </button>
 
           <button
             type="button"

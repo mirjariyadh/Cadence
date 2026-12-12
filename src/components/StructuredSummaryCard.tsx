@@ -75,10 +75,10 @@ export function StructuredSummaryCard({
       <div className="p-4 space-y-4 text-[14px] leading-relaxed">
         {/* 📌 মূল বিষয় (Key Points) */}
         <section className="space-y-2">
-          <h4 className="text-[13.5px] font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+          <h4 className="text-[13.5px] font-bold text-slate-900 dark:text-slate-100 leading-snug">
             📌 মূল বিষয় (Key Points)
           </h4>
-          <ul className="space-y-1.5 pl-4 list-disc marker:text-blue-500 dark:marker:text-blue-400 text-slate-800 dark:text-slate-200">
+          <ul className="space-y-2 pl-4 list-disc marker:text-blue-500 dark:marker:text-blue-400 text-slate-800 dark:text-slate-200">
             {data.keyPoints.map((point, idx) => (
               <li key={idx} className="leading-relaxed pl-0.5">
                 {point}
@@ -89,10 +89,10 @@ export function StructuredSummaryCard({
 
         {/* ⚡ করণীয় (Action Needed) */}
         <section className="rounded-lg border border-amber-500/25 bg-amber-50/75 dark:bg-amber-500/[0.08] px-3.5 py-3 space-y-2">
-          <h4 className="text-[13.5px] font-bold text-amber-900 dark:text-amber-200 tracking-tight">
+          <h4 className="text-[13.5px] font-bold text-amber-900 dark:text-amber-200 leading-snug">
             ⚡ করণীয় (Action Needed)
           </h4>
-          <ul className="space-y-1.5 pl-4 list-disc marker:text-amber-600 dark:marker:text-amber-400 text-slate-900 dark:text-slate-100">
+          <ul className="space-y-2 pl-4 list-disc marker:text-amber-600 dark:marker:text-amber-400 text-slate-900 dark:text-slate-100">
             {data.actionNeeded.map((action, idx) => (
               <li key={idx} className="leading-relaxed pl-0.5">
                 {action}

@@ -1325,6 +1325,157 @@ export async function analyzeAndLearnUserStyle(
   });
 }
 
+interface GeminiGenerateContentResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{
+        text?: string;
+        thought?: boolean;
+      }>;
+    };
+  }>;
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+}
+
+function extractGenerateContentText(data: GeminiGenerateContentResponse | null): string {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) return '';
+  return parts
+    .filter((part) => !part.thought && typeof part.text === 'string')
+    .map((part) => part.text as string)
+    .join('')
+    .trim();
+}
+
+async function callGeminiStructuredJson(params: {
+  systemInstruction: string;
+  input: string;
+  responseSchema: Record<string, unknown>;
+  model?: string;
+  maxOutputTokens?: number;
+}): Promise<string> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiEmailError(
+      'Add your Google AI Studio API Key in Settings & Backup to summarize messages.',
+      'MISSING_API_KEY'
+    );
+  }
+
+  const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
+
+  const requestBody = {
+    systemInstruction: {
+      parts: [{ text: params.systemInstruction }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: params.input }],
+      },
+    ],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: params.responseSchema,
+      maxOutputTokens: params.maxOutputTokens ?? 1024,
+    },
+  };
+
+  let lastError: GeminiEmailError | null = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(requestBody),
+      });
+    } catch {
+      throw new GeminiEmailError(
+        'Could not reach Google Gemini API. Check your internet connection and try again.',
+        'NETWORK'
+      );
+    }
+
+    let data: GeminiGenerateContentResponse | null = null;
+    try {
+      data = (await response.json()) as GeminiGenerateContentResponse;
+    } catch {
+      data = null;
+    }
+
+    if (response.ok) {
+      const text = extractGenerateContentText(data);
+      if (text) return text;
+      throw new GeminiEmailError(
+        'Gemini returned an empty summary. Please try again.',
+        'API_ERROR'
+      );
+    }
+
+    const upstreamMessage = data?.error?.message || '';
+    const upstreamStatus = data?.error?.status || '';
+    const lowerMessage = upstreamMessage.toLowerCase();
+
+    const isKeyError =
+      response.status === 401 ||
+      response.status === 403 ||
+      upstreamStatus === 'PERMISSION_DENIED' ||
+      upstreamStatus === 'UNAUTHENTICATED' ||
+      upstreamStatus === 'API_KEY_INVALID' ||
+      lowerMessage.includes('api key') ||
+      lowerMessage.includes('api_key');
+
+    if (isKeyError) {
+      throw new GeminiEmailError(
+        'Your Google AI Studio API Key was rejected. Please double-check it in Settings & Backup.',
+        'INVALID_KEY'
+      );
+    }
+
+    if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
+      throw new GeminiEmailError(
+        'Gemini API quota or rate limit reached. Wait a moment and try again.',
+        'RATE_LIMIT'
+      );
+    }
+
+    // Fallback to Interactions API if a selected model does not support generateContent or schema
+    if (response.status === 400 || response.status === 404) {
+      return callGeminiInteraction({
+        systemInstruction: params.systemInstruction,
+        input: params.input,
+        model: activeModel,
+      });
+    }
+
+    if (response.status >= 500 && attempt === 0) {
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      continue;
+    }
+
+    lastError = new GeminiEmailError(
+      upstreamMessage || `Gemini API request failed (HTTP ${response.status}).`,
+      'API_ERROR'
+    );
+    break;
+  }
+
+  throw (
+    lastError ||
+    new GeminiEmailError('Unable to summarize this message right now. Please try again.', 'API_ERROR')
+  );
+}
+
 export interface StructuredInboxSummary {
   from: string;
   keyPoints: string[];
@@ -1347,12 +1498,103 @@ export interface GeneratedInboxSummaryOutput {
   plainText: string;
 }
 
+function isJsonArtifactLine(raw: string): boolean {
+  const s = String(raw || '').trim();
+  if (!s) return true;
+  if (/^[{}\[\],]+$/.test(s)) return true;
+  if (/^"(?:from|keyPoints|key_points|actionNeeded|action_needed)"\s*:/i.test(s)) return true;
+  if (/^[a-zA-Z0-9_"]+\s*:\s*[\[{]\s*$/.test(s)) return true;
+  return false;
+}
+
+function unescapeJsonStringFragment(value: string): string {
+  try {
+    return JSON.parse(`"${value.replace(/(^|[^\\])"/g, '$1\\"')}"`) as string;
+  } catch {
+    return value
+      .replace(/\\"/g, '"')
+      .replace(/\\n/g, ' ')
+      .replace(/\\t/g, ' ')
+      .replace(/\\\\/g, '\\');
+  }
+}
+
+function extractQuotedStringsFromFragment(chunk: string): string[] {
+  const items: string[] = [];
+  const regex = /"((?:[^"\\]|\\.)*)"/g;
+  let match: RegExpExecArray | null = null;
+  while ((match = regex.exec(chunk)) !== null) {
+    const decoded = cleanBulletLine(unescapeJsonStringFragment(match[1]));
+    if (decoded && !isJsonArtifactLine(decoded)) {
+      items.push(decoded);
+    }
+  }
+  return items;
+}
+
 function cleanBulletLine(raw: string): string {
-  return String(raw || '')
+  let cleaned = String(raw || '')
     .replace(/^\s*(?:[-*•▪▸►–—]|\d+[.)]|📌|⚡)\s*/u, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 260);
+    .trim();
+
+  // Strip stray JSON string quotes / trailing commas if recovered from raw lines
+  if (cleaned.startsWith('"') && (cleaned.endsWith('",') || cleaned.endsWith('"'))) {
+    cleaned = cleaned.replace(/^"/, '').replace(/",?$/, '').trim();
+  }
+  cleaned = cleaned.replace(/,\s*$/, '').trim();
+
+  return cleaned.slice(0, 320);
+}
+
+function recoverPartialJsonSummary(
+  rawText: string,
+  fallbackSender: string
+): StructuredInboxSummary | null {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed.includes('"keyPoints"') && !trimmed.includes('"key_points"') && !trimmed.includes('"actionNeeded"') && !trimmed.includes('"action_needed"')) {
+    return null;
+  }
+
+  // First try repairing trailing commas and unclosed brackets
+  const startIdx = trimmed.indexOf('{');
+  if (startIdx >= 0) {
+    const candidate = trimmed.slice(startIdx).replace(/,\s*([}\]])/g, '$1');
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      const sanitized = sanitizeStructuredInboxSummary(parsed, fallbackSender);
+      if (sanitized && sanitized.keyPoints.length > 0) {
+        return sanitized;
+      }
+    } catch {
+      // Continue to regex field extraction
+    }
+  }
+
+  const fromMatch = trimmed.match(/"from"\s*:\s*"((?:[^"\\]|\\.)*)"/i);
+  const from = fromMatch
+    ? cleanBulletLine(unescapeJsonStringFragment(fromMatch[1])).slice(0, 140)
+    : fallbackSender.trim() || 'Client';
+
+  const kpMatch = trimmed.match(
+    /"(?:keyPoints|key_points)"\s*:\s*\[([\s\S]*?)(?:\]|"(?:actionNeeded|action_needed)"|$)/i
+  );
+  const actMatch = trimmed.match(
+    /"(?:actionNeeded|action_needed)"\s*:\s*\[([\s\S]*?)(?:\]|$)/i
+  );
+
+  const keyPoints = kpMatch ? extractQuotedStringsFromFragment(kpMatch[1]).slice(0, 4) : [];
+  const actionNeeded = actMatch ? extractQuotedStringsFromFragment(actMatch[1]).slice(0, 2) : [];
+
+  if (keyPoints.length === 0 && actionNeeded.length === 0) {
+    return null;
+  }
+
+  return {
+    from: from || fallbackSender.trim() || 'Client',
+    keyPoints,
+    actionNeeded,
+  };
 }
 
 export function sanitizeStructuredInboxSummary(
@@ -1363,7 +1605,7 @@ export function sanitizeStructuredInboxSummary(
   const rec = raw as Record<string, unknown>;
 
   const from =
-    typeof rec.from === 'string' && rec.from.trim()
+    typeof rec.from === 'string' && rec.from.trim() && !isJsonArtifactLine(rec.from)
       ? rec.from.trim().slice(0, 140)
       : fallbackSender.trim() || 'Client';
 
@@ -1378,14 +1620,32 @@ export function sanitizeStructuredInboxSummary(
       ? rec.action_needed
       : [];
 
+  // Self-heal older saved summaries where broken raw JSON lines were stored as bullets
+  const hasJsonArtifacts =
+    rawKeyPoints.some((item) => typeof item === 'string' && isJsonArtifactLine(item)) ||
+    rawActionNeeded.some((item) => typeof item === 'string' && isJsonArtifactLine(item));
+
+  if (hasJsonArtifacts) {
+    const rejoined = [
+      ...rawKeyPoints.filter((item): item is string => typeof item === 'string'),
+      ...rawActionNeeded.filter((item): item is string => typeof item === 'string'),
+    ].join('\n');
+    const recovered = recoverPartialJsonSummary(rejoined, from);
+    if (recovered && (recovered.keyPoints.length > 0 || recovered.actionNeeded.length > 0)) {
+      return recovered;
+    }
+  }
+
   const keyPoints = rawKeyPoints
-    .map((item) => (typeof item === 'string' ? cleanBulletLine(item) : ''))
-    .filter(Boolean)
+    .filter((item): item is string => typeof item === 'string' && !isJsonArtifactLine(item))
+    .map((item) => cleanBulletLine(item))
+    .filter((item) => item.length > 0 && !isJsonArtifactLine(item))
     .slice(0, 4);
 
   const actionNeeded = rawActionNeeded
-    .map((item) => (typeof item === 'string' ? cleanBulletLine(item) : ''))
-    .filter(Boolean)
+    .filter((item): item is string => typeof item === 'string' && !isJsonArtifactLine(item))
+    .map((item) => cleanBulletLine(item))
+    .filter((item) => item.length > 0 && !isJsonArtifactLine(item))
     .slice(0, 2);
 
   if (keyPoints.length === 0 && actionNeeded.length === 0) {
@@ -1412,7 +1672,8 @@ export function parseStructuredInboxSummary(
   const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
   if (jsonMatch) {
     try {
-      const parsed = JSON.parse(jsonMatch[0]) as unknown;
+      const normalizedJson = jsonMatch[0].replace(/,\s*([}\]])/g, '$1');
+      const parsed = JSON.parse(normalizedJson) as unknown;
       const sanitized = sanitizeStructuredInboxSummary(parsed, fallbackSender);
       if (sanitized && sanitized.keyPoints.length > 0) {
         return {
@@ -1424,15 +1685,31 @@ export function parseStructuredInboxSummary(
         };
       }
     } catch {
-      // Fall through to resilient line-based fallback
+      // Fall through to partial JSON recovery
     }
   }
 
-  // 2. Resilient fallback: split lines/sentences into clean scannable bullets (never a dense paragraph)
+  // 2. Partial/truncated JSON recovery (never let raw JSON syntax leak into bullets)
+  const recovered = recoverPartialJsonSummary(cleaned, fallbackSender);
+  if (recovered && (recovered.keyPoints.length > 0 || recovered.actionNeeded.length > 0)) {
+    return {
+      from: recovered.from || fallbackSender.trim() || 'Client',
+      keyPoints:
+        recovered.keyPoints.length > 0
+          ? recovered.keyPoints
+          : ['ক্লায়েন্টের নতুন মেসেজ এসেছে — বিস্তারিত নিচে দেখুন।'],
+      actionNeeded:
+        recovered.actionNeeded.length > 0
+          ? recovered.actionNeeded
+          : ['মেসেজটি দেখে প্রয়োজন অনুযায়ী confirmation reply দিন।'],
+    };
+  }
+
+  // 3. Resilient plain-text fallback: split lines/sentences into clean scannable bullets
   const lines = cleaned
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter(Boolean);
+    .filter((line) => line.length > 0 && !isJsonArtifactLine(line));
 
   const keyPoints: string[] = [];
   const actionNeeded: string[] = [];
@@ -1444,7 +1721,7 @@ export function parseStructuredInboxSummary(
       const inline = cleanBulletLine(
         line.replace(/^(?:⚡\s*)?(?:করণীয়|action\s*needed|next\s*step)\s*(?:\([^)]*\))?\s*[:：-]?\s*/i, '')
       );
-      if (inline.length >= 4) actionNeeded.push(inline);
+      if (inline.length >= 4 && !isJsonArtifactLine(inline)) actionNeeded.push(inline);
       continue;
     }
     if (/^(?:📌|মূল\s*বিষয়|key\s*points|from\s*:)/i.test(line)) {
@@ -1453,7 +1730,7 @@ export function parseStructuredInboxSummary(
     }
 
     const bullet = cleanBulletLine(line);
-    if (!bullet) continue;
+    if (!bullet || isJsonArtifactLine(bullet)) continue;
     if (inActionSection || /(?:action|করণীয়|reply|উত্তর|পাঠাতে|আপডেট\s*করতে|দরকার)/i.test(bullet)) {
       if (actionNeeded.length < 2) {
         actionNeeded.push(bullet);
@@ -1465,11 +1742,11 @@ export function parseStructuredInboxSummary(
     }
   }
 
-  if (keyPoints.length === 0 && cleaned) {
+  if (keyPoints.length === 0 && cleaned && !cleaned.startsWith('{')) {
     const sentences = cleaned
       .split(/(?<=[.!?।])\s+/)
       .map(cleanBulletLine)
-      .filter(Boolean);
+      .filter((s) => s.length > 0 && !isJsonArtifactLine(s));
     keyPoints.push(...sentences.slice(0, 3));
   }
 
@@ -1509,7 +1786,7 @@ export function coerceStructuredSummary(
   fallbackSender: string
 ): StructuredInboxSummary {
   const valid = sanitizeStructuredInboxSummary(structured, fallbackSender);
-  if (valid) {
+  if (valid && valid.keyPoints.length > 0) {
     return {
       ...valid,
       actionNeeded:
@@ -1521,6 +1798,29 @@ export function coerceStructuredSummary(
   return parseStructuredInboxSummary(summaryText, fallbackSender);
 }
 
+const INBOX_SUMMARY_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: 'OBJECT',
+  properties: {
+    from: {
+      type: 'STRING',
+      description: 'Clean sender name from the email or chat message.',
+    },
+    keyPoints: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description:
+        '2 to 4 clear, complete bullet points in natural Bengali (বাংলা script) mixed with English technical/BIM/CAD terms so a Bangladeshi engineer understands the full email immediately.',
+    },
+    actionNeeded: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+      description:
+        '1 to 2 crisp next-step bullet points in natural Bengali (বাংলা script) mixed with English technical terms.',
+    },
+  },
+  required: ['from', 'keyPoints', 'actionNeeded'],
+};
+
 /**
  * Generates a structured, scannable Bengali + English mixed summary (JSON) of an incoming
  * Gmail, Zoho Mail, Fiverr, or Upwork message without drafting a full reply yet.
@@ -1531,19 +1831,26 @@ export async function generateInboxSummaryBengaliEnglish(
   const fallbackSender = params.clientName || params.sender || 'Client';
 
   const systemInstruction = [
-    'You are a personal inbox assistant for a solo CAD/BIM & Engineering freelancer.',
-    'Analyze the incoming client email or message and return ONLY a valid JSON object (no markdown fences, no commentary, NEVER a dense paragraph).',
-    'Required JSON schema:',
-    '{',
-    '  "from": "Sender Name",',
-    '  "keyPoints": ["short scannable bullet 1", "short scannable bullet 2"],',
-    '  "actionNeeded": ["crisp next step 1"]',
-    '}',
-    'STRICT FORMATTING RULES:',
-    '- Write natural, easy-to-read Bengali + English mix (Bangla sentences in Bengali script, keeping technical BIM/CAD/Revit/AutoCAD/Navisworks/MEP terms, floor levels, clash/item numbers, file formats, prices, and deadlines in English).',
-    '- "keyPoints": 2 to 4 short, scannable bullets (max ~18-22 words each) highlighting specific levels, clash/item numbers, scope updates, deadlines, or client questions.',
-    '- "actionNeeded": 1 to 2 crisp bullets stating the exact next step (e.g., Revit model update needed, NWC/DWG file requested, confirmation reply required, or FYI only — no reply needed).',
-    '- Do NOT write a full email reply draft. Return ONLY the valid JSON object.',
+    'You are a personal inbox assistant for a solo Bangladeshi CAD/BIM & Engineering freelancer.',
+    'Analyze the incoming client email or message and return ONLY a valid JSON object matching the schema {"from", "keyPoints", "actionNeeded"}.',
+    '',
+    'CRITICAL LANGUAGE RULE (NATURAL BENGALI + ENGLISH MIX / BANGLISH-STYLE):',
+    '- Write EVERY single bullet in "keyPoints" and "actionNeeded" in clear, natural, everyday Bengali (বাংলা script) mixed with English technical/project words — exactly how Bangladeshi BIM/CAD engineers explain a client email to a friend so it is 100% easy to understand at a glance.',
+    '- NEVER write pure English bullets or broken English fragments!',
+    '- Use natural Bengali sentence structure and verbs (যেমন: "বলেছেন", "জানতে চেয়েছেন", "দরকার", "apply করতে হবে", "পাঠাতে বলেছেন", "কনফার্ম করতে হবে") while keeping technical BIM/CAD/Revit/AutoCAD/Navisworks/MEP terms, floor levels (Level 6–12), clash/item numbers, file formats (RVT, NWC, DWG, PDF), dates, deadlines, and prices in English.',
+    '- Write complete, clear thoughts (12 to 24 words per bullet) so the user immediately understands every detail without having to re-read the original email.',
+    '',
+    'SECTION RULES:',
+    '- "from": Clean name of the person who sent the latest message.',
+    '- "keyPoints": 2 to 4 clear, scannable Bengali + English bullets covering specific levels, clash/item numbers, scope changes, attachments, deadlines, or client questions.',
+    '- "actionNeeded": 1 to 2 crisp Bengali + English bullets stating the exact next step (e.g., model update needed, file requested, confirmation reply required, or শুধু FYI — এখন reply লাগবে না).',
+    '- Do NOT write a full email reply draft. Return ONLY valid JSON.',
+    '',
+    'EXACT STYLE EXAMPLES TO FOLLOW:',
+    'Example 1:',
+    '{"from":"Simon Silva","keyPoints":["Level 10-এ যে clash correction গুলো করা হয়েছে, সেগুলো Level 6 থেকে Level 12 পর্যন্ত সব floor-এ apply করতে বলেছেন।","HVAC এবং Plumbing-এর coordination check করে updated Navisworks (NWC) file শেয়ার করতে বলেছেন।","আগামী Thursday বিকালের মধ্যে এই revision শেষ করার deadline দিয়েছেন।"],"actionNeeded":["Level 6–12 এর Revit model-এ clash গুলো fix করে updated NWC file export করতে হবে।","কাজ শুরু করেছেন এবং Thursday-র মধ্যে দিতে পারবেন কিনা তা জানিয়ে confirmation reply দিন।"]}',
+    'Example 2:',
+    '{"from":"Sarah Jenkins","keyPoints":["নতুন একটি 4-story commercial building-এর MEP Revit model (LOD 350) তৈরি করার জন্য quote চেয়েছেন।","Architectural CAD drawing এবং PDF package attachment হিসেবে পাঠিয়েছেন।"],"actionNeeded":["Attached drawings গুলো চেক করে estimated hours, cost এবং delivery timeline জানিয়ে reply দিন।"]}',
   ].join('\n');
 
   const contextLines = [
@@ -1552,16 +1859,18 @@ export async function generateInboxSummaryBengaliEnglish(
     params.clientName ? `Matched Client: ${params.clientName}` : '',
     params.projectName ? `Matched Project: ${params.projectName}` : '',
     params.subject && params.subject !== '(No subject)' ? `Subject: ${params.subject}` : '',
-    `Incoming Message:\n"""\n${(params.messageBody || params.subject || '').trim().slice(0, 3200)}\n"""`,
-    'Return ONLY the JSON object matching {"from", "keyPoints", "actionNeeded"}.',
+    `Incoming Message:\n"""\n${(params.messageBody || params.subject || '').trim().slice(0, 3600)}\n"""`,
+    'সব keyPoints এবং actionNeeded অবশ্যই সহজ, স্পষ্ট বাংলা + English mix-এ লিখবেন (শুধু English নয়), যাতে মেইলটা একবার পড়েই পুরোপুরি বোঝা যায়। Return ONLY valid JSON.',
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const raw = await callGeminiInteraction({
+  const raw = await callGeminiStructuredJson({
     systemInstruction,
     input: contextLines,
+    responseSchema: INBOX_SUMMARY_RESPONSE_SCHEMA,
     model: params.model || getStoredGeminiModel() || DEFAULT_GEMINI_EMAIL_MODEL,
+    maxOutputTokens: 1024,
   });
 
   const structured = parseStructuredInboxSummary(raw, fallbackSender);

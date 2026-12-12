@@ -4,21 +4,17 @@ import {
   Bell,
   Clock,
   Globe,
-  Inbox,
   LayoutDashboard,
-  Loader2,
   Mail,
   Menu,
   Mic,
   Monitor,
   MonitorOff,
-  RefreshCw,
   Wallet,
   Watch,
   X,
   Zap,
 } from 'lucide-react';
-import { AgentInboxDrawer } from './components/AgentInboxDrawer';
 import {
   CreateClientProjectModal,
   type CreateEntityModalState,
@@ -49,10 +45,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
-import type {
-  AgentInboxSummary,
-  OpenInboxExtractedMessage,
-} from './lib/agentInboxService';
+import type { OpenInboxExtractedMessage } from './lib/agentInboxService';
 import type {
   CheckInDraftRequest,
   InspectableEntity,
@@ -109,15 +102,10 @@ function WorkspaceShell() {
   } = useMeetingRecorder();
 
   const {
-    newSummaryCount,
     hubOpen,
-    isScanning: isInboxScanning,
     readyReplyRequest,
     openInboxHub,
     closeInboxHub,
-    openAgentDrawer,
-    checkAllInboxes,
-    triggerReadyReply,
     triggerReadyReplyFromOpenMessage,
   } = useAgentInbox();
 
@@ -347,12 +335,6 @@ function WorkspaceShell() {
     }
   };
 
-  const handleReadyReplyFromSummary = (summary: AgentInboxSummary) => {
-    triggerReadyReply(summary);
-    applyMatchedWorkspaceSelection(summary);
-    setActiveTab('email');
-  };
-
   const handleReadyReplyFromOpenMessage = (extracted: OpenInboxExtractedMessage) => {
     triggerReadyReplyFromOpenMessage(extracted);
     applyMatchedWorkspaceSelection(extracted);
@@ -451,27 +433,10 @@ function WorkspaceShell() {
             </nav>
           </div>
 
-          {/* Right Context Indicator: Always-Pinned Live Timer + Unified Agent Inbox + Auto-Display Tracking Status */}
+          {/* Right Context Indicator: Always-Pinned Live Timer + Inbox Hub + Auto-Display Tracking Status */}
           <div className="flex flex-col items-end justify-center gap-1 shrink-0 text-[12.5px]">
-            {/* Row 1: Unified Check All Inboxes + Inbox Hub + Agent Inbox + Meeting Indicator + Auto-Display Tracking */}
+            {/* Row 1: Inbox Hub + Meeting Indicator + Auto-Display Tracking */}
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={isInboxScanning}
-                onClick={() => void checkAllInboxes({ openDrawerOnNew: true })}
-                title="Scan all logged-in tabs (Gmail, Zoho Mail, Fiverr, Upwork) for unread client messages and Bengali-English summaries"
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-              >
-                {isInboxScanning ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                )}
-                <span className="hidden xl:inline">
-                  {isInboxScanning ? 'Checking...' : 'Check All Inboxes'}
-                </span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
@@ -492,26 +457,7 @@ function WorkspaceShell() {
                     hubOpen ? 'text-white' : 'text-slate-500 dark:text-slate-400'
                   }`}
                 />
-                <span className="hidden lg:inline">Inbox Hub</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openAgentDrawer()}
-                title="Open unified Agent Inbox summaries drawer"
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  newSummaryCount > 0
-                    ? 'border-blue-500/45 bg-blue-500/12 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Inbox className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden md:inline">Agent Inbox</span>
-                {newSummaryCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded text-[11px] font-mono tabular-nums bg-blue-600 text-white">
-                    {newSummaryCount}
-                  </span>
-                )}
+                <span>Inbox Hub</span>
               </button>
               {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
                 <button
@@ -847,11 +793,6 @@ function WorkspaceShell() {
       />
 
       <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
-
-      <AgentInboxDrawer
-        onOpenSettings={() => setSettingsOpen(true)}
-        onReadyReply={handleReadyReplyFromSummary}
-      />
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>
