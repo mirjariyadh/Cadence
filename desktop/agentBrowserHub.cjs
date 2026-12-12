@@ -33,12 +33,6 @@ const AGENT_PLATFORMS = {
     url: 'https://www.upwork.com/ab/messages/rooms/',
     hostHints: ['upwork.com'],
   },
-  whatsapp: {
-    id: 'whatsapp',
-    label: 'WhatsApp',
-    url: 'https://web.whatsapp.com/',
-    hostHints: ['web.whatsapp.com'],
-  },
 };
 
 const PLATFORM_IDS = Object.keys(AGENT_PLATFORMS);
@@ -674,7 +668,6 @@ function isAuthPopupUrl(rawUrl) {
       host.endsWith('.zoho.eu') ||
       host.endsWith('.fiverr.com') ||
       host.endsWith('.upwork.com') ||
-      host.endsWith('.whatsapp.com') ||
       host.endsWith('.apple.com') ||
       host.endsWith('.facebook.com') ||
       host.endsWith('.microsoftonline.com') ||
@@ -732,8 +725,21 @@ function buildDomScannerScript(platformId, options = {}) {
             .filter(Boolean);
           const latestOpenBody = openBodies.length > 0 ? openBodies[openBodies.length - 1] : '';
 
-          const unreadRows = Array.from(document.querySelectorAll('tr.zA.zE, tr.zE')).slice(0, 25);
+          const unreadRows = Array.from(document.querySelectorAll('tr.zA.zE, tr.zE')).slice(0, 30);
           for (const row of unreadRows) {
+            // Skip Gmail sponsored/ad rows or hidden category rows
+            const rowClasses = String(row.className || '').toLowerCase();
+            if (
+              rowClasses.includes('a2m') ||
+              row.querySelector('[data-tooltip="Ad"], [aria-label="Ad"], .ast, .a3E')
+            ) {
+              continue;
+            }
+            // Skip rows clearly inside Gmail Promotions / Social / Forums tab containers
+            const rowTextBadge = clean(row.querySelector('.ar, .at')?.textContent || '', 60).toLowerCase();
+            if (/\\b(promotions|social|forums)\\b/i.test(rowTextBadge)) {
+              continue;
+            }
             const senderEl =
               row.querySelector('.yX .yW span[email]') ||
               row.querySelector('.yX .yW span[name]') ||
@@ -757,15 +763,25 @@ function buildDomScannerScript(platformId, options = {}) {
               .replace(/^[-–—\\s]+/, '')
               .trim();
 
-            const threadEl = row.querySelector('[data-legacy-thread-id], [data-thread-id]');
-            const threadKey = clean(
+            const legacyEl = row.querySelector('[data-legacy-thread-id]');
+            const threadEl = legacyEl || row.querySelector('[data-thread-id]');
+            const legacyThreadId = clean(
               row.getAttribute('data-legacy-thread-id') ||
+              legacyEl?.getAttribute('data-legacy-thread-id') ||
+              '',
+              120
+            );
+            const rawThreadId = clean(
               row.getAttribute('data-thread-id') ||
-              threadEl?.getAttribute('data-legacy-thread-id') ||
               threadEl?.getAttribute('data-thread-id') ||
               '',
               120
             );
+            const threadKey = legacyThreadId || rawThreadId;
+            const threadUrl =
+              legacyThreadId && /^[a-f0-9]{10,32}$/i.test(legacyThreadId)
+                ? window.location.origin + window.location.pathname + '#inbox/' + legacyThreadId
+                : undefined;
             const timestamp = clean(
               row.querySelector('td.xW span[title]')?.getAttribute('title') ||
               row.querySelector('td.xW')?.textContent ||
@@ -787,6 +803,7 @@ function buildDomScannerScript(platformId, options = {}) {
                 preview: rawPreview || bodyText.slice(0, 240),
                 bodyText: bodyText || subject,
                 threadKey: threadKey || undefined,
+                threadUrl,
                 timestamp: timestamp || undefined,
               });
             }
@@ -962,12 +979,25 @@ function buildDomScannerScript(platformId, options = {}) {
               450
             );
             const fallback = clean(item.textContent || '', 300);
+            const rawHref =
+              item.querySelector('a[href*="/inbox"]')?.getAttribute('href') ||
+              item.closest('a')?.getAttribute('href') ||
+              item.querySelector('a')?.getAttribute('href') ||
+              '';
+            let threadUrl;
+            if (rawHref) {
+              try {
+                threadUrl = new URL(rawHref, window.location.origin).toString();
+              } catch {
+                threadUrl = undefined;
+              }
+            }
             const threadKey = clean(
               item.getAttribute('data-conversation-id') ||
               item.getAttribute('data-id') ||
-              item.querySelector('a')?.getAttribute('href') ||
+              rawHref ||
               '',
-              120
+              140
             );
             if (sender || preview || fallback) {
               messages.push({
@@ -977,6 +1007,7 @@ function buildDomScannerScript(platformId, options = {}) {
                 preview: preview || fallback.slice(0, 240),
                 bodyText: preview || lastOpenMsg || fallback,
                 threadKey: threadKey || undefined,
+                threadUrl,
               });
             }
           }
@@ -1026,13 +1057,26 @@ function buildDomScannerScript(platformId, options = {}) {
               450
             );
             const fallback = clean(item.textContent || '', 300);
-            const threadKey = clean(
-              item.getAttribute('data-room-id') ||
-              item.getAttribute('data-id') ||
+            const rawHref =
+              item.querySelector('a[href*="/messages/"]')?.getAttribute('href') ||
+              item.closest('a')?.getAttribute('href') ||
               item.querySelector('a')?.getAttribute('href') ||
-              '',
+              '';
+            const roomId = clean(
+              item.getAttribute('data-room-id') || item.getAttribute('data-id') || '',
               120
             );
+            let threadUrl;
+            if (rawHref) {
+              try {
+                threadUrl = new URL(rawHref, window.location.origin).toString();
+              } catch {
+                threadUrl = undefined;
+              }
+            } else if (roomId && /^room_[a-zA-Z0-9_-]+$/.test(roomId)) {
+              threadUrl = window.location.origin + '/ab/messages/rooms/' + roomId;
+            }
+            const threadKey = clean(roomId || rawHref || '', 140);
             if (sender || preview || fallback) {
               messages.push({
                 platform: 'upwork',
@@ -1041,66 +1085,9 @@ function buildDomScannerScript(platformId, options = {}) {
                 preview: preview || fallback.slice(0, 240),
                 bodyText: preview || lastOpenMsg || fallback,
                 threadKey: threadKey || undefined,
+                threadUrl,
               });
             }
-          }
-        }
-      } else if (platform === 'whatsapp') {
-        const paneSide = document.querySelector('#pane-side');
-        loggedIn = Boolean(paneSide);
-
-        if (loggedIn && paneSide) {
-          const activeChatHeader = clean(
-            document.querySelector('#main header span[title], #main header [data-testid="conversation-info-header-chat-title"]')?.textContent || '',
-            120
-          );
-          const activeIncoming = Array.from(document.querySelectorAll('#main .message-in .copyable-text, #main .message-in span.selectable-text'))
-            .slice(-4)
-            .map((el) => clean(el.textContent || '', 400))
-            .filter(Boolean)
-            .join('\\n');
-
-          const rows = Array.from(
-            paneSide.querySelectorAll('[role="listitem"], [data-testid="cell-frame-container"]')
-          );
-          const seenChatKeys = new Set();
-
-          for (const row of rows) {
-            if (messages.length >= 25) break;
-            const unreadEl = row.querySelector(
-              'span[aria-label*="unread" i], [data-testid="icon-unread-count"], [aria-label*="unread message" i]'
-            );
-            if (!unreadEl) continue;
-
-            const titleSpans = Array.from(row.querySelectorAll('span[title]'))
-              .map((el) => clean(el.getAttribute('title') || el.textContent || '', 300))
-              .filter(Boolean);
-
-            const sender = titleSpans[0] || clean(row.querySelector('[dir="auto"]')?.textContent || '', 120) || 'WhatsApp Contact';
-            const preview =
-              (titleSpans.length > 1 ? titleSpans[titleSpans.length - 1] : '') ||
-              clean(row.querySelector('[data-testid="last-msg-status"]')?.parentElement?.textContent || '', 350) ||
-              clean(row.textContent || '', 300);
-
-            const dedupeKey = (sender + '|' + preview).toLowerCase();
-            if (seenChatKeys.has(dedupeKey)) continue;
-            seenChatKeys.add(dedupeKey);
-
-            const bodyText =
-              activeChatHeader &&
-              activeChatHeader.toLowerCase() === sender.toLowerCase() &&
-              activeIncoming
-                ? activeIncoming
-                : preview;
-
-            messages.push({
-              platform: 'whatsapp',
-              sender,
-              subject: 'WhatsApp Message',
-              preview: preview.slice(0, 240),
-              bodyText: bodyText || preview,
-              threadKey: 'wa_' + sender.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 64),
-            });
           }
         }
       }
@@ -1130,72 +1117,257 @@ function buildDomScannerScript(platformId, options = {}) {
 }
 
 /**
- * Lightweight, strictly human-in-the-loop helper to focus/highlight a matching thread
- * in the active tab when the user clicks "Focus Tab to Send". Never sends anything.
+ * Strictly human-in-the-loop helper to locate a matching chat/email thread inside
+ * the active tab, scroll it into view, and return its clickable viewport coordinates
+ * (or navigate its SPA hash for Gmail) so Electron can dispatch a real trusted click.
+ * NEVER types into composers or clicks Send.
  */
-function buildFocusThreadScript(platformId, sender, subject) {
-  return `(() => {
+function buildLocateThreadScript({
+  platformId,
+  sender,
+  senderEmail,
+  subject,
+  preview,
+  threadKey,
+  threadUrl,
+  attempt,
+}) {
+  return `(async () => {
     try {
       const platform = ${JSON.stringify(platformId)};
       const targetSender = String(${JSON.stringify(sender || '')}).trim().toLowerCase();
-      const targetSubject = String(${JSON.stringify(subject || '')}).trim().toLowerCase();
-      if (!targetSender && !targetSubject) return false;
+      const targetEmail = String(${JSON.stringify(senderEmail || '')}).trim().toLowerCase();
+      const rawSubject = String(${JSON.stringify(subject || '')}).trim().toLowerCase();
+      const isGenericSubject = /^(fiverr inbox message|upwork message|\\(no subject\\)|\\(unread message\\)|\\(unread zoho email\\))$/i.test(rawSubject);
+      const targetSubject = isGenericSubject ? '' : rawSubject;
+      const targetPreview = String(${JSON.stringify(preview || '')}).replace(/\\s+/g, ' ').trim().toLowerCase().slice(0, 60);
+      const targetKey = String(${JSON.stringify(threadKey || '')}).trim();
+      const targetKeyLower = targetKey.toLowerCase();
+      const targetUrl = String(${JSON.stringify(threadUrl || '')}).trim();
+      const attemptNum = Number(${JSON.stringify(attempt || 0)});
 
-      const matchesText = (txt) => {
-        const lower = String(txt || '').toLowerCase();
-        if (targetSubject && targetSubject.length >= 4 && !/^(fiverr inbox message|upwork message|whatsapp message|\\(no subject\\))$/i.test(targetSubject)) {
-          if (lower.includes(targetSubject.slice(0, 32))) return true;
+      const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const waitFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const extractRectPoint = (el) => {
+        if (!el || typeof el.scrollIntoView !== 'function') return null;
+        el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+        return waitFrame().then(() => {
+          const rect = el.getBoundingClientRect();
+          if (!rect || rect.width < 4 || rect.height < 4) return null;
+          const vw = window.innerWidth || 1200;
+          const vh = window.innerHeight || 700;
+          const x = Math.max(4, Math.min(vw - 4, Math.round(rect.left + Math.min(rect.width * 0.5, 160))));
+          const y = Math.max(4, Math.min(vh - 4, Math.round(rect.top + rect.height * 0.5)));
+          return { x, y };
+        });
+      };
+
+      const scoreRowText = (rowText, primaryTitleText = '') => {
+        const lowerRow = norm(rowText);
+        const lowerTitle = norm(primaryTitleText);
+        if (!lowerRow && !lowerTitle) return 0;
+        let score = 0;
+
+        if (targetSender && lowerTitle) {
+          if (lowerTitle === targetSender) score += 120;
+          else if (lowerTitle.includes(targetSender) || (lowerTitle.length >= 3 && targetSender.includes(lowerTitle))) {
+            score += 75;
+          }
         }
-        if (targetSender && targetSender.length >= 2 && lower.includes(targetSender)) {
-          return true;
+        if (targetSubject && targetSubject.length >= 4) {
+          const subNeedle = targetSubject.slice(0, 40);
+          if (lowerRow.includes(subNeedle)) score += 90;
         }
-        return false;
+        if (targetSender && targetSender.length >= 2 && lowerRow.includes(targetSender)) {
+          score += 55;
+        }
+        if (targetEmail && targetEmail.length >= 4 && lowerRow.includes(targetEmail)) {
+          score += 60;
+        }
+        if (targetPreview && targetPreview.length >= 10) {
+          const prevNeedle = targetPreview.slice(0, 32);
+          if (lowerRow.includes(prevNeedle)) score += 45;
+        }
+        return score;
       };
 
       if (platform === 'gmail') {
+        const openSubject = norm(document.querySelector('h2.hP')?.textContent || '');
+        const hash = String(window.location.hash || '');
+        if (
+          (targetKey && /^[a-f0-9]{10,32}$/i.test(targetKey) && hash.toLowerCase().includes(targetKeyLower)) ||
+          (targetSubject && openSubject && (openSubject === targetSubject || openSubject.includes(targetSubject.slice(0, 32))))
+        ) {
+          return { found: true, alreadyOpen: true };
+        }
+
         const rows = Array.from(document.querySelectorAll('tr.zA'));
-        const hit = rows.find((r) => matchesText(r.textContent));
-        if (hit) {
-          hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          hit.click();
-          return true;
+
+        // If Gmail is currently inside a different open email thread and we have a legacy hex thread ID, jump straight to it
+        if (targetKey && /^[a-f0-9]{10,32}$/i.test(targetKey)) {
+          const exactRow = rows.find((r) => {
+            const leg =
+              r.getAttribute('data-legacy-thread-id') ||
+              r.querySelector('[data-legacy-thread-id]')?.getAttribute('data-legacy-thread-id') ||
+              '';
+            return leg.toLowerCase() === targetKeyLower;
+          });
+          if (exactRow) {
+            const clickEl = exactRow.querySelector('td.a4W, .xS, .y6, .bog') || exactRow;
+            const pt = await extractRectPoint(clickEl);
+            if (pt) return { found: true, x: pt.x, y: pt.y };
+          }
+          window.location.hash = '#inbox/' + targetKey;
+          return { found: true, navigated: true };
         }
-      } else if (platform === 'zoho') {
-        const rows = Array.from(document.querySelectorAll('.zmList, li.zmUnread, tr.zmUnread, [data-msgid]'));
-        const hit = rows.find((r) => matchesText(r.textContent));
-        if (hit) {
-          hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          hit.click();
-          return true;
+
+        // If no inbox rows are visible (user was viewing another thread), return to #inbox first so next attempt clicks the row
+        if (rows.length === 0 && /#inbox\\/[A-Za-z0-9]+/i.test(hash)) {
+          window.location.hash = '#inbox';
+          return { found: false, needsRetry: true };
         }
-      } else if (platform === 'fiverr') {
-        const rows = Array.from(document.querySelectorAll('.contact-item, [data-testid*="conversation"], [class*="contact-item"]'));
-        const hit = rows.find((r) => matchesText(r.textContent));
-        if (hit) {
-          hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          hit.click();
-          return true;
+
+        let bestRow = null;
+        let bestScore = 0;
+        for (const r of rows) {
+          let score = 0;
+          if (targetKey) {
+            const tid =
+              r.getAttribute('data-thread-id') ||
+              r.querySelector('[data-thread-id]')?.getAttribute('data-thread-id') ||
+              '';
+            if (tid && tid.toLowerCase() === targetKeyLower) score += 200;
+          }
+          const senderName =
+            r.querySelector('.yX .yW span[name]')?.getAttribute('name') ||
+            r.querySelector('.yX .yW')?.textContent ||
+            '';
+          const senderEmailAttr = r.querySelector('.yX .yW span[email]')?.getAttribute('email') || '';
+          score += scoreRowText((r.textContent || '') + ' ' + senderEmailAttr, senderName);
+          if (score > bestScore) {
+            bestScore = score;
+            bestRow = r;
+          }
         }
-      } else if (platform === 'upwork') {
-        const rows = Array.from(document.querySelectorAll('.room-list-item, [data-test="room-list-item"], [class*="room-item"]'));
-        const hit = rows.find((r) => matchesText(r.textContent));
-        if (hit) {
-          hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          hit.click();
-          return true;
+
+        if (bestRow && bestScore >= 45) {
+          const clickEl = bestRow.querySelector('td.a4W, .xS, .y6, .bog') || bestRow;
+          const pt = await extractRectPoint(clickEl);
+          if (pt) return { found: true, x: pt.x, y: pt.y };
         }
-      } else if (platform === 'whatsapp') {
-        const rows = Array.from(document.querySelectorAll('#pane-side [role="listitem"], #pane-side [data-testid="cell-frame-container"]'));
-        const hit = rows.find((r) => matchesText(r.textContent));
-        if (hit) {
-          hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          hit.click();
-          return true;
-        }
+        return { found: false, needsRetry: true };
       }
-      return false;
+
+      if (platform === 'fiverr') {
+        const rows = Array.from(
+          document.querySelectorAll(
+            '.contact-item, [data-testid*="conversation"], [class*="contact-item"], [class*="conversation-item"], aside [role="listitem"], aside a[href*="/inbox"]'
+          )
+        );
+        let bestRow = null;
+        let bestScore = 0;
+        for (const r of rows) {
+          let score = 0;
+          const href = r.getAttribute('href') || r.querySelector('a')?.getAttribute('href') || '';
+          const cid = r.getAttribute('data-conversation-id') || r.getAttribute('data-id') || '';
+          if (targetKeyLower && ((cid && cid.toLowerCase() === targetKeyLower) || (href && href.toLowerCase().includes(targetKeyLower)))) {
+            score += 200;
+          }
+          const uname =
+            r.querySelector('.username, [class*="username"], [class*="sender"], strong, h4, h3')?.textContent || '';
+          score += scoreRowText(r.textContent || '', uname);
+          if (score > bestScore) {
+            bestScore = score;
+            bestRow = r;
+          }
+        }
+
+        if (bestRow && bestScore >= 45) {
+          const clickEl =
+            bestRow.querySelector('a[href*="/inbox"], a, [class*="username"]') || bestRow;
+          const pt = await extractRectPoint(clickEl);
+          if (pt) return { found: true, x: pt.x, y: pt.y };
+        }
+
+        if (attemptNum >= 2 && targetUrl && /^https:\\/\\/([^/]*\\.)?fiverr\\.com\\/inbox/i.test(targetUrl)) {
+          return { found: false, fallbackUrl: targetUrl };
+        }
+        return { found: false, needsRetry: true };
+      }
+
+      if (platform === 'upwork') {
+        const rows = Array.from(
+          document.querySelectorAll(
+            '.room-list-item, [data-test="room-list-item"], [class*="room-list-item"], [class*="room-item"], [role="listitem"], a[href*="/messages/rooms/"]'
+          )
+        );
+        let bestRow = null;
+        let bestScore = 0;
+        for (const r of rows) {
+          let score = 0;
+          const href = r.getAttribute('href') || r.querySelector('a')?.getAttribute('href') || '';
+          const rid = r.getAttribute('data-room-id') || r.getAttribute('data-id') || '';
+          if (targetKeyLower && ((rid && rid.toLowerCase() === targetKeyLower) || (href && href.toLowerCase().includes(targetKeyLower)))) {
+            score += 200;
+          }
+          const roomName =
+            r.querySelector('[data-test="room-name"], .room-name, [class*="room-name"], [class*="title"], strong')?.textContent || '';
+          score += scoreRowText(r.textContent || '', roomName);
+          if (score > bestScore) {
+            bestScore = score;
+            bestRow = r;
+          }
+        }
+
+        if (bestRow && bestScore >= 45) {
+          const clickEl =
+            bestRow.querySelector('a[href*="/messages/"], a, [data-test="room-name"]') || bestRow;
+          const pt = await extractRectPoint(clickEl);
+          if (pt) return { found: true, x: pt.x, y: pt.y };
+        }
+
+        if (attemptNum >= 2 && targetUrl && /^https:\\/\\/([^/]*\\.)?upwork\\.com\\/ab\\/messages\\//i.test(targetUrl)) {
+          return { found: false, fallbackUrl: targetUrl };
+        }
+        return { found: false, needsRetry: true };
+      }
+
+      if (platform === 'zoho') {
+        const rows = Array.from(
+          document.querySelectorAll(
+            '.zmList, li.zmUnread, tr.zmUnread, [data-msgid], [class*="zmList"], [class*="mail-row"]'
+          )
+        );
+        let bestRow = null;
+        let bestScore = 0;
+        for (const r of rows) {
+          let score = 0;
+          const mid = r.getAttribute('data-msgid') || r.getAttribute('data-id') || r.getAttribute('id') || '';
+          if (targetKeyLower && mid && mid.toLowerCase() === targetKeyLower) {
+            score += 200;
+          }
+          const senderTxt =
+            r.querySelector('.zmListFrom, .zmFrom, .zmSender, [data-from], [class*="from"]')?.textContent || '';
+          score += scoreRowText(r.textContent || '', senderTxt);
+          if (score > bestScore) {
+            bestScore = score;
+            bestRow = r;
+          }
+        }
+
+        if (bestRow && bestScore >= 45) {
+          const clickEl =
+            bestRow.querySelector('.zmListSub, .zmSubject, .zmListFrom, a') || bestRow;
+          const pt = await extractRectPoint(clickEl);
+          if (pt) return { found: true, x: pt.x, y: pt.y };
+        }
+        return { found: false, needsRetry: true };
+      }
+
+      return { found: false };
     } catch {
-      return false;
+      return { found: false };
     }
   })()`;
 }
@@ -1806,42 +1978,105 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     };
   }
 
-  async function focusThread({ platform, sender, subject, bounds } = {}) {
+  async function dispatchTrustedClick(wc, x, y) {
+    if (!wc || wc.isDestroyed()) return;
+    const safeX = Math.max(2, Math.round(Number(x) || 0));
+    const safeY = Math.max(2, Math.round(Number(y) || 0));
+    try {
+      wc.focus();
+    } catch {
+      // Non-fatal
+    }
+    wc.sendInputEvent({ type: 'mouseMove', x: safeX, y: safeY });
+    await sleep(35);
+    if (wc.isDestroyed()) return;
+    wc.sendInputEvent({ type: 'mouseDown', x: safeX, y: safeY, button: 'left', clickCount: 1 });
+    await sleep(45);
+    if (wc.isDestroyed()) return;
+    wc.sendInputEvent({ type: 'mouseUp', x: safeX, y: safeY, button: 'left', clickCount: 1 });
+  }
+
+  async function focusThread({
+    platform,
+    sender,
+    senderEmail,
+    subject,
+    preview,
+    threadKey,
+    threadUrl,
+    bounds,
+  } = {}) {
     const target = PLATFORM_IDS.includes(platform) ? platform : 'gmail';
     showMainWindow();
     openHub({ platform: target, bounds });
     const rec = views.get(target);
     if (rec && rec.view && !rec.view.webContents.isDestroyed()) {
-      await waitForViewReady(rec, 6000);
-      try {
-        await rec.view.webContents.executeJavaScript(
-          buildFocusThreadScript(target, sender, subject),
-          true
-        );
-      } catch {
-        // Non-fatal: tab is still focused for manual review
+      await waitForViewReady(rec, 7500);
+      // Give the newly shown WebContentsView a moment to settle layout & SPA hydration
+      await sleep(180);
+
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        if (!rec.view || rec.view.webContents.isDestroyed() || !isHubOpen || activePlatform !== target) {
+          break;
+        }
+        try {
+          const located = await rec.view.webContents.executeJavaScript(
+            buildLocateThreadScript({
+              platformId: target,
+              sender,
+              senderEmail,
+              subject,
+              preview,
+              threadKey,
+              threadUrl,
+              attempt,
+            }),
+            true
+          );
+
+          if (located && located.found) {
+            if (typeof located.x === 'number' && typeof located.y === 'number') {
+              await dispatchTrustedClick(rec.view.webContents, located.x, located.y);
+            }
+            break;
+          }
+
+          if (located && typeof located.fallbackUrl === 'string' && located.fallbackUrl) {
+            void rec.view.webContents.loadURL(located.fallbackUrl, {
+              userAgent: getStandardChromeUserAgent(),
+            });
+            break;
+          }
+        } catch {
+          // Retry briefly while SPA finishes hydrating
+        }
+        await sleep(450);
       }
     }
     return getStatus();
   }
 
-  function showDesktopNotification({ title, body, platform, draftId } = {}) {
+  function showDesktopNotification({ title, body, platform, summaryId, draftId, silent } = {}) {
     try {
       if (!Notification.isSupported()) return { ok: false };
+      const targetId = summaryId || draftId || null;
       const notif = new Notification({
-        title: String(title || 'Cadence Agent Inbox').slice(0, 140),
-        body: String(body || 'New reply draft ready for review.').slice(0, 240),
+        title: String(title || 'Cadence').slice(0, 140),
+        body: String(body || 'New notification.').slice(0, 240),
         icon: iconPath && fs.existsSync(iconPath) ? iconPath : undefined,
-        silent: false,
+        silent: Boolean(silent),
       });
       notif.on('click', () => {
         showMainWindow();
-        const mainWindow = getMainWindow();
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('cadence:open-agent-inbox', {
-            platform: platform || null,
-            draftId: draftId || null,
-          });
+        if (platform || targetId) {
+          const mainWindow = getMainWindow();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('cadence:open-agent-inbox', {
+              platform: platform || null,
+              summaryId: targetId,
+              draftId: targetId,
+            });
+          }
         }
       });
       notif.show();

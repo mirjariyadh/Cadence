@@ -49,6 +49,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
+import type { AgentInboxSummary } from './lib/agentInboxService';
 import type {
   CheckInDraftRequest,
   InspectableEntity,
@@ -105,13 +106,15 @@ function WorkspaceShell() {
   } = useMeetingRecorder();
 
   const {
-    pendingDraftCount,
+    newSummaryCount,
     hubOpen,
     isScanning: isInboxScanning,
+    readyReplyRequest,
     openInboxHub,
     closeInboxHub,
     openAgentDrawer,
     checkAllInboxes,
+    triggerReadyReply,
   } = useAgentInbox();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
@@ -308,6 +311,23 @@ function WorkspaceShell() {
     setActiveTab('email');
   };
 
+  const handleReadyReplyFromSummary = (summary: AgentInboxSummary) => {
+    triggerReadyReply(summary);
+    if (summary.matchedProjectId && projects.some((p) => p.id === summary.matchedProjectId)) {
+      setSelectedProjectId(summary.matchedProjectId);
+      setSelectedClientId(summary.matchedClientId || null);
+    } else if (summary.matchedClientId) {
+      setSelectedClientId(summary.matchedClientId);
+      const clientProject = projects.find(
+        (p) => p.status === 'active' && !p.isSystemMisc && p.clientId === summary.matchedClientId
+      );
+      setSelectedProjectId(clientProject ? clientProject.id : 'all');
+    } else {
+      setSelectedProjectId('all');
+    }
+    setActiveTab('email');
+  };
+
   return (
     <div className="min-h-screen flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-[#F1F5F9] transition-colors">
       <Sidebar
@@ -397,7 +417,7 @@ function WorkspaceShell() {
                 type="button"
                 disabled={isInboxScanning}
                 onClick={() => void checkAllInboxes({ openDrawerOnNew: true })}
-                title="Scan all logged-in tabs (Gmail, Zoho Mail, Fiverr, Upwork, WhatsApp) for unread messages and draft replies"
+                title="Scan all logged-in tabs (Gmail, Zoho Mail, Fiverr, Upwork) for unread client messages and Bengali-English summaries"
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
               >
                 {isInboxScanning ? (
@@ -413,7 +433,7 @@ function WorkspaceShell() {
               <button
                 type="button"
                 onClick={() => openInboxHub()}
-                title="Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork, WhatsApp Web)"
+                title="Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)"
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors whitespace-nowrap shrink-0"
               >
                 <Globe className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
@@ -423,18 +443,18 @@ function WorkspaceShell() {
               <button
                 type="button"
                 onClick={() => openAgentDrawer()}
-                title="Open unified Agent Inbox reply drafts drawer"
+                title="Open unified Agent Inbox summaries drawer"
                 className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  pendingDraftCount > 0
+                  newSummaryCount > 0
                     ? 'border-blue-500/45 bg-blue-500/12 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
                     : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
                 <Inbox className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden md:inline">Agent Inbox</span>
-                {pendingDraftCount > 0 && (
+                {newSummaryCount > 0 && (
                   <span className="px-1.5 py-0.2 rounded text-[11px] font-mono tabular-nums bg-blue-600 text-white">
-                    {pendingDraftCount}
+                    {newSummaryCount}
                   </span>
                 )}
               </button>
@@ -664,6 +684,7 @@ function WorkspaceShell() {
                   selectedProjectId={selectedProjectId}
                   onOpenSettings={() => setSettingsOpen(true)}
                   checkInRequest={checkInRequest}
+                  readyReplyRequest={readyReplyRequest}
                 />
               )}
               {activeTab === 'meetings' && (
@@ -762,7 +783,10 @@ function WorkspaceShell() {
 
       <InboxBrowserHubModal />
 
-      <AgentInboxDrawer onOpenSettings={() => setSettingsOpen(true)} />
+      <AgentInboxDrawer
+        onOpenSettings={() => setSettingsOpen(true)}
+        onReadyReply={handleReadyReplyFromSummary}
+      />
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </div>

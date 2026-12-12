@@ -1258,12 +1258,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const subtitle = timer.description || proj?.name || 'Focus session';
 
     const fireReminder = (title: string) => {
-      if (store.settings.notificationSoundEnabled) {
+      const shouldPlaySound =
+        store.settings.notificationSoundEnabled &&
+        store.settings.notificationSoundPreset !== 'none' &&
+        store.settings.notificationVolume > 0;
+      if (shouldPlaySound) {
         playNotificationSound(
           store.settings.notificationSoundPreset,
           store.settings.notificationVolume
         );
       }
+      void window.cadenceDesktop?.showDesktopNotification?.({
+        title,
+        body: subtitle,
+        silent: true,
+      });
       setActiveReminder({
         id: `${sessionId}_${Date.now()}`,
         title,

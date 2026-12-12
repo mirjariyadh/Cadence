@@ -1,11 +1,10 @@
 import {
-  generateEmailReply,
-  getClientRecentReplies,
+  generateInboxSummaryBengaliEnglish,
   getStoredGeminiApiKey,
   getStoredGeminiModel,
-  getStoredUserStyleProfile,
   notifyAiMemoryUpdated,
 } from './geminiEmailService';
+import { playAppNotificationSound } from './soundService';
 import type {
   CadenceAgentPlatform,
   CadenceInboxHubPlatformStatus,
@@ -18,7 +17,7 @@ export type AgentPlatform = CadenceAgentPlatform;
 
 export interface AgentPlatformMeta {
   id: AgentPlatform;
-  label: 'Gmail' | 'Zoho Mail' | 'Fiverr' | 'Upwork' | 'WhatsApp';
+  label: 'Gmail' | 'Zoho Mail' | 'Fiverr' | 'Upwork';
   shortLabel: string;
   url: string;
   isChatPlatform: boolean;
@@ -33,8 +32,7 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Gmail',
     url: 'https://mail.google.com/mail/u/0/#inbox',
     isChatPlatform: false,
-    pillClass:
-      'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30',
+    pillClass: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30',
     dotClass: 'bg-red-500',
   },
   {
@@ -43,8 +41,7 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Zoho Mail',
     url: 'https://mail.zoho.com/zm/#mail/folder/inbox',
     isChatPlatform: false,
-    pillClass:
-      'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30',
+    pillClass: 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30',
     dotClass: 'bg-amber-500',
   },
   {
@@ -53,8 +50,7 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Fiverr',
     url: 'https://www.fiverr.com/inbox',
     isChatPlatform: true,
-    pillClass:
-      'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+    pillClass: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
     dotClass: 'bg-emerald-500',
   },
   {
@@ -63,19 +59,8 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Upwork',
     url: 'https://www.upwork.com/ab/messages/rooms/',
     isChatPlatform: true,
-    pillClass:
-      'bg-lime-500/12 text-lime-700 dark:text-lime-300 border-lime-500/30',
+    pillClass: 'bg-lime-500/12 text-lime-700 dark:text-lime-300 border-lime-500/30',
     dotClass: 'bg-lime-500',
-  },
-  {
-    id: 'whatsapp',
-    label: 'WhatsApp',
-    shortLabel: 'WhatsApp',
-    url: 'https://web.whatsapp.com/',
-    isChatPlatform: true,
-    pillClass:
-      'bg-teal-500/12 text-teal-700 dark:text-teal-300 border-teal-500/30',
-    dotClass: 'bg-teal-500',
   },
 ];
 
@@ -84,50 +69,68 @@ export const AGENT_PLATFORM_MAP: Record<AgentPlatform, AgentPlatformMeta> = {
   zoho: AGENT_PLATFORM_LIST[1],
   fiverr: AGENT_PLATFORM_LIST[2],
   upwork: AGENT_PLATFORM_LIST[3],
-  whatsapp: AGENT_PLATFORM_LIST[4],
 };
 
-export interface AgentInboxDraft {
+export interface AgentInboxSummary {
   id: string;
   threadHash: string;
+  threadKey?: string;
+  threadUrl?: string;
   platform: AgentPlatform;
   sender: string;
   senderEmail?: string;
   subject: string;
   preview: string;
   messageBody: string;
-  replyDraft: string;
+  summary: string;
   matchedClientId?: string;
   matchedClientName?: string;
   matchedProjectId?: string;
   matchedProjectName?: string;
   matchedKeyword?: string;
-  usedClientContextNote?: boolean;
   modelUsed: string;
-  status: 'pending' | 'copied';
+  status: 'new' | 'routed';
   detectedAt: string;
   updatedAt: string;
+}
+
+export interface AgentReadyReplyRequest {
+  summaryId: string;
+  platform: AgentPlatform;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  incomingMessage: string;
+  preview?: string;
+  threadKey?: string;
+  threadUrl?: string;
+  matchedClientId?: string;
+  matchedClientName?: string;
+  matchedProjectId?: string;
+  matchedProjectName?: string;
+  nonce: number;
 }
 
 export interface AgentScanSummary {
   scannedPlatformCount: number;
   loggedInPlatformCount: number;
   unreadFound: number;
-  newDraftsCreated: number;
+  newSummariesCreated: number;
   skippedAlreadySeen: number;
+  skippedPromotional: number;
   bankAlertsFound: CadenceScannedGmailBankAlert[];
   statuses?: Record<AgentPlatform, CadenceInboxHubPlatformStatus>;
   error?: string;
 }
 
 export const PROCESSED_AGENT_IDS_STORAGE_KEY = 'cadence_processed_agent_ids_v1';
-export const AGENT_DRAFTS_STORAGE_KEY = 'cadence_agent_drafts_v1';
-export const AGENT_DRAFT_DELETED_IDS_STORAGE_KEY = 'cadence_agent_draft_deleted_ids_v1';
+export const AGENT_SUMMARIES_STORAGE_KEY = 'cadence_agent_summaries_v1';
+export const AGENT_SUMMARY_DELETED_IDS_STORAGE_KEY = 'cadence_agent_summary_deleted_ids_v1';
 export const AGENT_AUTO_SCAN_STORAGE_KEY = 'cadence_agent_auto_scan_v1';
 export const AGENT_INBOX_UPDATED_EVENT = 'cadence:agent-inbox-updated';
 
 export const MAX_PROCESSED_AGENT_IDS = 3000;
-export const MAX_AGENT_DRAFTS = 250;
+export const MAX_AGENT_SUMMARIES = 250;
 // 4.5-second gap between Gemini calls stays comfortably inside the 15 RPM free-tier limit (~13.3 RPM max)
 export const AGENT_GEMINI_DELAY_MS = 4500;
 
@@ -139,12 +142,12 @@ export function notifyAgentInboxUpdated(): void {
   }
 }
 
-function createAgentDraftId(): string {
+function createAgentSummaryId(): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '')
       : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  return `agdraft_${rand}`.slice(0, 64);
+  return `agsum_${rand}`.slice(0, 64);
 }
 
 /**
@@ -177,6 +180,24 @@ export function buildAgentThreadHash(msg: {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   const hex = (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
   return `${msg.platform}_${hex}`;
+}
+
+export function formatIncomingMessageForEmailReply(item: AgentInboxSummary): string {
+  const platformMeta = AGENT_PLATFORM_MAP[item.platform];
+  const lines = [
+    `Platform: ${platformMeta?.label || item.platform}`,
+    `From: ${item.sender}${item.senderEmail ? ` <${item.senderEmail}>` : ''}`,
+    item.subject &&
+    !/^(\(no subject\)|\(unread message\)|\(unread zoho email\)|fiverr inbox message|upwork message)$/i.test(
+      item.subject.trim()
+    )
+      ? `Subject: ${item.subject}`
+      : '',
+    '',
+    (item.messageBody || item.preview || item.subject || '').trim(),
+  ];
+
+  return lines.filter((line, idx) => idx < 3 ? Boolean(line) : true).join('\n').trim();
 }
 
 export function sanitizeProcessedAgentIds(raw: unknown): string[] | null {
@@ -217,7 +238,7 @@ export function saveStoredProcessedAgentIds(
   }
 }
 
-export function sanitizeAgentDraftDeletedIds(raw: unknown): Record<string, string> | null {
+export function sanitizeAgentSummaryDeletedIds(raw: unknown): Record<string, string> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
@@ -228,17 +249,17 @@ export function sanitizeAgentDraftDeletedIds(raw: unknown): Record<string, strin
   return out;
 }
 
-export function getStoredAgentDraftDeletedIds(): Record<string, string> {
+export function getStoredAgentSummaryDeletedIds(): Record<string, string> {
   try {
-    const raw = window.localStorage.getItem(AGENT_DRAFT_DELETED_IDS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(AGENT_SUMMARY_DELETED_IDS_STORAGE_KEY);
     if (!raw) return {};
-    return sanitizeAgentDraftDeletedIds(JSON.parse(raw)) || {};
+    return sanitizeAgentSummaryDeletedIds(JSON.parse(raw)) || {};
   } catch {
     return {};
   }
 }
 
-export function saveStoredAgentDraftDeletedIds(
+export function saveStoredAgentSummaryDeletedIds(
   map: Record<string, string>,
   options?: { silent?: boolean }
 ): void {
@@ -248,7 +269,7 @@ export function saveStoredAgentDraftDeletedIds(
       .sort((a, b) => b[1].localeCompare(a[1]))
       .slice(0, 600);
     window.localStorage.setItem(
-      AGENT_DRAFT_DELETED_IDS_STORAGE_KEY,
+      AGENT_SUMMARY_DELETED_IDS_STORAGE_KEY,
       JSON.stringify(Object.fromEntries(entries))
     );
     if (!options?.silent) {
@@ -260,16 +281,10 @@ export function saveStoredAgentDraftDeletedIds(
   }
 }
 
-export function sanitizeAgentDraftsList(raw: unknown): AgentInboxDraft[] | null {
+export function sanitizeAgentSummariesList(raw: unknown): AgentInboxSummary[] | null {
   if (!Array.isArray(raw)) return null;
-  const validPlatforms = new Set<AgentPlatform>([
-    'gmail',
-    'zoho',
-    'fiverr',
-    'upwork',
-    'whatsapp',
-  ]);
-  const out: AgentInboxDraft[] = [];
+  const validPlatforms = new Set<AgentPlatform>(['gmail', 'zoho', 'fiverr', 'upwork']);
+  const out: AgentInboxSummary[] = [];
   const seenIds = new Set<string>();
 
   for (const item of raw) {
@@ -278,8 +293,11 @@ export function sanitizeAgentDraftsList(raw: unknown): AgentInboxDraft[] | null 
     const id = typeof rec.id === 'string' ? rec.id.trim() : '';
     const platform = rec.platform as AgentPlatform;
     const sender = typeof rec.sender === 'string' ? rec.sender.trim().slice(0, 140) : '';
-    const replyDraft = typeof rec.replyDraft === 'string' ? rec.replyDraft.trim().slice(0, 4000) : '';
-    if (!id || seenIds.has(id) || !validPlatforms.has(platform) || !sender || !replyDraft) {
+    const summaryText =
+      typeof rec.summary === 'string' && rec.summary.trim()
+        ? rec.summary.trim().slice(0, 1600)
+        : '';
+    if (!id || seenIds.has(id) || !validPlatforms.has(platform) || !sender || !summaryText) {
       continue;
     }
     seenIds.add(id);
@@ -299,6 +317,12 @@ export function sanitizeAgentDraftsList(raw: unknown): AgentInboxDraft[] | null 
         typeof rec.threadHash === 'string' && rec.threadHash.trim()
           ? rec.threadHash.trim().slice(0, 160)
           : id,
+      ...(typeof rec.threadKey === 'string' && rec.threadKey.trim()
+        ? { threadKey: rec.threadKey.trim().slice(0, 160) }
+        : {}),
+      ...(typeof rec.threadUrl === 'string' && rec.threadUrl.trim()
+        ? { threadUrl: rec.threadUrl.trim().slice(0, 500) }
+        : {}),
       platform,
       sender,
       ...(typeof rec.senderEmail === 'string' && rec.senderEmail.trim()
@@ -308,11 +332,9 @@ export function sanitizeAgentDraftsList(raw: unknown): AgentInboxDraft[] | null 
         typeof rec.subject === 'string' && rec.subject.trim()
           ? rec.subject.trim().slice(0, 240)
           : '(Unread Message)',
-      preview:
-        typeof rec.preview === 'string' ? rec.preview.trim().slice(0, 500) : '',
-      messageBody:
-        typeof rec.messageBody === 'string' ? rec.messageBody.trim().slice(0, 3000) : '',
-      replyDraft,
+      preview: typeof rec.preview === 'string' ? rec.preview.trim().slice(0, 500) : '',
+      messageBody: typeof rec.messageBody === 'string' ? rec.messageBody.trim().slice(0, 3500) : '',
+      summary: summaryText,
       ...(typeof rec.matchedClientId === 'string' && rec.matchedClientId.trim()
         ? { matchedClientId: rec.matchedClientId.trim() }
         : {}),
@@ -328,40 +350,37 @@ export function sanitizeAgentDraftsList(raw: unknown): AgentInboxDraft[] | null 
       ...(typeof rec.matchedKeyword === 'string' && rec.matchedKeyword.trim()
         ? { matchedKeyword: rec.matchedKeyword.trim().slice(0, 100) }
         : {}),
-      ...(typeof rec.usedClientContextNote === 'boolean'
-        ? { usedClientContextNote: rec.usedClientContextNote }
-        : {}),
       modelUsed:
         typeof rec.modelUsed === 'string' && rec.modelUsed.trim()
           ? rec.modelUsed.trim().slice(0, 100)
           : getStoredGeminiModel(),
-      status: rec.status === 'copied' ? 'copied' : 'pending',
+      status: rec.status === 'routed' ? 'routed' : 'new',
       detectedAt,
       updatedAt,
     });
   }
 
   out.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
-  return out.slice(0, MAX_AGENT_DRAFTS);
+  return out.slice(0, MAX_AGENT_SUMMARIES);
 }
 
-export function getStoredAgentDrafts(): AgentInboxDraft[] {
+export function getStoredAgentSummaries(): AgentInboxSummary[] {
   try {
-    const raw = window.localStorage.getItem(AGENT_DRAFTS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(AGENT_SUMMARIES_STORAGE_KEY);
     if (!raw) return [];
-    return sanitizeAgentDraftsList(JSON.parse(raw)) || [];
+    return sanitizeAgentSummariesList(JSON.parse(raw)) || [];
   } catch {
     return [];
   }
 }
 
-export function saveStoredAgentDrafts(
-  drafts: AgentInboxDraft[],
+export function saveStoredAgentSummaries(
+  summaries: AgentInboxSummary[],
   options?: { silent?: boolean }
 ): void {
   try {
-    const cleaned = sanitizeAgentDraftsList(drafts) || [];
-    window.localStorage.setItem(AGENT_DRAFTS_STORAGE_KEY, JSON.stringify(cleaned));
+    const cleaned = sanitizeAgentSummariesList(summaries) || [];
+    window.localStorage.setItem(AGENT_SUMMARIES_STORAGE_KEY, JSON.stringify(cleaned));
     if (!options?.silent) {
       notifyAgentInboxUpdated();
       notifyAiMemoryUpdated();
@@ -371,44 +390,35 @@ export function saveStoredAgentDrafts(
   }
 }
 
-export function updateAgentDraftText(draftId: string, nextReplyText: string): AgentInboxDraft[] {
+export function markAgentSummaryRouted(summaryId: string): AgentInboxSummary[] {
   const nowIso = new Date().toISOString();
-  const next = getStoredAgentDrafts().map((d) =>
-    d.id === draftId ? { ...d, replyDraft: nextReplyText, updatedAt: nowIso } : d
+  const next = getStoredAgentSummaries().map((s) =>
+    s.id === summaryId ? { ...s, status: 'routed' as const, updatedAt: nowIso } : s
   );
-  saveStoredAgentDrafts(next);
+  saveStoredAgentSummaries(next);
   return next;
 }
 
-export function markAgentDraftCopied(draftId: string): AgentInboxDraft[] {
+export function dismissAgentSummary(summaryId: string): AgentInboxSummary[] {
   const nowIso = new Date().toISOString();
-  const next = getStoredAgentDrafts().map((d) =>
-    d.id === draftId ? { ...d, status: 'copied' as const, updatedAt: nowIso } : d
-  );
-  saveStoredAgentDrafts(next);
+  const current = getStoredAgentSummaries();
+  const next = current.filter((s) => s.id !== summaryId);
+  const deletedMap = getStoredAgentSummaryDeletedIds();
+  deletedMap[summaryId] = nowIso;
+  saveStoredAgentSummaryDeletedIds(deletedMap, { silent: true });
+  saveStoredAgentSummaries(next);
   return next;
 }
 
-export function dismissAgentDraft(draftId: string): AgentInboxDraft[] {
+export function clearAllAgentSummaries(): AgentInboxSummary[] {
   const nowIso = new Date().toISOString();
-  const current = getStoredAgentDrafts();
-  const next = current.filter((d) => d.id !== draftId);
-  const deletedMap = getStoredAgentDraftDeletedIds();
-  deletedMap[draftId] = nowIso;
-  saveStoredAgentDraftDeletedIds(deletedMap, { silent: true });
-  saveStoredAgentDrafts(next);
-  return next;
-}
-
-export function clearAllAgentDrafts(): AgentInboxDraft[] {
-  const nowIso = new Date().toISOString();
-  const current = getStoredAgentDrafts();
-  const deletedMap = getStoredAgentDraftDeletedIds();
-  for (const d of current) {
-    deletedMap[d.id] = nowIso;
+  const current = getStoredAgentSummaries();
+  const deletedMap = getStoredAgentSummaryDeletedIds();
+  for (const s of current) {
+    deletedMap[s.id] = nowIso;
   }
-  saveStoredAgentDraftDeletedIds(deletedMap, { silent: true });
-  saveStoredAgentDrafts([]);
+  saveStoredAgentSummaryDeletedIds(deletedMap, { silent: true });
+  saveStoredAgentSummaries([]);
   return [];
 }
 
@@ -504,7 +514,6 @@ export function matchMessageToWorkspace(
           score += 28;
           if (!hitKw) hitKw = linkedClient.name;
         } else {
-          // Match individual distinctive client name tokens (>= 4 chars) in sender field
           const tokens = cName.split(/[^a-z0-9]+/).filter((t) => t.length >= 4);
           for (const token of tokens) {
             if (senderText.includes(token)) {
@@ -547,8 +556,7 @@ export function matchMessageToWorkspace(
     if (score > bestScore) {
       bestScore = score;
       bestClient = client;
-      bestProject =
-        activeProjects.find((p) => p.clientId === client.id) || null;
+      bestProject = activeProjects.find((p) => p.clientId === client.id) || null;
       bestKeyword = client.name;
     }
   }
@@ -568,20 +576,89 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-// Ignore automated bank transaction alert emails when drafting conversational replies
-function isLikelyAutomatedNotification(msg: CadenceScannedInboxMessage): boolean {
-  const combined = `${msg.sender} ${msg.senderEmail || ''} ${msg.subject}`.toLowerCase();
-  return /(no-reply|noreply|donotreply|do-not-reply|prime\s*bank|ucbplc|united\s*commercial\s*bank|dutch-bangla|dbbl|nexuspay|security alert|verification code|otp\b|two-factor|2fa)/i.test(
-    combined
-  );
+/**
+ * Ignores promotional emails, newsletters, marketing blasts, automated digests,
+ * bank alerts, and OTP/2FA codes while focusing strictly on client messages,
+ * project updates, offers, and direct inquiries.
+ */
+export function isLikelyPromotionalOrAutomated(
+  msg: CadenceScannedInboxMessage,
+  match: WorkspaceMessageMatch
+): boolean {
+  const senderStr = `${msg.sender || ''} ${msg.senderEmail || ''}`.toLowerCase();
+  const subjectStr = (msg.subject || '').toLowerCase();
+  const bodyStr = `${msg.preview || ''} ${msg.bodyText || ''}`.toLowerCase();
+  const combinedHeader = `${senderStr} ${subjectStr}`;
+  const combinedAll = `${combinedHeader} ${bodyStr}`;
+
+  // 1. Always ignore bank alerts, security alerts, and OTP/2FA verification messages
+  if (
+    /(prime\s*bank|ucbplc|united\s*commercial\s*bank|dutch-bangla|dbbl|nexuspay|security alert|verification code|one-time password|\botp\b|two-factor|2fa|sign-in attempt|new login detected|password reset)/i.test(
+      combinedHeader
+    )
+  ) {
+    return true;
+  }
+
+  // 2. If matched against an active Client, Project, or Match Keyword, keep it
+  if (match.client || match.project || match.matchedKeyword) {
+    return false;
+  }
+
+  // 3. Fiverr & Upwork direct inbox threads are almost always real client chats/offers
+  if (msg.platform === 'fiverr' || msg.platform === 'upwork') {
+    const isMarketplacePromo =
+      /(fiverr team|upwork team|weekly digest|special offer|limited time offer|\b\d{1,2}%\s*off\b|unsubscribe|promotional|webinar invite)/i.test(
+        combinedAll
+      );
+    return isMarketplacePromo;
+  }
+
+  // 4. For email platforms (Gmail, Zoho Mail), keep Fiverr/Upwork client/offer alerts if genuine
+  const isClientWorkOpportunity =
+    /(sent you a message|new message from|replied to your|project update|job offer|interview invitation|proposal|contract offer|milestone|order update|revision request|quote request|rfq|cad|bim|revit|autocad|shop drawing|floor plan|3d model|mep)/i.test(
+      combinedAll
+    );
+
+  // Automated/newsletter sender addresses
+  const isAutomatedSender =
+    /(no-?reply|donotreply|do-?not-?reply|newsletter|marketing|promo|promotions|deals@|offers@|news@|digest@|updates@|notifications@|mailer-daemon|postmaster|bounce@|campaign@|hello@news|info@news|subscriptions@)/i.test(
+      senderStr
+    );
+
+  if (isAutomatedSender && !isClientWorkOpportunity) {
+    return true;
+  }
+
+  // Known newsletter / social / marketing platforms (unless client/project matched above)
+  const isBulkMarketingBrand =
+    /(linkedin|facebook|instagram|tiktok|pinterest|quora|medium\.com|substack|mailchimp|sendgrid|constantcontact|hubspot|canva|grammarly|coursera|udemy|skillshare|amazon\.com|daraz|aliexpress|shein|uber eats|foodpanda|spotify|netflix|adobe creative cloud|temu)/i.test(
+      senderStr
+    );
+
+  if (isBulkMarketingBrand && !isClientWorkOpportunity) {
+    return true;
+  }
+
+  // Strong promotional / newsletter subject or snippet indicators
+  const isPromoSubjectOrFooter =
+    /(unsubscribe|manage your email preferences|view this email in your browser|opt out|flash sale|limited[- ]time offer|black friday|cyber monday|exclusive deal|promo code|coupon code|\b\d{1,2}%\s*off\b|save \$\d+|weekly newsletter|daily digest|monthly roundup|webinar|register now|last chance to save|shop now|buy now)/i.test(
+      combinedAll
+    );
+
+  if (isPromoSubjectOrFooter && !isClientWorkOpportunity) {
+    return true;
+  }
+
+  return false;
 }
 
 let activeAgentScanPromise: Promise<AgentScanSummary> | null = null;
 
 /**
- * Unified unread scanner + rate-limited Gemini draft queue across Gmail, Zoho Mail,
- * Fiverr, Upwork, and WhatsApp Web via Electron's `persist:cadence-agent` session.
- * Strictly human-in-the-loop: ONLY drafts replies and notifies; NEVER sends anything.
+ * Unified unread scanner + rate-limited Gemini Bengali-English mixed summary queue
+ * across Gmail, Zoho Mail, Fiverr, and Upwork via Electron's `persist:cadence-agent` session.
+ * Step 1 ONLY summarizes and notifies (no full email reply generated yet to save RPM quota).
  */
 export async function runUnifiedAgentInboxScan(params: {
   clients: Client[];
@@ -604,14 +681,19 @@ export async function runUnifiedAgentInboxScan(params: {
     const apiKey = getStoredGeminiApiKey();
     if (!apiKey) {
       throw new Error(
-        'Add your Google AI Studio API Key in Settings & Backup to draft replies automatically.'
+        'Add your Google AI Studio API Key in Settings & Backup to summarize incoming messages.'
       );
     }
 
-    params.onProgress?.('Scanning logged-in inboxes (Gmail, Zoho, Fiverr, Upwork, WhatsApp)...');
+    params.onProgress?.('Scanning logged-in inboxes (Gmail, Zoho Mail, Fiverr, Upwork)...');
+
+    const requestedPlatforms: AgentPlatform[] =
+      params.platforms && params.platforms.length > 0
+        ? params.platforms.filter((p) => Boolean(AGENT_PLATFORM_MAP[p]))
+        : AGENT_PLATFORM_LIST.map((p) => p.id);
 
     const scanRes = await window.cadenceDesktop.inboxHubScanAll({
-      platforms: params.platforms,
+      platforms: requestedPlatforms,
       includeBankAlerts: Boolean(params.includeBankAlerts),
     });
 
@@ -619,20 +701,26 @@ export async function runUnifiedAgentInboxScan(params: {
       throw new Error(scanRes?.error || 'Failed to scan persistent inbox tabs.');
     }
 
-    const scannedPlatforms = scanRes.scannedPlatforms || [];
+    const scannedPlatforms = (scanRes.scannedPlatforms || []).filter((p) =>
+      Boolean(AGENT_PLATFORM_MAP[p.platform])
+    );
     const loggedInPlatformCount = scannedPlatforms.filter((p) => p.loggedIn).length;
-    const rawMessages = scanRes.messages || [];
+    const rawMessages = (scanRes.messages || []).filter((m) =>
+      Boolean(AGENT_PLATFORM_MAP[m.platform])
+    );
 
     const processedIds = getStoredProcessedAgentIds();
     const processedSet = new Set(processedIds);
-    const existingDrafts = getStoredAgentDrafts();
-    const existingHashSet = new Set(existingDrafts.map((d) => d.threadHash));
+    const existingSummaries = getStoredAgentSummaries();
+    const existingHashSet = new Set(existingSummaries.map((s) => s.threadHash));
 
     const queue: Array<{
       msg: CadenceScannedInboxMessage;
       threadHash: string;
+      match: WorkspaceMessageMatch;
     }> = [];
     let skippedAlreadySeen = 0;
+    let skippedPromotional = 0;
 
     for (const msg of rawMessages) {
       const threadHash = buildAgentThreadHash(msg);
@@ -640,110 +728,107 @@ export async function runUnifiedAgentInboxScan(params: {
         skippedAlreadySeen += 1;
         continue;
       }
-      if (isLikelyAutomatedNotification(msg)) {
+
+      const match = matchMessageToWorkspace(msg, params.clients, params.projects);
+      if (isLikelyPromotionalOrAutomated(msg, match)) {
         processedSet.add(threadHash);
-        skippedAlreadySeen += 1;
+        skippedPromotional += 1;
         continue;
       }
+
       existingHashSet.add(threadHash);
-      queue.push({ msg, threadHash });
+      queue.push({ msg, threadHash, match });
     }
 
-    const newlyCreatedDrafts: AgentInboxDraft[] = [];
+    const newlyCreatedSummaries: AgentInboxSummary[] = [];
     const activeModel = getStoredGeminiModel();
-    const styleProfile = getStoredUserStyleProfile();
 
     for (let i = 0; i < queue.length; i += 1) {
-      const { msg, threadHash } = queue[i];
+      const { msg, threadHash, match } = queue[i];
       const platformMeta = AGENT_PLATFORM_MAP[msg.platform];
 
       // Enforce 4.5-second delay between Gemini calls to stay safely within 15 RPM free-tier limits
       if (i > 0) {
         params.onProgress?.(
-          `Rate-limit pacing (4.5s) before drafting ${i + 1} of ${queue.length}...`
+          `Rate-limit pacing (4.5s) before summarizing ${i + 1} of ${queue.length}...`
         );
         await sleepMs(AGENT_GEMINI_DELAY_MS);
       }
 
       params.onProgress?.(
-        `Drafting reply ${i + 1} of ${queue.length}: ${msg.sender} (${platformMeta.label})...`
+        `Summarizing message ${i + 1} of ${queue.length}: ${msg.sender} (${platformMeta.label})...`
       );
 
-      const match = matchMessageToWorkspace(msg, params.clients, params.projects);
-      const clientRecentReplies = match.client ? getClientRecentReplies(match.client.id) : [];
-
-      const incomingFormatted = [
-        `Platform: ${platformMeta.label}`,
-        `From: ${msg.sender}${msg.senderEmail ? ` <${msg.senderEmail}>` : ''}`,
-        msg.subject && msg.subject !== '(No subject)' ? `Subject: ${msg.subject}` : '',
-        `Message:\n${msg.bodyText || msg.preview || msg.subject}`,
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const messageText = (msg.bodyText || msg.preview || msg.subject || '').trim();
 
       try {
-        const replyDraft = await generateEmailReply({
-          clientMessage: incomingFormatted,
-          intent: 'custom',
-          customInstruction:
-            'Draft a concise, helpful, natural first-person ("I / my") reply addressing this unread message directly. Keep it brief and ready for me to review before sending. Do not invent dates or commitments not mentioned in the message.',
-          tone: platformMeta.isChatPlatform ? 'brief_direct' : 'professional_polite',
-          chatMode: platformMeta.isChatPlatform,
-          clientId: match.client?.id,
-          clientName: match.client?.name || msg.sender,
-          clientContextNote: match.client?.contextNote,
+        const summaryText = await generateInboxSummaryBengaliEnglish({
+          platformLabel: platformMeta.label,
+          sender: msg.sender,
+          senderEmail: msg.senderEmail,
+          subject: msg.subject || '(No subject)',
+          messageBody: messageText,
+          clientName: match.client?.name,
           projectName: match.project?.name,
-          projectDeadline: match.project?.deadline,
-          styleProfile,
-          clientRecentReplies,
+          model: activeModel,
         });
 
         const nowIso = new Date().toISOString();
-        const draft: AgentInboxDraft = {
-          id: createAgentDraftId(),
+        const summaryItem: AgentInboxSummary = {
+          id: createAgentSummaryId(),
           threadHash,
+          ...(msg.threadKey ? { threadKey: msg.threadKey } : {}),
+          ...(msg.threadUrl ? { threadUrl: msg.threadUrl } : {}),
           platform: msg.platform,
           sender: msg.sender,
           ...(msg.senderEmail ? { senderEmail: msg.senderEmail } : {}),
           subject: msg.subject || '(Unread Message)',
-          preview: msg.preview || (msg.bodyText || '').slice(0, 240),
-          messageBody: msg.bodyText || msg.preview || msg.subject,
-          replyDraft,
-          ...(match.client ? { matchedClientId: match.client.id, matchedClientName: match.client.name } : {}),
-          ...(match.project ? { matchedProjectId: match.project.id, matchedProjectName: match.project.name } : {}),
+          preview: msg.preview || messageText.slice(0, 240),
+          messageBody: messageText,
+          summary: summaryText,
+          ...(match.client
+            ? { matchedClientId: match.client.id, matchedClientName: match.client.name }
+            : {}),
+          ...(match.project
+            ? { matchedProjectId: match.project.id, matchedProjectName: match.project.name }
+            : {}),
           ...(match.matchedKeyword ? { matchedKeyword: match.matchedKeyword } : {}),
-          usedClientContextNote: Boolean(match.client?.contextNote?.trim()),
           modelUsed: activeModel,
-          status: 'pending',
+          status: 'new',
           detectedAt: nowIso,
           updatedAt: nowIso,
         };
 
-        newlyCreatedDrafts.push(draft);
+        newlyCreatedSummaries.push(summaryItem);
         processedSet.add(threadHash);
 
-        // Save incrementally after each drafted reply so partial progress is never lost
-        const latestDrafts = getStoredAgentDrafts();
+        // Save incrementally after each summarized message so partial progress is never lost
+        const latestSummaries = getStoredAgentSummaries();
         saveStoredProcessedAgentIds(Array.from(processedSet), { silent: true });
-        saveStoredAgentDrafts([draft, ...latestDrafts]);
+        saveStoredAgentSummaries([summaryItem, ...latestSummaries]);
 
-        // Native Windows desktop notification (strictly notifying — never sending)
+        // Play Cadence's notification chime (respects Settings sound preset & volume)
+        playAppNotificationSound();
+
+        // Native Windows desktop notification
         void window.cadenceDesktop?.showDesktopNotification?.({
-          title: `New message from ${msg.sender} on ${platformMeta.label} — Reply draft ready`,
-          body: msg.subject && msg.subject !== '(No subject)' ? msg.subject : draft.preview,
+          title: `New message on ${platformMeta.label} from ${msg.sender}`,
+          body: summaryText.replace(/\s+/g, ' ').slice(0, 220),
           platform: msg.platform,
-          draftId: draft.id,
+          summaryId: summaryItem.id,
+          draftId: summaryItem.id,
+          silent: true,
         });
       } catch (err) {
         // Stop queuing further calls if API key is invalid or rate-limited
         if (err instanceof Error && /API Key|rate limit|429/i.test(err.message)) {
           throw err;
         }
-        // Otherwise continue to the next unread message cleanly
+        // Otherwise continue cleanly to the next unread message
       }
     }
 
-    // Persist processed IDs even if only automated notifications were marked seen
+    // Persist processed IDs even if only promotional/automated items were marked seen
     const finalProcessedIds = Array.from(processedSet);
     if (finalProcessedIds.length !== processedIds.length) {
       saveStoredProcessedAgentIds(finalProcessedIds);
@@ -753,8 +838,9 @@ export async function runUnifiedAgentInboxScan(params: {
       scannedPlatformCount: scannedPlatforms.length,
       loggedInPlatformCount,
       unreadFound: rawMessages.length,
-      newDraftsCreated: newlyCreatedDrafts.length,
+      newSummariesCreated: newlyCreatedSummaries.length,
       skippedAlreadySeen,
+      skippedPromotional,
       bankAlertsFound: scanRes.bankAlerts || [],
       statuses: scanRes.statuses,
     };

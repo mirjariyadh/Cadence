@@ -66,7 +66,7 @@ export interface CadenceDesktopReadDefaultJsonResult {
   error?: string;
 }
 
-export type CadenceAgentPlatform = 'gmail' | 'zoho' | 'fiverr' | 'upwork' | 'whatsapp';
+export type CadenceAgentPlatform = 'gmail' | 'zoho' | 'fiverr' | 'upwork';
 
 export interface CadenceInboxHubBounds {
   x: number;
@@ -103,6 +103,7 @@ export interface CadenceScannedInboxMessage {
   preview: string;
   bodyText: string;
   threadKey?: string;
+  threadUrl?: string;
   timestamp?: string;
 }
 
@@ -233,17 +234,27 @@ export interface CadenceDesktopBridge {
   inboxHubFocusThread?: (payload: {
     platform: CadenceAgentPlatform;
     sender?: string;
+    senderEmail?: string;
     subject?: string;
+    preview?: string;
+    threadKey?: string;
+    threadUrl?: string;
     bounds?: CadenceInboxHubBounds;
   }) => Promise<CadenceInboxHubStatus>;
   showDesktopNotification?: (payload: {
     title: string;
     body: string;
     platform?: CadenceAgentPlatform;
+    summaryId?: string;
     draftId?: string;
+    silent?: boolean;
   }) => Promise<{ ok: boolean }>;
   onOpenAgentInbox?: (
-    callback: (payload: { platform?: CadenceAgentPlatform | null; draftId?: string | null }) => void
+    callback: (payload: {
+      platform?: CadenceAgentPlatform | null;
+      summaryId?: string | null;
+      draftId?: string | null;
+    }) => void
   ) => () => void;
 }
 

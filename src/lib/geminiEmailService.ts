@@ -1324,3 +1324,54 @@ export async function analyzeAndLearnUserStyle(
     lastLearnedAt: new Date().toISOString(),
   });
 }
+
+export interface GenerateInboxSummaryParams {
+  platformLabel: string;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  messageBody: string;
+  clientName?: string;
+  projectName?: string;
+  model?: string;
+}
+
+/**
+ * Generates a crisp 2–3 line Bengali + English mixed summary of an incoming
+ * Gmail, Zoho Mail, Fiverr, or Upwork message without drafting a full reply yet.
+ */
+export async function generateInboxSummaryBengaliEnglish(
+  params: GenerateInboxSummaryParams
+): Promise<string> {
+  const systemInstruction = [
+    'You are a personal inbox assistant for a solo CAD/BIM & Engineering freelancer.',
+    'Summarize the incoming client email or message in natural, easy-to-read Bengali + English mixed language (Bangla sentences written in Bengali script, keeping technical CAD/BIM/Revit/AutoCAD/MEP/project terms, file types, deadlines, prices, and names in English).',
+    'STRICT OUTPUT RULES:',
+    '- Write ONLY 2 to 3 crisp, plain lines (no markdown headers, no code fences, no long paragraphs, no email reply draft).',
+    '- Clearly cover three things: (a) কে মেসেজ পাঠিয়েছেন (who sent it), (b) তারা কী চাচ্ছেন বা কী project update দিচ্ছেন (what they are asking/updating, keeping technical CAD/BIM/project terms in English), and (c) রিপ্লাই বা কোনো action লাগবে কি না (whether a reply or action is needed, e.g. "Action: দ্রুত reply দেওয়া দরকার" or "FYI only, এখনই reply না দিলেও চলবে").',
+    '- Do NOT write a reply draft. Only summarize the incoming message.',
+  ].join('\n');
+
+  const contextLines = [
+    `Platform: ${params.platformLabel}`,
+    `Sender: ${params.sender}${params.senderEmail ? ` <${params.senderEmail}>` : ''}`,
+    params.clientName ? `Matched Client: ${params.clientName}` : '',
+    params.projectName ? `Matched Project: ${params.projectName}` : '',
+    params.subject && params.subject !== '(No subject)' ? `Subject: ${params.subject}` : '',
+    `Incoming Message Snippet:\n"""\n${(params.messageBody || params.subject || '').trim().slice(0, 2200)}\n"""`,
+    'Write the crisp 2–3 line Bengali + English mixed summary now.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const raw = await callGeminiInteraction({
+    systemInstruction,
+    input: contextLines,
+    model: params.model || getStoredGeminiModel() || DEFAULT_GEMINI_EMAIL_MODEL,
+  });
+
+  return raw
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, '').replace(/```/g, ''))
+    .trim();
+}
+

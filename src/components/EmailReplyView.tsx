@@ -43,22 +43,26 @@ import {
 } from '../lib/geminiEmailService';
 
 import { buildCheckInInstruction } from '../lib/productivityUtils';
+import type { AgentReadyReplyRequest } from '../lib/agentInboxService';
 import type { CheckInDraftRequest } from '../types/models';
 
 interface EmailReplyViewProps {
   selectedProjectId: string | 'all';
   onOpenSettings: () => void;
   checkInRequest?: CheckInDraftRequest | null;
+  readyReplyRequest?: AgentReadyReplyRequest | null;
 }
 
 export function EmailReplyView({
   selectedProjectId,
   onOpenSettings,
   checkInRequest,
+  readyReplyRequest,
 }: EmailReplyViewProps) {
   const { clients, projects, touchProjectActivity } = useWorkspace();
 
   const [manualContextProjectId, setManualContextProjectId] = useState<string>('');
+  const [matchedClientOverrideId, setMatchedClientOverrideId] = useState<string>('');
   const [clientMessage, setClientMessage] = useState('');
   const [selectedIntent, setSelectedIntent] = useState<EmailReplyIntent>('agree');
   const [customInstruction, setCustomInstruction] = useState('');
@@ -94,11 +98,35 @@ export function EmailReplyView({
   const lastRecordedCopyTextRef = useRef<string>('');
   const backgroundLearnInFlightRef = useRef<boolean>(false);
   const lastHandledCheckInNonceRef = useRef<number>(0);
+  const lastHandledReadyReplyNonceRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const latestContextRef = useRef({
+    clients,
+    projects,
+    selectedIntent,
+    tone,
+    touchProjectActivity,
+  });
+  latestContextRef.current = {
+    clients,
+    projects,
+    selectedIntent,
+    tone,
+    touchProjectActivity,
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Pre-load brief first-person check-in draft when triggered from a stale project header
   useEffect(() => {
     if (!checkInRequest || checkInRequest.nonce === lastHandledCheckInNonceRef.current) return;
     lastHandledCheckInNonceRef.current = checkInRequest.nonce;
+    setMatchedClientOverrideId('');
     setSelectedIntent('custom');
     setClientMessage('');
     setCustomInstruction(
@@ -115,6 +143,131 @@ export function EmailReplyView({
       customInputRef.current?.focus();
     });
   }, [checkInRequest]);
+
+  // Step 2: One-click "Ready Reply" routing from Agent Inbox — auto-select client/project,
+  // paste incoming message, and automatically trigger existing Email Reply generation flow
+  useEffect(() => {
+    if (
+      !readyReplyRequest ||
+      readyReplyRequest.nonce === lastHandledReadyReplyNonceRef.current
+    ) {
+      return;
+    }
+    lastHandledReadyReplyNonceRef.current = readyReplyRequest.nonce;
+
+    const req = readyReplyRequest;
+    const {
+      clients: currentClients,
+      projects: currentProjects,
+      selectedIntent: currentIntent,
+      tone: currentTone,
+      touchProjectActivity: touchActivity,
+    } = latestContextRef.current;
+
+    const matchedProject = req.matchedProjectId
+      ? currentProjects.find((p) => p.id === req.matchedProjectId) || null
+      : null;
+    const matchedClient =
+      (req.matchedClientId && currentClients.find((c) => c.id === req.matchedClientId)) ||
+      (matchedProject?.clientId
+        ? currentClients.find((c) => c.id === matchedProject.clientId) || null
+        : null);
+
+    setManualContextProjectId(matchedProject ? matchedProject.id : '');
+    setMatchedClientOverrideId(!matchedProject && matchedClient ? matchedClient.id : '');
+    setClientMessage(req.incomingMessage);
+    setCustomInstruction('');
+    setGeneratedReply('');
+    setErrorBanner(null);
+    setCopied(false);
+
+    const nextChatMode = req.platform === 'fiverr' || req.platform === 'upwork';
+    setChatMode(nextChatMode);
+    saveStoredChatMode(nextChatMode);
+
+    // Preserve user's chosen intent pill unless it requires a custom instruction/draft
+    const effectiveIntent: EmailReplyIntent =
+      currentIntent === 'custom' || currentIntent === 'rewrite_polish'
+        ? 'project_update'
+        : currentIntent;
+    if (effectiveIntent !== currentIntent) {
+      setSelectedIntent(effectiveIntent);
+    }
+
+    const runAutoReply = async () => {
+      setGenerating(true);
+      try {
+        const resolvedClientId =
+          matchedClient?.id ||
+          matchedProject?.clientId ||
+          (matchedProject?.client
+            ? `client_name:${matchedProject.client.trim().toLowerCase()}`
+            : '');
+        const resolvedClientName =
+          matchedClient?.name ||
+          req.matchedClientName ||
+          matchedProject?.client ||
+          req.sender ||
+          undefined;
+        const latestStyle = getStoredUserStyleProfile();
+        const clientRecentReplies = resolvedClientId
+          ? getClientRecentReplies(resolvedClientId)
+          : [];
+
+        const reply = await generateEmailReply({
+          clientMessage: req.incomingMessage,
+          intent: effectiveIntent,
+          customInstruction: '',
+          tone: currentTone,
+          chatMode: nextChatMode,
+          clientId: resolvedClientId || undefined,
+          clientName: resolvedClientName,
+          clientContextNote: matchedClient?.contextNote || undefined,
+          projectName: matchedProject?.name || req.matchedProjectName || undefined,
+          projectDeadline: matchedProject?.deadline || undefined,
+          signature: getStoredEmailSignature(),
+          variationHint: false,
+          styleProfile: latestStyle,
+          clientRecentReplies,
+        });
+
+        if (!isMountedRef.current || lastHandledReadyReplyNonceRef.current !== req.nonce) {
+          return;
+        }
+        setGeneratedReply(reply);
+        lastGeneratedBaselineRef.current = reply;
+        lastRecordedCopyTextRef.current = '';
+
+        if (matchedProject) {
+          touchActivity(matchedProject.id);
+        }
+
+        window.requestAnimationFrame(() => {
+          outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      } catch (err) {
+        if (!isMountedRef.current || lastHandledReadyReplyNonceRef.current !== req.nonce) {
+          return;
+        }
+        if (err instanceof GeminiEmailError) {
+          setErrorBanner({
+            message: err.message,
+            needsApiKey: err.code === 'MISSING_API_KEY' || err.code === 'INVALID_KEY',
+          });
+        } else {
+          setErrorBanner({
+            message: 'Something went wrong while generating the reply. Please try again.',
+          });
+        }
+      } finally {
+        if (isMountedRef.current && lastHandledReadyReplyNonceRef.current === req.nonce) {
+          setGenerating(false);
+        }
+      }
+    };
+
+    void runAutoReply();
+  }, [readyReplyRequest]);
 
   // Sync local API key / signature / style state when Settings modal saves or another tab updates storage
   useEffect(() => {
@@ -190,21 +343,28 @@ export function EmailReplyView({
   }, [selectedProjectId, manualContextProjectId, projects]);
 
   const activeClientName = useMemo(() => {
-    if (!activeContextProject) return '';
-    if (activeContextProject.clientId && clientNameById.has(activeContextProject.clientId)) {
-      return clientNameById.get(activeContextProject.clientId)!;
+    if (activeContextProject) {
+      if (activeContextProject.clientId && clientNameById.has(activeContextProject.clientId)) {
+        return clientNameById.get(activeContextProject.clientId)!;
+      }
+      return activeContextProject.client || '';
     }
-    return activeContextProject.client || '';
-  }, [activeContextProject, clientNameById]);
+    if (matchedClientOverrideId && clientNameById.has(matchedClientOverrideId)) {
+      return clientNameById.get(matchedClientOverrideId)!;
+    }
+    return '';
+  }, [activeContextProject, clientNameById, matchedClientOverrideId]);
 
   // Stable Client ID for per-client continuity memory
   const activeClientId = useMemo(() => {
-    if (!activeContextProject) return '';
-    if (activeContextProject.clientId) return activeContextProject.clientId;
-    const lowerName = (activeContextProject.client || '').trim().toLowerCase();
-    if (!lowerName) return '';
-    return clientIdByNameLower.get(lowerName) || `client_name:${lowerName}`;
-  }, [activeContextProject, clientIdByNameLower]);
+    if (activeContextProject) {
+      if (activeContextProject.clientId) return activeContextProject.clientId;
+      const lowerName = (activeContextProject.client || '').trim().toLowerCase();
+      if (!lowerName) return '';
+      return clientIdByNameLower.get(lowerName) || `client_name:${lowerName}`;
+    }
+    return matchedClientOverrideId || '';
+  }, [activeContextProject, clientIdByNameLower, matchedClientOverrideId]);
 
   const activeClient = useMemo(
     () => (activeClientId ? clients.find((c) => c.id === activeClientId) || null : null),
@@ -553,7 +713,10 @@ export function EmailReplyView({
                 <select
                   aria-label="Select client and project context"
                   value={manualContextProjectId}
-                  onChange={(e) => setManualContextProjectId(e.target.value)}
+                  onChange={(e) => {
+                    setManualContextProjectId(e.target.value);
+                    setMatchedClientOverrideId('');
+                  }}
                   className="h-9 px-3 text-sm font-medium bg-slate-50 dark:bg-[#141720] text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 >
                   <option value="">General (no specific project)</option>
@@ -567,6 +730,19 @@ export function EmailReplyView({
                     );
                   })}
                 </select>
+                {!activeContextProject && activeClientName && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-blue-700 dark:text-blue-300">
+                    <span>Client: {activeClientName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setMatchedClientOverrideId('')}
+                      aria-label="Clear matched client context"
+                      className="opacity-70 hover:opacity-100"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
               </>
             )}
           </div>

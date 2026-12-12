@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronUp,
-  Copy,
   ExternalLink,
   FolderKanban,
   Globe,
   Inbox,
   KeyRound,
   Loader2,
+  Mail,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -21,13 +20,14 @@ import { useAgentInbox } from '../context/AgentInboxContext';
 import {
   AGENT_PLATFORM_LIST,
   AGENT_PLATFORM_MAP,
-  type AgentInboxDraft,
+  type AgentInboxSummary,
   type AgentPlatform,
 } from '../lib/agentInboxService';
 import { getStoredGeminiApiKey, getStoredGeminiModel } from '../lib/geminiEmailService';
 
 interface AgentInboxDrawerProps {
   onOpenSettings: () => void;
+  onReadyReply: (summary: AgentInboxSummary) => void;
 }
 
 function formatDetectedTime(iso: string): string {
@@ -41,13 +41,13 @@ function formatDetectedTime(iso: string): string {
   });
 }
 
-export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
+export function AgentInboxDrawer({ onOpenSettings, onReadyReply }: AgentInboxDrawerProps) {
   const {
     isDesktopHubAvailable,
-    drafts,
-    pendingDraftCount,
+    summaries,
+    newSummaryCount,
     drawerOpen,
-    focusedDraftId,
+    focusedSummaryId,
     isScanning,
     scanStatusText,
     scanNotice,
@@ -58,16 +58,13 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
     clearScanNotice,
     setAutoScanEnabled,
     checkAllInboxes,
-    focusDraftInHub,
-    editDraftReply,
-    copyDraftReply,
-    removeDraft,
-    clearDrafts,
+    focusSummaryInHub,
+    removeSummary,
+    clearSummaries,
   } = useAgentInbox();
 
   const [platformFilter, setPlatformFilter] = useState<'all' | AgentPlatform>('all');
   const [expandedBodies, setExpandedBodies] = useState<Record<string, boolean>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const hasApiKey = Boolean(getStoredGeminiApiKey());
@@ -85,18 +82,12 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [drawerOpen, closeAgentDrawer]);
 
-  // Reset filter to 'all' if opening directly to a specific notification draft
+  // Reset filter to 'all' if opening directly to a specific notification summary
   useEffect(() => {
-    if (drawerOpen && focusedDraftId) {
+    if (drawerOpen && focusedSummaryId) {
       setPlatformFilter('all');
     }
-  }, [drawerOpen, focusedDraftId]);
-
-  useEffect(() => {
-    if (!copiedId) return;
-    const t = window.setTimeout(() => setCopiedId(null), 2200);
-    return () => window.clearTimeout(t);
-  }, [copiedId]);
+  }, [drawerOpen, focusedSummaryId]);
 
   const countsByPlatform = useMemo(() => {
     const counts: Record<AgentPlatform, number> = {
@@ -104,27 +95,19 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
       zoho: 0,
       fiverr: 0,
       upwork: 0,
-      whatsapp: 0,
     };
-    for (const d of drafts) {
-      counts[d.platform] += 1;
+    for (const s of summaries) {
+      counts[s.platform] += 1;
     }
     return counts;
-  }, [drafts]);
+  }, [summaries]);
 
-  const filteredDrafts = useMemo(() => {
-    if (platformFilter === 'all') return drafts;
-    return drafts.filter((d) => d.platform === platformFilter);
-  }, [drafts, platformFilter]);
+  const filteredSummaries = useMemo(() => {
+    if (platformFilter === 'all') return summaries;
+    return summaries.filter((s) => s.platform === platformFilter);
+  }, [summaries, platformFilter]);
 
   if (!drawerOpen) return null;
-
-  const handleCopy = async (draft: AgentInboxDraft) => {
-    const ok = await copyDraftReply(draft);
-    if (ok) {
-      setCopiedId(draft.id);
-    }
-  };
 
   return (
     <div
@@ -153,14 +136,14 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
                 >
                   Agent Inbox
                 </h2>
-                {pendingDraftCount > 0 && (
+                {newSummaryCount > 0 && (
                   <span className="px-2 py-0.5 rounded-md text-[11.5px] font-mono tabular-nums font-semibold bg-blue-600 text-white">
-                    {pendingDraftCount} ready
+                    {newSummaryCount} new
                   </span>
                 )}
               </div>
               <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
-                Unified AI reply drafts ({selectedModel} · 4.5s queue pacing)
+                Bengali + English instant summaries ({selectedModel} · 4.5s queue)
               </p>
             </div>
           </div>
@@ -184,7 +167,7 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
               type="button"
               onClick={() => openInboxHub()}
               className="h-8 px-2.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#1B2030] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-white/[0.1] rounded-lg transition-colors whitespace-nowrap"
-              title="Open Inbox Browser Hub to sign in or view tabs"
+              title="Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)"
             >
               <Globe className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Inbox Hub</span>
@@ -229,13 +212,13 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
 
             <div className="flex items-center gap-2.5 text-[11.5px] text-slate-400">
               {lastScannedAt && <span>Checked {formatDetectedTime(lastScannedAt)}</span>}
-              {drafts.length > 0 &&
+              {summaries.length > 0 &&
                 (confirmClearAll ? (
                   <span className="inline-flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
-                        clearDrafts();
+                        clearSummaries();
                         setConfirmClearAll(false);
                       }}
                       className="text-red-500 hover:text-red-400 font-medium"
@@ -262,7 +245,7 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
             </div>
           </div>
 
-          {/* Platform Filter Tabs */}
+          {/* Platform Filter Tabs (Gmail, Zoho Mail, Fiverr, Upwork) */}
           <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
             <button
               type="button"
@@ -273,7 +256,7 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
                   : 'bg-slate-100 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-white/[0.09]'
               }`}
             >
-              All ({drafts.length})
+              All ({summaries.length})
             </button>
             {AGENT_PLATFORM_LIST.map((plat) => {
               const count = countsByPlatform[plat.id];
@@ -305,7 +288,7 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
               <div className="px-3.5 py-2.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-300/80 dark:border-amber-500/30 flex items-center justify-between gap-3 text-[12.5px] text-amber-800 dark:text-amber-200">
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <KeyRound className="w-4 h-4 shrink-0" />
-                  <span>Add your Google AI Studio API Key to enable automatic reply drafting.</span>
+                  <span>Add your Google AI Studio API Key to enable instant Bengali-English summaries.</span>
                 </span>
                 <button
                   type="button"
@@ -349,23 +332,23 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
           </div>
         )}
 
-        {/* Draft Queue List */}
+        {/* Summary Cards List */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          {filteredDrafts.length === 0 ? (
+          {filteredSummaries.length === 0 ? (
             <div className="py-12 px-6 text-center rounded-xl border border-dashed border-slate-300 dark:border-white/[0.1] bg-slate-50/60 dark:bg-white/[0.02] space-y-3">
               <div className="w-10 h-10 rounded-xl bg-slate-200/70 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400 flex items-center justify-center mx-auto">
                 <Sparkles className="w-5 h-5" />
               </div>
               <div className="space-y-1">
                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  {drafts.length === 0
-                    ? 'No reply drafts waiting right now'
-                    : `No drafts for ${AGENT_PLATFORM_MAP[platformFilter as AgentPlatform]?.label || 'this platform'}`}
+                  {summaries.length === 0
+                    ? 'No unread client summaries right now'
+                    : `No summaries for ${AGENT_PLATFORM_MAP[platformFilter as AgentPlatform]?.label || 'this platform'}`}
                 </p>
                 <p className="text-[12.5px] text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
                   {isDesktopHubAvailable
-                    ? 'Sign into Gmail, Zoho Mail, Fiverr, Upwork, or WhatsApp once inside Inbox Browser Hub, then click "Check All Inboxes".'
-                    : 'Launch the Cadence desktop app to sign into your inboxes once and prepare reply drafts automatically.'}
+                    ? 'Sign into Gmail, Zoho Mail, Fiverr, or Upwork once inside Inbox Browser Hub, then click "Check All Inboxes". Promotional emails and newsletters are ignored automatically.'
+                    : 'Launch the Cadence desktop app to monitor Gmail, Zoho Mail, Fiverr, and Upwork with instant Bengali-English summaries.'}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-1">
@@ -389,15 +372,14 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
               </div>
             </div>
           ) : (
-            filteredDrafts.map((draft) => {
-              const plat = AGENT_PLATFORM_MAP[draft.platform];
-              const isHighlighted = focusedDraftId === draft.id;
-              const isBodyExpanded = Boolean(expandedBodies[draft.id]);
-              const isCopiedNow = copiedId === draft.id;
+            filteredSummaries.map((item) => {
+              const plat = AGENT_PLATFORM_MAP[item.platform];
+              const isHighlighted = focusedSummaryId === item.id;
+              const isBodyExpanded = Boolean(expandedBodies[item.id]);
 
               return (
                 <article
-                  key={draft.id}
+                  key={item.id}
                   className={`rounded-xl border bg-white dark:bg-[#141824] transition-colors overflow-hidden ${
                     isHighlighted
                       ? 'border-blue-500 ring-1 ring-blue-500/30'
@@ -416,29 +398,29 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
                         </span>
 
                         <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {draft.sender}
+                          {item.sender}
                         </span>
-                        {draft.senderEmail && (
+                        {item.senderEmail && (
                           <span className="text-[12px] text-slate-400 truncate max-w-[200px]">
-                            {draft.senderEmail}
+                            {item.senderEmail}
                           </span>
                         )}
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {draft.status === 'copied' && (
+                        {item.status === 'routed' && (
                           <span className="text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
-                            Copied
+                            Opened in Reply
                           </span>
                         )}
                         <span className="text-[11.5px] text-slate-400 tabular-nums whitespace-nowrap">
-                          {formatDetectedTime(draft.detectedAt)}
+                          {formatDetectedTime(item.detectedAt)}
                         </span>
                         <button
                           type="button"
-                          onClick={() => removeDraft(draft.id)}
-                          title="Dismiss draft"
-                          aria-label={`Dismiss draft from ${draft.sender}`}
+                          onClick={() => removeSummary(item.id)}
+                          title="Dismiss summary"
+                          aria-label={`Dismiss summary from ${item.sender}`}
                           className="p-1 text-slate-400 hover:text-red-500 rounded transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -446,54 +428,47 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
                       </div>
                     </div>
 
-                    {/* Matched Client / Project / Context Note Badges */}
-                    {(draft.matchedClientName || draft.matchedProjectName) && (
+                    {/* Matched Client / Project Tags */}
+                    {(item.matchedClientName || item.matchedProjectName) && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                        {draft.matchedClientName && (
+                        {item.matchedClientName && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200">
                             <User className="w-3 h-3 text-slate-400" />
-                            <span>{draft.matchedClientName}</span>
+                            <span>{item.matchedClientName}</span>
                           </span>
                         )}
-                        {draft.matchedProjectName && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-slate-200">
-                            <FolderKanban className="w-3 h-3 text-blue-400" />
-                            <span>{draft.matchedProjectName}</span>
-                          </span>
-                        )}
-                        {draft.usedClientContextNote && (
-                          <span
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20"
-                            title="Draft used this client's Context Note"
-                          >
-                            <Sparkles className="w-3 h-3" />
-                            <span>Client Context Note</span>
+                        {item.matchedProjectName && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
+                            <FolderKanban className="w-3 h-3 text-blue-500 dark:text-blue-400" />
+                            <span>{item.matchedProjectName}</span>
                           </span>
                         )}
                       </div>
                     )}
 
-                    {/* Incoming Subject & Preview */}
+                    {/* Original Subject & Expandable Raw Message */}
                     <div className="pt-0.5">
                       <p className="text-[13px] font-medium text-slate-800 dark:text-slate-200 leading-snug">
-                        {draft.subject}
+                        {item.subject}
                       </p>
-                      {(draft.preview || draft.messageBody) && (
+                      {(item.preview || item.messageBody) && (
                         <div className="mt-1">
                           <p
-                            className={`text-[12.5px] text-slate-500 dark:text-slate-400 leading-relaxed whitespace-pre-wrap ${
-                              isBodyExpanded ? '' : 'line-clamp-2'
+                            className={`text-[12px] text-slate-500 dark:text-slate-400 leading-relaxed whitespace-pre-wrap ${
+                              isBodyExpanded ? '' : 'line-clamp-1'
                             }`}
                           >
-                            {isBodyExpanded ? draft.messageBody || draft.preview : draft.preview || draft.messageBody}
+                            {isBodyExpanded
+                              ? item.messageBody || item.preview
+                              : item.preview || item.messageBody}
                           </p>
-                          {(draft.messageBody || '').length > 140 && (
+                          {(item.messageBody || '').length > 90 && (
                             <button
                               type="button"
                               onClick={() =>
                                 setExpandedBodies((prev) => ({
                                   ...prev,
-                                  [draft.id]: !prev[draft.id],
+                                  [item.id]: !prev[item.id],
                                 }))
                               }
                               className="mt-1 inline-flex items-center gap-1 text-[11.5px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
@@ -501,12 +476,12 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
                               {isBodyExpanded ? (
                                 <>
                                   <ChevronUp className="w-3 h-3" />
-                                  <span>Show less</span>
+                                  <span>Hide original message</span>
                                 </>
                               ) : (
                                 <>
                                   <ChevronDown className="w-3 h-3" />
-                                  <span>Show full message</span>
+                                  <span>View original message</span>
                                 </>
                               )}
                             </button>
@@ -516,65 +491,49 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
                     </div>
                   </div>
 
-                  {/* Editable Prepared Reply Draft + Strict Human-in-the-Loop Buttons */}
-                  <div className="p-4 space-y-3 bg-slate-50/40 dark:bg-[#0D1018]">
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                          Prepared Reply Draft (Editable)
+                  {/* Step 1: Bengali + English Mixed Summary & Step 2 Ready Reply Routing */}
+                  <div className="p-4 space-y-3 bg-slate-50/50 dark:bg-[#0D1018]">
+                    <div className="rounded-lg border border-blue-500/20 bg-blue-50/60 dark:bg-blue-500/[0.06] px-3.5 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                          <Sparkles className="w-3 h-3" />
+                          <span>Summary (Bengali + English)</span>
                         </span>
                         <span className="text-[11px] font-mono text-slate-400">
-                          {draft.modelUsed}
+                          {item.modelUsed}
                         </span>
                       </div>
-                      <textarea
-                        rows={4}
-                        value={draft.replyDraft}
-                        onChange={(e) => editDraftReply(draft.id, e.target.value)}
-                        aria-label={`Prepared reply draft for ${draft.sender}`}
-                        className="w-full px-3 py-2.5 text-[13.5px] leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111520] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 resize-y"
-                      />
+                      <p className="text-[13.5px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">
+                        {item.summary}
+                      </p>
                     </div>
 
-                    {/* STRICT HUMAN-IN-THE-LOOP CONTROLS ONLY: Copy Reply + Focus Tab to Send */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => void handleCopy(draft)}
-                          className={`h-8 px-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                            isCopiedNow
-                              ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/60'
-                              : 'bg-blue-600 hover:bg-blue-700 text-white border-blue-600'
-                          }`}
+                          onClick={() => onReadyReply(item)}
+                          className="h-8 px-3.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
                         >
-                          {isCopiedNow ? (
-                            <>
-                              <Check className="w-3.5 h-3.5 shrink-0" />
-                              <span>Copied Reply</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5 shrink-0" />
-                              <span>Copy Reply</span>
-                            </>
-                          )}
+                          <Mail className="w-3.5 h-3.5 shrink-0" />
+                          <span>Ready Reply</span>
                         </button>
 
                         <button
                           type="button"
-                          onClick={() => focusDraftInHub(draft)}
-                          className="h-8 px-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#171C2A] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-white/[0.12] rounded-lg transition-colors whitespace-nowrap"
+                          onClick={() => focusSummaryInHub(item)}
+                          className="h-8 px-2.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#171C2A] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-white/[0.12] rounded-lg transition-colors whitespace-nowrap"
+                          title={`Open this thread directly inside ${plat.label}`}
                         >
                           <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                          <span>Focus Tab to Send</span>
+                          <span>Open Thread</span>
                         </button>
                       </div>
 
                       <button
                         type="button"
-                        onClick={() => removeDraft(draft.id)}
-                        className="text-[12px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+                        onClick={() => removeSummary(item.id)}
+                        className="h-8 px-2.5 text-[12.5px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] rounded-lg transition-colors"
                       >
                         Dismiss
                       </button>
@@ -591,7 +550,7 @@ export function AgentInboxDrawer({ onOpenSettings }: AgentInboxDrawerProps) {
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
             <span>
-              Human-in-the-loop safety: Cadence never auto-sends. Copy your draft and send manually in the tab.
+              Click "Ready Reply" to draft inside Email Reply with your full style &amp; client memory. Nothing is ever auto-sent.
             </span>
           </span>
         </div>

@@ -72,19 +72,19 @@ import {
   type CategoryBudgets,
 } from './financeService';
 import {
-  getStoredAgentDraftDeletedIds,
-  getStoredAgentDrafts,
+  getStoredAgentSummaries,
+  getStoredAgentSummaryDeletedIds,
   getStoredProcessedAgentIds,
-  MAX_AGENT_DRAFTS,
+  MAX_AGENT_SUMMARIES,
   MAX_PROCESSED_AGENT_IDS,
   notifyAgentInboxUpdated,
-  sanitizeAgentDraftDeletedIds,
-  sanitizeAgentDraftsList,
+  sanitizeAgentSummariesList,
+  sanitizeAgentSummaryDeletedIds,
   sanitizeProcessedAgentIds,
-  saveStoredAgentDraftDeletedIds,
-  saveStoredAgentDrafts,
+  saveStoredAgentSummaries,
+  saveStoredAgentSummaryDeletedIds,
   saveStoredProcessedAgentIds,
-  type AgentInboxDraft,
+  type AgentInboxSummary,
 } from './agentInboxService';
 import {
   getStoredDailyWrapUpDeletedIds,
@@ -128,8 +128,8 @@ export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   dailyWrapUpDeletedIds: Record<string, string>;
   dailyEnergyLogs: DailyEnergyLog[];
   processedAgentIds: string[];
-  agentDrafts: AgentInboxDraft[];
-  agentDraftDeletedIds: Record<string, string>;
+  agentSummaries: AgentInboxSummary[];
+  agentSummaryDeletedIds: Record<string, string>;
   appPreferences: SyncedAppPreferences;
 }
 
@@ -339,8 +339,8 @@ export function buildWorkspaceBackupJson(
     dailyWrapUpDeletedIds: getStoredDailyWrapUpDeletedIds(),
     dailyEnergyLogs: getStoredDailyEnergyLogs(),
     processedAgentIds: getStoredProcessedAgentIds(),
-    agentDrafts: getStoredAgentDrafts(),
-    agentDraftDeletedIds: getStoredAgentDraftDeletedIds(),
+    agentSummaries: getStoredAgentSummaries(),
+    agentSummaryDeletedIds: getStoredAgentSummaryDeletedIds(),
     appPreferences: getLocalSyncedAppPreferences(),
   };
   return JSON.stringify(payload, null, 2);
@@ -439,10 +439,10 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
   }
 
   let agentInboxUpdated = false;
-  if (parsed.agentDraftDeletedIds !== undefined) {
-    const sanitizedDeletedAgent = sanitizeAgentDraftDeletedIds(parsed.agentDraftDeletedIds);
+  if (parsed.agentSummaryDeletedIds !== undefined) {
+    const sanitizedDeletedAgent = sanitizeAgentSummaryDeletedIds(parsed.agentSummaryDeletedIds);
     if (sanitizedDeletedAgent) {
-      saveStoredAgentDraftDeletedIds(sanitizedDeletedAgent, { silent: true });
+      saveStoredAgentSummaryDeletedIds(sanitizedDeletedAgent, { silent: true });
       agentInboxUpdated = true;
     }
   }
@@ -455,10 +455,10 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     }
   }
 
-  if (parsed.agentDrafts !== undefined) {
-    const sanitizedAgentDrafts = sanitizeAgentDraftsList(parsed.agentDrafts);
-    if (sanitizedAgentDrafts) {
-      saveStoredAgentDrafts(sanitizedAgentDrafts, { silent: true });
+  if (parsed.agentSummaries !== undefined) {
+    const sanitizedAgentSummaries = sanitizeAgentSummariesList(parsed.agentSummaries);
+    if (sanitizedAgentSummaries) {
+      saveStoredAgentSummaries(sanitizedAgentSummaries, { silent: true });
       agentInboxUpdated = true;
     }
   }
@@ -808,15 +808,15 @@ function mergeProcessedAgentIds(
   return { merged, pulledChanges };
 }
 
-function mergeAgentDrafts(
-  local: AgentInboxDraft[],
-  remote: AgentInboxDraft[],
+function mergeAgentSummaries(
+  local: AgentInboxSummary[],
+  remote: AgentInboxSummary[],
   deletedIds?: Record<string, string>
-): { merged: AgentInboxDraft[]; pulledChanges: number } {
-  const localMap = new Map(local.map((d) => [d.id, d]));
-  const remoteMap = new Map(remote.map((d) => [d.id, d]));
+): { merged: AgentInboxSummary[]; pulledChanges: number } {
+  const localMap = new Map(local.map((s) => [s.id, s]));
+  const remoteMap = new Map(remote.map((s) => [s.id, s]));
   const allIds = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
-  const merged: AgentInboxDraft[] = [];
+  const merged: AgentInboxSummary[] = [];
   let pulledChanges = 0;
 
   for (const id of allIds) {
@@ -849,7 +849,7 @@ function mergeAgentDrafts(
 
   merged.sort((a, b) => b.detectedAt.localeCompare(a.detectedAt));
   return {
-    merged: merged.slice(0, MAX_AGENT_DRAFTS),
+    merged: merged.slice(0, MAX_AGENT_SUMMARIES),
     pulledChanges,
   };
 }
@@ -1020,16 +1020,16 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
-  // Merge unified Agent Inbox processed thread hashes, drafts & deletion tombstones
+  // Merge unified Agent Inbox processed thread hashes, summaries & deletion tombstones
   let agentInboxUpdated = false;
-  const localAgentDeleted = getStoredAgentDraftDeletedIds();
+  const localAgentDeleted = getStoredAgentSummaryDeletedIds();
   const remoteAgentDeleted =
-    parsed.agentDraftDeletedIds !== undefined
-      ? sanitizeAgentDraftDeletedIds(parsed.agentDraftDeletedIds) || {}
+    parsed.agentSummaryDeletedIds !== undefined
+      ? sanitizeAgentSummaryDeletedIds(parsed.agentSummaryDeletedIds) || {}
       : {};
   const mergedAgentDeletedRes = mergeDeletedIdMaps(localAgentDeleted, remoteAgentDeleted);
   if (mergedAgentDeletedRes.changed) {
-    saveStoredAgentDraftDeletedIds(mergedAgentDeletedRes.merged, { silent: true });
+    saveStoredAgentSummaryDeletedIds(mergedAgentDeletedRes.merged, { silent: true });
     agentInboxUpdated = true;
   }
 
@@ -1046,17 +1046,17 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
-  if (parsed.agentDrafts !== undefined) {
-    const remoteDrafts = sanitizeAgentDraftsList(parsed.agentDrafts);
-    if (remoteDrafts) {
-      const localDrafts = getStoredAgentDrafts();
-      const { merged, pulledChanges } = mergeAgentDrafts(
-        localDrafts,
-        remoteDrafts,
+  if (parsed.agentSummaries !== undefined) {
+    const remoteSummaries = sanitizeAgentSummariesList(parsed.agentSummaries);
+    if (remoteSummaries) {
+      const localSummaries = getStoredAgentSummaries();
+      const { merged, pulledChanges } = mergeAgentSummaries(
+        localSummaries,
+        remoteSummaries,
         mergedAgentDeletedRes.merged
       );
       if (pulledChanges > 0) {
-        saveStoredAgentDrafts(merged, { silent: true });
+        saveStoredAgentSummaries(merged, { silent: true });
         totalPulled += pulledChanges;
         agentInboxUpdated = true;
       }

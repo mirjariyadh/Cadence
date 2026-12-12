@@ -29,7 +29,7 @@ export function InboxBrowserHubModal() {
     hubOpen,
     activePlatform,
     platformStatuses,
-    pendingDraftCount,
+    newSummaryCount,
     pendingFocusTarget,
     isScanning,
     scanStatusText,
@@ -73,25 +73,6 @@ export function InboxBrowserHubModal() {
         bounds,
       });
 
-      if (
-        !cancelled &&
-        pendingFocusTarget &&
-        pendingFocusTarget.platform === activePlatform &&
-        window.cadenceDesktop?.inboxHubFocusThread
-      ) {
-        // Give the tab a brief moment to become visible before clicking the matching thread
-        window.setTimeout(() => {
-          if (cancelled) return;
-          void window.cadenceDesktop?.inboxHubFocusThread?.({
-            platform: pendingFocusTarget.platform,
-            sender: pendingFocusTarget.sender,
-            subject: pendingFocusTarget.subject,
-            bounds: lastBoundsRef.current || bounds,
-          });
-          clearPendingFocusTarget();
-        }, 250);
-      }
-
       if (!cancelled) {
         void refreshHubStatus();
       }
@@ -105,14 +86,56 @@ export function InboxBrowserHubModal() {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
+  }, [hubOpen, activePlatform, isDesktopHubAvailable, measureBounds, refreshHubStatus]);
+
+  // Open the exact chat/email thread when triggered from Agent Inbox ("Focus Tab to Send")
+  const handledFocusNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      !hubOpen ||
+      !isDesktopHubAvailable ||
+      !pendingFocusTarget ||
+      pendingFocusTarget.platform !== activePlatform ||
+      !window.cadenceDesktop?.inboxHubFocusThread
+    ) {
+      return;
+    }
+    if (handledFocusNonceRef.current === pendingFocusTarget.nonce) return;
+
+    const target = pendingFocusTarget;
+    let cancelled = false;
+
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      handledFocusNonceRef.current = target.nonce;
+      const bounds = measureBounds() || lastBoundsRef.current || undefined;
+      if (bounds) {
+        lastBoundsRef.current = bounds;
+      }
+      void window.cadenceDesktop?.inboxHubFocusThread?.({
+        platform: target.platform,
+        sender: target.sender,
+        senderEmail: target.senderEmail,
+        subject: target.subject,
+        preview: target.preview,
+        threadKey: target.threadKey,
+        threadUrl: target.threadUrl,
+        bounds,
+      });
+      clearPendingFocusTarget();
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, [
     hubOpen,
     activePlatform,
     isDesktopHubAvailable,
-    measureBounds,
     pendingFocusTarget,
+    measureBounds,
     clearPendingFocusTarget,
-    refreshHubStatus,
   ]);
 
   // Keep native Electron WebContentsView bounds aligned on window/container resize
@@ -300,7 +323,7 @@ export function InboxBrowserHubModal() {
             </div>
           </div>
 
-          {/* 5 Unified Quick-Launch Platform Tabs */}
+          {/* 4 Unified Quick-Launch Platform Tabs */}
           <div
             className="flex items-center flex-wrap gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07]"
             role="tablist"
@@ -372,9 +395,9 @@ export function InboxBrowserHubModal() {
             >
               <Inbox className="w-3.5 h-3.5 shrink-0" />
               <span>Agent Inbox</span>
-              {pendingDraftCount > 0 && (
+              {newSummaryCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded-md text-[11px] font-mono tabular-nums bg-blue-600 text-white">
-                  {pendingDraftCount}
+                  {newSummaryCount}
                 </span>
               )}
             </button>
@@ -564,11 +587,11 @@ export function InboxBrowserHubModal() {
                 </h3>
                 <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                   In the Cadence Electron desktop app, this viewport embeds live Gmail, Zoho Mail,
-                  Fiverr, Upwork, and WhatsApp Web tabs under the persistent{' '}
+                  Fiverr, and Upwork tabs under the persistent{' '}
                   <span className="font-mono text-slate-800 dark:text-slate-200">
                     persist:cadence-agent
                   </span>{' '}
-                  session so you sign in once and scan all unread threads safely.
+                  session so you sign in once and summarize unread client threads safely.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">

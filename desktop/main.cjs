@@ -1672,6 +1672,7 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
 
@@ -2307,7 +2308,13 @@ ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {
   return agentBrowserHub.showDesktopNotification(payload || {});
 });
 
-// Allow background-triggered Web Audio capture (auto-started Meeting Minutes)
+// Register Windows AppUserModelID matching electron-builder appId so Windows Action Center
+// associates Cadence notifications properly and plays native toast audio when requested.
+if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+  app.setAppUserModelId('com.cadence.desktop');
+}
+
+// Allow background-triggered Web Audio capture (auto-started Meeting Minutes & notification chimes)
 // and disable Chromium's AutomationControlled Blink flag so Google Sign-In works cleanly.
 if (app?.commandLine?.appendSwitch) {
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
