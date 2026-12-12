@@ -182,22 +182,145 @@ export function buildAgentThreadHash(msg: {
   return `${msg.platform}_${hex}`;
 }
 
-export function formatIncomingMessageForEmailReply(item: AgentInboxSummary): string {
+export function formatScannedMessageForEmailReply(item: {
+  platform: AgentPlatform;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  preview?: string;
+  messageBody?: string;
+  bodyText?: string;
+}): string {
   const platformMeta = AGENT_PLATFORM_MAP[item.platform];
+  const body = (item.messageBody || item.bodyText || item.preview || item.subject || '').trim();
   const lines = [
     `Platform: ${platformMeta?.label || item.platform}`,
     `From: ${item.sender}${item.senderEmail ? ` <${item.senderEmail}>` : ''}`,
     item.subject &&
-    !/^(\(no subject\)|\(unread message\)|\(unread zoho email\)|fiverr inbox message|upwork message)$/i.test(
+    !/^(\(no subject\)|\(unread message\)|\(unread zoho email\)|\(open thread\)|fiverr inbox message|fiverr conversation|upwork message|upwork conversation)$/i.test(
       item.subject.trim()
     )
       ? `Subject: ${item.subject}`
       : '',
     '',
-    (item.messageBody || item.preview || item.subject || '').trim(),
+    body,
   ];
 
-  return lines.filter((line, idx) => idx < 3 ? Boolean(line) : true).join('\n').trim();
+  return lines.filter((line, idx) => (idx < 3 ? Boolean(line) : true)).join('\n').trim();
+}
+
+export function formatIncomingMessageForEmailReply(item: AgentInboxSummary): string {
+  return formatScannedMessageForEmailReply(item);
+}
+
+export interface OpenInboxExtractedMessage {
+  platform: AgentPlatform;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  preview: string;
+  messageBody: string;
+  incomingMessage: string;
+  threadKey?: string;
+  threadUrl?: string;
+  matchedClientId?: string;
+  matchedClientName?: string;
+  matchedProjectId?: string;
+  matchedProjectName?: string;
+  matchedKeyword?: string;
+}
+
+export interface OpenInboxSummaryResult extends OpenInboxExtractedMessage {
+  summary: string;
+  modelUsed: string;
+  summarizedAt: string;
+}
+
+/**
+ * Extracts ONLY the currently open/selected email or chat thread in the active
+ * Inbox Browser Hub tab and matches it against active Clients, Projects, and Keywords.
+ */
+export async function extractOpenInboxMessage(params: {
+  platform: AgentPlatform;
+  clients: Client[];
+  projects: Project[];
+}): Promise<OpenInboxExtractedMessage> {
+  if (!window.cadenceDesktop?.inboxHubReadOpenThread) {
+    throw new Error(
+      'Reading the open message requires the Cadence desktop app (persistent browser session).'
+    );
+  }
+
+  const readRes = await window.cadenceDesktop.inboxHubReadOpenThread({
+    platform: params.platform,
+  });
+
+  if (!readRes || !readRes.ok || !readRes.message) {
+    throw new Error(
+      readRes?.error ||
+        'Open a specific email or chat thread in this tab first, then click Summarize Open Mail.'
+    );
+  }
+
+  const msg = readRes.message;
+  const match = matchMessageToWorkspace(msg, params.clients, params.projects);
+  const messageBody = (msg.bodyText || msg.preview || msg.subject || '').trim();
+
+  return {
+    platform: msg.platform,
+    sender: msg.sender,
+    senderEmail: msg.senderEmail,
+    subject: msg.subject || '(Open Thread)',
+    preview: msg.preview || messageBody.slice(0, 260),
+    messageBody,
+    incomingMessage: formatScannedMessageForEmailReply(msg),
+    threadKey: msg.threadKey,
+    threadUrl: msg.threadUrl || readRes.url,
+    matchedClientId: match.client?.id,
+    matchedClientName: match.client?.name,
+    matchedProjectId: match.project?.id,
+    matchedProjectName: match.project?.name,
+    matchedKeyword: match.matchedKeyword,
+  };
+}
+
+/**
+ * On-demand single-thread Bengali + English mixed summary for the currently opened
+ * email or chat conversation inside Inbox Browser Hub (no queue delay).
+ */
+export async function summarizeOpenInboxMessage(params: {
+  platform: AgentPlatform;
+  clients: Client[];
+  projects: Project[];
+}): Promise<OpenInboxSummaryResult> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'Add your Google AI Studio API Key in Settings & Backup to summarize the open message.'
+    );
+  }
+
+  const extracted = await extractOpenInboxMessage(params);
+  const platformMeta = AGENT_PLATFORM_MAP[extracted.platform];
+  const activeModel = getStoredGeminiModel();
+
+  const summary = await generateInboxSummaryBengaliEnglish({
+    platformLabel: platformMeta.label,
+    sender: extracted.sender,
+    senderEmail: extracted.senderEmail,
+    subject: extracted.subject,
+    messageBody: extracted.messageBody,
+    clientName: extracted.matchedClientName,
+    projectName: extracted.matchedProjectName,
+    model: activeModel,
+  });
+
+  return {
+    ...extracted,
+    summary,
+    modelUsed: activeModel,
+    summarizedAt: new Date().toISOString(),
+  };
 }
 
 export function sanitizeProcessedAgentIds(raw: unknown): string[] | null {

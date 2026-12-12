@@ -130,6 +130,15 @@ export interface CadenceInboxHubScanResult {
   error?: string;
 }
 
+export interface CadenceOpenThreadReadResult {
+  ok: boolean;
+  platform: CadenceAgentPlatform;
+  url?: string;
+  title?: string;
+  message?: CadenceScannedInboxMessage;
+  error?: string;
+}
+
 export interface CadenceInboxHubAuthStatus {
   state: 'google_blocked' | 'browser_open' | 'importing' | 'imported' | 'signed_in' | 'error';
   platform?: CadenceAgentPlatform;
@@ -241,6 +250,9 @@ export interface CadenceDesktopBridge {
     threadUrl?: string;
     bounds?: CadenceInboxHubBounds;
   }) => Promise<CadenceInboxHubStatus>;
+  inboxHubReadOpenThread?: (payload?: {
+    platform?: CadenceAgentPlatform;
+  }) => Promise<CadenceOpenThreadReadResult>;
   showDesktopNotification?: (payload: {
     title: string;
     body: string;

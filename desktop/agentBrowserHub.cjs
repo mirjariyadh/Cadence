@@ -1117,6 +1117,256 @@ function buildDomScannerScript(platformId, options = {}) {
 }
 
 /**
+ * Lightweight, strictly read-only DOM extraction script that reads ONLY the
+ * currently opened/selected email thread or active chat conversation in the
+ * active Inbox Browser Hub tab (never the full inbox list, never modifies DOM).
+ */
+function buildOpenThreadReaderScript(platformId) {
+  return `(() => {
+    try {
+      const platform = ${JSON.stringify(platformId)};
+      const href = String(window.location.href || '');
+      const title = String(document.title || '');
+      const lowerHref = href.toLowerCase();
+      const cleanLine = (s, max = 300) => String(s || '').replace(/\\s+/g, ' ').trim().slice(0, max);
+      const cleanBlock = (s, max = 4200) =>
+        String(s || '')
+          .replace(/\\r\\n/g, '\\n')
+          .replace(/[ \\t]+\\n/g, '\\n')
+          .replace(/\\n{3,}/g, '\\n\\n')
+          .trim()
+          .slice(0, max);
+
+      const isLoginUrl =
+        /accounts\\.google\\.com|accounts\\.zoho\\.|\\/login\\b|\\/signin\\b|\\/sign-in\\b|account-security\\/login/i.test(lowerHref);
+
+      if (isLoginUrl) {
+        return {
+          ok: false,
+          platform,
+          url: href,
+          error: 'Sign into this inbox tab first, then open an email or chat thread.',
+        };
+      }
+
+      const selectedText = cleanBlock(
+        (typeof window.getSelection === 'function' ? window.getSelection()?.toString() : '') || '',
+        4000
+      );
+
+      let sender = '';
+      let senderEmail = '';
+      let subject = '';
+      let bodyText = '';
+      let threadKey = '';
+
+      if (platform === 'gmail') {
+        const subjectEl = document.querySelector('h2.hP');
+        subject = cleanLine(subjectEl?.textContent || '', 240);
+
+        const senderEls = Array.from(document.querySelectorAll('span.gD'));
+        const latestSenderEl = senderEls.length > 0 ? senderEls[senderEls.length - 1] : null;
+        sender = cleanLine(
+          latestSenderEl?.getAttribute('name') || latestSenderEl?.textContent || '',
+          140
+        );
+        senderEmail = cleanLine(latestSenderEl?.getAttribute('email') || '', 160);
+
+        // Extract visible expanded message bodies in the open Gmail thread (strip quoted replies if fresh text exists)
+        const bodyNodes = Array.from(document.querySelectorAll('div.a3s.aiL, div.a3s')).filter((el) => {
+          const style = window.getComputedStyle(el);
+          return style.display !== 'none' && style.visibility !== 'hidden' && el.offsetHeight > 0;
+        });
+
+        const extractedMessages = [];
+        for (const node of bodyNodes.slice(-3)) {
+          const clone = node.cloneNode(true);
+          clone.querySelectorAll('.gmail_quote, .gmail_extra, blockquote.gmail_quote, .adL').forEach((q) => {
+            if (q.parentNode) q.parentNode.removeChild(q);
+          });
+          let text = cleanBlock(clone.innerText || clone.textContent || '', 2400);
+          if (!text) {
+            text = cleanBlock(node.innerText || node.textContent || '', 2400);
+          }
+          if (text) {
+            const msgContainer = node.closest('[data-message-id], .adn, .gs');
+            const msgSenderEl = msgContainer?.querySelector('span.gD');
+            const msgSender = cleanLine(
+              msgSenderEl?.getAttribute('name') || msgSenderEl?.textContent || '',
+              100
+            );
+            extractedMessages.push(
+              msgSender && bodyNodes.length > 1 ? (msgSender + ':\\n' + text) : text
+            );
+          }
+        }
+
+        bodyText = cleanBlock(extractedMessages.join('\\n\\n---\\n\\n'), 4200);
+        const hashMatch = href.match(/#(?:inbox|all|sent|starred|label\\/[^/]+)\\/([A-Za-z0-9]+)/i);
+        if (hashMatch) threadKey = hashMatch[1];
+      } else if (platform === 'zoho') {
+        subject = cleanLine(
+          document.querySelector(
+            '.zmSubject, .zmMailSubject, .zm_mail_subject, .zmPVSub, [data-testid="mail-subject"], .zmMailView h1, .zmMailView h2'
+          )?.textContent || '',
+          240
+        );
+
+        const fromEl = document.querySelector(
+          '.zmMailFrom, .zmPVFrom, .zmFrom, .zmSender, [data-testid="mail-from"], .zmFromAddr'
+        );
+        sender = cleanLine(
+          fromEl?.getAttribute('title') || fromEl?.textContent || '',
+          140
+        );
+        const emailMatch = sender.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);
+        if (emailMatch) {
+          senderEmail = emailMatch[0];
+          sender = cleanLine(sender.replace(emailMatch[0], '').replace(/[<>()]/g, ''), 120) || senderEmail;
+        }
+
+        const contentEls = Array.from(
+          document.querySelectorAll(
+            '.zmMailContent, .zm_mail_content, [data-testid="mail-content"], .zmBodyContent, .zmPVBody, .jsCon'
+          )
+        ).filter((el) => el.offsetHeight > 0);
+
+        const parts = contentEls
+          .slice(-3)
+          .map((el) => cleanBlock(el.innerText || el.textContent || '', 2400))
+          .filter(Boolean);
+
+        // Zoho Mail often renders open email bodies inside a same-origin iframe
+        if (parts.length === 0) {
+          const iframes = Array.from(document.querySelectorAll('iframe'));
+          for (const frame of iframes) {
+            try {
+              const doc = frame.contentDocument;
+              if (doc && doc.body) {
+                const txt = cleanBlock(doc.body.innerText || doc.body.textContent || '', 3600);
+                if (txt && txt.length >= 15) {
+                  parts.push(txt);
+                }
+              }
+            } catch {
+              // Skip cross-origin iframe
+            }
+          }
+        }
+
+        bodyText = cleanBlock(parts.join('\\n\\n---\\n\\n'), 4200);
+      } else if (platform === 'fiverr') {
+        sender = cleanLine(
+          document.querySelector(
+            '[class*="conversation-header"] [class*="username"], [class*="chat-header"] [class*="username"], [class*="conversation-header"] a, [class*="conversation-header"] h2, [class*="conversation-header"] h3, main header h2, main header h3, main header strong'
+          )?.textContent || '',
+          120
+        );
+        subject = 'Fiverr Conversation';
+
+        const msgNodes = Array.from(
+          document.querySelectorAll(
+            '.message-body, [class*="message-content"], [data-testid="message-text"], [class*="chat-message"] p, [class*="message-text"]'
+          )
+        ).filter((el) => el.offsetHeight > 0);
+
+        const lines = [];
+        for (const node of msgNodes.slice(-10)) {
+          const txt = cleanBlock(node.innerText || node.textContent || '', 700);
+          if (!txt) continue;
+          const wrap = node.closest('[class*="message-item"], [class*="message-row"], li, article');
+          const author = cleanLine(
+            wrap?.querySelector('[class*="username"], [class*="sender"], strong')?.textContent || '',
+            60
+          );
+          lines.push(author ? (author + ': ' + txt) : txt);
+        }
+        bodyText = cleanBlock(lines.join('\\n'), 4200);
+        const pathMatch = href.match(/\\/inbox\\/([^/?#]+)/i);
+        if (pathMatch) {
+          threadKey = pathMatch[1];
+          if (!sender) sender = pathMatch[1];
+        }
+      } else if (platform === 'upwork') {
+        sender = cleanLine(
+          document.querySelector(
+            '[data-test="room-header-title"], [data-test="room-title"], .room-header h1, .room-header h2, .room-header h3, [class*="room-header"] [class*="title"], [class*="room-header"] strong'
+          )?.textContent || '',
+          140
+        );
+        subject =
+          cleanLine(
+            document.querySelector(
+              '[data-test="room-header-subtitle"], [data-test="room-topic"], [class*="room-header"] [class*="subtitle"], [class*="room-header"] [class*="topic"]'
+            )?.textContent || '',
+            200
+          ) || 'Upwork Conversation';
+
+        const msgNodes = Array.from(
+          document.querySelectorAll(
+            '[data-test="story-message"], .story-message, [data-test="message-text"], [class*="story-content"], [class*="message-text"]'
+          )
+        ).filter((el) => el.offsetHeight > 0);
+
+        const lines = [];
+        for (const node of msgNodes.slice(-10)) {
+          const txt = cleanBlock(node.innerText || node.textContent || '', 700);
+          if (!txt) continue;
+          const wrap = node.closest('[data-test="story"], .story-wrapper, [class*="story-item"], li, article');
+          const author = cleanLine(
+            wrap?.querySelector('[data-test="story-author"], [class*="author"], [class*="sender"], strong')?.textContent || '',
+            60
+          );
+          lines.push(author ? (author + ': ' + txt) : txt);
+        }
+        bodyText = cleanBlock(lines.join('\\n'), 4200);
+        const roomMatch = href.match(/\\/rooms\\/(room_[a-zA-Z0-9_-]+)/i);
+        if (roomMatch) threadKey = roomMatch[1];
+      }
+
+      // Universal fallback: if the user highlighted specific message text on screen, use it
+      if (!bodyText && selectedText) {
+        bodyText = selectedText;
+      }
+
+      if (!bodyText) {
+        return {
+          ok: false,
+          platform,
+          url: href,
+          error:
+            'No open email or chat conversation detected in this tab. Click to open a specific email or chat thread first (or highlight its text), then try again.',
+        };
+      }
+
+      return {
+        ok: true,
+        platform,
+        url: href,
+        title,
+        message: {
+          platform,
+          sender: sender || (platform === 'fiverr' ? 'Fiverr Client' : platform === 'upwork' ? 'Upwork Client' : 'Client'),
+          senderEmail: senderEmail || undefined,
+          subject: subject || '(Open Thread)',
+          preview: bodyText.replace(/\\s+/g, ' ').slice(0, 260),
+          bodyText,
+          threadKey: threadKey || undefined,
+          threadUrl: href || undefined,
+        },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        platform: ${JSON.stringify(platformId)},
+        url: String(window.location.href || ''),
+        error: err && err.message ? String(err.message) : 'Failed to read open thread.',
+      };
+    }
+  })()`;
+}
+
+/**
  * Strictly human-in-the-loop helper to locate a matching chat/email thread inside
  * the active tab, scroll it into view, and return its clickable viewport coordinates
  * (or navigate its SPA hash for Gmail) so Electron can dispatch a real trusted click.
@@ -2056,6 +2306,42 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     return getStatus();
   }
 
+  async function readOpenThread({ platform } = {}) {
+    const id = normalizePlatform(platform || activePlatform || 'gmail');
+    const rec = views.get(id);
+    if (!rec || !rec.view || rec.view.webContents.isDestroyed()) {
+      return {
+        ok: false,
+        platform: id,
+        error: `Open the ${AGENT_PLATFORMS[id].label} tab and select a message thread first.`,
+      };
+    }
+
+    try {
+      const result = await rec.view.webContents.executeJavaScript(
+        buildOpenThreadReaderScript(id),
+        true
+      );
+      if (result && result.ok && result.message) {
+        return result;
+      }
+      return {
+        ok: false,
+        platform: id,
+        url: rec.view.webContents.getURL() || rec.url,
+        error:
+          (result && result.error) ||
+          'Open a specific email or chat thread in this tab first, then click Summarize Open Mail.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        platform: id,
+        error: err && err.message ? String(err.message) : 'Could not read the open message.',
+      };
+    }
+  }
+
   function showDesktopNotification({ title, body, platform, summaryId, draftId, silent } = {}) {
     try {
       if (!Notification.isSupported()) return { ok: false };
@@ -2146,6 +2432,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath })
     finishExternalBrowserLogin,
     scanPlatforms,
     focusThread,
+    readOpenThread,
     showDesktopNotification,
     getStatus,
     destroyAll,

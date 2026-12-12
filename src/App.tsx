@@ -49,7 +49,10 @@ import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
-import type { AgentInboxSummary } from './lib/agentInboxService';
+import type {
+  AgentInboxSummary,
+  OpenInboxExtractedMessage,
+} from './lib/agentInboxService';
 import type {
   CheckInDraftRequest,
   InspectableEntity,
@@ -115,6 +118,7 @@ function WorkspaceShell() {
     openAgentDrawer,
     checkAllInboxes,
     triggerReadyReply,
+    triggerReadyReplyFromOpenMessage,
   } = useAgentInbox();
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
@@ -311,20 +315,33 @@ function WorkspaceShell() {
     setActiveTab('email');
   };
 
-  const handleReadyReplyFromSummary = (summary: AgentInboxSummary) => {
-    triggerReadyReply(summary);
-    if (summary.matchedProjectId && projects.some((p) => p.id === summary.matchedProjectId)) {
-      setSelectedProjectId(summary.matchedProjectId);
-      setSelectedClientId(summary.matchedClientId || null);
-    } else if (summary.matchedClientId) {
-      setSelectedClientId(summary.matchedClientId);
+  const applyMatchedWorkspaceSelection = (matched: {
+    matchedProjectId?: string;
+    matchedClientId?: string;
+  }) => {
+    if (matched.matchedProjectId && projects.some((p) => p.id === matched.matchedProjectId)) {
+      setSelectedProjectId(matched.matchedProjectId);
+      setSelectedClientId(matched.matchedClientId || null);
+    } else if (matched.matchedClientId) {
+      setSelectedClientId(matched.matchedClientId);
       const clientProject = projects.find(
-        (p) => p.status === 'active' && !p.isSystemMisc && p.clientId === summary.matchedClientId
+        (p) => p.status === 'active' && !p.isSystemMisc && p.clientId === matched.matchedClientId
       );
       setSelectedProjectId(clientProject ? clientProject.id : 'all');
     } else {
       setSelectedProjectId('all');
     }
+  };
+
+  const handleReadyReplyFromSummary = (summary: AgentInboxSummary) => {
+    triggerReadyReply(summary);
+    applyMatchedWorkspaceSelection(summary);
+    setActiveTab('email');
+  };
+
+  const handleReadyReplyFromOpenMessage = (extracted: OpenInboxExtractedMessage) => {
+    triggerReadyReplyFromOpenMessage(extracted);
+    applyMatchedWorkspaceSelection(extracted);
     setActiveTab('email');
   };
 
@@ -781,7 +798,13 @@ function WorkspaceShell() {
 
       <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
 
-      <InboxBrowserHubModal />
+      <InboxBrowserHubModal
+        onReadyReply={handleReadyReplyFromOpenMessage}
+        onOpenSettings={() => {
+          closeInboxHub();
+          setSettingsOpen(true);
+        }}
+      />
 
       <AgentInboxDrawer
         onOpenSettings={() => setSettingsOpen(true)}

@@ -21,6 +21,7 @@ import {
   type AgentInboxSummary,
   type AgentPlatform,
   type AgentReadyReplyRequest,
+  type OpenInboxExtractedMessage,
 } from '../lib/agentInboxService';
 import { getStoredGeminiApiKey } from '../lib/geminiEmailService';
 import type { CadenceInboxHubPlatformStatus } from '../types/desktop';
@@ -65,6 +66,7 @@ interface AgentInboxContextValue {
   checkAllInboxes: (options?: { silentIfNoKey?: boolean; openDrawerOnNew?: boolean }) => Promise<void>;
   focusSummaryInHub: (summary: Pick<AgentInboxSummary, 'platform' | 'sender' | 'senderEmail' | 'subject' | 'preview' | 'threadKey' | 'threadUrl'>) => void;
   triggerReadyReply: (summary: AgentInboxSummary) => AgentReadyReplyRequest;
+  triggerReadyReplyFromOpenMessage: (extracted: OpenInboxExtractedMessage) => AgentReadyReplyRequest;
   removeSummary: (summaryId: string) => void;
   clearSummaries: () => void;
 }
@@ -362,6 +364,38 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     return request;
   }, []);
 
+  const triggerReadyReplyFromOpenMessage = useCallback(
+    (extracted: OpenInboxExtractedMessage): AgentReadyReplyRequest => {
+      setDrawerOpen(false);
+      setFocusedSummaryId(null);
+      setHubOpen(false);
+      setPendingFocusTarget(null);
+      if (window.cadenceDesktop?.inboxHubClose) {
+        void window.cadenceDesktop.inboxHubClose();
+      }
+
+      const request: AgentReadyReplyRequest = {
+        summaryId: `open_${Date.now()}`,
+        platform: extracted.platform,
+        sender: extracted.sender,
+        senderEmail: extracted.senderEmail,
+        subject: extracted.subject,
+        incomingMessage: extracted.incomingMessage,
+        preview: extracted.preview,
+        threadKey: extracted.threadKey,
+        threadUrl: extracted.threadUrl,
+        matchedClientId: extracted.matchedClientId,
+        matchedClientName: extracted.matchedClientName,
+        matchedProjectId: extracted.matchedProjectId,
+        matchedProjectName: extracted.matchedProjectName,
+        nonce: Date.now(),
+      };
+      setReadyReplyRequest(request);
+      return request;
+    },
+    []
+  );
+
   const removeSummary = useCallback((summaryId: string) => {
     const next = dismissAgentSummary(summaryId);
     setSummaries(next);
@@ -407,6 +441,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       checkAllInboxes,
       focusSummaryInHub,
       triggerReadyReply,
+      triggerReadyReplyFromOpenMessage,
       removeSummary,
       clearSummaries,
     }),
@@ -436,6 +471,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       checkAllInboxes,
       focusSummaryInHub,
       triggerReadyReply,
+      triggerReadyReplyFromOpenMessage,
       removeSummary,
       clearSummaries,
     ]

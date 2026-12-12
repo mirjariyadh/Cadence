@@ -2304,6 +2304,10 @@ ipcMain.handle('cadence:inbox-hub-focus-thread', async (_event, payload) => {
   return agentBrowserHub.focusThread(payload || {});
 });
 
+ipcMain.handle('cadence:inbox-hub-read-open-thread', async (_event, payload) => {
+  return agentBrowserHub.readOpenThread(payload || {});
+});
+
 ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {
   return agentBrowserHub.showDesktopNotification(payload || {});
 });

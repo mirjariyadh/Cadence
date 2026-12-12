@@ -3,27 +3,48 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Chrome,
   Download,
   ExternalLink,
+  FolderKanban,
   Globe,
   Home,
   Inbox,
+  KeyRound,
   Loader2,
+  Mail,
   RefreshCw,
   RotateCw,
   ShieldCheck,
+  Sparkles,
+  User,
   X,
 } from 'lucide-react';
 import { useAgentInbox } from '../context/AgentInboxContext';
+import { useWorkspace } from '../context/WorkspaceContext';
 import {
   AGENT_PLATFORM_LIST,
   AGENT_PLATFORM_MAP,
+  extractOpenInboxMessage,
+  summarizeOpenInboxMessage,
   type AgentPlatform,
+  type OpenInboxExtractedMessage,
+  type OpenInboxSummaryResult,
 } from '../lib/agentInboxService';
 import type { CadenceInboxHubAuthStatus, CadenceInboxHubBounds } from '../types/desktop';
 
-export function InboxBrowserHubModal() {
+interface InboxBrowserHubModalProps {
+  onReadyReply: (extracted: OpenInboxExtractedMessage) => void;
+  onOpenSettings: () => void;
+}
+
+export function InboxBrowserHubModal({
+  onReadyReply,
+  onOpenSettings,
+}: InboxBrowserHubModalProps) {
+  const { clients, projects } = useWorkspace();
   const {
     isDesktopHubAvailable,
     hubOpen,
@@ -47,6 +68,21 @@ export function InboxBrowserHubModal() {
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const [isImportingCookies, setIsImportingCookies] = useState(false);
 
+  // On-demand "Summarize Open Mail" & "Ready Reply" side card state (per platform tab)
+  const [summaryByPlatform, setSummaryByPlatform] = useState<
+    Partial<Record<AgentPlatform, OpenInboxSummaryResult>>
+  >({});
+  const [summaryCardOpen, setSummaryCardOpen] = useState(false);
+  const [isSummarizingOpen, setIsSummarizingOpen] = useState(false);
+  const [isPreparingDirectReply, setIsPreparingDirectReply] = useState(false);
+  const [openMailError, setOpenMailError] = useState<{
+    message: string;
+    needsApiKey?: boolean;
+  } | null>(null);
+  const [showRawOpenBody, setShowRawOpenBody] = useState(false);
+
+  const activeSummary = summaryByPlatform[activePlatform] || null;
+
   const measureBounds = useCallback((): CadenceInboxHubBounds | null => {
     const el = viewportRef.current;
     if (!el) return null;
@@ -57,6 +93,12 @@ export function InboxBrowserHubModal() {
     const height = Math.max(200, Math.round(rect.height));
     return { x, y, width, height };
   }, []);
+
+  // Reset transient error / raw preview toggle when switching platform tabs
+  useEffect(() => {
+    setOpenMailError(null);
+    setShowRawOpenBody(false);
+  }, [activePlatform]);
 
   // Open or switch the Electron WebContentsView whenever hubOpen or activePlatform changes
   useEffect(() => {
@@ -88,7 +130,7 @@ export function InboxBrowserHubModal() {
     };
   }, [hubOpen, activePlatform, isDesktopHubAvailable, measureBounds, refreshHubStatus]);
 
-  // Open the exact chat/email thread when triggered from Agent Inbox ("Focus Tab to Send")
+  // Open the exact chat/email thread when triggered from Agent Inbox ("Open Thread")
   const handledFocusNonceRef = useRef<number | null>(null);
   useEffect(() => {
     if (
@@ -212,7 +254,7 @@ export function InboxBrowserHubModal() {
     };
   }, [isDesktopHubAvailable, refreshHubStatus]);
 
-  // Re-sync native WebContentsView bounds whenever the status banner appears or hides
+  // Re-sync native WebContentsView bounds whenever banners or the summary side card toggle
   useEffect(() => {
     if (!hubOpen || !isDesktopHubAvailable || !window.cadenceDesktop?.inboxHubSetBounds) return;
     const rafId = window.requestAnimationFrame(() => {
@@ -222,7 +264,15 @@ export function InboxBrowserHubModal() {
       window.cadenceDesktop?.inboxHubSetBounds?.(bounds);
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [hubOpen, isDesktopHubAvailable, authStatus, measureBounds]);
+  }, [
+    hubOpen,
+    isDesktopHubAvailable,
+    authStatus,
+    summaryCardOpen,
+    activeSummary,
+    openMailError,
+    measureBounds,
+  ]);
 
   // Ensure native WebContentsView hides cleanly on unmount
   useEffect(() => {
@@ -249,6 +299,8 @@ export function InboxBrowserHubModal() {
 
   const currentMeta = AGENT_PLATFORM_MAP[activePlatform];
   const currentStatus = platformStatuses?.[activePlatform];
+  const showSidePanel =
+    summaryCardOpen && (Boolean(activeSummary) || isSummarizingOpen || Boolean(openMailError));
 
   const handleNav = (action: 'back' | 'reload' | 'home' | 'open_external' | 'reset_google_auth') => {
     if (!window.cadenceDesktop?.inboxHubNavigate) return;
@@ -293,6 +345,65 @@ export function InboxBrowserHubModal() {
       }
     } finally {
       setIsImportingCookies(false);
+    }
+  };
+
+  const handleSummarizeOpenMail = async () => {
+    if (isSummarizingOpen || !isDesktopHubAvailable) return;
+    const targetPlatform = activePlatform;
+    setSummaryCardOpen(true);
+    setOpenMailError(null);
+    setShowRawOpenBody(false);
+    setIsSummarizingOpen(true);
+
+    try {
+      const result = await summarizeOpenInboxMessage({
+        platform: targetPlatform,
+        clients,
+        projects,
+      });
+      setSummaryByPlatform((prev) => ({
+        ...prev,
+        [targetPlatform]: result,
+      }));
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to summarize the currently open message.';
+      setOpenMailError({
+        message,
+        needsApiKey: /API Key/i.test(message),
+      });
+    } finally {
+      setIsSummarizingOpen(false);
+    }
+  };
+
+  const handleDirectReadyReply = async () => {
+    if (isPreparingDirectReply || !isDesktopHubAvailable) return;
+    setOpenMailError(null);
+    setIsPreparingDirectReply(true);
+    try {
+      // Always read the live currently open thread so we never hand off a stale email
+      const extracted = await extractOpenInboxMessage({
+        platform: activePlatform,
+        clients,
+        projects,
+      });
+      onReadyReply(extracted);
+    } catch (err) {
+      // Fallback to already-summarized thread for this tab if live read failed
+      if (activeSummary) {
+        onReadyReply(activeSummary);
+        return;
+      }
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Open a specific email or chat thread first, then click Ready Reply.';
+      setSummaryCardOpen(true);
+      setOpenMailError({ message });
+    } finally {
+      setIsPreparingDirectReply(false);
     }
   };
 
@@ -413,8 +524,8 @@ export function InboxBrowserHubModal() {
           </div>
         </div>
 
-        {/* Compact Navigation & Safety Bar */}
-        <div className="px-4 py-1.5 border-b border-slate-200/70 dark:border-white/[0.07] bg-white dark:bg-[#10141D] flex items-center justify-between gap-3 text-[12px] shrink-0">
+        {/* Context-Aware Action Bar: Navigation + Summarize Open Mail + Ready Reply + Sign-In */}
+        <div className="px-4 py-1.5 border-b border-slate-200/70 dark:border-white/[0.07] bg-white dark:bg-[#10141D] flex flex-wrap items-center justify-between gap-2.5 text-[12px] shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
@@ -444,7 +555,7 @@ export function InboxBrowserHubModal() {
               <Home className="w-3.5 h-3.5" />
             </button>
 
-            <span className="ml-1 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07] font-mono text-[11.5px] text-slate-600 dark:text-slate-300 truncate max-w-[420px]">
+            <span className="ml-1 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07] font-mono text-[11.5px] text-slate-600 dark:text-slate-300 truncate max-w-[260px] xl:max-w-[340px]">
               {currentStatus?.url || currentMeta.url}
             </span>
 
@@ -455,11 +566,52 @@ export function InboxBrowserHubModal() {
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <span className="hidden md:inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span>Read-only scanner · Replies are never auto-sent</span>
-            </span>
+          {/* Primary On-Demand Open-Thread Actions */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isDesktopHubAvailable && (
+              <div className="inline-flex items-center gap-1.5 pr-2 border-r border-slate-200 dark:border-white/[0.08]">
+                <button
+                  type="button"
+                  disabled={isSummarizingOpen}
+                  onClick={() => void handleSummarizeOpenMail()}
+                  title={`Read the currently opened ${currentMeta.label} email/chat thread and generate an instant Bengali + English summary`}
+                  className="h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-[12px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
+                >
+                  {isSummarizingOpen ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isSummarizingOpen ? 'Summarizing...' : 'Summarize Open Mail'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isPreparingDirectReply}
+                  onClick={() => void handleDirectReadyReply()}
+                  title="Extract the currently open message, switch to Email Reply with matched Client/Project, and draft a reply immediately"
+                  className="h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-[12px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
+                >
+                  {isPreparingDirectReply ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isPreparingDirectReply ? 'Opening...' : 'Ready Reply'}</span>
+                </button>
+
+                {activeSummary && !summaryCardOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setSummaryCardOpen(true)}
+                    className="h-7 px-2 inline-flex items-center gap-1 rounded-md text-[11.5px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/18 transition-colors whitespace-nowrap"
+                    title="Show last generated Bengali + English summary for this tab"
+                  >
+                    <span>Show Summary</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {isDesktopHubAvailable && (
               <>
@@ -467,7 +619,7 @@ export function InboxBrowserHubModal() {
                   type="button"
                   disabled={isLaunchingExternal || isImportingCookies}
                   onClick={() => void handleStartExternalLogin()}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
+                  className={`h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md border font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
                     authStatus?.state === 'google_blocked'
                       ? 'bg-amber-500 text-slate-950 border-amber-400 hover:bg-amber-400 shadow-xs'
                       : 'bg-blue-600/10 text-blue-700 dark:text-blue-300 border-blue-500/30 hover:bg-blue-600/18'
@@ -479,7 +631,8 @@ export function InboxBrowserHubModal() {
                   ) : (
                     <Chrome className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span>Sign In via Chrome / Edge</span>
+                  <span className="hidden lg:inline">Sign In via Chrome / Edge</span>
+                  <span className="lg:hidden">Sign In</span>
                 </button>
                 <button
                   type="button"
@@ -488,7 +641,6 @@ export function InboxBrowserHubModal() {
                   title="Open current URL in system browser"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">External</span>
                 </button>
               </>
             )}
@@ -561,55 +713,224 @@ export function InboxBrowserHubModal() {
           </div>
         )}
 
-        {/* Embedded Electron WebContentsView Anchor Region */}
-        <div
-          ref={viewportRef}
-          className="flex-1 min-h-0 relative bg-slate-100 dark:bg-[#090B10] flex items-center justify-center"
-        >
-          {isDesktopHubAvailable ? (
-            <div className="text-center px-6 py-8 max-w-md space-y-2 pointer-events-none select-none">
-              <Loader2 className="w-5 h-5 animate-spin text-blue-500 mx-auto" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                Loading {currentMeta.label} inside persistent session...
-              </p>
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
-                Your sign-in cookies are stored locally in <span className="font-mono">persist:cadence-agent</span> across restarts.
-              </p>
-            </div>
-          ) : (
-            <div className="text-center px-6 py-10 max-w-lg space-y-4">
-              <div className="w-11 h-11 rounded-xl bg-blue-500/12 border border-blue-500/25 text-blue-500 flex items-center justify-center mx-auto">
-                <Globe className="w-5 h-5" />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Desktop App Required for Embedded Persistent Tabs
-                </h3>
-                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  In the Cadence Electron desktop app, this viewport embeds live Gmail, Zoho Mail,
-                  Fiverr, and Upwork tabs under the persistent{' '}
-                  <span className="font-mono text-slate-800 dark:text-slate-200">
-                    persist:cadence-agent
-                  </span>{' '}
-                  session so you sign in once and summarize unread client threads safely.
+        {/* Split Body: Embedded Electron WebContentsView (left) + Collapsible Open Mail Summary Side Card (right) */}
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* Embedded Electron WebContentsView Anchor Region */}
+          <div
+            ref={viewportRef}
+            className="flex-1 min-w-0 min-h-0 relative bg-slate-100 dark:bg-[#090B10] flex items-center justify-center"
+          >
+            {isDesktopHubAvailable ? (
+              <div className="text-center px-6 py-8 max-w-md space-y-2 pointer-events-none select-none">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-500 mx-auto" />
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  Loading {currentMeta.label} inside persistent session...
+                </p>
+                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                  Your sign-in cookies are stored locally in <span className="font-mono">persist:cadence-agent</span> across restarts.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                {AGENT_PLATFORM_LIST.map((plat) => (
-                  <a
-                    key={plat.id}
-                    href={plat.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151924] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    <span className={`w-2 h-2 rounded-full ${plat.dotClass}`} />
-                    <span>{plat.label}</span>
-                    <ExternalLink className="w-3 h-3 opacity-60" />
-                  </a>
-                ))}
+            ) : (
+              <div className="text-center px-6 py-10 max-w-lg space-y-4">
+                <div className="w-11 h-11 rounded-xl bg-blue-500/12 border border-blue-500/25 text-blue-500 flex items-center justify-center mx-auto">
+                  <Globe className="w-5 h-5" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Desktop App Required for Embedded Persistent Tabs
+                  </h3>
+                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                    In the Cadence Electron desktop app, this viewport embeds live Gmail, Zoho Mail,
+                    Fiverr, and Upwork tabs under the persistent{' '}
+                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                      persist:cadence-agent
+                    </span>{' '}
+                    session so you sign in once and summarize open or unread threads safely.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  {AGENT_PLATFORM_LIST.map((plat) => (
+                    <a
+                      key={plat.id}
+                      href={plat.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151924] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <span className={`w-2 h-2 rounded-full ${plat.dotClass}`} />
+                      <span>{plat.label}</span>
+                      <ExternalLink className="w-3 h-3 opacity-60" />
+                    </a>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
+          </div>
+
+          {/* Collapsible Instant Bengali + English Mixed Summary Side Card (outside WebContentsView bounds) */}
+          {showSidePanel && (
+            <aside
+              aria-label="Open mail summary"
+              className="w-[340px] lg:w-[375px] shrink-0 border-l border-slate-200/90 dark:border-white/[0.09] bg-slate-50/95 dark:bg-[#121622] flex flex-col overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/[0.08] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <h3 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    Open Mail Summary
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isSummarizingOpen}
+                    onClick={() => void handleSummarizeOpenMail()}
+                    title="Re-read and summarize the currently open thread"
+                    className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSummarizingOpen ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSummaryCardOpen(false)}
+                    aria-label="Collapse summary card"
+                    className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+                {isSummarizingOpen ? (
+                  <div className="py-10 text-center space-y-2.5">
+                    <Loader2 className="w-5 h-5 animate-spin text-indigo-500 mx-auto" />
+                    <p className="text-[13px] font-medium text-slate-700 dark:text-slate-200">
+                      Reading open {currentMeta.label} thread...
+                    </p>
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                      Generating 2–3 line Bengali + English summary
+                    </p>
+                  </div>
+                ) : openMailError ? (
+                  <div className="rounded-xl border border-amber-300/80 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3.5 space-y-2.5 text-[12.5px] text-amber-900 dark:text-amber-200">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <p className="leading-relaxed">{openMailError.message}</p>
+                    </div>
+                    {openMailError.needsApiKey && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[12px] font-semibold transition-colors"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Open Settings</span>
+                      </button>
+                    )}
+                  </div>
+                ) : activeSummary ? (
+                  <>
+                    {/* Sender, Source Pill & Matched Workspace Tags */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${currentMeta.pillClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${currentMeta.dotClass}`} />
+                          <span>{currentMeta.label}</span>
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-400 ml-auto">
+                          {activeSummary.modelUsed}
+                        </span>
+                      </div>
+
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
+                          {activeSummary.sender}
+                        </p>
+                        {activeSummary.senderEmail && (
+                          <p className="text-[11.5px] text-slate-400 truncate">
+                            {activeSummary.senderEmail}
+                          </p>
+                        )}
+                        <p className="mt-1 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 leading-snug">
+                          {activeSummary.subject}
+                        </p>
+                      </div>
+
+                      {(activeSummary.matchedClientName || activeSummary.matchedProjectName) && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                          {activeSummary.matchedClientName && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-200/75 dark:bg-white/[0.07] text-slate-700 dark:text-slate-200">
+                              <User className="w-3 h-3 text-slate-400" />
+                              <span>{activeSummary.matchedClientName}</span>
+                            </span>
+                          )}
+                          {activeSummary.matchedProjectName && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/12 text-blue-700 dark:text-blue-300 border border-blue-500/25">
+                              <FolderKanban className="w-3 h-3 text-blue-500 dark:text-blue-400" />
+                              <span>{activeSummary.matchedProjectName}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Instant Bengali + English Mixed Summary Box */}
+                    <div className="rounded-xl border border-indigo-500/25 bg-indigo-50/70 dark:bg-indigo-500/[0.08] p-3.5 space-y-1.5">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                        Bengali + English Summary
+                      </span>
+                      <p className="text-[13.5px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">
+                        {activeSummary.summary}
+                      </p>
+                    </div>
+
+                    {/* One-Click "Ready Reply" Handoff Button */}
+                    <button
+                      type="button"
+                      onClick={() => onReadyReply(activeSummary)}
+                      className="w-full h-9 px-3.5 inline-flex items-center justify-center gap-2 rounded-lg text-[13px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+                    >
+                      <Mail className="w-4 h-4 shrink-0" />
+                      <span>Ready Reply</span>
+                    </button>
+
+                    {/* Optional Collapsible Raw Extracted Text Preview */}
+                    <div className="pt-1 border-t border-slate-200/80 dark:border-white/[0.07]">
+                      <button
+                        type="button"
+                        onClick={() => setShowRawOpenBody((prev) => !prev)}
+                        className="inline-flex items-center gap-1 text-[11.5px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                      >
+                        {showRawOpenBody ? (
+                          <>
+                            <ChevronUp className="w-3.5 h-3.5" />
+                            <span>Hide extracted thread text</span>
+                          </>
+                        ) : (
+                          <>
+                            <ChevronDown className="w-3.5 h-3.5" />
+                            <span>View extracted thread text</span>
+                          </>
+                        )}
+                      </button>
+                      {showRawOpenBody && (
+                        <p className="mt-2 p-2.5 rounded-lg bg-white dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.07] text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap max-h-48 overflow-y-auto">
+                          {activeSummary.messageBody}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              <div className="px-4 py-2 border-t border-slate-200/80 dark:border-white/[0.08] text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 shrink-0">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>Read-only · Replies are drafted inside Email Reply and never auto-sent.</span>
+              </div>
+            </aside>
           )}
         </div>
       </div>

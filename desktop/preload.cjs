@@ -147,6 +147,10 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:inbox-hub-focus-thread', payload || {});
   },
 
+  inboxHubReadOpenThread(payload) {
+    return ipcRenderer.invoke('cadence:inbox-hub-read-open-thread', payload || {});
+  },
+
   showDesktopNotification(payload) {
     return ipcRenderer.invoke('cadence:show-desktop-notification', payload || {});
   },
