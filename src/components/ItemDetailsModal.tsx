@@ -3,6 +3,8 @@ import {
   Archive,
   ArchiveRestore,
   Calendar,
+  CheckCircle2,
+  Circle,
   Clock,
   FolderKanban,
   Layers,
@@ -90,6 +92,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
     deleteClient,
     updateProject,
     toggleProjectStatus,
+    toggleProjectCompleted,
     deleteProject,
     updateTask,
     toggleTaskArchived,
@@ -175,6 +178,8 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const [projBudget, setProjBudget] = useState('0');
   const [projWeeklyCap, setProjWeeklyCap] = useState('');
   const [projDeadline, setProjDeadline] = useState('');
+  const [projPriority, setProjPriority] = useState<TaskPriority>('medium');
+  const [projCompleted, setProjCompleted] = useState(false);
   const [projKeywords, setProjKeywords] = useState('');
 
   // Task
@@ -229,6 +234,8 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       setProjBudget(String(resolvedProject.budgetHours ?? 0));
       setProjWeeklyCap(resolvedProject.weeklyHourCap ? String(resolvedProject.weeklyHourCap) : '');
       setProjDeadline(resolvedProject.deadline || '');
+      setProjPriority(resolvedProject.priority || 'medium');
+      setProjCompleted(Boolean(resolvedProject.completed));
       setProjKeywords(formatMatchKeywords(resolvedProject.matchKeywords));
     } else if (resolvedTask) {
       setTaskTitle(resolvedTask.title);
@@ -339,6 +346,8 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
           weeklyHourCap: Number.isFinite(capNum) && capNum > 0 ? capNum : 0,
           matchKeywords: parseMatchKeywords(projKeywords),
           deadline: projDeadline,
+          priority: projPriority,
+          completed: projCompleted,
         });
       } else if (resolvedTask) {
         if (!taskTitle.trim()) {
@@ -421,6 +430,17 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       } else if (resolvedTx) {
         toggleBdtTransactionArchived(resolvedTx.id, !resolvedTx.archived);
       }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleProjectCompleted = async () => {
+    if (!resolvedProject) return;
+    setConfirmingDelete(false);
+    setSaving(true);
+    try {
+      await toggleProjectCompleted(resolvedProject.id, !resolvedProject.completed);
     } finally {
       setSaving(false);
     }
@@ -528,9 +548,15 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                 <h2 className="text-[16px] font-semibold text-slate-100 truncate">
                   {isEditing ? `Edit ${kindMeta.label.replace(' Details', '')}` : kindMeta.label}
                 </h2>
+                {resolvedProject?.completed && (
+                  <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Completed
+                  </span>
+                )}
                 {isArchived && (
-                  <span className="px-2 py-0.5 text-[12.5px] font-medium rounded-md bg-amber-950/70 text-amber-300 border border-amber-800/60">
-                    Archived
+                  <span className="text-[12.5px] font-medium text-amber-400">
+                    {resolvedProject?.completed ? '· Archived' : 'Archived'}
                   </span>
                 )}
               </div>
@@ -722,9 +748,24 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   <div className="text-[20px] font-semibold text-slate-100 break-words">
                     {resolvedProject.name}
                   </div>
-                  <div className="mt-0.5 text-[14px] text-slate-300">
-                    Client: {resolvedProject.client || 'Unassigned'} · Status:{' '}
-                    <span className="capitalize">{resolvedProject.status}</span>
+                  <div className="mt-0.5 text-[14px] text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span>Client: {resolvedProject.client || 'Unassigned'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        resolvedProject.completed
+                          ? 'text-emerald-400 font-medium'
+                          : 'text-blue-400 font-medium'
+                      }
+                    >
+                      {resolvedProject.completed ? 'Completed' : 'Running'}
+                    </span>
+                    {resolvedProject.status === 'archived' && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-amber-400 font-medium">Archived</span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -747,15 +788,38 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-                  <div className="text-[12.5px] text-slate-400">Weekly Hour Cap</div>
-                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
-                    {resolvedProject.weeklyHourCap ? `${resolvedProject.weeklyHourCap}h / week` : 'None'}
+                  <div className="text-[12.5px] text-slate-400">Priority & Weekly Cap</div>
+                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums flex flex-wrap items-center gap-x-2">
+                    <span
+                      className={
+                        resolvedProject.priority === 'high'
+                          ? 'text-amber-400 font-semibold'
+                          : resolvedProject.priority === 'low'
+                            ? 'text-slate-400'
+                            : 'text-slate-100'
+                      }
+                    >
+                      {resolvedProject.priority === 'high'
+                        ? 'High Priority'
+                        : resolvedProject.priority === 'low'
+                          ? 'Low Priority'
+                          : 'Medium Priority'}
+                    </span>
+                    <span className="text-slate-600" aria-hidden="true">·</span>
+                    <span>
+                      {resolvedProject.weeklyHourCap
+                        ? `${resolvedProject.weeklyHourCap}h / week`
+                        : 'No cap'}
+                    </span>
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-                  <div className="text-[12.5px] text-slate-400">Deadline</div>
+                  <div className="text-[12.5px] text-slate-400">Deadline & Completion</div>
                   <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
                     {resolvedProject.deadline ? formatShortDate(resolvedProject.deadline) : 'No deadline'}
+                    {resolvedProject.completed && resolvedProject.completedAt
+                      ? ` · Done ${formatShortDate(resolvedProject.completedAt.slice(0, 10))}`
+                      : ''}
                   </div>
                 </div>
               </div>
@@ -904,7 +968,21 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Priority
+                  </label>
+                  <select
+                    value={projPriority}
+                    onChange={(e) => setProjPriority(e.target.value as TaskPriority)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="high">High Priority (Focus)</option>
+                    <option value="medium">Medium Priority</option>
+                    <option value="low">Low Priority</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
                     Weekly Hour Cap
@@ -932,6 +1010,25 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   />
                 </div>
               </div>
+
+              {!isProtectedMisc && (
+                <label className="flex items-start gap-3 rounded-lg border border-slate-800 bg-slate-950/60 px-4 py-3 cursor-pointer hover:border-slate-700 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={projCompleted}
+                    onChange={(e) => setProjCompleted(e.target.checked)}
+                    className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500/30"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-medium text-slate-100">
+                      Mark project as completed
+                    </div>
+                    <p className="text-[12.5px] text-slate-400 mt-0.5">
+                      Tick when this project is successfully finished. Leave unticked while it is currently running. (Independent of Archive.)
+                    </p>
+                  </div>
+                </label>
+              )}
 
               <div>
                 <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
@@ -1677,21 +1774,50 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
             </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={handleEnterEdit}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-[14px] font-medium text-white transition-colors"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-[14px] font-medium text-white transition-colors whitespace-nowrap"
                 >
                   <Pencil className="w-4 h-4" />
                   Edit
                 </button>
+                {resolvedProject && !isProtectedMisc && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleToggleProjectCompleted}
+                    title={
+                      resolvedProject.completed
+                        ? 'Untick to mark project as currently running'
+                        : 'Tick to mark project as successfully completed'
+                    }
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-[14px] font-medium transition-colors whitespace-nowrap ${
+                      resolvedProject.completed
+                        ? 'border-emerald-700/80 bg-emerald-950/60 text-emerald-300 hover:bg-emerald-950'
+                        : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {resolvedProject.completed ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        Completed
+                      </>
+                    ) : (
+                      <>
+                        <Circle className="w-4 h-4 text-slate-400" />
+                        Mark Complete
+                      </>
+                    )}
+                  </button>
+                )}
                 {!isProtectedMisc && (
                   <button
                     type="button"
                     disabled={saving}
                     onClick={handleToggleArchive}
-                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-700 text-[14px] font-medium text-slate-200 hover:bg-slate-800 transition-colors"
+                    className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-700 text-[14px] font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
                   >
                     {isArchived ? (
                       <>

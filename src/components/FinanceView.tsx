@@ -44,6 +44,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { PaginationBar } from './PaginationBar';
 import { getStoredGeminiApiKey } from '../lib/geminiEmailService';
 import {
   addManualBdtTransaction,
@@ -159,6 +160,19 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
 
   // USD View State
   const [usdRange, setUsdRange] = useState<UsdRangeOption>('this_month');
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [usdRowsPage, setUsdRowsPage] = useState(1);
+
+  const LEDGER_PAGE_SIZE = 25;
+  const USD_ROWS_PAGE_SIZE = 15;
+
+  useEffect(() => {
+    setLedgerPage(1);
+  }, [timeframe, anchorDate, bankFilter, categoryFilter, searchQuery, showArchived]);
+
+  useEffect(() => {
+    setUsdRowsPage(1);
+  }, [usdRange]);
 
   const refreshFromStorage = useCallback(() => {
     setTransactions(getStoredBdtTransactions());
@@ -1591,7 +1605,12 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-[12.5px]">
-                    {filteredLedger.map((tx) => {
+                    {filteredLedger
+                      .slice(
+                        (ledgerPage - 1) * LEDGER_PAGE_SIZE,
+                        ledgerPage * LEDGER_PAGE_SIZE
+                      )
+                      .map((tx) => {
                       const isExpanded = Boolean(expandedTxIds[tx.id]);
                       const splits = tx.splits || [];
                       const splitTotal = splits.reduce((sum, s) => sum + s.amount, 0);
@@ -1766,6 +1785,13 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
                     })}
                   </tbody>
                 </table>
+                <PaginationBar
+                  page={ledgerPage}
+                  pageSize={LEDGER_PAGE_SIZE}
+                  totalItems={filteredLedger.length}
+                  onPageChange={setLedgerPage}
+                  itemLabel="transactions"
+                />
               </div>
             )}
           </div>
@@ -1939,7 +1965,12 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-white/[0.05] text-[12.5px]">
-                    {usdData.projectRows.map((row) => (
+                    {usdData.projectRows
+                      .slice(
+                        (usdRowsPage - 1) * USD_ROWS_PAGE_SIZE,
+                        usdRowsPage * USD_ROWS_PAGE_SIZE
+                      )
+                      .map((row) => (
                       <tr
                         key={row.projectId}
                         className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]"
@@ -1969,6 +2000,13 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
                     ))}
                   </tbody>
                 </table>
+                <PaginationBar
+                  page={usdRowsPage}
+                  pageSize={USD_ROWS_PAGE_SIZE}
+                  totalItems={usdData.projectRows.length}
+                  onPageChange={setUsdRowsPage}
+                  itemLabel="projects"
+                />
               </div>
             )}
           </div>

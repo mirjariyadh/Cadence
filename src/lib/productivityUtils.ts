@@ -385,7 +385,7 @@ export function getProjectStalenessInfo(params: {
 }): ProjectStalenessInfo {
   const { project, timeEntries, activeTimer, nowMs = Date.now() } = params;
 
-  if (project.status !== 'active') {
+  if (project.status !== 'active' || project.completed) {
     return { lastActivityAt: null, daysSinceActivity: 0, isStale: false };
   }
 

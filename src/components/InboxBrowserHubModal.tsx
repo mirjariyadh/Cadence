@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -37,8 +37,11 @@ import type {
   CadenceInboxHubAuthStatus,
   CadenceInboxHubBounds,
 } from '../types/desktop';
-import { GmailImapPane } from './GmailImapPane';
 import { StructuredSummaryCard } from './StructuredSummaryCard';
+
+const GmailImapPane = lazy(() =>
+  import('./GmailImapPane').then((m) => ({ default: m.GmailImapPane }))
+);
 
 interface InboxBrowserHubModalProps {
   onReadyReply: (extracted: OpenInboxExtractedMessage) => void;
@@ -769,24 +772,35 @@ export function InboxBrowserHubModal({
       {/* Full-Height Split Workspace: Native Gmail IMAP Reader OR Embedded Browser + Crisp Right-Hand Summary Panel */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {useNativeGmailImap ? (
-          <GmailImapPane
-            config={gmailImapConfig}
-            pendingFocusTarget={pendingFocusTarget}
-            onClearPendingFocusTarget={clearPendingFocusTarget}
-            onConfigChanged={async () => {
-              const updated = await refreshGmailImapConfig();
-              await refreshHubStatus();
-              if (updated?.configured) {
-                setShowGmailAppPassSetup(false);
-              }
-            }}
-            onSelectMessage={setSelectedGmailImapMsg}
-            onUseBrowserFallback={
-              !gmailImapConfig?.configured
-                ? () => setShowGmailAppPassSetup(false)
-                : undefined
+          <Suspense
+            fallback={
+              <div className="flex-1 min-w-0 min-h-0 flex items-center justify-center bg-slate-100 dark:bg-[#090B10]">
+                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+                  <span>Loading Gmail IMAP reader...</span>
+                </div>
+              </div>
             }
-          />
+          >
+            <GmailImapPane
+              config={gmailImapConfig}
+              pendingFocusTarget={pendingFocusTarget}
+              onClearPendingFocusTarget={clearPendingFocusTarget}
+              onConfigChanged={async () => {
+                const updated = await refreshGmailImapConfig();
+                await refreshHubStatus();
+                if (updated?.configured) {
+                  setShowGmailAppPassSetup(false);
+                }
+              }}
+              onSelectMessage={setSelectedGmailImapMsg}
+              onUseBrowserFallback={
+                !gmailImapConfig?.configured
+                  ? () => setShowGmailAppPassSetup(false)
+                  : undefined
+              }
+            />
+          </Suspense>
         ) : (
           /* Embedded Electron WebContentsView Anchor Region */
           <div

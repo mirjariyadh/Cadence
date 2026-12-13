@@ -24,6 +24,7 @@ import {
   formatHoursMinutes,
   formatMinutesAsDuration,
   formatShortDate,
+  getDeadlineMeta,
 } from '../lib/formatters';
 import {
   FIELD_LIMITS,
@@ -35,6 +36,10 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from '../types/models';
+import { PaginationBar } from './PaginationBar';
+
+const MAIN_TASKS_PAGE_SIZE = 25;
+const FOLDER_TASKS_PAGE_SIZE = 20;
 
 interface ProjectsTasksViewProps {
   onStartTaskTimer: (task: Task) => void;
@@ -70,18 +75,24 @@ export function ProjectsTasksView({
     activeTimer,
     createClient,
     createProject,
+    toggleProjectStatus,
+    toggleProjectCompleted,
     createTask,
     setTaskStatus,
   } = useWorkspace();
 
   const [selectedClientFilter, setSelectedClientFilter] = useState<string>('all');
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
+  const [projectCompletionFilter, setProjectCompletionFilter] = useState<'all' | 'running' | 'completed'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
   const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
   const [archivedTasksFolderOpen, setArchivedTasksFolderOpen] = useState(false);
   const [taskSearch, setTaskSearch] = useState('');
+  const [mainTasksPage, setMainTasksPage] = useState(1);
+  const [completedTasksPage, setCompletedTasksPage] = useState(1);
+  const [archivedTasksPage, setArchivedTasksPage] = useState(1);
 
   // Client category expand/collapse & new client creation
   const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
@@ -139,7 +150,28 @@ export function ProjectsTasksView({
     [projects]
   );
 
-  const visibleProjects = activeProjects;
+  const runningProjectsCount = useMemo(
+    () => activeProjects.filter((p) => !p.completed).length,
+    [activeProjects]
+  );
+
+  const completedProjectsCount = useMemo(
+    () => activeProjects.filter((p) => Boolean(p.completed)).length,
+    [activeProjects]
+  );
+
+  const visibleProjects = useMemo(() => {
+    const filtered = activeProjects.filter((p) => {
+      if (projectCompletionFilter === 'running') return !p.completed;
+      if (projectCompletionFilter === 'completed') return Boolean(p.completed);
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      const aComp = a.completed ? 1 : 0;
+      const bComp = b.completed ? 1 : 0;
+      return aComp - bComp;
+    });
+  }, [activeProjects, projectCompletionFilter]);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -168,6 +200,18 @@ export function ProjectsTasksView({
     }
     return map;
   }, [timeEntries]);
+
+  const taskCountsByProject = useMemo(() => {
+    const map = new Map<string, { open: number; total: number }>();
+    for (const t of tasks) {
+      if (t.archived) continue;
+      const cur = map.get(t.projectId) ?? { open: 0, total: 0 };
+      cur.total += 1;
+      if (t.status !== 'done') cur.open += 1;
+      map.set(t.projectId, cur);
+    }
+    return map;
+  }, [tasks]);
 
   // Group visible projects under active Client Categories
   const clientCategories = useMemo(() => {
@@ -488,6 +532,38 @@ export function ProjectsTasksView({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
+            {activeProjects.length > 0 && (
+              <div
+                role="group"
+                aria-label="Filter projects by completion state"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+              >
+                {(
+                  [
+                    { id: 'all', label: `All (${activeProjects.length})` },
+                    { id: 'running', label: `Running (${runningProjectsCount})` },
+                    { id: 'completed', label: `Completed (${completedProjectsCount})` },
+                  ] as const
+                ).map((opt) => {
+                  const active = projectCompletionFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setProjectCompletionFilter(opt.id)}
+                      aria-pressed={active}
+                      className={`h-8 px-2.5 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap font-mono tabular-nums ${
+                        active
+                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <button
               type="button"
               onClick={() => (onOpenAddClient ? onOpenAddClient() : setAddingClient((v) => !v))}
@@ -706,46 +782,113 @@ export function ProjectsTasksView({
                               : 0;
                           const isOverBudget =
                             project.budgetHours > 0 && loggedHours > project.budgetHours;
-                          const openCount = tasks.filter(
-                            (t) => !t.archived && t.projectId === project.id && t.status !== 'done'
-                          ).length;
-                          const totalTaskCount = tasks.filter(
-                            (t) => !t.archived && t.projectId === project.id
-                          ).length;
+                          const taskCounts = taskCountsByProject.get(project.id);
+                          const openCount = taskCounts?.open ?? 0;
+                          const totalTaskCount = taskCounts?.total ?? 0;
                           const isSelected = selectedProjectFilter === project.id;
+                          const isCompleted = Boolean(project.completed);
+                          const deadlineMeta = getDeadlineMeta(project.deadline, isCompleted);
 
                           return (
                             <div
                               key={project.id}
                               onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
-                              title="Click to inspect, edit, archive, or delete project"
+                              title="Click to inspect, edit, complete, archive, or delete project"
                               className={`px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer transition-colors ${
                                 isSelected
                                   ? 'bg-blue-50/70 dark:bg-blue-950/35'
                                   : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                               }`}
                             >
-                              {/* Left: Project Name, Basis & Open Tasks */}
+                              {/* Left: Complete tick, Project Name, Status, Priority & Open Tasks */}
                               <div className="flex items-start gap-3 min-w-0 flex-1">
+                                {!project.isSystemMisc ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void toggleProjectCompleted(project.id, !isCompleted);
+                                    }}
+                                    aria-label={
+                                      isCompleted
+                                        ? `Mark ${project.name} as running`
+                                        : `Mark ${project.name} as completed`
+                                    }
+                                    title={
+                                      isCompleted
+                                        ? 'Completed — click to mark as currently running'
+                                        : 'Running — click to tick as successfully completed'
+                                    }
+                                    className={`mt-0.5 shrink-0 transition-colors ${
+                                      isCompleted
+                                        ? 'text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300'
+                                        : 'text-slate-300 dark:text-slate-600 hover:text-emerald-600 dark:hover:text-emerald-400'
+                                    }`}
+                                  >
+                                    {isCompleted ? (
+                                      <CheckCircle2 className="w-4 h-4" />
+                                    ) : (
+                                      <Circle className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                )}
                                 <span
-                                  className="w-2.5 h-2.5 rounded-[2px] shrink-0 mt-1.5"
+                                  className={`w-2.5 h-2.5 rounded-[2px] shrink-0 mt-1.5 ${
+                                    isCompleted ? 'opacity-50' : ''
+                                  }`}
                                   style={{ backgroundColor: project.color }}
                                   aria-hidden="true"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                    <h4 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
+                                    <h4
+                                      className={`text-sm font-semibold truncate ${
+                                        isCompleted
+                                          ? 'text-slate-500 dark:text-slate-400 line-through decoration-slate-400/60'
+                                          : 'text-slate-900 dark:text-[#F1F5F9]'
+                                      }`}
+                                    >
                                       {project.name}
                                     </h4>
+                                    <span
+                                      className={`text-[12.5px] font-medium ${
+                                        isCompleted
+                                          ? 'text-emerald-600 dark:text-emerald-400'
+                                          : 'text-slate-500 dark:text-[#94A3B8]'
+                                      }`}
+                                    >
+                                      · {isCompleted ? 'Completed' : 'Running'}
+                                    </span>
+                                    {!isCompleted && project.priority === 'high' && (
+                                      <span className="text-[12.5px] font-medium text-red-600 dark:text-red-400">
+                                        · High priority
+                                      </span>
+                                    )}
                                     <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                                       · {project.billingType === 'fixed' ? 'Project Basis' : 'Hourly Basis'}
                                     </span>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                                    <span>
+                                    <span className="tabular-nums">
                                       {openCount} open / {totalTaskCount} total{' '}
                                       {totalTaskCount === 1 ? 'task' : 'tasks'}
                                     </span>
+                                    {deadlineMeta && (
+                                      <span
+                                        className={`font-mono tabular-nums ${
+                                          deadlineMeta.tone === 'overdue'
+                                            ? 'text-red-600 dark:text-red-400 font-medium'
+                                            : deadlineMeta.tone === 'soon'
+                                              ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                              : 'text-slate-500 dark:text-[#94A3B8]'
+                                        }`}
+                                      >
+                                        Due {deadlineMeta.formattedDate}
+                                        {!isCompleted ? ` (${deadlineMeta.relativeLabel})` : ''}
+                                      </span>
+                                    )}
                                     {project.budgetHours > 0 && (
                                       <span className="inline-flex items-center gap-2">
                                         <span className="w-16 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden inline-block align-middle">
@@ -838,7 +981,7 @@ export function ProjectsTasksView({
                                 )}
                               </div>
 
-                              {/* Right: Safe Task Filter toggle (Edit/Archive/Delete handled in Details Modal) */}
+                              {/* Right: Safe Task Filter & Quick Archive */}
                               <div
                                 className="flex items-center justify-end gap-1.5 shrink-0 pl-5 lg:pl-3 lg:border-l border-slate-100 dark:border-slate-800"
                                 onClick={(e) => e.stopPropagation()}
@@ -854,6 +997,17 @@ export function ProjectsTasksView({
                                 >
                                   {isSelected ? 'Filtered' : 'Filter Tasks'}
                                 </button>
+                                {!project.isSystemMisc && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void toggleProjectStatus(project.id, 'archived')}
+                                    aria-label={`Archive ${project.name}`}
+                                    title="Archive project (independent of completion)"
+                                    className="p-1.5 text-slate-400 dark:text-[#94A3B8] hover:text-amber-600 dark:hover:text-amber-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors shrink-0"
+                                  >
+                                    <Archive className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
@@ -921,6 +1075,7 @@ export function ProjectsTasksView({
 
                 {archivedProjects.map((project) => {
                   const loggedSeconds = secondsByProject.get(project.id) ?? 0;
+                  const isCompleted = Boolean(project.completed);
 
                   return (
                     <div
@@ -930,6 +1085,36 @@ export function ProjectsTasksView({
                       className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {!project.isSystemMisc && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void toggleProjectCompleted(project.id, !isCompleted);
+                            }}
+                            aria-label={
+                              isCompleted
+                                ? `Mark archived project ${project.name} as incomplete`
+                                : `Mark archived project ${project.name} as completed`
+                            }
+                            title={
+                              isCompleted
+                                ? 'Archived (Completed) — click to mark incomplete'
+                                : 'Archived (Incomplete) — click to mark completed'
+                            }
+                            className={`shrink-0 transition-colors ${
+                              isCompleted
+                                ? 'text-emerald-600 dark:text-emerald-400 hover:text-emerald-700'
+                                : 'text-slate-300 dark:text-slate-600 hover:text-emerald-600 dark:hover:text-emerald-400'
+                            }`}
+                          >
+                            {isCompleted ? (
+                              <CheckCircle2 className="w-4 h-4" />
+                            ) : (
+                              <Circle className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
                         <span
                           className="w-2.5 h-2.5 rounded-[2px] shrink-0 opacity-75"
                           style={{ backgroundColor: project.color }}
@@ -939,14 +1124,36 @@ export function ProjectsTasksView({
                           <p className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9] truncate">
                             {project.name}
                           </p>
-                          <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+                          <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate font-mono tabular-nums">
                             {project.client || 'Personal'} · {formatDecimalHours(loggedSeconds)} logged
                           </p>
                         </div>
                       </div>
-                      <span className="text-[12.5px] text-amber-600 dark:text-amber-400 shrink-0">
-                        Archived Project
-                      </span>
+                      <div
+                        className="flex items-center gap-3 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                          <span className="text-amber-600 dark:text-amber-400">Archived</span>
+                          <span aria-hidden="true"> · </span>
+                          <span
+                            className={
+                              isCompleted
+                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                                : 'text-slate-500 dark:text-[#94A3B8]'
+                            }
+                          >
+                            {isCompleted ? 'Completed' : 'Incomplete'}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void toggleProjectStatus(project.id, 'active')}
+                          className="px-2.5 py-1 text-[12.5px] font-medium text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap"
+                        >
+                          Restore
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1215,11 +1422,45 @@ export function ProjectsTasksView({
             );
           };
 
+          const safeMainPage = Math.min(
+            mainTasksPage,
+            Math.max(1, Math.ceil(mainTasks.length / MAIN_TASKS_PAGE_SIZE))
+          );
+          const pagedMainTasks = mainTasks.slice(
+            (safeMainPage - 1) * MAIN_TASKS_PAGE_SIZE,
+            safeMainPage * MAIN_TASKS_PAGE_SIZE
+          );
+          const safeCompletedPage = Math.min(
+            completedTasksPage,
+            Math.max(1, Math.ceil(folderCompletedTasks.length / FOLDER_TASKS_PAGE_SIZE))
+          );
+          const pagedCompletedTasks = folderCompletedTasks.slice(
+            (safeCompletedPage - 1) * FOLDER_TASKS_PAGE_SIZE,
+            safeCompletedPage * FOLDER_TASKS_PAGE_SIZE
+          );
+          const safeArchivedTasksPage = Math.min(
+            archivedTasksPage,
+            Math.max(1, Math.ceil(archivedTasks.length / FOLDER_TASKS_PAGE_SIZE))
+          );
+          const pagedArchivedTasks = archivedTasks.slice(
+            (safeArchivedTasksPage - 1) * FOLDER_TASKS_PAGE_SIZE,
+            safeArchivedTasksPage * FOLDER_TASKS_PAGE_SIZE
+          );
+
           return (
             <div>
               {mainTasks.length > 0 && (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {mainTasks.map(renderTaskRow)}
+                <div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                    {pagedMainTasks.map(renderTaskRow)}
+                  </div>
+                  <PaginationBar
+                    page={safeMainPage}
+                    pageSize={MAIN_TASKS_PAGE_SIZE}
+                    totalItems={mainTasks.length}
+                    onPageChange={setMainTasksPage}
+                    itemLabel="tasks"
+                  />
                 </div>
               )}
 
@@ -1252,8 +1493,17 @@ export function ProjectsTasksView({
                   </button>
 
                   {completedFolderOpen && (
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-200/70 dark:border-slate-800">
-                      {folderCompletedTasks.map(renderTaskRow)}
+                    <div className="border-t border-slate-200/70 dark:border-slate-800">
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {pagedCompletedTasks.map(renderTaskRow)}
+                      </div>
+                      <PaginationBar
+                        page={safeCompletedPage}
+                        pageSize={FOLDER_TASKS_PAGE_SIZE}
+                        totalItems={folderCompletedTasks.length}
+                        onPageChange={setCompletedTasksPage}
+                        itemLabel="completed tasks"
+                      />
                     </div>
                   )}
                 </div>
@@ -1288,30 +1538,39 @@ export function ProjectsTasksView({
                   </button>
 
                   {archivedTasksFolderOpen && (
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800/80 border-t border-slate-200/70 dark:border-slate-800">
-                      {archivedTasks.map((task) => {
-                        const project = projectMap.get(task.projectId);
-                        return (
-                          <div
-                            key={task.id}
-                            onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
-                            title="Click to inspect, restore, or delete archived task"
-                            className="px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
-                              <div className="min-w-0">
-                                <p className="text-sm text-slate-700 dark:text-[#CBD5E1] truncate">
-                                  {task.title}
-                                </p>
-                                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
-                                  {project?.name || 'Project'} · Archived
-                                </p>
+                    <div className="border-t border-slate-200/70 dark:border-slate-800">
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                        {pagedArchivedTasks.map((task) => {
+                          const project = projectMap.get(task.projectId);
+                          return (
+                            <div
+                              key={task.id}
+                              onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                              title="Click to inspect, restore, or delete archived task"
+                              className="px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-sm text-slate-700 dark:text-[#CBD5E1] truncate">
+                                    {task.title}
+                                  </p>
+                                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+                                    {project?.name || 'Project'} · Archived
+                                  </p>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
+                      <PaginationBar
+                        page={safeArchivedTasksPage}
+                        pageSize={FOLDER_TASKS_PAGE_SIZE}
+                        totalItems={archivedTasks.length}
+                        onPageChange={setArchivedTasksPage}
+                        itemLabel="archived tasks"
+                      />
                     </div>
                   )}
                 </div>

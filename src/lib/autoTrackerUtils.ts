@@ -81,7 +81,7 @@ function buildCandidates(projects: Project[], clients: Client[]): MatchCandidate
   );
 
   const activeProjects = projects.filter((p) => {
-    if (p.status !== 'active') return false;
+    if (p.status !== 'active' || p.completed) return false;
     if (p.isSystemMisc || p.id === SYSTEM_MISC_PROJECT_ID) return false;
     if (p.clientId && archivedClientIds.has(p.clientId)) return false;
     if (p.client && archivedClientNames.has(p.client.trim().toLowerCase())) return false;

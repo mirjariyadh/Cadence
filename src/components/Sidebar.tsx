@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -37,7 +38,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   selectedProjectId,
   selectedClientId,
   onSelectClient,
@@ -132,21 +133,32 @@ export function Sidebar({
     [projects]
   );
 
-  // Lifetime tracked seconds per project (including active timer, excluding archived logs)
-  const projectSecondsMap = useMemo(() => {
+  // Lifetime tracked seconds per project (base map only recalculates when timeEntries change)
+  const baseProjectSecondsMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of timeEntries) {
       if (entry.archived) continue;
       map.set(entry.projectId, (map.get(entry.projectId) || 0) + entry.durationSeconds);
     }
-    if (activeTimer?.projectId) {
-      map.set(
-        activeTimer.projectId,
-        (map.get(activeTimer.projectId) || 0) + elapsedSeconds
-      );
-    }
     return map;
-  }, [timeEntries, activeTimer, elapsedSeconds]);
+  }, [timeEntries]);
+
+  // Sidebar displays hours to 1 decimal place (0.1h = 6 min), so quantize live delta to 60s
+  const liveElapsedBucket = activeTimer?.projectId
+    ? Math.floor(elapsedSeconds / 60) * 60
+    : 0;
+
+  const projectSecondsMap = useMemo(() => {
+    if (!activeTimer?.projectId || liveElapsedBucket <= 0) {
+      return baseProjectSecondsMap;
+    }
+    const map = new Map(baseProjectSecondsMap);
+    map.set(
+      activeTimer.projectId,
+      (map.get(activeTimer.projectId) || 0) + liveElapsedBucket
+    );
+    return map;
+  }, [baseProjectSecondsMap, activeTimer?.projectId, liveElapsedBucket]);
 
   // Group active and archived projects under active Clients
   const clientGroups = useMemo(() => {
@@ -186,12 +198,15 @@ export function Sidebar({
       }
     }
 
+    const sortRunningFirst = (list: typeof projects) =>
+      [...list].sort((a, b) => (a.completed ? 1 : 0) - (b.completed ? 1 : 0));
+
     const groups = activeClients.map((client) => ({
       id: client.id,
       name: client.name,
       timeZone: client.timeZone || '',
       weeklyHourCap: client.weeklyHourCap,
-      projects: activeByClientId.get(client.id) || [],
+      projects: sortRunningFirst(activeByClientId.get(client.id) || []),
       archivedProjects: archivedByClientId.get(client.id) || [],
     }));
 
@@ -455,17 +470,25 @@ export function Sidebar({
                             className="flex-1 min-w-0 py-1.5 flex items-center justify-between gap-2 pl-2.5 pr-2 text-left"
                           >
                             <span className="flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0 opacity-50"
-                                style={{ backgroundColor: project.color }}
-                                aria-hidden="true"
-                              />
+                              {project.completed ? (
+                                <CheckCircle2
+                                  className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0"
+                                  aria-label="Completed"
+                                />
+                              ) : (
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0 opacity-50"
+                                  style={{ backgroundColor: project.color }}
+                                  aria-hidden="true"
+                                />
+                              )}
                               <span className="min-w-0">
                                 <span className="block text-sm font-medium truncate">
                                   {project.name}
                                 </span>
-                                <span className="block text-[12.5px] text-slate-400 dark:text-slate-400 truncate">
-                                  {project.client || 'Personal'}
+                                <span className="block text-[12px] text-slate-400 dark:text-slate-400 truncate">
+                                  {project.client || 'Personal'} ·{' '}
+                                  {project.completed ? 'Completed' : 'Incomplete'}
                                 </span>
                               </span>
                             </span>
@@ -752,7 +775,8 @@ export function Sidebar({
                   const totalSecs = projectSecondsMap.get(project.id) || 0;
                   const isTrackingThis =
                     activeTimer?.projectId === project.id && !activeTimer.isPaused;
-                  const deadlineMeta = getDeadlineMeta(project.deadline, false);
+                  const isCompleted = Boolean(project.completed);
+                  const deadlineMeta = getDeadlineMeta(project.deadline, isCompleted);
                   const staleDays = staleProjectMap.get(project.id) || 0;
                   const clientActiveProjectIds = activeClientGroup.projects.map((p) => p.id);
                   const canReorderProjects = clientActiveProjectIds.length > 1;
@@ -852,7 +876,7 @@ export function Sidebar({
                             canReorderProjects
                               ? 'pl-1.5 cursor-grab active:cursor-grabbing'
                               : 'pl-2.5 cursor-pointer'
-                          } ${deadlineMeta ? 'py-1.5' : 'h-9'}`}
+                          } ${deadlineMeta || isCompleted ? 'py-1.5' : 'h-9'}`}
                         >
                           <span className="flex items-center gap-1.5 min-w-0">
                             {canReorderProjects && (
@@ -861,17 +885,28 @@ export function Sidebar({
                                 aria-hidden="true"
                               />
                             )}
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: project.color }}
-                              aria-hidden="true"
-                            />
+                            {isCompleted ? (
+                              <CheckCircle2
+                                className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0"
+                                aria-label="Completed project"
+                              />
+                            ) : (
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: project.color }}
+                                aria-hidden="true"
+                              />
+                            )}
                             <span className="min-w-0">
                               <span className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-sm font-medium truncate">
+                                <span
+                                  className={`text-sm font-medium truncate ${
+                                    isCompleted ? 'text-slate-400 dark:text-slate-400' : ''
+                                  }`}
+                                >
                                   {project.name}
                                 </span>
-                                {staleDays > 0 && (
+                                {staleDays > 0 && !isCompleted && (
                                   <span
                                     className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
                                     title={`No activity or reply for ${staleDays} days`}
@@ -879,20 +914,26 @@ export function Sidebar({
                                   />
                                 )}
                               </span>
-                              {deadlineMeta && (
-                                <span
-                                  className={`block text-[12.5px] font-mono tabular-nums truncate ${
-                                    deadlineMeta.tone === 'overdue'
-                                      ? 'text-red-600 dark:text-red-400'
-                                      : deadlineMeta.tone === 'soon'
-                                        ? 'text-amber-600 dark:text-amber-400'
-                                        : 'text-slate-400 dark:text-slate-400'
-                                  }`}
-                                >
-                                  {deadlineMeta.tone === 'overdue'
-                                    ? `${deadlineMeta.relativeLabel} · ${deadlineMeta.formattedDate}`
-                                    : `Due ${deadlineMeta.formattedDate}`}
+                              {isCompleted ? (
+                                <span className="block text-[12px] text-emerald-600 dark:text-emerald-400 truncate">
+                                  Completed
                                 </span>
+                              ) : (
+                                deadlineMeta && (
+                                  <span
+                                    className={`block text-[12.5px] font-mono tabular-nums truncate ${
+                                      deadlineMeta.tone === 'overdue'
+                                        ? 'text-red-600 dark:text-red-400'
+                                        : deadlineMeta.tone === 'soon'
+                                          ? 'text-amber-600 dark:text-amber-400'
+                                          : 'text-slate-400 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    {deadlineMeta.tone === 'overdue'
+                                      ? `${deadlineMeta.relativeLabel} · ${deadlineMeta.formattedDate}`
+                                      : `Due ${deadlineMeta.formattedDate}`}
+                                  </span>
+                                )
                               )}
                             </span>
                           </span>
@@ -979,11 +1020,18 @@ export function Sidebar({
                                   className="flex-1 min-w-0 h-8 flex items-center justify-between gap-2 pl-2.5 pr-2 text-left"
                                 >
                                   <span className="flex items-center gap-2 min-w-0">
-                                    <span
-                                      className="w-2 h-2 rounded-full shrink-0 opacity-45"
-                                      style={{ backgroundColor: project.color }}
-                                      aria-hidden="true"
-                                    />
+                                    {project.completed ? (
+                                      <CheckCircle2
+                                        className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0"
+                                        aria-label="Completed"
+                                      />
+                                    ) : (
+                                      <span
+                                        className="w-2 h-2 rounded-full shrink-0 opacity-45"
+                                        style={{ backgroundColor: project.color }}
+                                        aria-hidden="true"
+                                      />
+                                    )}
                                     <span className="text-[12.5px] font-medium truncate">
                                       {project.name}
                                     </span>
@@ -1089,4 +1137,4 @@ export function Sidebar({
       )}
     </>
   );
-}
+});

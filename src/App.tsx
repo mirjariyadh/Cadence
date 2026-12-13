@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Bell,
@@ -15,28 +15,74 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import {
-  CreateClientProjectModal,
-  type CreateEntityModalState,
-} from './components/CreateClientProjectModal';
-import { DailyWrapUpModal } from './components/DailyWrapUpModal';
-import { EmailReplyView } from './components/EmailReplyView';
+import type { CreateEntityModalState } from './components/CreateClientProjectModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FinanceView } from './components/FinanceView';
-import { FloatingTimerOverlay } from './components/FloatingTimerOverlay';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
-import { InboxBrowserHubModal } from './components/InboxBrowserHubModal';
-import { ItemDetailsModal } from './components/ItemDetailsModal';
-import { ManualEntryModal } from './components/ManualEntryModal';
-import { MeetingMinutesView } from './components/MeetingMinutesView';
-import { OverviewView } from './components/OverviewView';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { ProjectsTasksView } from './components/ProjectsTasksView';
-import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
-import { TimerLogsView } from './components/TimerLogsView';
-import { WeeklyReportView } from './components/WeeklyReportView';
 import { AgentInboxProvider, useAgentInbox } from './context/AgentInboxContext';
+
+// Lazy-loaded workspace tabs (loaded on demand when the user navigates to them)
+const OverviewView = lazy(() =>
+  import('./components/OverviewView').then((m) => ({ default: m.OverviewView }))
+);
+const TimerLogsView = lazy(() =>
+  import('./components/TimerLogsView').then((m) => ({ default: m.TimerLogsView }))
+);
+const ProjectsTasksView = lazy(() =>
+  import('./components/ProjectsTasksView').then((m) => ({ default: m.ProjectsTasksView }))
+);
+const WeeklyReportView = lazy(() =>
+  import('./components/WeeklyReportView').then((m) => ({ default: m.WeeklyReportView }))
+);
+const EmailReplyView = lazy(() =>
+  import('./components/EmailReplyView').then((m) => ({ default: m.EmailReplyView }))
+);
+const MeetingMinutesView = lazy(() =>
+  import('./components/MeetingMinutesView').then((m) => ({ default: m.MeetingMinutesView }))
+);
+const FinanceView = lazy(() =>
+  import('./components/FinanceView').then((m) => ({ default: m.FinanceView }))
+);
+const InboxBrowserHubModal = lazy(() =>
+  import('./components/InboxBrowserHubModal').then((m) => ({ default: m.InboxBrowserHubModal }))
+);
+
+// Lazy-loaded modals & overlays (only downloaded and mounted when opened/active)
+const FloatingTimerOverlay = lazy(() =>
+  import('./components/FloatingTimerOverlay').then((m) => ({ default: m.FloatingTimerOverlay }))
+);
+const ManualEntryModal = lazy(() =>
+  import('./components/ManualEntryModal').then((m) => ({ default: m.ManualEntryModal }))
+);
+const ItemDetailsModal = lazy(() =>
+  import('./components/ItemDetailsModal').then((m) => ({ default: m.ItemDetailsModal }))
+);
+const CreateClientProjectModal = lazy(() =>
+  import('./components/CreateClientProjectModal').then((m) => ({
+    default: m.CreateClientProjectModal,
+  }))
+);
+const DailyWrapUpModal = lazy(() =>
+  import('./components/DailyWrapUpModal').then((m) => ({ default: m.DailyWrapUpModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+
+function ViewLoadingFallback() {
+  return (
+    <div className="space-y-4 py-6 animate-pulse">
+      <div className="h-7 w-48 rounded-lg bg-slate-200/70 dark:bg-slate-800/70" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/50" />
+        <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/50" />
+        <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/50" />
+      </div>
+      <div className="h-56 rounded-xl bg-slate-200/50 dark:bg-slate-800/40" />
+    </div>
+  );
+}
 import {
   MeetingRecorderProvider,
   useMeetingRecorder,
@@ -661,13 +707,15 @@ function WorkspaceShell() {
         {/* Main Viewport */}
         <main className={`flex-1 min-w-0 ${hubOpen ? 'min-h-0 flex flex-col' : ''}`}>
           {hubOpen ? (
-            <InboxBrowserHubModal
-              onReadyReply={handleReadyReplyFromOpenMessage}
-              onOpenSettings={() => {
-                closeInboxHub();
-                setSettingsOpen(true);
-              }}
-            />
+            <Suspense fallback={<div className="p-6"><ViewLoadingFallback /></div>}>
+              <InboxBrowserHubModal
+                onReadyReply={handleReadyReplyFromOpenMessage}
+                onOpenSettings={() => {
+                  closeInboxHub();
+                  setSettingsOpen(true);
+                }}
+              />
+            </Suspense>
           ) : (
             <>
               {activeTab === 'focus' && (
@@ -685,58 +733,64 @@ function WorkspaceShell() {
 
               {activeTab !== 'focus' && (
                 <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24">
-                  {activeTab === 'overview' && (
-                    <OverviewView
-                      selectedProjectId={selectedProjectId}
-                      onNavigate={setActiveTab}
-                      onOpenManualEntry={handleOpenManualEntry}
-                      onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
-                      onOpenWrapUp={() => setWrapUpOpen(true)}
-                      onDraftCheckIn={handleDraftCheckIn}
-                      onInspectItem={setInspectedItem}
-                    />
-                  )}
-                  {activeTab === 'timer' && (
-                    <TimerLogsView
-                      selectedProjectId={selectedProjectId}
-                      onOpenManualEntry={handleOpenManualEntry}
-                      onInspectItem={setInspectedItem}
-                    />
-                  )}
-                  {activeTab === 'projects' && (
-                    <ProjectsTasksView
-                      onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
-                      onInspectItem={setInspectedItem}
-                      onOpenAddClient={() => setCreateModal({ kind: 'client' })}
-                      onOpenAddProject={(clientId) =>
-                        setCreateModal({ kind: 'project', clientId: clientId ?? null })
-                      }
-                    />
-                  )}
-                  {activeTab === 'reports' && (
-                    <WeeklyReportView selectedProjectId={selectedProjectId} />
-                  )}
-                  {activeTab === 'email' && (
-                    <EmailReplyView
-                      selectedProjectId={selectedProjectId}
-                      onOpenSettings={() => setSettingsOpen(true)}
-                      checkInRequest={checkInRequest}
-                      readyReplyRequest={readyReplyRequest}
-                    />
-                  )}
-                  {activeTab === 'meetings' && (
-                    <MeetingMinutesView
-                      selectedProjectId={selectedProjectId}
-                      onOpenSettings={() => setSettingsOpen(true)}
-                    />
-                  )}
-                  {activeTab === 'finance' && (
-                    <FinanceView
-                      onOpenSettings={() => setSettingsOpen(true)}
-                      onInspectItem={setInspectedItem}
-                      onOpenInboxHub={(platform) => openInboxHub(platform)}
-                    />
-                  )}
+                  <Suspense fallback={<ViewLoadingFallback />}>
+                    {activeTab === 'overview' && (
+                      <OverviewView
+                        selectedProjectId={selectedProjectId}
+                        onNavigate={setActiveTab}
+                        onFocusProject={(projectId) => {
+                          setSelectedProjectId(projectId);
+                          setActiveTab('focus');
+                        }}
+                        onOpenManualEntry={handleOpenManualEntry}
+                        onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                        onOpenWrapUp={() => setWrapUpOpen(true)}
+                        onDraftCheckIn={handleDraftCheckIn}
+                        onInspectItem={setInspectedItem}
+                      />
+                    )}
+                    {activeTab === 'timer' && (
+                      <TimerLogsView
+                        selectedProjectId={selectedProjectId}
+                        onOpenManualEntry={handleOpenManualEntry}
+                        onInspectItem={setInspectedItem}
+                      />
+                    )}
+                    {activeTab === 'projects' && (
+                      <ProjectsTasksView
+                        onStartTaskTimer={(task) => void handleStartTaskTimer(task)}
+                        onInspectItem={setInspectedItem}
+                        onOpenAddClient={() => setCreateModal({ kind: 'client' })}
+                        onOpenAddProject={(clientId) =>
+                          setCreateModal({ kind: 'project', clientId: clientId ?? null })
+                        }
+                      />
+                    )}
+                    {activeTab === 'reports' && (
+                      <WeeklyReportView selectedProjectId={selectedProjectId} />
+                    )}
+                    {activeTab === 'email' && (
+                      <EmailReplyView
+                        selectedProjectId={selectedProjectId}
+                        onOpenSettings={() => setSettingsOpen(true)}
+                        checkInRequest={checkInRequest}
+                        readyReplyRequest={readyReplyRequest}
+                      />
+                    )}
+                    {activeTab === 'meetings' && (
+                      <MeetingMinutesView
+                        selectedProjectId={selectedProjectId}
+                        onOpenSettings={() => setSettingsOpen(true)}
+                      />
+                    )}
+                    {activeTab === 'finance' && (
+                      <FinanceView
+                        onOpenSettings={() => setSettingsOpen(true)}
+                        onInspectItem={setInspectedItem}
+                        onOpenInboxHub={(platform) => openInboxHub(platform)}
+                      />
+                    )}
+                  </Suspense>
                 </div>
               )}
             </>
@@ -744,12 +798,16 @@ function WorkspaceShell() {
         </main>
       </div>
 
-      {/* Always-on-top compact floating overlay timer */}
-      <FloatingTimerOverlay
-        onOpenWatchView={() => handleSelectWorkspaceTab('focus')}
-        popoutTriggerNonce={popoutTriggerNonce}
-        onPopoutStateChange={setIsPopoutOpen}
-      />
+      {/* Always-on-top compact floating overlay timer (only loaded when timer/popout active) */}
+      {(activeTimer || isPopoutOpen || popoutTriggerNonce > 0) && (
+        <Suspense fallback={null}>
+          <FloatingTimerOverlay
+            onOpenWatchView={() => handleSelectWorkspaceTab('focus')}
+            popoutTriggerNonce={popoutTriggerNonce}
+            onPopoutStateChange={setIsPopoutOpen}
+          />
+        </Suspense>
+      )}
 
       {activeReminder && (
         <div
@@ -855,48 +913,68 @@ function WorkspaceShell() {
 
       <OfflineIndicator />
 
-      <ManualEntryModal
-        open={manualModalOpen}
-        editingEntry={editingEntry}
-        defaultProjectId={selectedProject?.id}
-        onClose={() => {
-          setManualModalOpen(false);
-          setEditingEntry(null);
-        }}
-      />
+      {manualModalOpen && (
+        <Suspense fallback={null}>
+          <ManualEntryModal
+            open={manualModalOpen}
+            editingEntry={editingEntry}
+            defaultProjectId={selectedProject?.id}
+            onClose={() => {
+              setManualModalOpen(false);
+              setEditingEntry(null);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <ItemDetailsModal
-        item={inspectedItem}
-        onClose={() => setInspectedItem(null)}
-        onAfterDelete={(deleted) => {
-          if (deleted.kind === 'project' && selectedProjectId === deleted.id) {
-            setSelectedProjectId('all');
-          }
-          if (deleted.kind === 'client' && selectedClientId === deleted.id) {
-            setSelectedClientId(null);
-          }
-        }}
-      />
+      {inspectedItem && (
+        <Suspense fallback={null}>
+          <ItemDetailsModal
+            item={inspectedItem}
+            onClose={() => setInspectedItem(null)}
+            onAfterDelete={(deleted) => {
+              if (deleted.kind === 'project' && selectedProjectId === deleted.id) {
+                setSelectedProjectId('all');
+              }
+              if (deleted.kind === 'client' && selectedClientId === deleted.id) {
+                setSelectedClientId(null);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
-      <CreateClientProjectModal
-        modal={createModal}
-        onClose={() => setCreateModal(null)}
-        onClientCreated={(clientId) => {
-          setSelectedClientId(clientId);
-        }}
-        onProjectCreated={(projectId, clientId) => {
-          if (clientId) {
-            setSelectedClientId(clientId);
-          }
-          setSelectedProjectId(projectId);
-          setActiveTab('focus');
-          setMobileMenuOpen(false);
-        }}
-      />
+      {createModal && (
+        <Suspense fallback={null}>
+          <CreateClientProjectModal
+            modal={createModal}
+            onClose={() => setCreateModal(null)}
+            onClientCreated={(clientId) => {
+              setSelectedClientId(clientId);
+            }}
+            onProjectCreated={(projectId, clientId) => {
+              if (clientId) {
+                setSelectedClientId(clientId);
+              }
+              setSelectedProjectId(projectId);
+              setActiveTab('focus');
+              setMobileMenuOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
+      {wrapUpOpen && (
+        <Suspense fallback={null}>
+          <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
+        </Suspense>
+      )}
 
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -44,7 +44,7 @@ export type ReportPeriodMode =
 export type ReportBillableFilter = 'all' | 'billable' | 'non_billable';
 export type ReportTaskStatusFilter = 'all' | TaskStatus;
 export type ReportTaskPriorityFilter = 'all' | TaskPriority;
-export type ReportProjectStatusFilter = 'all' | ProjectStatus;
+export type ReportProjectStatusFilter = 'all' | ProjectStatus | 'completed';
 export type ReportProjectBillingFilter = 'all' | BillingType;
 export type ReportArchivedEntriesFilter = 'exclude' | 'include' | 'only';
 export type ReportActivityFilter = 'all' | 'with_activity' | 'active_50' | 'active_80';
@@ -338,7 +338,12 @@ export function buildWeeklyReport(
       return false;
     }
     if (projectStatusFilter !== 'all') {
-      if (!proj || proj.status !== projectStatusFilter) return false;
+      if (!proj) return false;
+      if (projectStatusFilter === 'completed' && !proj.completed) return false;
+      if (projectStatusFilter === 'archived' && proj.status !== 'archived') return false;
+      if (projectStatusFilter === 'active' && (proj.status !== 'active' || proj.completed)) {
+        return false;
+      }
     }
     if (projectBillingFilter !== 'all') {
       if (!proj || proj.billingType !== projectBillingFilter) return false;
@@ -639,8 +644,13 @@ export function buildWeeklyReport(
     if (projectFilter !== 'all' && t.projectId !== projectFilter) {
       return false;
     }
-    if (projectStatusFilter !== 'all' && (!proj || proj.status !== projectStatusFilter)) {
-      return false;
+    if (projectStatusFilter !== 'all') {
+      if (!proj) return false;
+      if (projectStatusFilter === 'completed' && !proj.completed) return false;
+      if (projectStatusFilter === 'archived' && proj.status !== 'archived') return false;
+      if (projectStatusFilter === 'active' && (proj.status !== 'active' || proj.completed)) {
+        return false;
+      }
     }
     if (projectBillingFilter !== 'all' && (!proj || proj.billingType !== projectBillingFilter)) {
       return false;
@@ -1067,9 +1077,13 @@ export function buildWeeklyReport(
     activeFilterSummary.push(`Project: ${pName}`);
   }
   if (projectStatusFilter !== 'all') {
-    activeFilterSummary.push(
-      `Project Status: ${projectStatusFilter === 'active' ? 'Active' : 'Archived'}`
-    );
+    const statusLabel =
+      projectStatusFilter === 'active'
+        ? 'Running'
+        : projectStatusFilter === 'completed'
+          ? 'Completed'
+          : 'Archived';
+    activeFilterSummary.push(`Project Status: ${statusLabel}`);
   }
   if (projectBillingFilter !== 'all') {
     activeFilterSummary.push(

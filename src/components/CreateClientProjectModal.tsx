@@ -7,7 +7,12 @@ import {
   getClientLocalTimeInfo,
   stepTimeZoneByHours,
 } from '../lib/productivityUtils';
-import { FIELD_LIMITS, PROJECT_PALETTE, type BillingType } from '../types/models';
+import {
+  FIELD_LIMITS,
+  PROJECT_PALETTE,
+  type BillingType,
+  type TaskPriority,
+} from '../types/models';
 
 export type CreateEntityModalState =
   | { kind: 'client' }
@@ -48,6 +53,7 @@ export function CreateClientProjectModal({
   const [projBudget, setProjBudget] = useState('0');
   const [projWeeklyCap, setProjWeeklyCap] = useState('');
   const [projDeadline, setProjDeadline] = useState('');
+  const [projPriority, setProjPriority] = useState<TaskPriority>('medium');
   const [projKeywords, setProjKeywords] = useState('');
 
   const activeClients = useMemo(() => clients.filter((c) => !c.archived), [clients]);
@@ -74,6 +80,7 @@ export function CreateClientProjectModal({
       setProjBudget('0');
       setProjWeeklyCap('');
       setProjDeadline('');
+      setProjPriority('medium');
       setProjKeywords('');
     }
   }, [modal, projects.length, settings.defaultHourlyRate]);
@@ -142,6 +149,7 @@ export function CreateClientProjectModal({
           weeklyHourCap,
           matchKeywords: parseMatchKeywords(projKeywords),
           deadline: projDeadline,
+          priority: projPriority,
         });
         onProjectCreated?.(projectId, selectedClientObj?.id);
         onClose();
@@ -418,7 +426,21 @@ export function CreateClientProjectModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                    Priority
+                  </label>
+                  <select
+                    value={projPriority}
+                    onChange={(e) => setProjPriority(e.target.value as TaskPriority)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="high">High Priority (Focus)</option>
+                    <option value="medium">Medium Priority</option>
+                    <option value="low">Low Priority</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
                     Weekly Hour Cap

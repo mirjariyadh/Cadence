@@ -24,6 +24,9 @@ import { formatTimerClock } from '../lib/formatters';
 import { formatTranscriptAndMinutesForCopy } from '../lib/geminiMeetingService';
 import type { AudioCaptureSourceMode } from '../lib/liveAudioEngine';
 import type { SavedMeetingMinutesRecord } from '../types/models';
+import { PaginationBar } from './PaginationBar';
+
+const SAVED_MINUTES_PAGE_SIZE = 10;
 
 interface MeetingMinutesViewProps {
   selectedProjectId: string | 'all';
@@ -79,6 +82,11 @@ export function MeetingMinutesView({
   } = useMeetingRecorder();
 
   const [copiedAll, setCopiedAll] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [activeProject?.id]);
 
   const transcriptScrollRef = useRef<HTMLTextAreaElement | null>(null);
   const minutesSectionRef = useRef<HTMLDivElement | null>(null);
@@ -728,8 +736,14 @@ export function MeetingMinutesView({
             Live Transcript above — to generate your first summary.
           </p>
         ) : (
-          <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-            {scopedSavedMinutes.map((rec) => {
+          <div>
+            <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+              {scopedSavedMinutes
+                .slice(
+                  (historyPage - 1) * SAVED_MINUTES_PAGE_SIZE,
+                  historyPage * SAVED_MINUTES_PAGE_SIZE
+                )
+                .map((rec) => {
               const isSelected = activeRecordId === rec.id;
               const dateLabel = (() => {
                 const parsed = new Date(rec.generatedAt);
@@ -798,8 +812,16 @@ export function MeetingMinutesView({
                   </button>
                 </li>
               );
-            })}
-          </ul>
+              })}
+            </ul>
+            <PaginationBar
+              page={historyPage}
+              pageSize={SAVED_MINUTES_PAGE_SIZE}
+              totalItems={scopedSavedMinutes.length}
+              onPageChange={setHistoryPage}
+              itemLabel="meetings"
+            />
+          </div>
         )}
       </div>
     </div>

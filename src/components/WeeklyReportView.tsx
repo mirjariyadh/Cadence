@@ -58,6 +58,11 @@ import {
   formatShortDate,
 } from '../lib/formatters';
 import { WORK_TYPE_META, type TaskStatus, type WorkType } from '../types/models';
+import { PaginationBar } from './PaginationBar';
+
+const REPORT_ENTRIES_PAGE_SIZE = 25;
+const REPORT_COMPLETED_PAGE_SIZE = 15;
+const REPORT_SNAPSHOTS_PAGE_SIZE = 10;
 
 const TASK_STATUS_LABEL: Record<TaskStatus | 'unassigned', string> = {
   todo: 'To Do',
@@ -182,6 +187,36 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [snapshotSavedMsg, setSnapshotSavedMsg] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [entriesPage, setEntriesPage] = useState(1);
+  const [completedPage, setCompletedPage] = useState(1);
+  const [snapshotsPage, setSnapshotsPage] = useState(1);
+
+  useEffect(() => {
+    setEntriesPage(1);
+    setCompletedPage(1);
+  }, [
+    periodMode,
+    dateCursor,
+    customStart,
+    customEnd,
+    selectedProjectId,
+    clientFilter,
+    projectFilter,
+    projectStatusFilter,
+    projectBillingFilter,
+    taskFilter,
+    selectedWorkTypes,
+    billableFilter,
+    taskStatusFilter,
+    taskPriorityFilter,
+    selectedWeekdays,
+    minDurationMin,
+    maxDurationMin,
+    archivedEntriesFilter,
+    activityFilter,
+    sortBy,
+    searchQuery,
+  ]);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -208,7 +243,13 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
       if (clientFilter !== 'all' && !projectMatchesClient(p, clientFilter, clients)) {
         return false;
       }
-      if (projectStatusFilter !== 'all' && p.status !== projectStatusFilter) {
+      if (projectStatusFilter === 'completed' && !p.completed) {
+        return false;
+      }
+      if (projectStatusFilter === 'archived' && p.status !== 'archived') {
+        return false;
+      }
+      if (projectStatusFilter === 'active' && (p.status !== 'active' || p.completed)) {
         return false;
       }
       if (projectBillingFilter !== 'all' && p.billingType !== projectBillingFilter) {
@@ -896,8 +937,9 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     }
                     className="w-full h-9 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
                   >
-                    <option value="all">All Projects (Active + Archived)</option>
-                    <option value="active">Active Projects Only</option>
+                    <option value="all">All Projects (Running + Completed + Archived)</option>
+                    <option value="active">Running Projects Only</option>
+                    <option value="completed">Completed Projects Only</option>
                     <option value="archived">Archived Projects Only</option>
                   </select>
                 </div>
@@ -1915,7 +1957,12 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                {report.weekEntries.map((entry) => {
+                {report.weekEntries
+                  .slice(
+                    (entriesPage - 1) * REPORT_ENTRIES_PAGE_SIZE,
+                    entriesPage * REPORT_ENTRIES_PAGE_SIZE
+                  )
+                  .map((entry) => {
                   const proj = projectMap.get(entry.projectId);
                   const linkedTask = entry.taskId ? taskMap.get(entry.taskId) : undefined;
                   const rate = allocationRateMap.get(entry.projectId) ?? proj?.hourlyRate ?? 0;
@@ -1984,6 +2031,13 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 </tr>
               </tfoot>
             </table>
+            <PaginationBar
+              page={entriesPage}
+              pageSize={REPORT_ENTRIES_PAGE_SIZE}
+              totalItems={report.weekEntries.length}
+              onPageChange={setEntriesPage}
+              itemLabel="entries"
+            />
           </div>
         )}
       </section>
@@ -2007,24 +2061,38 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               No matching to-dos marked done during {report.weekLabel}.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {report.completedTasks.map((task) => {
-                const project = projectMap.get(task.projectId);
-                return (
-                  <div key={task.id} className="px-6 py-3.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                        {task.title}
-                      </p>
-                      <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {project?.client ? `${project.client} · ` : ''}
-                        {project?.name ?? 'Project'} · Completed{' '}
-                        {formatShortDate(task.completedAt.slice(0, 10))}
-                      </p>
+            <div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {report.completedTasks
+                  .slice(
+                    (completedPage - 1) * REPORT_COMPLETED_PAGE_SIZE,
+                    completedPage * REPORT_COMPLETED_PAGE_SIZE
+                  )
+                  .map((task) => {
+                  const project = projectMap.get(task.projectId);
+                  return (
+                    <div key={task.id} className="px-6 py-3.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {task.title}
+                        </p>
+                        <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {project?.client ? `${project.client} · ` : ''}
+                          {project?.name ?? 'Project'} · Completed{' '}
+                          {formatShortDate(task.completedAt.slice(0, 10))}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+              <PaginationBar
+                page={completedPage}
+                pageSize={REPORT_COMPLETED_PAGE_SIZE}
+                totalItems={report.completedTasks.length}
+                onPageChange={setCompletedPage}
+                itemLabel="completed to-dos"
+              />
             </div>
           )}
         </section>
@@ -2045,8 +2113,14 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               Use &ldquo;Save Snapshot&rdquo; above to freeze an immutable record of any report.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {weeklySnapshots.map((snap) => {
+            <div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {weeklySnapshots
+                  .slice(
+                    (snapshotsPage - 1) * REPORT_SNAPSHOTS_PAGE_SIZE,
+                    snapshotsPage * REPORT_SNAPSHOTS_PAGE_SIZE
+                  )
+                  .map((snap) => {
                 const dwPct =
                   snap.totalSeconds > 0
                     ? Math.round((snap.deepWorkSeconds / snap.totalSeconds) * 100)
@@ -2078,7 +2152,15 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     </button>
                   </div>
                 );
-              })}
+                })}
+              </div>
+              <PaginationBar
+                page={snapshotsPage}
+                pageSize={REPORT_SNAPSHOTS_PAGE_SIZE}
+                totalItems={weeklySnapshots.length}
+                onPageChange={setSnapshotsPage}
+                itemLabel="snapshots"
+              />
             </div>
           )}
         </section>

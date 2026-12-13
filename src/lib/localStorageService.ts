@@ -37,6 +37,8 @@ export interface ProjectInput {
   weeklyHourCap?: number;
   matchKeywords?: string[];
   deadline?: string;
+  priority?: TaskPriority;
+  completed?: boolean;
 }
 
 export interface TaskInput {
@@ -474,6 +476,13 @@ export function normalizeWorkspaceData(
             ...(p.isSystemMisc ? { isSystemMisc: true } : {}),
             lastActivityAt,
             deadline: cleanOptionalDateKey(p.deadline || ''),
+            ...(p.priority === 'high' || p.priority === 'medium' || p.priority === 'low'
+              ? { priority: p.priority }
+              : {}),
+            ...(p.completed ? { completed: true } : {}),
+            ...(p.completed && typeof p.completedAt === 'string' && p.completedAt.trim()
+              ? { completedAt: p.completedAt.trim() }
+              : {}),
             status: p.status === 'archived' ? 'archived' : 'active',
             ...(typeof p.sortOrder === 'number' && Number.isFinite(p.sortOrder)
               ? { sortOrder: Math.round(p.sortOrder) }

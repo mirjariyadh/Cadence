@@ -68,6 +68,7 @@ import {
   type Project,
   type ProjectStatus,
   type Task,
+  type TaskPriority,
   type TaskStatus,
   type TimeEntry,
   type UserSettings,
@@ -150,6 +151,8 @@ interface WorkspaceContextValue {
   updateProjectWeeklyCap: (projectId: string, weeklyHourCap: number | null) => Promise<void>;
   touchProjectActivity: (projectId: string, atIso?: string) => void;
   toggleProjectStatus: (projectId: string, status: ProjectStatus) => Promise<void>;
+  toggleProjectCompleted: (projectId: string, completed: boolean) => Promise<void>;
+  updateProjectPriority: (projectId: string, priority: TaskPriority) => Promise<void>;
   reorderProjects: (orderedProjectIds: string[]) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   createTask: (input: TaskInput) => Promise<string>;
@@ -1882,6 +1885,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         ...(matchKeywords.length > 0 ? { matchKeywords } : {}),
         lastActivityAt: nowIso,
         deadline: cleanOptionalDateKey(input.deadline || ''),
+        ...(input.priority === 'high' || input.priority === 'medium' || input.priority === 'low'
+          ? { priority: input.priority }
+          : {}),
+        ...(input.completed ? { completed: true, completedAt: nowIso } : {}),
         status: 'active',
         ...(siblingOrders.length > 0 ? { sortOrder: Math.max(...siblingOrders) + 1 } : {}),
         createdAt: nowIso,
@@ -1984,6 +1991,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                   : p.deadline || '',
               updatedAt: nowIso,
             };
+            if (input.priority !== undefined) {
+              if (
+                input.priority === 'high' ||
+                input.priority === 'medium' ||
+                input.priority === 'low'
+              ) {
+                updated.priority = input.priority;
+              } else {
+                delete updated.priority;
+              }
+            }
+            if (input.completed !== undefined) {
+              if (input.completed) {
+                updated.completed = true;
+                updated.completedAt = p.completedAt || nowIso;
+              } else {
+                delete updated.completed;
+                delete updated.completedAt;
+              }
+            }
             if (nextKeywords !== undefined) {
               if (nextKeywords.length > 0) updated.matchKeywords = nextKeywords;
               else delete updated.matchKeywords;
@@ -2066,6 +2093,35 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       projects: prev.projects.map((p) =>
         p.id === projectId ? { ...p, status, updatedAt: nowIso } : p
+      ),
+    }));
+  }, []);
+
+  const toggleProjectCompleted = useCallback(async (projectId: string, completed: boolean) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        const next: Project = { ...p, updatedAt: nowIso };
+        if (completed) {
+          next.completed = true;
+          next.completedAt = nowIso;
+        } else {
+          delete next.completed;
+          delete next.completedAt;
+        }
+        return next;
+      }),
+    }));
+  }, []);
+
+  const updateProjectPriority = useCallback(async (projectId: string, priority: TaskPriority) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId ? { ...p, priority, updatedAt: nowIso } : p
       ),
     }));
   }, []);
@@ -3093,6 +3149,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateProjectWeeklyCap,
       touchProjectActivity,
       toggleProjectStatus,
+      toggleProjectCompleted,
+      updateProjectPriority,
       reorderProjects,
       deleteProject,
       createTask,
@@ -3150,6 +3208,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateProjectWeeklyCap,
       touchProjectActivity,
       toggleProjectStatus,
+      toggleProjectCompleted,
+      updateProjectPriority,
       reorderProjects,
       deleteProject,
       createTask,

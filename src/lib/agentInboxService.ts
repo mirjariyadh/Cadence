@@ -11,7 +11,6 @@ import type {
   CadenceAgentPlatform,
   CadenceGmailImapMessage,
   CadenceInboxHubPlatformStatus,
-  CadenceScannedGmailBankAlert,
   CadenceScannedInboxMessage,
 } from '../types/desktop';
 import type { Client, Project } from '../types/models';
@@ -115,18 +114,6 @@ export interface AgentReadyReplyRequest {
   nonce: number;
 }
 
-export interface AgentScanSummary {
-  scannedPlatformCount: number;
-  loggedInPlatformCount: number;
-  unreadFound: number;
-  newSummariesCreated: number;
-  skippedAlreadySeen: number;
-  skippedPromotional: number;
-  bankAlertsFound: CadenceScannedGmailBankAlert[];
-  statuses?: Record<AgentPlatform, CadenceInboxHubPlatformStatus>;
-  error?: string;
-}
-
 export const PROCESSED_AGENT_IDS_STORAGE_KEY = 'cadence_processed_agent_ids_v1';
 export const AGENT_SUMMARIES_STORAGE_KEY = 'cadence_agent_summaries_v1';
 export const AGENT_SUMMARY_DELETED_IDS_STORAGE_KEY = 'cadence_agent_summary_deleted_ids_v1';
@@ -135,8 +122,6 @@ export const AGENT_INBOX_UPDATED_EVENT = 'cadence:agent-inbox-updated';
 
 export const MAX_PROCESSED_AGENT_IDS = 3000;
 export const MAX_AGENT_SUMMARIES = 250;
-// 4.5-second gap between Gemini calls stays comfortably inside the 15 RPM free-tier limit (~13.3 RPM max)
-export const AGENT_GEMINI_DELAY_MS = 4500;
 
 export function notifyAgentInboxUpdated(): void {
   try {
@@ -144,14 +129,6 @@ export function notifyAgentInboxUpdated(): void {
   } catch {
     // Ignore non-DOM environment errors
   }
-}
-
-function createAgentSummaryId(): string {
-  const rand =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().replace(/[^a-zA-Z0-9_-]/g, '')
-      : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-  return `agsum_${rand}`.slice(0, 64);
 }
 
 /**
@@ -211,10 +188,6 @@ export function formatScannedMessageForEmailReply(item: {
   ];
 
   return lines.filter((line, idx) => (idx < 3 ? Boolean(line) : true)).join('\n').trim();
-}
-
-export function formatIncomingMessageForEmailReply(item: AgentInboxSummary): string {
-  return formatScannedMessageForEmailReply(item);
 }
 
 export interface OpenInboxExtractedMessage {
@@ -565,38 +538,6 @@ export function saveStoredAgentSummaries(
   }
 }
 
-export function markAgentSummaryRouted(summaryId: string): AgentInboxSummary[] {
-  const nowIso = new Date().toISOString();
-  const next = getStoredAgentSummaries().map((s) =>
-    s.id === summaryId ? { ...s, status: 'routed' as const, updatedAt: nowIso } : s
-  );
-  saveStoredAgentSummaries(next);
-  return next;
-}
-
-export function dismissAgentSummary(summaryId: string): AgentInboxSummary[] {
-  const nowIso = new Date().toISOString();
-  const current = getStoredAgentSummaries();
-  const next = current.filter((s) => s.id !== summaryId);
-  const deletedMap = getStoredAgentSummaryDeletedIds();
-  deletedMap[summaryId] = nowIso;
-  saveStoredAgentSummaryDeletedIds(deletedMap, { silent: true });
-  saveStoredAgentSummaries(next);
-  return next;
-}
-
-export function clearAllAgentSummaries(): AgentInboxSummary[] {
-  const nowIso = new Date().toISOString();
-  const current = getStoredAgentSummaries();
-  const deletedMap = getStoredAgentSummaryDeletedIds();
-  for (const s of current) {
-    deletedMap[s.id] = nowIso;
-  }
-  saveStoredAgentSummaryDeletedIds(deletedMap, { silent: true });
-  saveStoredAgentSummaries([]);
-  return [];
-}
-
 // Local device preference for optional 7-minute background scan with random jitter
 export function getStoredAgentAutoScanEnabled(): boolean {
   try {
@@ -747,10 +688,6 @@ export function matchMessageToWorkspace(
   };
 }
 
-function sleepMs(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
 /**
  * Ignores promotional emails, newsletters, marketing blasts, automated digests,
  * bank alerts, and OTP/2FA codes while focusing strictly on client messages,
@@ -826,214 +763,6 @@ export function isLikelyPromotionalOrAutomated(
   }
 
   return false;
-}
-
-let activeAgentScanPromise: Promise<AgentScanSummary> | null = null;
-
-/**
- * Unified unread scanner + rate-limited Gemini Bengali-English mixed summary queue
- * across Gmail, Zoho Mail, Fiverr, and Upwork via Electron's `persist:cadence-agent` session.
- * Step 1 ONLY summarizes and notifies (no full email reply generated yet to save RPM quota).
- */
-export async function runUnifiedAgentInboxScan(params: {
-  clients: Client[];
-  projects: Project[];
-  platforms?: AgentPlatform[];
-  includeBankAlerts?: boolean;
-  onProgress?: (statusText: string) => void;
-}): Promise<AgentScanSummary> {
-  if (activeAgentScanPromise) {
-    return activeAgentScanPromise;
-  }
-
-  const run = async (): Promise<AgentScanSummary> => {
-    if (!window.cadenceDesktop?.inboxHubScanAll) {
-      throw new Error(
-        'Unified Inbox scanning requires the Cadence desktop app (Electron persistent session).'
-      );
-    }
-
-    const apiKey = getStoredGeminiApiKey();
-    if (!apiKey) {
-      throw new Error(
-        'Add your Google AI Studio API Key in Settings & Backup to summarize incoming messages.'
-      );
-    }
-
-    params.onProgress?.('Scanning logged-in inboxes (Gmail, Zoho Mail, Fiverr, Upwork)...');
-
-    const requestedPlatforms: AgentPlatform[] =
-      params.platforms && params.platforms.length > 0
-        ? params.platforms.filter((p) => Boolean(AGENT_PLATFORM_MAP[p]))
-        : AGENT_PLATFORM_LIST.map((p) => p.id);
-
-    const scanRes = await window.cadenceDesktop.inboxHubScanAll({
-      platforms: requestedPlatforms,
-      includeBankAlerts: Boolean(params.includeBankAlerts),
-    });
-
-    if (!scanRes || !scanRes.ok) {
-      throw new Error(scanRes?.error || 'Failed to scan persistent inbox tabs.');
-    }
-
-    const scannedPlatforms = (scanRes.scannedPlatforms || []).filter((p) =>
-      Boolean(AGENT_PLATFORM_MAP[p.platform])
-    );
-    const loggedInPlatformCount = scannedPlatforms.filter((p) => p.loggedIn).length;
-    const rawMessages = (scanRes.messages || []).filter((m) =>
-      Boolean(AGENT_PLATFORM_MAP[m.platform])
-    );
-
-    const processedIds = getStoredProcessedAgentIds();
-    const processedSet = new Set(processedIds);
-    const existingSummaries = getStoredAgentSummaries();
-    const existingHashSet = new Set(existingSummaries.map((s) => s.threadHash));
-
-    const queue: Array<{
-      msg: CadenceScannedInboxMessage;
-      threadHash: string;
-      match: WorkspaceMessageMatch;
-    }> = [];
-    let skippedAlreadySeen = 0;
-    let skippedPromotional = 0;
-
-    for (const msg of rawMessages) {
-      const threadHash = buildAgentThreadHash(msg);
-      if (processedSet.has(threadHash) || existingHashSet.has(threadHash)) {
-        skippedAlreadySeen += 1;
-        continue;
-      }
-
-      const match = matchMessageToWorkspace(msg, params.clients, params.projects);
-      if (isLikelyPromotionalOrAutomated(msg, match)) {
-        processedSet.add(threadHash);
-        skippedPromotional += 1;
-        continue;
-      }
-
-      existingHashSet.add(threadHash);
-      queue.push({ msg, threadHash, match });
-    }
-
-    const newlyCreatedSummaries: AgentInboxSummary[] = [];
-    const activeModel = getStoredGeminiModel();
-
-    for (let i = 0; i < queue.length; i += 1) {
-      const { msg, threadHash, match } = queue[i];
-      const platformMeta = AGENT_PLATFORM_MAP[msg.platform];
-
-      // Enforce 4.5-second delay between Gemini calls to stay safely within 15 RPM free-tier limits
-      if (i > 0) {
-        params.onProgress?.(
-          `Rate-limit pacing (4.5s) before summarizing ${i + 1} of ${queue.length}...`
-        );
-        await sleepMs(AGENT_GEMINI_DELAY_MS);
-      }
-
-      params.onProgress?.(
-        `Summarizing message ${i + 1} of ${queue.length}: ${msg.sender} (${platformMeta.label})...`
-      );
-
-      const messageText = (msg.bodyText || msg.preview || msg.subject || '').trim();
-
-      try {
-        const { structured, plainText } = await generateInboxSummaryBengaliEnglish({
-          platformLabel: platformMeta.label,
-          sender: msg.sender,
-          senderEmail: msg.senderEmail,
-          subject: msg.subject || '(No subject)',
-          messageBody: messageText,
-          clientName: match.client?.name,
-          projectName: match.project?.name,
-          model: activeModel,
-        });
-
-        const nowIso = new Date().toISOString();
-        const summaryItem: AgentInboxSummary = {
-          id: createAgentSummaryId(),
-          threadHash,
-          ...(msg.threadKey ? { threadKey: msg.threadKey } : {}),
-          ...(msg.threadUrl ? { threadUrl: msg.threadUrl } : {}),
-          platform: msg.platform,
-          sender: msg.sender,
-          ...(msg.senderEmail ? { senderEmail: msg.senderEmail } : {}),
-          subject: msg.subject || '(Unread Message)',
-          preview: msg.preview || messageText.slice(0, 240),
-          messageBody: messageText,
-          summary: plainText,
-          structuredSummary: structured,
-          ...(match.client
-            ? { matchedClientId: match.client.id, matchedClientName: match.client.name }
-            : {}),
-          ...(match.project
-            ? { matchedProjectId: match.project.id, matchedProjectName: match.project.name }
-            : {}),
-          ...(match.matchedKeyword ? { matchedKeyword: match.matchedKeyword } : {}),
-          modelUsed: activeModel,
-          status: 'new',
-          detectedAt: nowIso,
-          updatedAt: nowIso,
-        };
-
-        newlyCreatedSummaries.push(summaryItem);
-        processedSet.add(threadHash);
-
-        // Save incrementally after each summarized message so partial progress is never lost
-        const latestSummaries = getStoredAgentSummaries();
-        saveStoredProcessedAgentIds(Array.from(processedSet), { silent: true });
-        saveStoredAgentSummaries([summaryItem, ...latestSummaries]);
-
-        // Play Cadence's notification chime (respects Settings sound preset & volume)
-        playAppNotificationSound();
-
-        // Native Windows desktop notification
-        const notifPreview = [
-          structured.keyPoints[0] || '',
-          structured.actionNeeded[0] ? `⚡ ${structured.actionNeeded[0]}` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ');
-
-        void window.cadenceDesktop?.showDesktopNotification?.({
-          title: `New message on ${platformMeta.label} from ${msg.sender}`,
-          body: (notifPreview || plainText).replace(/\s+/g, ' ').slice(0, 220),
-          platform: msg.platform,
-          summaryId: summaryItem.id,
-          draftId: summaryItem.id,
-          silent: true,
-        });
-      } catch (err) {
-        // Stop queuing further calls if API key is invalid or rate-limited
-        if (err instanceof Error && /API Key|rate limit|429/i.test(err.message)) {
-          throw err;
-        }
-        // Otherwise continue cleanly to the next unread message
-      }
-    }
-
-    // Persist processed IDs even if only promotional/automated items were marked seen
-    const finalProcessedIds = Array.from(processedSet);
-    if (finalProcessedIds.length !== processedIds.length) {
-      saveStoredProcessedAgentIds(finalProcessedIds);
-    }
-
-    return {
-      scannedPlatformCount: scannedPlatforms.length,
-      loggedInPlatformCount,
-      unreadFound: rawMessages.length,
-      newSummariesCreated: newlyCreatedSummaries.length,
-      skippedAlreadySeen,
-      skippedPromotional,
-      bankAlertsFound: scanRes.bankAlerts || [],
-      statuses: scanRes.statuses,
-    };
-  };
-
-  activeAgentScanPromise = run().finally(() => {
-    activeAgentScanPromise = null;
-  });
-
-  return activeAgentScanPromise;
 }
 
 export interface InboxNewMessageAlert {

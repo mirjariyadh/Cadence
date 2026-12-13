@@ -138,7 +138,10 @@ export interface Project {
   isSystemMisc?: boolean; // True for the built-in system Misc fallback project
   lastActivityAt?: string; // ISO timestamp of latest logged session or email reply
   deadline?: string; // YYYY-MM-DD or ''
-  status: ProjectStatus;
+  priority?: TaskPriority; // 'high' | 'medium' | 'low' (defaults to 'medium')
+  completed?: boolean; // True when project is ticked successfully completed; false/undefined = currently running
+  completedAt?: string; // ISO timestamp when marked completed, or ''
+  status: ProjectStatus; // 'active' | 'archived' (independent of completed)
   sortOrder?: number;
   createdAt?: string;
   updatedAt?: string;

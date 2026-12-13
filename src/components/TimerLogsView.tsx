@@ -30,6 +30,9 @@ import {
   type TimerMode,
   type WorkType,
 } from '../types/models';
+import { PaginationBar } from './PaginationBar';
+
+const LOGS_PAGE_SIZE = 30;
 
 type LogDateRange = 'all' | 'today' | 'week' | 'month' | 'custom';
 
@@ -103,6 +106,7 @@ export function TimerLogsView({
     () => getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
   );
   const [showArchived, setShowArchived] = useState(false);
+  const [logsPage, setLogsPage] = useState(1);
 
   const hasUnassignedClientProjects = useMemo(
     () => projects.some((p) => projectMatchesClient(p, '__unassigned__', clients)),
@@ -287,9 +291,34 @@ export function TimerLogsView({
     setSearchQuery('');
   };
 
+  useEffect(() => {
+    setLogsPage(1);
+  }, [
+    showArchived,
+    selectedProjectId,
+    searchQuery,
+    filterClient,
+    filterProject,
+    filterCategory,
+    dateRange,
+    customStart,
+    customEnd,
+  ]);
+
+  const pagedEntries = useMemo(() => {
+    const sorted = [...filteredEntries].sort(
+      (a, b) =>
+        b.dateKey.localeCompare(a.dateKey) || b.startTime.localeCompare(a.startTime)
+    );
+    const totalPages = Math.max(1, Math.ceil(sorted.length / LOGS_PAGE_SIZE));
+    const safePage = Math.min(logsPage, totalPages);
+    const start = (safePage - 1) * LOGS_PAGE_SIZE;
+    return sorted.slice(start, start + LOGS_PAGE_SIZE);
+  }, [filteredEntries, logsPage]);
+
   const groupedByDay = useMemo(() => {
     const groups = new Map<string, { dateKey: string; totalSeconds: number; entries: TimeEntry[] }>();
-    for (const entry of filteredEntries) {
+    for (const entry of pagedEntries) {
       const group = groups.get(entry.dateKey) ?? {
         dateKey: entry.dateKey,
         totalSeconds: 0,
@@ -300,7 +329,7 @@ export function TimerLogsView({
       groups.set(entry.dateKey, group);
     }
     return Array.from(groups.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  }, [filteredEntries]);
+  }, [pagedEntries]);
 
   return (
     <div className="space-y-6">
@@ -795,6 +824,13 @@ export function TimerLogsView({
                 </div>
               </div>
             ))}
+            <PaginationBar
+              page={logsPage}
+              pageSize={LOGS_PAGE_SIZE}
+              totalItems={filteredEntries.length}
+              onPageChange={setLogsPage}
+              itemLabel="entries"
+            />
           </div>
         )}
       </section>

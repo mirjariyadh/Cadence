@@ -54,6 +54,9 @@ import {
   type TimeEntry,
   type TimerMode,
 } from '../types/models';
+import { PaginationBar } from './PaginationBar';
+
+const FOCUS_FOLDER_PAGE_SIZE = 20;
 
 interface FocusWorkspaceViewProps {
   selectedProjectId: string | 'all';
@@ -103,6 +106,7 @@ export function FocusWorkspaceView({
     stopAndSaveTimer,
     discardTimer,
     createProject,
+    toggleProjectCompleted,
     createTask,
     setTaskStatus,
     reorderTasks,
@@ -135,10 +139,14 @@ export function FocusWorkspaceView({
   const [newTaskProjectId, setNewTaskProjectId] = useState<string>('');
   const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
   const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
+  const [completedPage, setCompletedPage] = useState(1);
+  const [archivedPage, setArchivedPage] = useState(1);
 
   useEffect(() => {
     setCompletedFolderOpen(false);
     setArchivedFolderOpen(false);
+    setCompletedPage(1);
+    setArchivedPage(1);
   }, [selectedProjectId]);
 
   // First-run onboarding form state
@@ -1093,14 +1101,56 @@ export function FocusWorkspaceView({
                   <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9] group-hover/proj:text-blue-600 dark:group-hover/proj:text-blue-400 transition-colors truncate">
                     {selectedProject.name}
                   </h1>
+                  {selectedProject.completed && (
+                    <span className="text-[12.5px] font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                      Completed
+                    </span>
+                  )}
                   {selectedProject.status === 'archived' && (
                     <span className="text-[12.5px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
                       Archived
                     </span>
                   )}
+                  {!selectedProject.completed &&
+                    selectedProject.status !== 'archived' &&
+                    selectedProject.priority === 'high' && (
+                      <span className="text-[12.5px] font-medium text-red-600 dark:text-red-400 shrink-0">
+                        High priority
+                      </span>
+                    )}
                 </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {!selectedProject.isSystemMisc && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void toggleProjectCompleted(
+                          selectedProject.id,
+                          !selectedProject.completed
+                        )
+                      }
+                      title={
+                        selectedProject.completed
+                          ? 'Project completed — click to mark as running'
+                          : 'Tick when this project is successfully completed'
+                      }
+                      className={`inline-flex items-center gap-1.5 h-8 px-2.5 text-sm font-medium rounded-md border transition-colors whitespace-nowrap ${
+                        selectedProject.completed
+                          ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 border-emerald-200/80 dark:border-emerald-500/30'
+                          : 'text-slate-600 dark:text-[#CBD5E1] bg-white dark:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-200/80 dark:border-slate-700'
+                      }`}
+                    >
+                      {selectedProject.completed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="hidden sm:inline">
+                        {selectedProject.completed ? 'Completed' : 'Mark Complete'}
+                      </span>
+                    </button>
+                  )}
                   {selectedProjectStaleness?.isStale && (
                     <button
                       type="button"
@@ -1146,7 +1196,7 @@ export function FocusWorkspaceView({
                   <div className="flex items-center gap-2 text-[12.5px] text-slate-600 dark:text-[#CBD5E1] min-w-0">
                     <Archive className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
                     <span>
-                      This project is archived. Open Details to restore or manage it.
+                      This project is archived ({selectedProject.completed ? 'completed' : 'incomplete'}). Open Details to restore or manage it.
                     </span>
                   </div>
                   <button
@@ -1198,7 +1248,7 @@ export function FocusWorkspaceView({
                 {(() => {
                   const deadlineMeta = getDeadlineMeta(
                     selectedProject.deadline,
-                    selectedProject.status === 'archived'
+                    selectedProject.status === 'archived' || Boolean(selectedProject.completed)
                   );
                   if (!deadlineMeta) return null;
                   const toneClass =
@@ -1666,40 +1716,54 @@ export function FocusWorkspaceView({
                       </button>
 
                       {completedFolderOpen && (
-                        <ul className="mt-2 px-3 py-1 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] divide-y divide-slate-100 dark:divide-white/[0.06]">
-                          {completedTasks.map((task) => {
-                            const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                            return (
-                              <li
-                                key={task.id}
-                                onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
-                                title="Click to inspect, edit, archive, or delete task"
-                                className="group flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
-                              >
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void setTaskStatus(task.id, 'todo');
-                                  }}
-                                  aria-label={`Reopen "${task.title}"`}
-                                  title="Move back to open tasks"
-                                  className="text-emerald-600 dark:text-emerald-400 hover:text-slate-500 dark:hover:text-[#CBD5E1] transition-colors shrink-0"
-                                >
-                                  <CheckCircle2 className="w-[18px] h-[18px]" />
-                                </button>
-                                <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-[#94A3B8] line-through truncate">
-                                  {task.title}
-                                </span>
-                                {recordedSecs > 0 && (
-                                  <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
-                                    {formatHoursMinutes(recordedSecs)}
-                                  </span>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        <div className="mt-2 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] overflow-hidden">
+                          <ul className="px-3 py-1 divide-y divide-slate-100 dark:divide-white/[0.06]">
+                            {completedTasks
+                              .slice(
+                                (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE,
+                                completedPage * FOCUS_FOLDER_PAGE_SIZE
+                              )
+                              .map((task) => {
+                                const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                                return (
+                                  <li
+                                    key={task.id}
+                                    onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                                    title="Click to inspect, edit, archive, or delete task"
+                                    className="group flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void setTaskStatus(task.id, 'todo');
+                                      }}
+                                      aria-label={`Reopen "${task.title}"`}
+                                      title="Move back to open tasks"
+                                      className="text-emerald-600 dark:text-emerald-400 hover:text-slate-500 dark:hover:text-[#CBD5E1] transition-colors shrink-0"
+                                    >
+                                      <CheckCircle2 className="w-[18px] h-[18px]" />
+                                    </button>
+                                    <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-[#94A3B8] line-through truncate">
+                                      {task.title}
+                                    </span>
+                                    {recordedSecs > 0 && (
+                                      <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
+                                        {formatHoursMinutes(recordedSecs)}
+                                      </span>
+                                    )}
+                                  </li>
+                                );
+                              })}
+                          </ul>
+                          <PaginationBar
+                            page={completedPage}
+                            pageSize={FOCUS_FOLDER_PAGE_SIZE}
+                            totalItems={completedTasks.length}
+                            onPageChange={setCompletedPage}
+                            itemLabel="completed tasks"
+                          />
+                        </div>
                       )}
                     </div>
                   )}
@@ -1734,29 +1798,43 @@ export function FocusWorkspaceView({
                       </button>
 
                       {archivedFolderOpen && (
-                        <ul className="mt-2 px-3 py-1 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] divide-y divide-slate-100 dark:divide-white/[0.06]">
-                          {archivedTasks.map((task) => {
-                            const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                            return (
-                              <li
-                                key={task.id}
-                                onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
-                                title="Click to inspect, restore, or delete archived task"
-                                className="flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
-                              >
-                                <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
-                                <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-[#94A3B8] truncate">
-                                  {task.title}
-                                </span>
-                                {recordedSecs > 0 && (
-                                  <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
-                                    {formatHoursMinutes(recordedSecs)}
-                                  </span>
-                                )}
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        <div className="mt-2 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] overflow-hidden">
+                          <ul className="px-3 py-1 divide-y divide-slate-100 dark:divide-white/[0.06]">
+                            {archivedTasks
+                              .slice(
+                                (archivedPage - 1) * FOCUS_FOLDER_PAGE_SIZE,
+                                archivedPage * FOCUS_FOLDER_PAGE_SIZE
+                              )
+                              .map((task) => {
+                                const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                                return (
+                                  <li
+                                    key={task.id}
+                                    onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                                    title="Click to inspect, restore, or delete archived task"
+                                    className="flex items-center gap-2.5 py-2.5 px-2 -mx-1 rounded-lg hover:bg-slate-100/70 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
+                                  >
+                                    <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                                    <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-[#94A3B8] truncate">
+                                      {task.title}
+                                    </span>
+                                    {recordedSecs > 0 && (
+                                      <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
+                                        {formatHoursMinutes(recordedSecs)}
+                                      </span>
+                                    )}
+                                  </li>
+                                );
+                              })}
+                          </ul>
+                          <PaginationBar
+                            page={archivedPage}
+                            pageSize={FOCUS_FOLDER_PAGE_SIZE}
+                            totalItems={archivedTasks.length}
+                            onPageChange={setArchivedPage}
+                            itemLabel="archived tasks"
+                          />
+                        </div>
                       )}
                     </div>
                   )}

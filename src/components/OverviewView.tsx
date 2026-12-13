@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Search,
   Square,
+  Target,
 } from 'lucide-react';
 import {
   Bar,
@@ -70,6 +71,7 @@ import {
 interface OverviewViewProps {
   selectedProjectId: string | 'all';
   onNavigate: (tab: WorkspaceTab) => void;
+  onFocusProject?: (projectId: string) => void;
   onOpenManualEntry: (entry?: TimeEntry | null) => void;
   onStartTaskTimer: (task: Task) => void;
   onOpenWrapUp: () => void;
@@ -99,6 +101,7 @@ const BILLABLE_OPTIONS: Array<{ value: ReportBillableFilter; label: string }> = 
 export function OverviewView({
   selectedProjectId,
   onNavigate,
+  onFocusProject,
   onOpenManualEntry,
   onStartTaskTimer,
   onOpenWrapUp,
@@ -119,6 +122,7 @@ export function OverviewView({
     pauseTimer,
     resumeTimer,
     stopAndSaveTimer,
+    toggleProjectCompleted,
     setTaskStatus,
     loadSampleWorkspace,
   } = useWorkspace();
@@ -207,6 +211,7 @@ export function OverviewView({
   const [searchQuery, setSearchQuery] = useState('');
   const [sessionViewMode, setSessionViewMode] = useState<'by_todo' | 'instances'>('by_todo');
   const [showAllSessions, setShowAllSessions] = useState(false);
+  const [showAllFocusProjects, setShowAllFocusProjects] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [seeding, setSeeding] = useState(false);
 
@@ -329,7 +334,10 @@ export function OverviewView({
       .filter((t) => {
         if (t.archived || t.status === 'done') return false;
         if (!matchesScope(t.projectId)) return false;
-        if (isAllScope && projectMap.get(t.projectId)?.status === 'archived') return false;
+        if (isAllScope) {
+          const proj = projectMap.get(t.projectId);
+          if (proj?.status === 'archived' || proj?.completed) return false;
+        }
         return true;
       })
       .sort((a, b) => {
@@ -341,24 +349,137 @@ export function OverviewView({
       .slice(0, 6);
   }, [tasks, projectMap, effectiveProjectId, effectiveClientId, clients, isAllScope]);
 
-  const upcomingProjectDeadlines = useMemo(() => {
-    if (!isAllScope) return [];
-    return activeProjects
-      .filter((p) => Boolean(p.deadline) && matchesScope(p.id))
-      .map((p) => ({
-        project: p,
-        meta: getDeadlineMeta(p.deadline, false),
-      }))
-      .filter(
-        (
-          item
-        ): item is {
-          project: (typeof activeProjects)[number];
-          meta: NonNullable<ReturnType<typeof getDeadlineMeta>>;
-        } => item.meta !== null
+  const projectTrackedSecondsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of timeEntries) {
+      if (e.archived) continue;
+      map.set(e.projectId, (map.get(e.projectId) ?? 0) + e.durationSeconds);
+    }
+    if (activeTimer?.projectId) {
+      map.set(
+        activeTimer.projectId,
+        (map.get(activeTimer.projectId) ?? 0) + elapsedSeconds
+      );
+    }
+    return map;
+  }, [timeEntries, activeTimer, elapsedSeconds]);
+
+  const focusSummary = useMemo(() => {
+    if (!isAllScope) {
+      return {
+        items: [],
+        fallbackRunning: [],
+        overdueCount: 0,
+        dueSoonCount: 0,
+        highPriorityCount: 0,
+        runningCount: 0,
+      };
+    }
+
+    const openCountByProject = new Map<string, number>();
+    const highTaskCountByProject = new Map<string, number>();
+    for (const t of tasks) {
+      if (t.archived || t.status === 'done') continue;
+      openCountByProject.set(t.projectId, (openCountByProject.get(t.projectId) ?? 0) + 1);
+      if (t.priority === 'high') {
+        highTaskCountByProject.set(
+          t.projectId,
+          (highTaskCountByProject.get(t.projectId) ?? 0) + 1
+        );
+      }
+    }
+
+    const runningScoped = activeProjects.filter(
+      (p) => !p.completed && !p.isSystemMisc && matchesScope(p.id)
+    );
+
+    let overdueCount = 0;
+    let dueSoonCount = 0;
+    let highPriorityCount = 0;
+
+    const evaluated = runningScoped.map((project) => {
+      const deadlineMeta = getDeadlineMeta(project.deadline, false);
+      const isHighPriority = project.priority === 'high';
+      const openTaskCount = openCountByProject.get(project.id) ?? 0;
+      const highTaskCount = highTaskCountByProject.get(project.id) ?? 0;
+      const trackedSeconds = projectTrackedSecondsMap.get(project.id) ?? 0;
+
+      if (deadlineMeta?.tone === 'overdue') overdueCount += 1;
+      else if (deadlineMeta?.tone === 'soon') dueSoonCount += 1;
+      if (isHighPriority) highPriorityCount += 1;
+
+      let urgencyTier = 5;
+      if (deadlineMeta?.tone === 'overdue') urgencyTier = 0;
+      else if (deadlineMeta?.tone === 'soon') urgencyTier = 1;
+      else if (isHighPriority) urgencyTier = 2;
+      else if (deadlineMeta) urgencyTier = 3;
+      else if (highTaskCount > 0) urgencyTier = 4;
+
+      return {
+        project,
+        deadlineMeta,
+        isHighPriority,
+        openTaskCount,
+        highTaskCount,
+        trackedSeconds,
+        urgencyTier,
+      };
+    });
+
+    const sortFocus = (
+      a: (typeof evaluated)[number],
+      b: (typeof evaluated)[number]
+    ) => {
+      if (a.urgencyTier !== b.urgencyTier) return a.urgencyTier - b.urgencyTier;
+      if (a.deadlineMeta && b.deadlineMeta) {
+        const cmp = a.deadlineMeta.dateKey.localeCompare(b.deadlineMeta.dateKey);
+        if (cmp !== 0) return cmp;
+      } else if (a.deadlineMeta) {
+        return -1;
+      } else if (b.deadlineMeta) {
+        return 1;
+      }
+      if (a.isHighPriority !== b.isHighPriority) {
+        return a.isHighPriority ? -1 : 1;
+      }
+      if (a.highTaskCount !== b.highTaskCount) {
+        return b.highTaskCount - a.highTaskCount;
+      }
+      if (a.openTaskCount !== b.openTaskCount) {
+        return b.openTaskCount - a.openTaskCount;
+      }
+      return a.project.name.localeCompare(b.project.name);
+    };
+
+    const items = evaluated.filter((item) => item.urgencyTier <= 4).sort(sortFocus);
+    const fallbackRunning = evaluated
+      .slice()
+      .sort(
+        (a, b) =>
+          b.openTaskCount - a.openTaskCount ||
+          b.trackedSeconds - a.trackedSeconds ||
+          a.project.name.localeCompare(b.project.name)
       )
-      .sort((a, b) => a.meta.dateKey.localeCompare(b.meta.dateKey));
-  }, [isAllScope, activeProjects, effectiveProjectId, effectiveClientId, projectMap, clients]);
+      .slice(0, 3);
+
+    return {
+      items,
+      fallbackRunning,
+      overdueCount,
+      dueSoonCount,
+      highPriorityCount,
+      runningCount: runningScoped.length,
+    };
+  }, [
+    isAllScope,
+    activeProjects,
+    tasks,
+    projectTrackedSecondsMap,
+    effectiveProjectId,
+    effectiveClientId,
+    projectMap,
+    clients,
+  ]);
 
   const groupedTodoSessions = useMemo(() => {
     const groups = new Map<
@@ -565,7 +686,10 @@ export function OverviewView({
     : groupedTodoSessions.slice(0, 8);
 
   const scopedDeadlineMeta = scopedProject
-    ? getDeadlineMeta(scopedProject.deadline, scopedProject.status === 'archived')
+    ? getDeadlineMeta(
+        scopedProject.deadline,
+        scopedProject.status === 'archived' || Boolean(scopedProject.completed)
+      )
     : null;
 
   return (
@@ -577,7 +701,7 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onInspectItem?.({ kind: 'project', id: scopedProject.id })}
-              title="Click to inspect, edit, archive, or delete project"
+              title="Click to inspect, edit, complete, archive, or delete project"
               className="group flex items-center gap-2.5 min-w-0 text-left"
             >
               <span
@@ -588,6 +712,23 @@ export function OverviewView({
               <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
                 {scopedProject.name}
               </h1>
+              {scopedProject.completed && (
+                <span className="text-[12.5px] font-medium text-emerald-600 dark:text-emerald-400 shrink-0">
+                  Completed
+                </span>
+              )}
+              {scopedProject.status === 'archived' && (
+                <span className="text-[12.5px] font-medium text-amber-600 dark:text-amber-400 shrink-0">
+                  Archived
+                </span>
+              )}
+              {!scopedProject.completed &&
+                scopedProject.status !== 'archived' &&
+                scopedProject.priority === 'high' && (
+                  <span className="text-[12.5px] font-medium text-red-600 dark:text-red-400 shrink-0">
+                    High priority
+                  </span>
+                )}
             </button>
           ) : (
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-[#F1F5F9]">
@@ -927,6 +1068,334 @@ export function OverviewView({
               Stop &amp; Save
             </button>
           </div>
+        </section>
+      )}
+
+      {/* Priority Focus & Upcoming Deadlines Summary (All Projects view) */}
+      {isAllScope && focusSummary.runningCount > 0 && (
+        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden print-break-avoid">
+          <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Target className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
+                  Priority Focus &amp; Upcoming Deadlines
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 tabular-nums">
+                {focusSummary.overdueCount > 0 && (
+                  <>
+                    <span className="text-red-600 dark:text-red-400 font-medium">
+                      {focusSummary.overdueCount} overdue
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                {focusSummary.dueSoonCount > 0 && (
+                  <>
+                    <span className="text-amber-600 dark:text-amber-400 font-medium">
+                      {focusSummary.dueSoonCount} due soon
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                {focusSummary.highPriorityCount > 0 && (
+                  <>
+                    <span className="text-slate-700 dark:text-[#CBD5E1] font-medium">
+                      {focusSummary.highPriorityCount} high priority
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                <span>
+                  {focusSummary.runningCount} running{' '}
+                  {focusSummary.runningCount === 1 ? 'project' : 'projects'}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('projects')}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap shrink-0 no-print"
+            >
+              Manage Projects
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {focusSummary.items.length > 0 ? (
+            <>
+              {/* #1 Focus Project Spotlight */}
+              {(() => {
+                const top = focusSummary.items[0];
+                const topHours = top.trackedSeconds / 3600;
+                const budgetText =
+                  top.project.budgetHours > 0
+                    ? `${topHours.toFixed(1)}h / ${top.project.budgetHours}h`
+                    : `${formatDecimalHours(top.trackedSeconds)} logged`;
+                return (
+                  <div
+                    onClick={() => onInspectItem?.({ kind: 'project', id: top.project.id })}
+                    title="Click to inspect or update priority and deadline"
+                    className="px-6 py-4 bg-slate-50/70 dark:bg-white/[0.025] border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors"
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <span
+                        className="w-2.5 h-2.5 rounded-[2px] shrink-0 mt-1.5"
+                        style={{ backgroundColor: top.project.color }}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-[12px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">
+                            Top Focus
+                          </span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                            ·
+                          </span>
+                          <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+                            {top.project.client || 'Personal'}
+                          </span>
+                        </div>
+                        <p className="text-[15px] font-semibold text-slate-900 dark:text-[#F1F5F9] truncate mt-0.5">
+                          {top.project.name}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1 tabular-nums">
+                          {top.deadlineMeta && (
+                            <span
+                              className={`inline-flex items-center gap-1 font-mono font-medium ${
+                                top.deadlineMeta.tone === 'overdue'
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : top.deadlineMeta.tone === 'soon'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-700 dark:text-[#CBD5E1]'
+                              }`}
+                            >
+                              <Calendar className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Due {top.deadlineMeta.formattedDate} ({top.deadlineMeta.relativeLabel})
+                              </span>
+                            </span>
+                          )}
+                          {top.deadlineMeta && (top.isHighPriority || top.openTaskCount > 0) && (
+                            <span aria-hidden="true">·</span>
+                          )}
+                          {top.isHighPriority && (
+                            <>
+                              <span className="text-red-600 dark:text-red-400 font-medium">
+                                High priority
+                              </span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span>
+                            {top.openTaskCount} open {top.openTaskCount === 1 ? 'task' : 'tasks'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{budgetText}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center gap-2 shrink-0 no-print"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void toggleProjectCompleted(top.project.id, true)}
+                        title="Tick project as successfully completed"
+                        className="h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-300 border border-slate-300 dark:border-slate-700 hover:border-emerald-300 dark:hover:border-emerald-500/40 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Complete</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onFocusProject
+                            ? onFocusProject(top.project.id)
+                            : onNavigate('focus')
+                        }
+                        className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                        <span>Focus Now</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Up Next Priority & Deadline Projects */}
+              {focusSummary.items.length > 1 && (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                  {(showAllFocusProjects
+                    ? focusSummary.items.slice(1)
+                    : focusSummary.items.slice(1, 5)
+                  ).map((item) => (
+                    <div
+                      key={item.project.id}
+                      onClick={() => onInspectItem?.({ kind: 'project', id: item.project.id })}
+                      title="Click to inspect or edit project"
+                      className="px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span
+                          className="w-2 h-2 rounded-[2px] shrink-0"
+                          style={{ backgroundColor: item.project.color }}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
+                              {item.project.name}
+                            </p>
+                            <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+                              · {item.project.client || 'Personal'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5 tabular-nums">
+                            {item.isHighPriority && (
+                              <>
+                                <span className="text-red-600 dark:text-red-400 font-medium">
+                                  High priority
+                                </span>
+                                <span aria-hidden="true">·</span>
+                              </>
+                            )}
+                            <span>
+                              {item.openTaskCount} open {item.openTaskCount === 1 ? 'task' : 'tasks'}
+                            </span>
+                            {item.highTaskCount > 0 && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {item.highTaskCount} urgent
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center gap-3 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {item.deadlineMeta && (
+                          <div className="text-right shrink-0">
+                            <p
+                              className={`text-[12.5px] font-mono tabular-nums font-medium ${
+                                item.deadlineMeta.tone === 'overdue'
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : item.deadlineMeta.tone === 'soon'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-700 dark:text-[#CBD5E1]'
+                              }`}
+                            >
+                              {item.deadlineMeta.formattedDate}
+                            </p>
+                            <p
+                              className={`text-[12px] ${
+                                item.deadlineMeta.tone === 'overdue'
+                                  ? 'text-red-600/80 dark:text-red-400/80'
+                                  : item.deadlineMeta.tone === 'soon'
+                                    ? 'text-amber-600/80 dark:text-amber-400/80'
+                                    : 'text-slate-500 dark:text-[#94A3B8]'
+                              }`}
+                            >
+                              {item.deadlineMeta.relativeLabel}
+                            </p>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void toggleProjectCompleted(item.project.id, true)}
+                          aria-label={`Mark ${item.project.name} complete`}
+                          title="Mark project completed"
+                          className="p-1.5 text-slate-400 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors shrink-0 no-print"
+                        >
+                          <Circle className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onFocusProject
+                              ? onFocusProject(item.project.id)
+                              : onNavigate('focus')
+                          }
+                          className="h-8 px-2.5 inline-flex items-center gap-1 text-[13px] font-medium text-slate-700 dark:text-[#CBD5E1] hover:text-blue-600 dark:hover:text-blue-400 border border-slate-200 dark:border-slate-700 hover:border-blue-300 dark:hover:border-blue-500/40 rounded-md transition-colors whitespace-nowrap shrink-0 no-print"
+                        >
+                          <Play className="w-3 h-3 fill-current shrink-0" />
+                          <span>Focus</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {focusSummary.items.length > 5 && (
+                <div className="px-6 py-2.5 border-t border-slate-100 dark:border-slate-800/80 text-center no-print">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllFocusProjects((v) => !v)}
+                    className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    {showAllFocusProjects
+                      ? 'Show fewer focus projects'
+                      : `Show all ${focusSummary.items.length} priority projects`}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm text-slate-700 dark:text-[#CBD5E1]">
+                  No deadlines or high-priority flags set on your running projects yet.
+                </p>
+                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                  Click any running project below to set a deadline or mark it High Priority so it stays pinned at the top.
+                </p>
+                {focusSummary.fallbackRunning.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                    {focusSummary.fallbackRunning.map((item) => (
+                      <button
+                        key={item.project.id}
+                        type="button"
+                        onClick={() => onInspectItem?.({ kind: 'project', id: item.project.id })}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12.5px] font-medium text-slate-700 dark:text-[#CBD5E1] bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md transition-colors whitespace-nowrap"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-[2px] shrink-0"
+                          style={{ backgroundColor: item.project.color }}
+                          aria-hidden="true"
+                        />
+                        <span>{item.project.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {focusSummary.fallbackRunning[0] && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onFocusProject
+                      ? onFocusProject(focusSummary.fallbackRunning[0].project.id)
+                      : onNavigate('focus')
+                  }
+                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0 no-print"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                  <span>Focus Watch</span>
+                </button>
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -1443,75 +1912,6 @@ export function OverviewView({
               </>
             )}
           </section>
-
-          {/* Upcoming Project Deadlines */}
-          {upcomingProjectDeadlines.length > 0 && (
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-              <div className="px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-slate-400 dark:text-[#94A3B8]" />
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
-                    Project Deadlines
-                  </h2>
-                </div>
-                <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
-                  {upcomingProjectDeadlines.length}
-                </span>
-              </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                {upcomingProjectDeadlines.map(({ project, meta }) => (
-                  <div
-                    key={project.id}
-                    onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
-                    title="Click to inspect project details"
-                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: project.color }}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
-                          {project.name}
-                        </p>
-                        {project.client && (
-                          <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
-                            {project.client}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <p
-                        className={`text-[12.5px] font-mono tabular-nums font-medium ${
-                          meta.tone === 'overdue'
-                            ? 'text-red-600 dark:text-red-400'
-                            : meta.tone === 'soon'
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-slate-700 dark:text-[#F1F5F9]'
-                        }`}
-                      >
-                        {meta.formattedDate}
-                      </p>
-                      <p
-                        className={`text-[12.5px] ${
-                          meta.tone === 'overdue'
-                            ? 'text-red-600/80 dark:text-red-400/80'
-                            : meta.tone === 'soon'
-                              ? 'text-amber-600/80 dark:text-amber-400/80'
-                              : 'text-slate-500 dark:text-[#94A3B8]'
-                        }`}
-                      >
-                        {meta.relativeLabel}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
 
           {/* Priority Tasks */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
