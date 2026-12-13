@@ -13,6 +13,7 @@ export type WorkspaceTab =
   | 'timer'
   | 'projects'
   | 'reports'
+  | 'insights'
   | 'email'
   | 'meetings'
   | 'finance';

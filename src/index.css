@@ -46,6 +46,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.bilingual-insights-copy {
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+
+.bilingual-insights-heading {
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
+}
+
 @media print {
   :root,
   .dark {

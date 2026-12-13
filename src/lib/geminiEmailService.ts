@@ -1351,7 +1351,7 @@ function extractGenerateContentText(data: GeminiGenerateContentResponse | null):
     .trim();
 }
 
-async function callGeminiStructuredJson(params: {
+export async function callGeminiStructuredJson(params: {
   systemInstruction: string;
   input: string;
   responseSchema: Record<string, unknown>;

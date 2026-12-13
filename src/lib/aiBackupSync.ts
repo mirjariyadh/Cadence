@@ -96,6 +96,17 @@ import {
   saveStoredDailyWrapUpDeletedIds,
   saveStoredDailyWrapUps,
 } from './productivityUtils';
+import {
+  getStoredAiInsightDeletedIds,
+  getStoredAiInsightReports,
+  MAX_AI_INSIGHT_REPORTS,
+  notifyAiInsightsUpdated,
+  sanitizeAiInsightDeletedIds,
+  sanitizeAiInsightReportsList,
+  saveStoredAiInsightDeletedIds,
+  saveStoredAiInsightReports,
+  type AiInsightReport,
+} from './aiInsightsService';
 
 export interface SyncedAppPreferences {
   theme: ThemePreference;
@@ -130,6 +141,8 @@ export interface WorkspaceBackupPayload extends WorkspaceStoreData {
   processedAgentIds: string[];
   agentSummaries: AgentInboxSummary[];
   agentSummaryDeletedIds: Record<string, string>;
+  aiInsightReports: AiInsightReport[];
+  aiInsightDeletedIds: Record<string, string>;
   appPreferences: SyncedAppPreferences;
 }
 
@@ -341,6 +354,8 @@ export function buildWorkspaceBackupJson(
     processedAgentIds: getStoredProcessedAgentIds(),
     agentSummaries: getStoredAgentSummaries(),
     agentSummaryDeletedIds: getStoredAgentSummaryDeletedIds(),
+    aiInsightReports: getStoredAiInsightReports(),
+    aiInsightDeletedIds: getStoredAiInsightDeletedIds(),
     appPreferences: getLocalSyncedAppPreferences(),
   };
   return JSON.stringify(payload, null, 2);
@@ -463,6 +478,23 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
     }
   }
 
+  let insightsUpdated = false;
+  if (parsed.aiInsightDeletedIds !== undefined) {
+    const sanitizedDeletedInsights = sanitizeAiInsightDeletedIds(parsed.aiInsightDeletedIds);
+    if (sanitizedDeletedInsights) {
+      saveStoredAiInsightDeletedIds(sanitizedDeletedInsights, { silent: true });
+      insightsUpdated = true;
+    }
+  }
+
+  if (parsed.aiInsightReports !== undefined) {
+    const sanitizedInsights = sanitizeAiInsightReportsList(parsed.aiInsightReports);
+    if (sanitizedInsights) {
+      saveStoredAiInsightReports(sanitizedInsights, { silent: true });
+      insightsUpdated = true;
+    }
+  }
+
   if (parsed.appPreferences !== undefined) {
     const sanitizedPrefs = sanitizeSyncedAppPreferences(parsed.appPreferences);
     if (sanitizedPrefs) {
@@ -481,6 +513,9 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
   }
   if (agentInboxUpdated) {
     notifyAgentInboxUpdated();
+  }
+  if (insightsUpdated) {
+    notifyAiInsightsUpdated();
   }
 }
 
@@ -854,6 +889,52 @@ function mergeAgentSummaries(
   };
 }
 
+function mergeAiInsightReports(
+  local: AiInsightReport[],
+  remote: AiInsightReport[],
+  deletedIds?: Record<string, string>
+): { merged: AiInsightReport[]; pulledChanges: number } {
+  const localMap = new Map(local.map((item) => [item.id, item]));
+  const remoteMap = new Map(remote.map((item) => [item.id, item]));
+  const allIds = new Set<string>([...localMap.keys(), ...remoteMap.keys()]);
+  const merged: AiInsightReport[] = [];
+  let pulledChanges = 0;
+
+  for (const id of allIds) {
+    const loc = localMap.get(id);
+    const rem = remoteMap.get(id);
+    const deletedAt = deletedIds?.[id] || '';
+    const locTs = loc ? loc.updatedAt || loc.generatedAt || '' : '';
+    const remTs = rem ? rem.updatedAt || rem.generatedAt || '' : '';
+    const newestTs = locTs >= remTs ? locTs : remTs;
+
+    if (deletedAt && (!newestTs || deletedAt >= newestTs)) {
+      if (loc) pulledChanges += 1;
+      continue;
+    }
+
+    if (loc && !rem) {
+      merged.push(loc);
+    } else if (!loc && rem) {
+      merged.push(rem);
+      pulledChanges += 1;
+    } else if (loc && rem) {
+      if (remTs > locTs) {
+        merged.push(rem);
+        pulledChanges += 1;
+      } else {
+        merged.push(loc);
+      }
+    }
+  }
+
+  merged.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt));
+  return {
+    merged: merged.slice(0, MAX_AI_INSIGHT_REPORTS),
+    pulledChanges,
+  };
+}
+
 /**
  * Two-way smart merge of AI learning, meeting minutes, BDT finance data, and app preferences
  * during Auto Sync / Sync JSON.
@@ -1063,6 +1144,36 @@ export function mergeAiMemoryFromBackup(
     }
   }
 
+  // Merge saved AI Insight Reports & deletion tombstones
+  let insightsUpdated = false;
+  const localInsightDeleted = getStoredAiInsightDeletedIds();
+  const remoteInsightDeleted =
+    parsed.aiInsightDeletedIds !== undefined
+      ? sanitizeAiInsightDeletedIds(parsed.aiInsightDeletedIds) || {}
+      : {};
+  const mergedInsightDeletedRes = mergeDeletedIdMaps(localInsightDeleted, remoteInsightDeleted);
+  if (mergedInsightDeletedRes.changed) {
+    saveStoredAiInsightDeletedIds(mergedInsightDeletedRes.merged, { silent: true });
+    insightsUpdated = true;
+  }
+
+  if (parsed.aiInsightReports !== undefined) {
+    const remoteInsights = sanitizeAiInsightReportsList(parsed.aiInsightReports);
+    if (remoteInsights) {
+      const localInsights = getStoredAiInsightReports();
+      const { merged, pulledChanges } = mergeAiInsightReports(
+        localInsights,
+        remoteInsights,
+        mergedInsightDeletedRes.merged
+      );
+      if (pulledChanges > 0) {
+        saveStoredAiInsightReports(merged, { silent: true });
+        totalPulled += pulledChanges;
+        insightsUpdated = true;
+      }
+    }
+  }
+
   if (parsed.appPreferences !== undefined) {
     const remotePrefs = sanitizeSyncedAppPreferences(parsed.appPreferences);
     if (remotePrefs) {
@@ -1095,6 +1206,9 @@ export function mergeAiMemoryFromBackup(
   }
   if (agentInboxUpdated) {
     notifyAgentInboxUpdated();
+  }
+  if (insightsUpdated) {
+    notifyAiInsightsUpdated();
   }
 
   return { pulledChanges: totalPulled };

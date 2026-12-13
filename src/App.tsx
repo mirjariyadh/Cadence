@@ -11,6 +11,7 @@ import {
   Mic,
   Monitor,
   MonitorOff,
+  Sparkles,
   Wallet,
   Watch,
   X,
@@ -35,6 +36,9 @@ const ProjectsTasksView = lazy(() =>
 );
 const WeeklyReportView = lazy(() =>
   import('./components/WeeklyReportView').then((m) => ({ default: m.WeeklyReportView }))
+);
+const AiInsightsView = lazy(() =>
+  import('./components/AiInsightsView').then((m) => ({ default: m.AiInsightsView }))
 );
 const EmailReplyView = lazy(() =>
   import('./components/EmailReplyView').then((m) => ({ default: m.EmailReplyView }))
@@ -114,6 +118,7 @@ const TOP_WORKSPACE_TABS: Array<{
   { id: 'timer', label: 'Time Logs', icon: Clock },
   { id: 'projects', label: 'Manage Projects', icon: FolderKanban },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'insights', label: 'AI Insights', icon: Sparkles },
   { id: 'email', label: 'Email Reply', icon: Mail },
   { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
   { id: 'finance', label: 'Finance', icon: Wallet },
@@ -763,6 +768,9 @@ function WorkspaceShell() {
                     )}
                     {activeTab === 'reports' && (
                       <WeeklyReportView selectedProjectId={selectedProjectId} />
+                    )}
+                    {activeTab === 'insights' && (
+                      <AiInsightsView onOpenSettings={() => setSettingsOpen(true)} />
                     )}
                     {activeTab === 'email' && (
                       <EmailReplyView
