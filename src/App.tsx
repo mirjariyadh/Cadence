@@ -3,6 +3,7 @@ import {
   BarChart3,
   Bell,
   Clock,
+  FolderKanban,
   Globe,
   LayoutDashboard,
   Mail,
@@ -103,24 +104,19 @@ import type {
   WorkspaceTab,
 } from './types/models';
 
-const TOP_WORKSPACE_TAB_ROWS: Array<
-  Array<{
-    id: WorkspaceTab;
-    label: string;
-    icon: typeof Watch;
-  }>
-> = [
-  [
-    { id: 'focus', label: 'Focus Watch', icon: Watch },
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'timer', label: 'Time Logs', icon: Clock },
-  ],
-  [
-    { id: 'reports', label: 'Reports', icon: BarChart3 },
-    { id: 'email', label: 'Email Reply', icon: Mail },
-    { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
-    { id: 'finance', label: 'Finance', icon: Wallet },
-  ],
+const TOP_WORKSPACE_TABS: Array<{
+  id: WorkspaceTab;
+  label: string;
+  icon: typeof Watch;
+}> = [
+  { id: 'focus', label: 'Focus Watch', icon: Watch },
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'timer', label: 'Time Logs', icon: Clock },
+  { id: 'projects', label: 'Manage Projects', icon: FolderKanban },
+  { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'email', label: 'Email Reply', icon: Mail },
+  { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
+  { id: 'finance', label: 'Finance', icon: Wallet },
 ];
 
 function WorkspaceShell() {
@@ -316,12 +312,16 @@ function WorkspaceShell() {
       };
     }
     if (autoTrackerStatus.mode === 'tracking_misc') {
+      const miscTarget = autoTrackerStatus.taskTitle
+        ? `Misc › ${autoTrackerStatus.taskTitle}`
+        : 'Misc';
       return {
         dotClass: 'bg-sky-500 animate-pulse',
         badgeClass: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-        label: 'Auto-Tracking: Misc',
-        tooltip:
-          'No active project or keyword detected on screen. Logging active PC time under Misc.',
+        label: `Auto-Tracking: ${miscTarget}`,
+        tooltip: autoTrackerStatus.taskTitle
+          ? `No active project matched. Logging "${autoTrackerStatus.taskTitle}" under Misc (auto-completed & archived weekly).`
+          : 'No active project or keyword detected on screen. Logging active PC time under Misc.',
       };
     }
     if (autoTrackerStatus.mode === 'manual') {
@@ -404,7 +404,7 @@ function WorkspaceShell() {
   return (
     <div
       className={`${
-        hubOpen ? 'h-screen overflow-hidden' : 'min-h-screen'
+        hubOpen ? 'h-screen overflow-hidden' : 'min-h-screen overflow-x-clip'
       } flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-[#F1F5F9] transition-colors`}
     >
       <Sidebar
@@ -421,9 +421,10 @@ function WorkspaceShell() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        {/* Top Workspace Two-Line Navigation Tabs + Right-Pinned Timer & Status */}
-        <header className="sticky top-0 z-30 min-h-[68px] py-2 px-4 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {/* Top Workspace Navigation Tabs (full-width on mobile; single-line-first on desktop, wrapping onto a second line only if space runs out) + Right-Pinned Timer & Status */}
+        <header className="sticky top-0 z-30 min-h-[52px] py-2 px-3 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-3 shrink-0 no-print">
+          {/* Mobile Top Bar (Hamburger + Utility Controls) / Desktop Right Context Indicator */}
+          <div className="flex items-center justify-between gap-2 w-full lg:w-auto lg:order-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -433,198 +434,145 @@ function WorkspaceShell() {
               <Menu className="w-5 h-5" />
             </button>
 
-            <nav
-              className="flex flex-col gap-1 min-w-0"
-              aria-label="Workspace sections"
-            >
-              {TOP_WORKSPACE_TAB_ROWS.map((row, rowIndex) => (
-                <div
-                  key={rowIndex}
-                  className="flex items-center flex-wrap gap-1"
-                >
-                  {row.map((tab) => {
-                    const Icon = tab.icon;
-                    const isActive = !hubOpen && activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => handleSelectWorkspaceTab(tab.id)}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`relative h-7 inline-flex items-center gap-1.5 px-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          isActive
-                            ? 'bg-blue-50 text-slate-900 dark:bg-white/[0.08] dark:text-[#F1F5F9]'
-                            : 'text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
-                        }`}
-                      >
-                        <Icon
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            isActive
-                              ? 'text-blue-600 dark:text-blue-400'
-                              : 'text-slate-400 dark:text-[#94A3B8]'
-                          }`}
-                        />
-                        <span>{tab.label}</span>
-                        {tab.id === 'meetings' && isMeetingListening && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
-                            title="Live Meeting Minutes recording active"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {isActive && (
-                          <span
-                            className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </nav>
-          </div>
-
-          {/* Right Context Indicator: Always-Pinned Live Timer + Inbox Hub + Auto-Display Tracking Status */}
-          <div className="flex flex-col items-end justify-center gap-1 shrink-0 text-[12.5px]">
-            {/* Row 1: Inbox Hub + Meeting Indicator + Auto-Display Tracking */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
-                aria-pressed={hubOpen}
-                title={
-                  hubOpen
-                    ? 'Close Inbox Browser Hub and return to workspace'
-                    : unreadAlertCount > 0
-                      ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
-                      : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
-                }
-                className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-all whitespace-nowrap shrink-0 ${
-                  hubOpen
-                    ? 'border-blue-500/50 bg-blue-600 text-white hover:bg-blue-700'
-                    : unreadAlertCount > 0
-                      ? 'border-blue-500/70 bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200 hover:bg-blue-600/20 dark:hover:bg-blue-500/30 ring-2 ring-blue-500/35 shadow-[0_0_16px_rgba(59,130,246,0.5)]'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
-                }`}
-              >
-                {unreadAlertCount > 0 && !hubOpen && (
-                  <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-85" />
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.95)]" />
-                  </span>
-                )}
-                <Globe
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    hubOpen
-                      ? 'text-white'
-                      : unreadAlertCount > 0
-                        ? 'text-blue-600 dark:text-blue-300'
-                        : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                />
-                <span>Inbox Hub</span>
-                {unreadAlertCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[11px] font-mono font-semibold tabular-nums bg-blue-600 text-white shadow-[0_0_10px_rgba(59,130,246,0.85)] animate-pulse">
-                    {unreadAlertCount}
-                  </span>
-                )}
-              </button>
-              {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
+            {/* Right Context Indicator: Always-Pinned Live Timer + Inbox Hub + Auto-Display Tracking Status */}
+            <div className="flex flex-col items-end justify-center gap-1 min-w-0 shrink-0 text-[12.5px]">
+              {/* Row 1: Inbox Hub + Meeting Indicator + Auto-Display Tracking */}
+              <div className="flex items-center flex-wrap justify-end gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleSelectWorkspaceTab('meetings')}
+                  onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
+                  aria-pressed={hubOpen}
                   title={
-                    isMeetingListening
-                      ? `${
-                          (autoStartedMeeting || detectedMeeting)?.platformLabel || 'Meeting Minutes'
-                        } live transcription active — click to open Meeting Minutes`
-                      : 'Generating Meeting Minutes...'
+                    hubOpen
+                      ? 'Close Inbox Browser Hub and return to workspace'
+                      : unreadAlertCount > 0
+                        ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
+                        : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
                   }
-                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 text-[12.5px] font-medium text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors whitespace-nowrap shrink-0"
+                  className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-all whitespace-nowrap shrink-0 ${
+                    hubOpen
+                      ? 'border-blue-500/50 bg-blue-600 text-white hover:bg-blue-700'
+                      : unreadAlertCount > 0
+                        ? 'border-blue-500/70 bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200 hover:bg-blue-600/20 dark:hover:bg-blue-500/30 ring-2 ring-blue-500/35 shadow-[0_0_16px_rgba(59,130,246,0.5)]'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                  }`}
                 >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {isMeetingListening
-                      ? `${
-                          (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
-                            ? 'Teams'
-                            : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
-                              ? 'Zoom'
-                              : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
-                                ? 'Meet'
-                                : 'Meeting'
-                        } · ${formatTimerClock(meetingElapsedSeconds)}`
-                      : 'Summarizing...'}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => handleSelectWorkspaceTab('focus')}
-                title={autoStatusMeta.tooltip}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[190px] sm:max-w-[240px] xl:max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{autoStatusMeta.label}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void toggleAutoDisplayTracking()}
-                aria-pressed={autoDisplayEnabled}
-                title={
-                  autoDisplayEnabled
-                    ? 'Auto-Display Tracking is ON (30s switch buffer, 1m idle guard). Click to turn OFF for manual timer control.'
-                    : 'Auto-Display Tracking is OFF. Click to turn ON automatic screen window tracking.'
-                }
-                className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  autoDisplayEnabled
-                    ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
-                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {autoDisplayEnabled ? (
-                  <Monitor className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <MonitorOff className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="hidden lg:inline">
-                  {autoDisplayEnabled ? 'Auto: ON' : 'Auto: OFF'}
-                </span>
-              </button>
-
-              {activeTimer && (hubOpen || activeTab !== 'focus') && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectWorkspaceTab('focus')}
-                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-blue-500/35 bg-blue-500/10 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0"
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      activeTimer.isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'
+                  {unreadAlertCount > 0 && !hubOpen && (
+                    <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-85" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.95)]" />
+                    </span>
+                  )}
+                  <Globe
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      hubOpen
+                        ? 'text-white'
+                        : unreadAlertCount > 0
+                          ? 'text-blue-600 dark:text-blue-300'
+                          : 'text-slate-500 dark:text-slate-400'
                     }`}
-                    aria-hidden="true"
                   />
-                  {formatTimerClock(elapsedSeconds)}
-                  {activeTimer.autoPausedIdle && (
-                    <span className="text-[12.5px] font-sans font-medium text-amber-500">
-                      · Idle
+                  <span>Inbox Hub</span>
+                  {unreadAlertCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full text-[11px] font-mono font-semibold tabular-nums bg-blue-600 text-white shadow-[0_0_10px_rgba(59,130,246,0.85)] animate-pulse">
+                      {unreadAlertCount}
                     </span>
                   )}
                 </button>
-              )}
-            </div>
+                {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkspaceTab('meetings')}
+                    title={
+                      isMeetingListening
+                        ? `${
+                            (autoStartedMeeting || detectedMeeting)?.platformLabel || 'Meeting Minutes'
+                          } live transcription active — click to open Meeting Minutes`
+                        : 'Generating Meeting Minutes...'
+                    }
+                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 text-[12.5px] font-medium text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {isMeetingListening
+                        ? `${
+                            (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
+                              ? 'Teams'
+                              : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
+                                ? 'Zoom'
+                                : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
+                                  ? 'Meet'
+                                  : 'Meeting'
+                          } · ${formatTimerClock(meetingElapsedSeconds)}`
+                        : 'Summarizing...'}
+                    </span>
+                  </button>
+                )}
 
-            {/* Row 2: Selected Project/Client + Client Local Time + Live Power Telemetry */}
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkspaceTab('focus')}
+                  title={autoStatusMeta.tooltip}
+                  className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[190px] sm:max-w-[240px] xl:max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{autoStatusMeta.label}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void toggleAutoDisplayTracking()}
+                  aria-pressed={autoDisplayEnabled}
+                  title={
+                    autoDisplayEnabled
+                      ? 'Auto-Display Tracking is ON (30s switch buffer, 1m idle guard). Click to turn OFF for manual timer control.'
+                      : 'Auto-Display Tracking is OFF. Click to turn ON automatic screen window tracking.'
+                  }
+                  className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    autoDisplayEnabled
+                      ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {autoDisplayEnabled ? (
+                    <Monitor className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <MonitorOff className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="hidden lg:inline">
+                    {autoDisplayEnabled ? 'Auto: ON' : 'Auto: OFF'}
+                  </span>
+                </button>
+
+                {activeTimer && (hubOpen || activeTab !== 'focus') && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkspaceTab('focus')}
+                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-blue-500/35 bg-blue-500/10 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0"
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        activeTimer.isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {formatTimerClock(elapsedSeconds)}
+                    {activeTimer.autoPausedIdle && (
+                      <span className="text-[12.5px] font-sans font-medium text-amber-500">
+                        · Idle
+                      </span>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {/* Row 2: Selected Project/Client + Client Local Time + Live Power Telemetry */}
             <div className="hidden sm:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[440px] h-7">
               {selectedProject ? (
                 <button
@@ -701,7 +649,54 @@ function WorkspaceShell() {
                 </button>
               )}
             </div>
+            </div>
           </div>
+
+          {/* Workspace Navigation Tabs: full-width clean wrap on mobile; single-line-first on desktop */}
+          <nav
+            className="flex items-center flex-wrap gap-1 w-full lg:w-auto lg:flex-1 lg:order-1 min-w-0 pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] lg:pt-0 lg:border-t-0"
+            aria-label="Workspace sections"
+          >
+            {TOP_WORKSPACE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = !hubOpen && activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectWorkspaceTab(tab.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative h-7 inline-flex items-center gap-1.5 px-2 sm:px-2.5 rounded-md text-[12.5px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-blue-50 text-slate-900 dark:bg-white/[0.08] dark:text-[#F1F5F9]'
+                      : 'text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                  }`}
+                >
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isActive
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-slate-400 dark:text-[#94A3B8]'
+                    }`}
+                  />
+                  <span>{tab.label}</span>
+                  {tab.id === 'meetings' && isMeetingListening && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                      title="Live Meeting Minutes recording active"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {isActive && (
+                    <span
+                      className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </header>
 
         {/* Main Viewport */}
@@ -732,7 +727,7 @@ function WorkspaceShell() {
               )}
 
               {activeTab !== 'focus' && (
-                <div className="max-w-[1160px] w-full mx-auto px-5 sm:px-8 lg:px-10 py-6 lg:py-8 pb-24">
+                <div className="max-w-[1160px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
                   <Suspense fallback={<ViewLoadingFallback />}>
                     {activeTab === 'overview' && (
                       <OverviewView

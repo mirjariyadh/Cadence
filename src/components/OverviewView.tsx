@@ -762,7 +762,7 @@ export function OverviewView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {scopedWeeklyCap && (
             <div
               className="inline-flex items-center gap-2 h-9 px-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
@@ -878,13 +878,13 @@ export function OverviewView({
       </section>
 
       {/* Clean Filter Bar: Date Range, Billable/Non-Billable Toggle, Client/Project, Category & Search */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3.5 no-print">
-        <div className="flex flex-wrap items-center gap-3">
+      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-3.5 no-print">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
           {/* Date Range Select */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
             <label
               htmlFor="overview-period-select"
-              className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8] whitespace-nowrap"
+              className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8] whitespace-nowrap shrink-0"
             >
               Date Range
             </label>
@@ -892,7 +892,7 @@ export function OverviewView({
               id="overview-period-select"
               value={periodMode}
               onChange={(e) => setPeriodMode(e.target.value as ReportPeriodMode)}
-              className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+              className="flex-1 sm:flex-none min-w-0 max-w-full h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
             >
               {PERIOD_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -904,13 +904,13 @@ export function OverviewView({
 
           {/* Custom Date Inputs */}
           {periodMode === 'custom' && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <input
                 type="date"
                 aria-label="Start date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="h-9 px-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+                className="flex-1 sm:flex-none min-w-0 h-9 px-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
               />
               <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">to</span>
               <input
@@ -918,7 +918,7 @@ export function OverviewView({
                 aria-label="End date"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="h-9 px-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+                className="flex-1 sm:flex-none min-w-0 h-9 px-2.5 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
               />
             </div>
           )}
@@ -927,7 +927,7 @@ export function OverviewView({
           <div
             role="group"
             aria-label="Filter by billing type"
-            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+            className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-w-full"
           >
             {BILLABLE_OPTIONS.map((opt) => {
               const active = billableFilter === opt.value;
@@ -937,7 +937,7 @@ export function OverviewView({
                   type="button"
                   onClick={() => setBillableFilter(opt.value)}
                   aria-pressed={active}
-                  className={`h-8 px-3 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`h-8 px-2.5 sm:px-3 text-[13px] sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                     active
                       ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] shadow-xs'
                       : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
@@ -956,7 +956,7 @@ export function OverviewView({
                 aria-label="Filter by client"
                 value={clientFilter}
                 onChange={(e) => setClientFilter(e.target.value)}
-                className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 max-w-[190px]"
+                className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[190px] h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
               >
                 <option value="all">All Clients ({activeClients.length})</option>
                 {activeClients.map((c) => (
@@ -970,7 +970,7 @@ export function OverviewView({
                 aria-label="Filter by project"
                 value={projectFilter}
                 onChange={(e) => setProjectFilter(e.target.value)}
-                className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 max-w-[210px]"
+                className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[210px] h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
               >
                 <option value="all">All Projects ({availableFilterProjects.length})</option>
                 {availableFilterProjects.map((p) => (
@@ -988,7 +988,7 @@ export function OverviewView({
             aria-label="Filter by work category"
             value={workTypeFilter}
             onChange={(e) => setWorkTypeFilter(e.target.value as 'all' | WorkType)}
-            className="h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+            className="w-full sm:w-auto min-w-0 max-w-full h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
           >
             <option value="all">All Categories</option>
             {(Object.keys(WORK_TYPE_META) as WorkType[]).map((wt) => (
@@ -999,7 +999,7 @@ export function OverviewView({
           </select>
 
           {/* Compact Search */}
-          <div className="relative flex-1 min-w-[160px] max-w-[240px]">
+          <div className="relative w-full sm:flex-1 sm:min-w-[160px] sm:max-w-[240px]">
             <Search className="w-3.5 h-3.5 text-slate-400 dark:text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -1047,7 +1047,7 @@ export function OverviewView({
               {activeTimer.description || 'Focused working session'}
             </p>
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-[#F1F5F9] pr-1">
               {formatTimerClock(elapsedSeconds)}
             </span>
@@ -1074,7 +1074,7 @@ export function OverviewView({
       {/* Priority Focus & Upcoming Deadlines Summary (All Projects view) */}
       {isAllScope && focusSummary.runningCount > 0 && (
         <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden print-break-avoid">
-          <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <Target className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -1138,7 +1138,7 @@ export function OverviewView({
                   <div
                     onClick={() => onInspectItem?.({ kind: 'project', id: top.project.id })}
                     title="Click to inspect or update priority and deadline"
-                    className="px-6 py-4 bg-slate-50/70 dark:bg-white/[0.025] border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors"
+                    className="px-4 sm:px-6 py-4 bg-slate-50/70 dark:bg-white/[0.025] border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors"
                   >
                     <div className="flex items-start gap-3 min-w-0 flex-1">
                       <span
@@ -1199,7 +1199,7 @@ export function OverviewView({
                     </div>
 
                     <div
-                      className="flex items-center gap-2 shrink-0 no-print"
+                      className="flex flex-wrap items-center gap-2 no-print"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -1239,7 +1239,7 @@ export function OverviewView({
                       key={item.project.id}
                       onClick={() => onInspectItem?.({ kind: 'project', id: item.project.id })}
                       title="Click to inspect or edit project"
-                      className="px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                      className="px-4 sm:px-6 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <span
@@ -1480,9 +1480,9 @@ export function OverviewView({
       {/* Main 2-Column Overview Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Hours Chart + Project Breakdown Table */}
-        <div className="lg:col-span-7 space-y-6">
+        <div className="lg:col-span-7 min-w-0 space-y-6">
           {/* Hours Chart */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 print-break-avoid">
+          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6 print-break-avoid">
             <div className="flex items-center justify-between gap-4 mb-5">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
@@ -1595,8 +1595,8 @@ export function OverviewView({
 
           {/* Project Breakdown Table (Billable vs Non-Billable vs Value) */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden print-break-avoid">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <div>
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+              <div className="min-w-0">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
                   Hours by Project
                 </h2>
@@ -1604,7 +1604,7 @@ export function OverviewView({
                   Billable vs non-billable split for the selected range
                 </p>
               </div>
-              <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
+              <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
                 {report.projectAllocations.length}{' '}
                 {report.projectAllocations.length === 1 ? 'project' : 'projects'}
               </span>
@@ -1615,15 +1615,15 @@ export function OverviewView({
                 No project hours match these filters. Try widening the date range or switching Billing to All.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto max-w-full">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
-                      <th className="py-3 px-6">Project</th>
-                      <th className="py-3 px-3 text-right">Billable</th>
-                      <th className="py-3 px-3 text-right">Non-Billable</th>
-                      <th className="py-3 px-3 text-right">Total</th>
-                      <th className="py-3 px-6 text-right">Value</th>
+                      <th className="py-3 px-4 sm:px-6">Project</th>
+                      <th className="py-3 px-2.5 sm:px-3 text-right">Billable</th>
+                      <th className="py-3 px-2.5 sm:px-3 text-right">Non-Billable</th>
+                      <th className="py-3 px-2.5 sm:px-3 text-right">Total</th>
+                      <th className="py-3 px-4 sm:px-6 text-right">Value</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
@@ -1693,12 +1693,12 @@ export function OverviewView({
         </div>
 
         {/* Right: Matching Sessions + Deadlines + Priority Tasks */}
-        <div className="lg:col-span-5 space-y-6">
+        <div className="lg:col-span-5 min-w-0 space-y-6">
           {/* Matching Sessions */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
                   <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
                     Logged Sessions
                   </h2>
@@ -1730,13 +1730,13 @@ export function OverviewView({
               <div
                 role="group"
                 aria-label="Logged sessions view mode"
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 no-print"
+                className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 max-w-full no-print"
               >
                 <button
                   type="button"
                   onClick={() => setSessionViewMode('by_todo')}
                   aria-pressed={sessionViewMode === 'by_todo'}
-                  className={`h-8 px-3 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`h-8 px-2.5 sm:px-3 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
                     sessionViewMode === 'by_todo'
                       ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] shadow-xs'
                       : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
@@ -1748,7 +1748,7 @@ export function OverviewView({
                   type="button"
                   onClick={() => setSessionViewMode('instances')}
                   aria-pressed={sessionViewMode === 'instances'}
-                  className={`h-8 px-3 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`h-8 px-2.5 sm:px-3 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
                     sessionViewMode === 'instances'
                       ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] shadow-xs'
                       : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
@@ -1789,7 +1789,7 @@ export function OverviewView({
                             ? 'Click to inspect to-do details'
                             : 'Click to inspect latest session details'
                         }
-                        className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
@@ -1859,7 +1859,7 @@ export function OverviewView({
                         key={entry.id}
                         onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
                         title="Click to inspect, edit, archive, or delete session"
-                        className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                        className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                       >
                         <div className="min-w-0">
                           <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9] truncate">
@@ -1915,8 +1915,8 @@ export function OverviewView({
 
           {/* Priority Tasks */}
           <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <div>
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 sm:gap-4">
+              <div className="min-w-0">
                 <h2 className="text-base font-semibold text-slate-900 dark:text-[#F1F5F9]">
                   Open Priority Tasks
                 </h2>

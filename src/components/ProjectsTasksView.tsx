@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Briefcase,
@@ -10,6 +10,7 @@ import {
   Filter,
   Folder,
   FolderOpen,
+  GripVertical,
   Info,
   Play,
   Plus,
@@ -74,10 +75,13 @@ export function ProjectsTasksView({
     timeEntries,
     activeTimer,
     createClient,
+    reorderClients,
     createProject,
+    reorderProjects,
     toggleProjectStatus,
     toggleProjectCompleted,
     createTask,
+    reorderTasks,
     setTaskStatus,
   } = useWorkspace();
 
@@ -98,6 +102,53 @@ export function ProjectsTasksView({
   const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
   const [addingClient, setAddingClient] = useState(false);
   const [newClientName, setNewClientName] = useState('');
+
+  // Drag-and-drop reordering state (clients, projects, and tasks)
+  const [draggedClientId, setDraggedClientId] = useState<string | null>(null);
+  const [clientDropTarget, setClientDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [draggedProject, setDraggedProject] = useState<{
+    id: string;
+    categoryId: string;
+    completed: boolean;
+  } | null>(null);
+  const [projectDropTarget, setProjectDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [taskDropTarget, setTaskDropTarget] = useState<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const justDraggedRef = useRef(false);
+
+  const markDragFinished = () => {
+    justDraggedRef.current = true;
+    window.setTimeout(() => {
+      justDraggedRef.current = false;
+    }, 120);
+  };
+
+  const computeReorderedIds = (
+    ids: string[],
+    sourceId: string,
+    targetId: string,
+    position: 'before' | 'after'
+  ): string[] | null => {
+    if (sourceId === targetId) return null;
+    const fromIdx = ids.indexOf(sourceId);
+    if (fromIdx === -1 || !ids.includes(targetId)) return null;
+    const next = [...ids];
+    next.splice(fromIdx, 1);
+    const updatedTargetIdx = next.indexOf(targetId);
+    const insertAt = position === 'before' ? updatedTargetIdx : updatedTargetIdx + 1;
+    next.splice(insertAt, 0, sourceId);
+    if (next.every((id, idx) => id === ids[idx])) return null;
+    return next;
+  };
 
   // Quick-add task inline state
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
@@ -281,6 +332,52 @@ export function ProjectsTasksView({
 
     return categories;
   }, [activeClients, visibleProjects, secondsByProject]);
+
+  const managedClientIds = useMemo(
+    () => activeClients.map((c) => c.id),
+    [activeClients]
+  );
+
+  const handleDropClient = async (targetClientId: string, position: 'before' | 'after') => {
+    const sourceId = draggedClientId;
+    setDraggedClientId(null);
+    setClientDropTarget(null);
+    if (!sourceId) return;
+    const nextIds = computeReorderedIds(managedClientIds, sourceId, targetClientId, position);
+    if (nextIds) {
+      await reorderClients(nextIds);
+    }
+  };
+
+  const handleDropProject = async (
+    categoryProjectIds: string[],
+    targetProjectId: string,
+    position: 'before' | 'after'
+  ) => {
+    const source = draggedProject;
+    setDraggedProject(null);
+    setProjectDropTarget(null);
+    if (!source) return;
+    const nextIds = computeReorderedIds(categoryProjectIds, source.id, targetProjectId, position);
+    if (nextIds) {
+      await reorderProjects(nextIds);
+    }
+  };
+
+  const handleDropTask = async (
+    taskIds: string[],
+    targetTaskId: string,
+    position: 'before' | 'after'
+  ) => {
+    const sourceId = draggedTaskId;
+    setDraggedTaskId(null);
+    setTaskDropTarget(null);
+    if (!sourceId) return;
+    const nextIds = computeReorderedIds(taskIds, sourceId, targetTaskId, position);
+    if (nextIds) {
+      await reorderTasks(nextIds);
+    }
+  };
 
   // Map each project to its resolved client category ID
   const projectClientCategoryMap = useMemo(() => {
@@ -474,6 +571,16 @@ export function ProjectsTasksView({
         return true;
       })
       .sort((a, b) => {
+        const aDone = a.status === 'done' ? 1 : 0;
+        const bDone = b.status === 'done' ? 1 : 0;
+        if (aDone !== bDone) return aDone - bDone;
+
+        const aOrder =
+          typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
+        const bOrder =
+          typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
+        if (aOrder !== bOrder) return aOrder - bOrder;
+
         if (statusRank[a.status] !== statusRank[b.status]) {
           return statusRank[a.status] - statusRank[b.status];
         }
@@ -523,20 +630,20 @@ export function ProjectsTasksView({
       {/* Clients & Nested Project Lists Section */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
               Clients &amp; Projects
             </h2>
             <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Organized by client category. Click any client or project to filter work tasks below.
+              Organized by client category. Drag clients or projects up/down to reorder, or click to filter work tasks below.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 max-w-full">
             {activeProjects.length > 0 && (
               <div
                 role="group"
                 aria-label="Filter projects by completion state"
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                className="inline-flex flex-wrap items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-w-full"
               >
                 {(
                   [
@@ -552,7 +659,7 @@ export function ProjectsTasksView({
                       type="button"
                       onClick={() => setProjectCompletionFilter(opt.id)}
                       aria-pressed={active}
-                      className={`h-8 px-2.5 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap font-mono tabular-nums ${
+                      className={`h-8 px-2 sm:px-2.5 text-[12.5px] sm:text-[13px] font-medium rounded-md transition-colors whitespace-nowrap font-mono tabular-nums ${
                         active
                           ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -655,19 +762,96 @@ export function ProjectsTasksView({
               const isCollapsed = Boolean(collapsedClients[category.id]);
               const isClientSelected =
                 selectedClientFilter === category.id && selectedProjectFilter === 'all';
+              const canReorderClient = !category.isUnassigned && managedClientIds.length > 1;
+              const isDraggingClient = draggedClientId === category.id;
+              const clientDropPos =
+                clientDropTarget?.id === category.id ? clientDropTarget.position : null;
+
+              const fullCategoryActiveProjectIds = activeProjects
+                .filter((p) => projectClientCategoryMap.get(p.id) === category.id)
+                .map((p) => p.id);
+              const runningInCategoryCount = category.projects.filter((p) => !p.completed).length;
+              const completedInCategoryCount = category.projects.filter((p) => Boolean(p.completed)).length;
 
               return (
                 <div
                   key={category.id}
-                  className={`bg-white dark:bg-slate-900 rounded-xl border overflow-hidden transition-colors ${
+                  onDragOver={(e) => {
+                    if (!canReorderClient || !draggedClientId || draggedClientId === category.id) {
+                      return;
+                    }
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const position: 'before' | 'after' =
+                      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                    setClientDropTarget((prev) =>
+                      prev?.id === category.id && prev.position === position
+                        ? prev
+                        : { id: category.id, position }
+                    );
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setClientDropTarget((prev) => (prev?.id === category.id ? null : prev));
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!canReorderClient || !draggedClientId) return;
+                    e.preventDefault();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const position: 'before' | 'after' =
+                      e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                    markDragFinished();
+                    void handleDropClient(category.id, position);
+                  }}
+                  className={`relative bg-white dark:bg-slate-900 rounded-xl border transition-all ${
+                    isDraggingClient ? 'opacity-45' : ''
+                  } ${
                     isClientSelected
                       ? 'border-blue-600 dark:border-blue-500 ring-1 ring-blue-600/20 dark:ring-blue-500/30'
                       : 'border-slate-200 dark:border-slate-800'
                   }`}
                 >
+                  {clientDropPos === 'before' && (
+                    <div
+                      className="pointer-events-none absolute -top-1.5 left-3 right-3 h-1 rounded-full bg-blue-500 z-20"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {clientDropPos === 'after' && (
+                    <div
+                      className="pointer-events-none absolute -bottom-1.5 left-3 right-3 h-1 rounded-full bg-blue-500 z-20"
+                      aria-hidden="true"
+                    />
+                  )}
                   {/* Client Category Header */}
-                  <div className="px-5 py-3.5 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    draggable={canReorderClient}
+                    onDragStart={(e) => {
+                      if (!canReorderClient) return;
+                      setDraggedClientId(category.id);
+                      setClientDropTarget(null);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', category.id);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedClientId(null);
+                      setClientDropTarget(null);
+                      markDragFinished();
+                    }}
+                    title={canReorderClient ? 'Drag up or down to reorder client' : undefined}
+                    className={`px-3.5 sm:px-5 py-3 sm:py-3.5 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 rounded-t-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 ${
+                      canReorderClient ? 'cursor-grab active:cursor-grabbing' : ''
+                    } ${isCollapsed ? 'rounded-b-xl border-b-0' : ''}`}
+                  >
+                    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 w-full sm:w-auto sm:flex-1">
+                      {canReorderClient && (
+                        <GripVertical
+                          className="w-4 h-4 text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 shrink-0 transition-colors"
+                          aria-hidden="true"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => toggleClientCollapse(category.id)}
@@ -685,15 +869,18 @@ export function ProjectsTasksView({
 
                       <button
                         type="button"
-                        onClick={() =>
-                          !category.isUnassigned
-                            ? onInspectItem?.({ kind: 'client', id: category.id })
-                            : handleSelectClientCategory(category.id)
-                        }
+                        onClick={() => {
+                          if (justDraggedRef.current) return;
+                          if (!category.isUnassigned) {
+                            onInspectItem?.({ kind: 'client', id: category.id });
+                          } else {
+                            handleSelectClientCategory(category.id);
+                          }
+                        }}
                         title={!category.isUnassigned ? 'Click to inspect, edit, archive, or delete client' : undefined}
-                        className="text-left min-w-0 group flex items-baseline gap-2.5"
+                        className="text-left min-w-0 flex-1 group flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
                       >
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
+                        <h3 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9] group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors break-words">
                           {category.name}
                         </h3>
                         <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
@@ -703,7 +890,7 @@ export function ProjectsTasksView({
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto sm:shrink-0">
                       <div className="hidden sm:flex items-center gap-3 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1] pr-2 border-r border-slate-200 dark:border-slate-700">
                         <span>{formatDecimalHours(category.totalSeconds)}</span>
                         {category.totalValue > 0 && (
@@ -713,7 +900,7 @@ export function ProjectsTasksView({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleSelectClientCategory(category.id)}
@@ -758,7 +945,7 @@ export function ProjectsTasksView({
                   {/* Project List inside Client Category */}
                   {!isCollapsed && (
                     category.projects.length === 0 ? (
-                      <div className="px-6 py-5 flex items-center justify-between gap-3 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                      <div className="px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
                         <span>No projects under {category.name} yet.</span>
                         {!category.isUnassigned && (
                           <button
@@ -772,7 +959,7 @@ export function ProjectsTasksView({
                         )}
                       </div>
                     ) : (
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800/80 rounded-b-xl overflow-hidden">
                         {category.projects.map((project) => {
                           const loggedSeconds = secondsByProject.get(project.id) ?? 0;
                           const loggedHours = loggedSeconds / 3600;
@@ -788,20 +975,115 @@ export function ProjectsTasksView({
                           const isSelected = selectedProjectFilter === project.id;
                           const isCompleted = Boolean(project.completed);
                           const deadlineMeta = getDeadlineMeta(project.deadline, isCompleted);
+                          const canReorderProject = isCompleted
+                            ? completedInCategoryCount > 1
+                            : runningInCategoryCount > 1;
+                          const isDraggingThisProject = draggedProject?.id === project.id;
+                          const canAcceptProjectDrop =
+                            canReorderProject &&
+                            Boolean(draggedProject) &&
+                            draggedProject!.id !== project.id &&
+                            draggedProject!.categoryId === category.id &&
+                            draggedProject!.completed === isCompleted;
+                          const projectDropPos =
+                            projectDropTarget?.id === project.id ? projectDropTarget.position : null;
 
                           return (
                             <div
                               key={project.id}
-                              onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
-                              title="Click to inspect, edit, complete, archive, or delete project"
-                              className={`px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 cursor-pointer transition-colors ${
+                              draggable={canReorderProject}
+                              onDragStart={(e) => {
+                                if (!canReorderProject) return;
+                                e.stopPropagation();
+                                setDraggedProject({
+                                  id: project.id,
+                                  categoryId: category.id,
+                                  completed: isCompleted,
+                                });
+                                setProjectDropTarget(null);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', project.id);
+                              }}
+                              onDragOver={(e) => {
+                                if (!canAcceptProjectDrop) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                e.dataTransfer.dropEffect = 'move';
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const position: 'before' | 'after' =
+                                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                setProjectDropTarget((prev) =>
+                                  prev?.id === project.id && prev.position === position
+                                    ? prev
+                                    : { id: project.id, position }
+                                );
+                              }}
+                              onDragLeave={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                  setProjectDropTarget((prev) =>
+                                    prev?.id === project.id ? null : prev
+                                  );
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!canAcceptProjectDrop) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const position: 'before' | 'after' =
+                                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                markDragFinished();
+                                void handleDropProject(
+                                  fullCategoryActiveProjectIds,
+                                  project.id,
+                                  position
+                                );
+                              }}
+                              onDragEnd={(e) => {
+                                e.stopPropagation();
+                                setDraggedProject(null);
+                                setProjectDropTarget(null);
+                                markDragFinished();
+                              }}
+                              onClick={() => {
+                                if (justDraggedRef.current) return;
+                                onInspectItem?.({ kind: 'project', id: project.id });
+                              }}
+                              title={
+                                canReorderProject
+                                  ? 'Drag up or down to reorder · Click to inspect, edit, complete, archive, or delete'
+                                  : 'Click to inspect, edit, complete, archive, or delete project'
+                              }
+                              className={`group relative px-3.5 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4 transition-all ${
+                                canReorderProject
+                                  ? 'cursor-grab active:cursor-grabbing'
+                                  : 'cursor-pointer'
+                              } ${isDraggingThisProject ? 'opacity-40' : ''} ${
                                 isSelected
                                   ? 'bg-blue-50/70 dark:bg-blue-950/35'
                                   : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
                               }`}
                             >
-                              {/* Left: Complete tick, Project Name, Status, Priority & Open Tasks */}
-                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                              {projectDropPos === 'before' && (
+                                <div
+                                  className="pointer-events-none absolute top-0 left-4 right-4 h-0.5 rounded-full bg-blue-500 z-10"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {projectDropPos === 'after' && (
+                                <div
+                                  className="pointer-events-none absolute bottom-0 left-4 right-4 h-0.5 rounded-full bg-blue-500 z-10"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {/* Left: Drag Handle, Complete tick, Project Name, Status, Priority & Open Tasks */}
+                              <div className="flex items-start gap-2.5 min-w-0 w-full lg:w-auto lg:flex-1">
+                                {canReorderProject && (
+                                  <GripVertical
+                                    className="w-4 h-4 mt-0.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                                    aria-hidden="true"
+                                  />
+                                )}
                                 {!project.isSystemMisc ? (
                                   <button
                                     type="button"
@@ -844,7 +1126,7 @@ export function ProjectsTasksView({
                                 <div className="min-w-0 flex-1">
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                     <h4
-                                      className={`text-sm font-semibold truncate ${
+                                      className={`text-sm font-semibold break-words max-w-full ${
                                         isCompleted
                                           ? 'text-slate-500 dark:text-slate-400 line-through decoration-slate-400/60'
                                           : 'text-slate-900 dark:text-[#F1F5F9]'
@@ -919,30 +1201,30 @@ export function ProjectsTasksView({
                               </div>
 
                               {/* Middle: Project Economics (Value / Rate / Hours Tracked) */}
-                              <div className="grid grid-cols-3 gap-4 sm:gap-6 pl-5 lg:pl-0 shrink-0 text-[12.5px]">
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 sm:gap-6 pl-0 sm:pl-5 lg:pl-0 lg:shrink-0 w-full lg:w-auto text-[12.5px]">
                                 {project.billingType === 'fixed' ? (
                                   <>
-                                    <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                    <div className="min-w-0">
+                                      <p className="text-[12px] sm:text-[12.5px] leading-snug text-slate-500 dark:text-[#94A3B8]">
                                         Project Value
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5 break-words">
                                         {formatCurrency(project.fixedAmount)}
                                       </p>
                                     </div>
-                                    <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                    <div className="min-w-0">
+                                      <p className="text-[12px] sm:text-[12.5px] leading-snug text-slate-500 dark:text-[#94A3B8]">
                                         Hours Tracked
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5 break-words">
                                         {formatDecimalHours(loggedSeconds)}
                                       </p>
                                     </div>
-                                    <div className="text-right">
-                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                    <div className="min-w-0 col-span-2 sm:col-span-1 sm:text-right">
+                                      <p className="text-[12px] sm:text-[12.5px] leading-snug text-slate-500 dark:text-[#94A3B8]">
                                         Effective Rate
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 break-words">
                                         {loggedHours > 0
                                           ? `${formatCurrency(project.fixedAmount / loggedHours, 2)}/h`
                                           : '—'}
@@ -951,29 +1233,29 @@ export function ProjectsTasksView({
                                   </>
                                 ) : (
                                   <>
-                                    <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                    <div className="min-w-0">
+                                      <p className="text-[12px] sm:text-[12.5px] leading-snug text-slate-500 dark:text-[#94A3B8]">
                                         Hourly Rate
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5 break-words">
                                         {project.hourlyRate > 0
                                           ? `${formatCurrency(project.hourlyRate)}/h`
                                           : 'Non-billable'}
                                       </p>
                                     </div>
-                                    <div>
-                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                    <div className="min-w-0">
+                                      <p className="text-[12px] sm:text-[12.5px] leading-snug text-slate-500 dark:text-[#94A3B8]">
                                         Hours Tracked
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-slate-900 dark:text-[#F1F5F9] mt-0.5 break-words">
                                         {formatDecimalHours(loggedSeconds)}
                                       </p>
                                     </div>
-                                    <div className="text-right">
-                                      <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                    <div className="min-w-0 col-span-2 sm:col-span-1 sm:text-right">
+                                      <p className="text-[12px] sm:text-[12.5px] leading-snug text-slate-500 dark:text-[#94A3B8]">
                                         Total Value
                                       </p>
-                                      <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                                      <p className="font-mono tabular-nums font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 break-words">
                                         {formatCurrency(loggedHours * project.hourlyRate, 2)}
                                       </p>
                                     </div>
@@ -983,7 +1265,7 @@ export function ProjectsTasksView({
 
                               {/* Right: Safe Task Filter & Quick Archive */}
                               <div
-                                className="flex items-center justify-end gap-1.5 shrink-0 pl-5 lg:pl-3 lg:border-l border-slate-100 dark:border-slate-800"
+                                className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 lg:shrink-0 pl-0 sm:pl-5 lg:pl-3 lg:border-l border-slate-100 dark:border-slate-800"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <button
@@ -1028,7 +1310,7 @@ export function ProjectsTasksView({
               type="button"
               onClick={() => setArchivedFolderOpen((open) => !open)}
               aria-expanded={archivedFolderOpen}
-              className="w-full px-5 py-4 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
+              className="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
             >
               <span className="flex items-center gap-2.5 min-w-0">
                 {archivedFolderOpen ? (
@@ -1057,7 +1339,7 @@ export function ProjectsTasksView({
                     key={client.id}
                     onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
                     title="Click to inspect, restore, or delete archived client"
-                    className="px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <Briefcase className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
@@ -1082,9 +1364,9 @@ export function ProjectsTasksView({
                       key={project.id}
                       onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
                       title="Click to inspect, restore, or delete archived project"
-                      className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                      className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="flex items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
                         {!project.isSystemMisc && (
                           <button
                             type="button"
@@ -1130,7 +1412,7 @@ export function ProjectsTasksView({
                         </div>
                       </div>
                       <div
-                        className="flex items-center gap-3 shrink-0"
+                        className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5 sm:gap-3 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
@@ -1165,9 +1447,9 @@ export function ProjectsTasksView({
 
       {/* Tasks Workspace Section */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 break-words">
               Work Tasks
               {selectedClientName && (
                 <span className="text-slate-400 dark:text-slate-400 font-normal">
@@ -1196,14 +1478,14 @@ export function ProjectsTasksView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg max-w-full">
               {(['all', 'todo', 'in_progress', 'done'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`px-2.5 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
+                  className={`px-2 sm:px-2.5 py-1 text-[13px] sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                     statusFilter === st
                       ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -1218,7 +1500,7 @@ export function ProjectsTasksView({
               aria-label="Filter tasks by priority"
               value={priorityFilter}
               onChange={(e) => setPriorityFilter(e.target.value as 'all' | TaskPriority)}
-              className="min-h-[34px] px-2.5 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+              className="min-h-[34px] w-full sm:w-auto max-w-full min-w-0 px-2.5 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
             >
               <option value="all">All Priorities</option>
               <option value="high">High Priority</option>
@@ -1226,14 +1508,14 @@ export function ProjectsTasksView({
               <option value="low">Low Priority</option>
             </select>
 
-            <div className="relative">
+            <div className="relative w-full sm:w-40">
               <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={taskSearch}
                 onChange={(e) => setTaskSearch(e.target.value)}
                 placeholder="Search tasks..."
-                className="min-h-[34px] pl-8 pr-3 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg w-40"
+                className="min-h-[34px] pl-8 pr-3 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg w-full"
               />
             </div>
 
@@ -1253,7 +1535,7 @@ export function ProjectsTasksView({
         {activeProjects.length > 0 && (
           <form
             onSubmit={(e) => void handleQuickAddTask(e)}
-            className="px-6 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+            className="px-4 sm:px-6 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
           >
             <input
               type="text"
@@ -1261,7 +1543,7 @@ export function ProjectsTasksView({
               value={quickTaskTitle}
               onChange={(e) => setQuickTaskTitle(e.target.value)}
               placeholder="Quick add a task title and press Enter..."
-              className="flex-1 min-h-[36px] px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="flex-1 min-w-0 min-h-[36px] px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
             />
             {selectedProjectFilter === 'all' && (
               <select
@@ -1274,7 +1556,7 @@ export function ProjectsTasksView({
                   ''
                 }
                 onChange={(e) => setQuickTaskProjectId(e.target.value)}
-                className="min-h-[36px] px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg max-w-[220px]"
+                className="min-h-[36px] w-full sm:w-auto sm:max-w-[220px] max-w-full min-w-0 px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
               >
                 {(scopedActiveProjects.length > 0 ? scopedActiveProjects : activeProjects).map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1309,19 +1591,92 @@ export function ProjectsTasksView({
             ? filteredTasks.filter((t) => t.status === 'done')
             : [];
 
-          const renderTaskRow = (task: Task) => {
+          const mainTaskIds = mainTasks.map((t) => t.id);
+          const canDragMainTasks = statusFilter !== 'done' && mainTasks.length > 1;
+
+          const renderTaskRow = (task: Task, allowDrag = false) => {
             const project = projectMap.get(task.projectId);
             const trackedSeconds = secondsByTask.get(task.id) ?? 0;
             const isRunning = activeTimer?.taskId === task.id;
+            const isDraggingTask = allowDrag && draggedTaskId === task.id;
+            const taskDropPos =
+              allowDrag && taskDropTarget?.id === task.id ? taskDropTarget.position : null;
 
             return (
               <div
                 key={task.id}
-                onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
-                title="Click to inspect, edit, archive, or delete task"
-                className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                draggable={allowDrag}
+                onDragStart={(e) => {
+                  if (!allowDrag) return;
+                  setDraggedTaskId(task.id);
+                  setTaskDropTarget(null);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', task.id);
+                }}
+                onDragOver={(e) => {
+                  if (!allowDrag || !draggedTaskId || draggedTaskId === task.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' =
+                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  setTaskDropTarget((prev) =>
+                    prev?.id === task.id && prev.position === position
+                      ? prev
+                      : { id: task.id, position }
+                  );
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setTaskDropTarget((prev) => (prev?.id === task.id ? null : prev));
+                  }
+                }}
+                onDrop={(e) => {
+                  if (!allowDrag || !draggedTaskId) return;
+                  e.preventDefault();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' =
+                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  markDragFinished();
+                  void handleDropTask(mainTaskIds, task.id, position);
+                }}
+                onDragEnd={() => {
+                  setDraggedTaskId(null);
+                  setTaskDropTarget(null);
+                  markDragFinished();
+                }}
+                onClick={() => {
+                  if (justDraggedRef.current) return;
+                  onInspectItem?.({ kind: 'task', id: task.id });
+                }}
+                title={
+                  allowDrag
+                    ? 'Drag up or down to reorder · Click to inspect, edit, archive, or delete task'
+                    : 'Click to inspect, edit, archive, or delete task'
+                }
+                className={`group relative px-4 sm:px-6 py-3.5 sm:py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-all ${
+                  allowDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                } ${isDraggingTask ? 'opacity-40' : ''}`}
               >
-                <div className="flex items-start gap-3 min-w-0 flex-1">
+                {taskDropPos === 'before' && (
+                  <div
+                    className="pointer-events-none absolute -top-0.5 left-4 right-4 h-0.5 rounded-full bg-blue-500 z-10"
+                    aria-hidden="true"
+                  />
+                )}
+                {taskDropPos === 'after' && (
+                  <div
+                    className="pointer-events-none absolute -bottom-0.5 left-4 right-4 h-0.5 rounded-full bg-blue-500 z-10"
+                    aria-hidden="true"
+                  />
+                )}
+                <div className="flex items-start gap-2.5 min-w-0 w-full md:w-auto md:flex-1">
+                  {allowDrag && (
+                    <GripVertical
+                      className="w-4 h-4 mt-0.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                      aria-hidden="true"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1340,7 +1695,7 @@ export function ProjectsTasksView({
 
                   <div className="min-w-0 flex-1">
                     <p
-                      className={`text-sm font-medium leading-[1.55] ${
+                      className={`text-sm font-medium leading-[1.55] break-words ${
                         task.status === 'done'
                           ? 'line-through text-slate-500 dark:text-[#94A3B8]'
                           : 'text-slate-900 dark:text-[#F1F5F9]'
@@ -1349,14 +1704,16 @@ export function ProjectsTasksView({
                       {task.title}
                     </p>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-1">
-                      <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-[#CBD5E1] font-medium">
+                      <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-[#CBD5E1] font-medium max-w-full min-w-0">
                         <span
                           className="w-2 h-2 rounded-[2px] shrink-0"
                           style={{ backgroundColor: project?.color ?? '#64748B' }}
                           aria-hidden="true"
                         />
-                        {project?.client ? `${project.client} / ` : ''}
-                        {project?.name ?? 'Project'}
+                        <span className="truncate">
+                          {project?.client ? `${project.client} / ` : ''}
+                          {project?.name ?? 'Project'}
+                        </span>
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{STATUS_LABELS[task.status]}</span>
@@ -1381,7 +1738,7 @@ export function ProjectsTasksView({
                       {task.notes && (
                         <>
                           <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-[260px] text-slate-500 dark:text-[#94A3B8]">
+                          <span className="truncate max-w-full sm:max-w-[260px] text-slate-500 dark:text-[#94A3B8]">
                             {task.notes}
                           </span>
                         </>
@@ -1391,7 +1748,7 @@ export function ProjectsTasksView({
                 </div>
 
                 <div
-                  className="flex flex-wrap sm:flex-nowrap items-center justify-between md:justify-end gap-3 shrink-0 pl-7 md:pl-0"
+                  className="flex flex-wrap items-center justify-between md:justify-end gap-2.5 sm:gap-3 md:shrink-0 pl-0 sm:pl-7 md:pl-0"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="inline-flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1]">
@@ -1452,7 +1809,7 @@ export function ProjectsTasksView({
               {mainTasks.length > 0 && (
                 <div>
                   <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                    {pagedMainTasks.map(renderTaskRow)}
+                    {pagedMainTasks.map((t) => renderTaskRow(t, canDragMainTasks))}
                   </div>
                   <PaginationBar
                     page={safeMainPage}
@@ -1470,7 +1827,7 @@ export function ProjectsTasksView({
                     type="button"
                     onClick={() => setCompletedFolderOpen((open) => !open)}
                     aria-expanded={completedFolderOpen}
-                    className="w-full px-6 py-3.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
+                    className="w-full px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       {completedFolderOpen ? (
@@ -1495,7 +1852,7 @@ export function ProjectsTasksView({
                   {completedFolderOpen && (
                     <div className="border-t border-slate-200/70 dark:border-slate-800">
                       <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                        {pagedCompletedTasks.map(renderTaskRow)}
+                        {pagedCompletedTasks.map((t) => renderTaskRow(t, false))}
                       </div>
                       <PaginationBar
                         page={safeCompletedPage}
@@ -1515,7 +1872,7 @@ export function ProjectsTasksView({
                     type="button"
                     onClick={() => setArchivedTasksFolderOpen((open) => !open)}
                     aria-expanded={archivedTasksFolderOpen}
-                    className="w-full px-6 py-3.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
+                    className="w-full px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70 transition-colors text-left"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       {archivedTasksFolderOpen ? (
@@ -1547,7 +1904,7 @@ export function ProjectsTasksView({
                               key={task.id}
                               onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
                               title="Click to inspect, restore, or delete archived task"
-                              className="px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                              className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <Archive className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
@@ -1588,8 +1945,8 @@ export function ProjectsTasksView({
           aria-modal="true"
           aria-labelledby="project-modal-title"
         >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 id="project-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 New Project
               </h2>
@@ -1603,7 +1960,7 @@ export function ProjectsTasksView({
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleSaveProject(e)} className="p-6 space-y-4">
+            <form onSubmit={(e) => void handleSaveProject(e)} className="p-5 sm:p-6 space-y-4">
               <div>
                 <label htmlFor="proj-client-select" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Client Category
@@ -1655,11 +2012,11 @@ export function ProjectsTasksView({
                 <span className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Job Billing Type
                 </span>
-                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
                   <button
                     type="button"
                     onClick={() => setPBillingType('fixed')}
-                    className={`py-2 text-sm font-medium rounded-md transition-colors ${
+                    className={`py-2 px-2 text-sm font-medium rounded-md transition-colors ${
                       pBillingType === 'fixed'
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400'
@@ -1670,7 +2027,7 @@ export function ProjectsTasksView({
                   <button
                     type="button"
                     onClick={() => setPBillingType('hourly')}
-                    className={`py-2 text-sm font-medium rounded-md transition-colors ${
+                    className={`py-2 px-2 text-sm font-medium rounded-md transition-colors ${
                       pBillingType === 'hourly'
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400'
@@ -1681,7 +2038,7 @@ export function ProjectsTasksView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {pBillingType === 'fixed' ? (
                   <div>
                     <label htmlFor="proj-fixed" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -1766,7 +2123,7 @@ export function ProjectsTasksView({
                 <span className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-2">
                   Project Swatch Color
                 </span>
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   {PROJECT_PALETTE.map((hex) => (
                     <button
                       key={hex}
@@ -1813,8 +2170,8 @@ export function ProjectsTasksView({
           aria-modal="true"
           aria-labelledby="task-modal-title"
         >
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+            <div className="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h2 id="task-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 New Work Task
               </h2>
@@ -1828,7 +2185,7 @@ export function ProjectsTasksView({
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleSaveTask(e)} className="p-6 space-y-4">
+            <form onSubmit={(e) => void handleSaveTask(e)} className="p-5 sm:p-6 space-y-4">
               <div>
                 <label htmlFor="task-title" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Task Title

@@ -49,9 +49,11 @@ import {
   type WeeklySnapshotInput,
 } from '../lib/localStorageService';
 import {
+  archivePreviousWeekMiscTasks,
   findFirstIncompleteTask,
   matchDisplayToProject,
   parseMatchKeywords,
+  resolveMiscTaskTitle,
 } from '../lib/autoTrackerUtils';
 import { playNotificationSound } from '../lib/soundService';
 import {
@@ -261,6 +263,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     idleSeconds: 0,
   }));
   const pendingSwitchRef = useRef<{
+    pendingKey: string;
     pendingTarget: string;
     pendingSinceTimestamp: number;
     targetDisplayName: string;
@@ -760,9 +763,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           resolvedProjectName = 'Misc';
           targetWorkType = 'admin';
           targetBillable = false;
-          targetDescription = params.matchedWindowTitle
-            ? `Misc · ${params.matchedWindowTitle.slice(0, 120)}`
-            : 'Misc Desktop Activity';
 
           // Ensure deterministic system Misc client & project exist
           let miscClient = nextClients.find((c) => c.id === SYSTEM_MISC_CLIENT_ID);
@@ -806,6 +806,51 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 : p
             );
           }
+
+          // Automatically create (or reuse an active) task named after the tracked tab/window
+          const miscTaskTitle = resolveMiscTaskTitle(params.matchedWindowTitle);
+          let chosenMiscTask = nextTasks.find(
+            (t) =>
+              t.projectId === SYSTEM_MISC_PROJECT_ID &&
+              !t.archived &&
+              t.status !== 'done' &&
+              t.title.trim().toLowerCase() === miscTaskTitle.toLowerCase()
+          );
+
+          if (!chosenMiscTask) {
+            const existingOrders = nextTasks
+              .filter((t) => t.projectId === SYSTEM_MISC_PROJECT_ID)
+              .map((t) => t.sortOrder)
+              .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+            const newMiscTask: Task = {
+              id: createValidId('task'),
+              userId: LOCAL_USER_ID,
+              projectId: SYSTEM_MISC_PROJECT_ID,
+              title: miscTaskTitle,
+              notes: 'Automatically created by Smart Display Auto-Tracker for Misc activity.',
+              priority: 'low',
+              status: 'in_progress',
+              estimatedMinutes: 0,
+              billable: false,
+              dueDate: '',
+              completedAt: '',
+              sortOrder: existingOrders.length > 0 ? Math.max(...existingOrders) + 1 : 0,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            nextTasks = [...nextTasks, newMiscTask];
+            chosenMiscTask = newMiscTask;
+          } else if (chosenMiscTask.status === 'todo') {
+            nextTasks = nextTasks.map((t) =>
+              t.id === chosenMiscTask!.id
+                ? { ...t, status: 'in_progress' as TaskStatus, updatedAt: nowIso }
+                : t
+            );
+          }
+
+          targetTaskId = chosenMiscTask.id;
+          resolvedTaskTitle = chosenMiscTask.title;
+          targetDescription = chosenMiscTask.title;
         } else {
           const matchedProj = nextProjects.find(
             (p) => p.id === targetProjectId && p.status === 'active'
@@ -1061,28 +1106,46 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const match = matchDisplayToProject(ctx, currentStore.projects, currentStore.clients);
       const newTarget = match.projectId;
       const currentTarget = activeTimer?.projectId || null;
+      const desiredMiscTitle = match.isMiscFallback
+        ? resolveMiscTaskTitle(match.matchedWindowTitle)
+        : '';
+      const targetKey = match.isMiscFallback
+        ? `${newTarget}::${desiredMiscTitle.toLowerCase()}`
+        : newTarget;
       const matchedProjectObj = match.isMiscFallback
         ? null
         : currentStore.projects.find((p) => p.id === newTarget) || null;
       const targetDisplayName = match.isMiscFallback
-        ? 'Misc'
+        ? `Misc › ${desiredMiscTitle}`
         : matchedProjectObj?.name || 'Project';
 
-      // Case A: Already tracking the exact detected target -> reset pendingTarget cleanly
-      if (currentTarget !== null && newTarget === currentTarget) {
+      const currentTaskForActive = activeTimer?.taskId
+        ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
+        : undefined;
+      const currentKey =
+        currentTarget === null
+          ? null
+          : currentTarget === SYSTEM_MISC_PROJECT_ID
+            ? `${SYSTEM_MISC_PROJECT_ID}::${(
+                currentTaskForActive?.title || ''
+              )
+                .trim()
+                .toLowerCase()}`
+            : currentTarget;
+
+      // Case A: Already tracking the exact detected target (and same Misc tab task) -> reset pendingTarget cleanly
+      if (currentTarget !== null && currentKey === targetKey) {
         pendingSwitchRef.current = null;
         const currentProj = currentStore.projects.find((p) => p.id === currentTarget);
-        const currentTask = activeTimer?.taskId
-          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
-          : undefined;
 
         setAutoTrackerStatus({
           enabled: true,
           mode: match.isMiscFallback ? 'tracking_misc' : 'tracking_project',
           projectId: currentTarget,
-          projectName: currentProj?.name || targetDisplayName,
+          projectName: currentProj?.name || (match.isMiscFallback ? 'Misc' : targetDisplayName),
           taskTitle:
-            currentTask?.title || (match.isMiscFallback ? '' : activeTimer?.description || ''),
+            currentTaskForActive?.title ||
+            (match.isMiscFallback ? desiredMiscTitle : activeTimer?.description || ''),
           matchedWindowTitle: match.matchedWindowTitle,
           matchedKeyword: match.matchedKeyword,
           pendingProjectName: null,
@@ -1104,12 +1167,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Case C: newTarget differs from currentTarget -> clean 30-second switch buffer state machine
+      // Case C: targetKey differs from currentKey -> clean 30-second switch buffer state machine
       if (
         !pendingSwitchRef.current ||
-        pendingSwitchRef.current.pendingTarget !== newTarget
+        pendingSwitchRef.current.pendingKey !== targetKey
       ) {
         pendingSwitchRef.current = {
+          pendingKey: targetKey,
           pendingTarget: newTarget,
           pendingSinceTimestamp: nowMs,
           targetDisplayName,
@@ -1118,7 +1182,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           isMiscFallback: match.isMiscFallback,
         };
       } else {
-        // Continuously on the same pendingTarget: keep pendingSinceTimestamp intact
+        // Continuously on the same pendingKey: keep pendingSinceTimestamp intact
         pendingSwitchRef.current.targetDisplayName = targetDisplayName;
         pendingSwitchRef.current.matchedWindowTitle = match.matchedWindowTitle;
         pendingSwitchRef.current.matchedKeyword = match.matchedKeyword;
@@ -1142,9 +1206,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const currentProj = currentTarget
           ? currentStore.projects.find((p) => p.id === currentTarget)
           : undefined;
-        const currentTask = activeTimer?.taskId
-          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
-          : undefined;
         setAutoTrackerStatus({
           enabled: true,
           mode:
@@ -1156,10 +1217,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           projectId: currentTarget,
           projectName: currentProj?.name || '',
           taskTitle:
-            currentTask?.title ||
-            (currentTarget === null || currentProj?.isSystemMisc
-              ? ''
-              : activeTimer?.description || ''),
+            currentTaskForActive?.title ||
+            (currentTarget === null ? '' : activeTimer?.description || ''),
           matchedWindowTitle: match.matchedWindowTitle,
           matchedKeyword: match.matchedKeyword,
           pendingProjectName: pendingSwitchRef.current.targetDisplayName,
@@ -1180,9 +1239,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         pendingSwitchRef.current = null;
         return;
       }
-      if (activeTimer && activeTimer.projectId === pending.pendingTarget) {
-        pendingSwitchRef.current = null;
-        return;
+      if (activeTimer) {
+        const activeTask = activeTimer.taskId
+          ? currentStore.tasks.find((t) => t.id === activeTimer.taskId)
+          : undefined;
+        const activeKey =
+          activeTimer.projectId === SYSTEM_MISC_PROJECT_ID
+            ? `${SYSTEM_MISC_PROJECT_ID}::${(activeTask?.title || '').trim().toLowerCase()}`
+            : activeTimer.projectId;
+        if (activeKey === pending.pendingKey) {
+          pendingSwitchRef.current = null;
+          return;
+        }
       }
 
       const elapsedBufferMs = Date.now() - pending.pendingSinceTimestamp;
@@ -1219,6 +1287,29 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       autoTrackerIsIdleRef.current = false;
     };
   }, [store.settings.autoDisplayTrackingEnabled, consumePendingActivity]);
+
+  // Weekly Auto-Complete & Archive for Misc project tasks (runs on startup and every 15 min)
+  useEffect(() => {
+    const runWeeklyMiscSweep = () => {
+      setStore((prev) => {
+        const { tasks: nextTasks, archivedCount } = archivePreviousWeekMiscTasks(
+          prev.tasks,
+          prev.projects,
+          prev.settings.workweekStart ?? 'monday',
+          prev.activeTimer?.taskId
+        );
+        if (archivedCount === 0) return prev;
+        return {
+          ...prev,
+          tasks: nextTasks,
+        };
+      });
+    };
+
+    runWeeklyMiscSweep();
+    const interval = window.setInterval(runWeeklyMiscSweep, 15 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, [store.settings.workweekStart]);
 
   // Reflect live recording time in browser tab title and dynamic favicon
   useEffect(() => {

@@ -1,9 +1,12 @@
 import {
+  FIELD_LIMITS,
   SYSTEM_MISC_PROJECT_ID,
   type Client,
   type Project,
   type Task,
+  type WorkweekStart,
 } from '../types/models';
+import { getWeekBounds } from './analytics';
 import type {
   CadenceDesktopDisplayContext,
   CadenceDesktopWindowInfo,
@@ -204,4 +207,56 @@ export function findFirstIncompleteTask(projectId: string, tasks: Task[]): Task 
     });
 
   return openTasks[0] || null;
+}
+
+export function resolveMiscTaskTitle(rawTitle: string | undefined | null): string {
+  const cleaned = normalizeWhitespace(String(rawTitle || ''));
+  if (!cleaned) return 'Desktop Activity';
+  return cleaned.slice(0, FIELD_LIMITS.TASK_TITLE_MAX);
+}
+
+/**
+ * Automatically marks all previous-week tasks under the system Misc project
+ * as completed ('done') and archived so each new workweek starts clean.
+ */
+export function archivePreviousWeekMiscTasks(
+  tasks: Task[],
+  projects: Project[],
+  workweekStart: WorkweekStart = 'monday',
+  activeTaskId?: string | null,
+  now: Date = new Date()
+): { tasks: Task[]; archivedCount: number } {
+  const miscProjectIds = new Set<string>([SYSTEM_MISC_PROJECT_ID]);
+  for (const project of projects) {
+    if (project.isSystemMisc) {
+      miscProjectIds.add(project.id);
+    }
+  }
+
+  const { start: currentWeekStart } = getWeekBounds(now, workweekStart);
+  const currentWeekStartMs = currentWeekStart.getTime();
+  const nowIso = now.toISOString();
+
+  let archivedCount = 0;
+  const nextTasks = tasks.map((task) => {
+    if (!miscProjectIds.has(task.projectId)) return task;
+    if (activeTaskId && task.id === activeTaskId) return task;
+    if (task.archived && task.status === 'done') return task;
+
+    const referenceTimestamp = task.createdAt || task.updatedAt;
+    if (!referenceTimestamp) return task;
+    const taskMs = Date.parse(referenceTimestamp);
+    if (!Number.isFinite(taskMs) || taskMs >= currentWeekStartMs) return task;
+
+    archivedCount += 1;
+    return {
+      ...task,
+      status: 'done' as const,
+      completedAt: task.completedAt || nowIso,
+      archived: true,
+      updatedAt: nowIso,
+    };
+  });
+
+  return { tasks: archivedCount > 0 ? nextTasks : tasks, archivedCount };
 }
