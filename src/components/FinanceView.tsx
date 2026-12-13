@@ -45,7 +45,6 @@ import {
 } from 'recharts';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { PaginationBar } from './PaginationBar';
-import { getStoredGeminiApiKey } from '../lib/geminiEmailService';
 import {
   addManualBdtTransaction,
   ALL_BDT_BANKS,
@@ -54,7 +53,6 @@ import {
   CATEGORY_COLORS,
   DEFAULT_BUDGET_CATEGORIES,
   FINANCE_DATA_UPDATED_EVENT,
-  FINANCE_SETTINGS_UPDATED_EVENT,
   formatBdt,
   formatUsd,
   getLastBankEmailSyncAt,
@@ -120,7 +118,6 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
   const [categoryBudgets, setCategoryBudgets] = useState<CategoryBudgets>(() =>
     getStoredCategoryBudgets()
   );
-  const [geminiConfigured, setGeminiConfigured] = useState(() => Boolean(getStoredGeminiApiKey()));
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => getLastBankEmailSyncAt());
 
   // BDT Timeframe & Navigation
@@ -181,25 +178,16 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
     setLastSyncAt(getLastBankEmailSyncAt());
   }, []);
 
-  const refreshSettings = useCallback(() => {
-    setGeminiConfigured(Boolean(getStoredGeminiApiKey()));
-  }, []);
-
   useEffect(() => {
     const onData = () => refreshFromStorage();
     const onEnergy = () => setDailyEnergyLogs(getStoredDailyEnergyLogs());
-    const onSettings = () => refreshSettings();
     window.addEventListener(FINANCE_DATA_UPDATED_EVENT, onData);
     window.addEventListener(ENERGY_DATA_UPDATED_EVENT, onEnergy);
-    window.addEventListener(FINANCE_SETTINGS_UPDATED_EVENT, onSettings);
-    window.addEventListener('cadence:email-settings-updated', onSettings);
     return () => {
       window.removeEventListener(FINANCE_DATA_UPDATED_EVENT, onData);
       window.removeEventListener(ENERGY_DATA_UPDATED_EVENT, onEnergy);
-      window.removeEventListener(FINANCE_SETTINGS_UPDATED_EVENT, onSettings);
-      window.removeEventListener('cadence:email-settings-updated', onSettings);
     };
-  }, [refreshFromStorage, refreshSettings]);
+  }, [refreshFromStorage]);
 
   const handleSyncBankEmails = async () => {
     setSyncNotice(null);
@@ -804,37 +792,6 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
       {/* ==================================================================== */}
       {currencyTab === 'bdt' && (
         <div className="space-y-6">
-          {/* Setup / Sync Status Strip */}
-          {!geminiConfigured && (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-50 dark:bg-[#12151E] border border-slate-200/80 dark:border-white/[0.08]">
-              <div className="text-[12.5px] text-slate-600 dark:text-slate-300">
-                <span className="font-medium text-slate-900 dark:text-slate-100">
-                  Gemini API Key needed for Bank Email Sync:
-                </span>{' '}
-                Add your Google AI Studio API Key in Settings and sign into Gmail once inside Inbox Browser Hub.
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {onOpenInboxHub && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenInboxHub('gmail')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#171B26] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    <span>Open Gmail Hub</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-500/10 hover:bg-blue-100 dark:hover:bg-blue-500/20 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <Settings2 className="w-3.5 h-3.5" />
-                  <span>Open Settings</span>
-                </button>
-              </div>
-            </div>
-          )}
-
           {(syncStatus || syncNotice) && (
             <div
               className={`px-4 py-2.5 rounded-xl text-[12.5px] border flex items-center justify-between gap-3 ${

@@ -8,7 +8,6 @@ import {
   Loader2,
   Moon,
   RefreshCw,
-  Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -27,7 +26,7 @@ import {
   type HourlyProductivityPoint,
   type ProjectCapUtilizationItem,
 } from '../lib/aiInsightsService';
-import { getStoredGeminiApiKey, getStoredGeminiModel } from '../lib/geminiEmailService';
+import { getStoredGeminiModel } from '../lib/geminiEmailService';
 
 interface AiInsightsViewProps {
   onOpenSettings: () => void;
@@ -498,7 +497,6 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(() => Boolean(getStoredGeminiApiKey()));
   const [configuredModel, setConfiguredModel] = useState(
     () => getStoredGeminiModel() || AI_INSIGHTS_MODEL
   );
@@ -513,7 +511,6 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
       );
     };
     const refreshSettings = () => {
-      setHasApiKey(Boolean(getStoredGeminiApiKey()));
       setConfiguredModel(getStoredGeminiModel() || AI_INSIGHTS_MODEL);
     };
 
@@ -648,16 +645,6 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {!hasApiKey && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg text-[13px] font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 border border-amber-300/70 dark:border-amber-500/30 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 transition-colors whitespace-nowrap"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span>Set Gemini Key</span>
-            </button>
-          )}
           <button
             type="button"
             disabled={generating}

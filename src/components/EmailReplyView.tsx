@@ -5,7 +5,6 @@ import {
   ChevronRight,
   ClipboardPaste,
   Copy,
-  KeyRound,
   Loader2,
   Plus,
   RefreshCw,
@@ -762,17 +761,6 @@ export function EmailReplyView({
               </span>
             )}
           </button>
-
-          {!hasApiKey && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/10 hover:bg-amber-100 dark:hover:bg-amber-500/20 border border-amber-300/80 dark:border-amber-500/35 rounded-lg transition-colors whitespace-nowrap"
-            >
-              <KeyRound className="w-3.5 h-3.5 shrink-0" />
-              <span>Add Gemini API Key</span>
-            </button>
-          )}
         </div>
       </div>
 
