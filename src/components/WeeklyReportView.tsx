@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { addMonths, addWeeks, addYears, subMonths, subWeeks, subYears } from 'date-fns';
 import {
   Activity,
@@ -10,6 +10,7 @@ import {
   ChevronUp,
   Copy,
   Download,
+  GripVertical,
   Keyboard,
   MousePointer2,
   MousePointerClick,
@@ -58,6 +59,7 @@ import {
   formatShortDate,
 } from '../lib/formatters';
 import { WORK_TYPE_META, type TaskStatus, type WorkType } from '../types/models';
+import { BeforeAfterChangeSheetView } from './BeforeAfterChangeSheetView';
 import { PaginationBar } from './PaginationBar';
 
 const REPORT_ENTRIES_PAGE_SIZE = 25;
@@ -144,6 +146,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
   } = useWorkspace();
 
   const isAllScope = selectedProjectId === 'all';
+  const [reportSubTab, setReportSubTab] = useState<'productivity' | 'change_sheet'>('productivity');
 
   const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
   const [dateCursor, setDateCursor] = useState<Date>(() => new Date());
@@ -161,7 +164,25 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     useState<ReportProjectStatusFilter>('all');
   const [projectBillingFilter, setProjectBillingFilter] =
     useState<ReportProjectBillingFilter>('all');
-  const [taskFilter, setTaskFilter] = useState<string>('all');
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[] | null>(null);
+  const [taskDropdownOpen, setTaskDropdownOpen] = useState<boolean>(false);
+  const taskDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [taskRangeSearch, setTaskRangeSearch] = useState<string>('');
+  const [taskRangeOrder, setTaskRangeOrder] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('cadence_report_task_range_order_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [draggedRangeTaskId, setDraggedRangeTaskId] = useState<string | null>(null);
+  const [dragOverRangeInfo, setDragOverRangeInfo] = useState<{
+    id: string;
+    position: 'above' | 'below';
+  } | null>(null);
+  const lastTaskCheckboxIdxRef = useRef<number | null>(null);
   const [selectedWorkTypes, setSelectedWorkTypes] = useState<WorkType[]>(ALL_WORK_TYPES);
   const [billableFilter, setBillableFilter] = useState<ReportBillableFilter>('all');
   const [taskStatusFilter, setTaskStatusFilter] = useState<ReportTaskStatusFilter>('all');
@@ -204,7 +225,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     projectFilter,
     projectStatusFilter,
     projectBillingFilter,
-    taskFilter,
+    selectedTaskIds,
     selectedWorkTypes,
     billableFilter,
     taskStatusFilter,
@@ -283,15 +304,157 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     }
   }, [availableProjects, projectFilter]);
 
-  useEffect(() => {
-    if (
-      taskFilter !== 'all' &&
-      taskFilter !== 'unassigned' &&
-      !availableTasks.some((t) => t.id === taskFilter)
-    ) {
-      setTaskFilter('all');
+  const allSelectableTaskKeys = useMemo(
+    () => ['__unassigned__', ...availableTasks.map((t) => t.id)],
+    [availableTasks]
+  );
+
+  const visibleTaskRangeItems = useMemo(() => {
+    const q = taskRangeSearch.trim().toLowerCase();
+    const orderIdxMap = new Map(taskRangeOrder.map((id, idx) => [id, idx]));
+    const items: Array<{ id: string; title: string; subtitle?: string; status?: TaskStatus }> = [
+      { id: '__unassigned__', title: 'General / No Linked Task' },
+      ...availableTasks.map((t) => {
+        const p = projectMap.get(t.projectId);
+        return {
+          id: t.id,
+          title: t.title,
+          subtitle: effectiveProjectId === 'all' && p ? p.name : undefined,
+          status: t.status,
+        };
+      }),
+    ];
+    items.sort((a, b) => {
+      const ia = orderIdxMap.get(a.id);
+      const ib = orderIdxMap.get(b.id);
+      if (ia !== undefined && ib !== undefined) return ia - ib;
+      if (ia !== undefined) return -1;
+      if (ib !== undefined) return 1;
+      return 0;
+    });
+    if (!q) return items;
+    return items.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        (item.subtitle || '').toLowerCase().includes(q)
+    );
+  }, [availableTasks, projectMap, effectiveProjectId, taskRangeSearch, taskRangeOrder]);
+
+  const handleReorderReportTask = (
+    sourceId: string,
+    targetId: string,
+    position: 'above' | 'below'
+  ) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const baseIds = visibleTaskRangeItems.map((i) => i.id);
+    const existingExtras = taskRangeOrder.filter((id) => !baseIds.includes(id));
+    const currentOrder = [...baseIds, ...existingExtras];
+    const fromIdx = currentOrder.indexOf(sourceId);
+    const toIdx = currentOrder.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const nextOrder = [...currentOrder];
+    nextOrder.splice(fromIdx, 1);
+    const updatedTargetIdx = nextOrder.indexOf(targetId);
+    const insertIdx = position === 'below' ? updatedTargetIdx + 1 : updatedTargetIdx;
+    nextOrder.splice(insertIdx, 0, sourceId);
+
+    setTaskRangeOrder(nextOrder);
+    try {
+      window.localStorage.setItem('cadence_report_task_range_order_v1', JSON.stringify(nextOrder));
+    } catch {
+      // Ignore storage quota errors
     }
-  }, [availableTasks, taskFilter]);
+    lastTaskCheckboxIdxRef.current = null;
+  };
+
+  // Close Select Tasks dropdown on outside click or Escape
+  useEffect(() => {
+    if (!taskDropdownOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (taskDropdownRef.current && !taskDropdownRef.current.contains(e.target as Node)) {
+        setTaskDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTaskDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [taskDropdownOpen]);
+
+  // Whenever project or client scope changes, select all tasks in that project by default
+  useEffect(() => {
+    setSelectedTaskIds(null);
+    setTaskRangeSearch('');
+    setTaskDropdownOpen(false);
+    lastTaskCheckboxIdxRef.current = null;
+  }, [effectiveProjectId, effectiveClientId]);
+
+  // Keep dependent task range selections valid when task list updates
+  useEffect(() => {
+    lastTaskCheckboxIdxRef.current = null;
+    setSelectedTaskIds((prev) => {
+      if (prev === null) return null;
+      const validSet = new Set(allSelectableTaskKeys);
+      const filtered = prev.filter((id) => validSet.has(id));
+      if (filtered.length === allSelectableTaskKeys.length) return null;
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [allSelectableTaskKeys]);
+
+  const effectiveSelectedTaskSet = useMemo(() => {
+    if (selectedTaskIds === null) return new Set(allSelectableTaskKeys);
+    return new Set(selectedTaskIds);
+  }, [selectedTaskIds, allSelectableTaskKeys]);
+
+  const handleToggleReportTask = (taskKey: string, visibleIdx: number, shiftKey: boolean) => {
+    const currentlyChecked = effectiveSelectedTaskSet.has(taskKey);
+    const nextChecked = !currentlyChecked;
+
+    const applyIds = (nextSet: Set<string>): string[] | null => {
+      if (
+        nextSet.size >= allSelectableTaskKeys.length &&
+        allSelectableTaskKeys.every((k) => nextSet.has(k))
+      ) {
+        return null;
+      }
+      return Array.from(nextSet);
+    };
+
+    if (shiftKey && lastTaskCheckboxIdxRef.current !== null) {
+      const start = Math.min(lastTaskCheckboxIdxRef.current, visibleIdx);
+      const end = Math.max(lastTaskCheckboxIdxRef.current, visibleIdx);
+      const rangeKeys = visibleTaskRangeItems.slice(start, end + 1).map((item) => item.id);
+      setSelectedTaskIds((prev) => {
+        const baseSet = new Set(prev === null ? allSelectableTaskKeys : prev);
+        for (const k of rangeKeys) {
+          if (nextChecked) {
+            baseSet.add(k);
+          } else {
+            baseSet.delete(k);
+          }
+        }
+        return applyIds(baseSet);
+      });
+    } else {
+      setSelectedTaskIds((prev) => {
+        const baseSet = new Set(prev === null ? allSelectableTaskKeys : prev);
+        if (nextChecked) {
+          baseSet.add(taskKey);
+        } else {
+          baseSet.delete(taskKey);
+        }
+        return applyIds(baseSet);
+      });
+    }
+
+    lastTaskCheckboxIdxRef.current = visibleIdx;
+  };
 
   const parsedMinDur = minDurationMin.trim() ? Number(minDurationMin) : null;
   const parsedMaxDur = maxDurationMin.trim() ? Number(maxDurationMin) : null;
@@ -306,7 +469,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         projectId: effectiveProjectId,
         projectStatus: projectStatusFilter,
         projectBillingType: projectBillingFilter,
-        taskId: taskFilter,
+        taskIds: selectedTaskIds,
         workTypes: selectedWorkTypes,
         billable: billableFilter,
         taskStatus: taskStatusFilter,
@@ -333,7 +496,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
       effectiveProjectId,
       projectStatusFilter,
       projectBillingFilter,
-      taskFilter,
+      selectedTaskIds,
       selectedWorkTypes,
       billableFilter,
       taskStatusFilter,
@@ -353,7 +516,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     let count = 0;
     if (projectStatusFilter !== 'all') count += 1;
     if (projectBillingFilter !== 'all') count += 1;
-    if (taskFilter !== 'all') count += 1;
+    if (selectedTaskIds !== null) count += 1;
     if (taskStatusFilter !== 'all') count += 1;
     if (taskPriorityFilter !== 'all') count += 1;
     if (selectedWorkTypes.length !== ALL_WORK_TYPES.length) count += 1;
@@ -366,7 +529,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
   }, [
     projectStatusFilter,
     projectBillingFilter,
-    taskFilter,
+    selectedTaskIds,
     taskStatusFilter,
     taskPriorityFilter,
     selectedWorkTypes.length,
@@ -394,7 +557,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     }
     setProjectStatusFilter('all');
     setProjectBillingFilter('all');
-    setTaskFilter('all');
+    setSelectedTaskIds(null);
+    setTaskRangeSearch('');
     setSelectedWorkTypes(ALL_WORK_TYPES);
     setBillableFilter('all');
     setTaskStatusFilter('all');
@@ -546,8 +710,58 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     [report.projectAllocations]
   );
 
+  const tasksWithCapturesCount = useMemo(
+    () => tasks.filter((t) => Boolean(t.beforeImagePath || t.afterImagePath)).length,
+    [tasks]
+  );
+
   return (
     <div className="space-y-6 print-full">
+      {/* Reports Section Switcher: Productivity Report vs Before & After Change Sheet */}
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+        <div
+          role="tablist"
+          aria-label="Reports section mode"
+          className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={reportSubTab === 'productivity'}
+            onClick={() => setReportSubTab('productivity')}
+            className={`h-8 px-3.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
+              reportSubTab === 'productivity'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            Productivity &amp; Billing Report
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={reportSubTab === 'change_sheet'}
+            onClick={() => setReportSubTab('change_sheet')}
+            className={`h-8 px-3.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
+              reportSubTab === 'change_sheet'
+                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            <span>Before &amp; After Change Sheet</span>
+            {tasksWithCapturesCount > 0 && (
+              <span className="font-mono tabular-nums text-[11.5px] text-blue-600 dark:text-blue-400">
+                ({tasksWithCapturesCount})
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {reportSubTab === 'change_sheet' ? (
+        <BeforeAfterChangeSheetView selectedProjectId={selectedProjectId} />
+      ) : (
+        <>
       {/* Report Header, Overview-Style Filter Bar & Full Custom Filter Studio */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
         <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
@@ -849,32 +1063,210 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60 p-5 space-y-5">
               {/* Detailed Dropdown & Numeric Filters Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* To-do / Task Filter */}
-                <div>
-                  <label
-                    htmlFor="report-filter-task"
-                    className="block text-[12.5px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5"
+                {/* Select Tasks Dropdown Trigger + Popover */}
+                <div ref={taskDropdownRef} className="relative">
+                  <span className="block text-[12.5px] font-medium text-slate-600 dark:text-[#94A3B8] mb-1.5">
+                    Select Tasks
+                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={taskDropdownOpen}
+                    aria-haspopup="listbox"
+                    onClick={() => setTaskDropdownOpen((v) => !v)}
+                    className="w-full h-9 px-2.5 flex items-center justify-between gap-2 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 rounded-lg focus:outline-none focus:border-blue-500 transition-colors text-left"
                   >
-                    To-do / Task
-                  </label>
-                  <select
-                    id="report-filter-task"
-                    value={taskFilter}
-                    onChange={(e) => setTaskFilter(e.target.value)}
-                    className="w-full h-9 px-2.5 text-sm bg-white dark:bg-slate-900 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="all">All To-dos ({availableTasks.length})</option>
-                    <option value="unassigned">General / No Linked Task</option>
-                    {availableTasks.map((t) => {
-                      const p = projectMap.get(t.projectId);
-                      return (
-                        <option key={t.id} value={t.id}>
-                          {effectiveProjectId === 'all' && p ? `${p.name} · ` : ''}
-                          {t.title}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    <span className="truncate">
+                      {selectedTaskIds === null
+                        ? `All Tasks (${allSelectableTaskKeys.length})`
+                        : selectedTaskIds.length === 0
+                          ? 'No Tasks Selected'
+                          : selectedTaskIds.length === 1
+                            ? visibleTaskRangeItems.find((i) => i.id === selectedTaskIds[0])?.title ||
+                              '1 Task Selected'
+                            : `${selectedTaskIds.length} of ${allSelectableTaskKeys.length} Selected`}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
+                        taskDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {taskDropdownOpen && (
+                    <div className="absolute left-0 mt-1.5 z-40 w-full sm:w-[400px] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl shadow-slate-950/25 dark:shadow-black/60 overflow-hidden">
+                      <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {effectiveSelectedTaskSet.size}/{allSelectableTaskKeys.length} checked
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTaskIds(null)}
+                              disabled={selectedTaskIds === null}
+                              className="font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40 whitespace-nowrap"
+                            >
+                              Select All
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTaskIds([])}
+                              disabled={effectiveSelectedTaskSet.size === 0}
+                              className="font-medium text-slate-500 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-40 whitespace-nowrap"
+                            >
+                              Clear
+                            </button>
+                          </div>
+                        </div>
+
+                        {allSelectableTaskKeys.length > 5 && (
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={taskRangeSearch}
+                              onChange={(e) => setTaskRangeSearch(e.target.value)}
+                              placeholder="Search tasks..."
+                              aria-label="Filter task checkboxes"
+                              className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {visibleTaskRangeItems.length === 0 ? (
+                        <p className="text-xs text-slate-500 dark:text-slate-400 px-4 py-5 text-center">
+                          No tasks match "{taskRangeSearch.trim()}".
+                        </p>
+                      ) : (
+                        <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                          {visibleTaskRangeItems.map((item, idx) => {
+                            const checked = effectiveSelectedTaskSet.has(item.id);
+                            const isDragging = draggedRangeTaskId === item.id;
+                            const dropIndicatorClass =
+                              dragOverRangeInfo?.id === item.id &&
+                              draggedRangeTaskId &&
+                              draggedRangeTaskId !== item.id
+                                ? dragOverRangeInfo.position === 'above'
+                                  ? 'border-t-2 border-t-blue-500'
+                                  : 'border-b-2 border-b-blue-500'
+                                : '';
+
+                            return (
+                              <div
+                                key={item.id}
+                                draggable
+                                onDragStart={(e) => {
+                                  setDraggedRangeTaskId(item.id);
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', item.id);
+                                }}
+                                onDragOver={(e) => {
+                                  e.preventDefault();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  if (!draggedRangeTaskId || draggedRangeTaskId === item.id) return;
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const pos =
+                                    e.clientY - rect.top > rect.height / 2 ? 'below' : 'above';
+                                  if (
+                                    dragOverRangeInfo?.id !== item.id ||
+                                    dragOverRangeInfo.position !== pos
+                                  ) {
+                                    setDragOverRangeInfo({ id: item.id, position: pos });
+                                  }
+                                }}
+                                onDragLeave={(e) => {
+                                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                    setDragOverRangeInfo((prev) =>
+                                      prev?.id === item.id ? null : prev
+                                    );
+                                  }
+                                }}
+                                onDrop={(e) => {
+                                  e.preventDefault();
+                                  const sourceId =
+                                    draggedRangeTaskId || e.dataTransfer.getData('text/plain');
+                                  const pos =
+                                    dragOverRangeInfo?.id === item.id
+                                      ? dragOverRangeInfo.position
+                                      : 'above';
+                                  setDraggedRangeTaskId(null);
+                                  setDragOverRangeInfo(null);
+                                  if (sourceId && sourceId !== item.id) {
+                                    handleReorderReportTask(sourceId, item.id, pos);
+                                  }
+                                }}
+                                onDragEnd={() => {
+                                  setDraggedRangeTaskId(null);
+                                  setDragOverRangeInfo(null);
+                                }}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  handleToggleReportTask(item.id, idx, e.shiftKey);
+                                }}
+                                className={`flex items-center gap-2.5 px-3 py-2 text-[13px] cursor-pointer select-none transition-colors ${dropIndicatorClass} ${
+                                  isDragging
+                                    ? 'opacity-45 bg-blue-50 dark:bg-blue-950/40'
+                                    : checked
+                                      ? 'bg-blue-50/70 dark:bg-blue-950/35 text-slate-900 dark:text-[#F1F5F9]'
+                                      : 'text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
+                                }`}
+                              >
+                                <span
+                                  title="Drag up or down to reorder"
+                                  className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 cursor-grab active:cursor-grabbing shrink-0"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <GripVertical className="w-3.5 h-3.5" />
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  readOnly
+                                  tabIndex={0}
+                                  onKeyDown={(e) => {
+                                    if (e.key === ' ' || e.key === 'Enter') {
+                                      e.preventDefault();
+                                      handleToggleReportTask(item.id, idx, e.shiftKey);
+                                    }
+                                  }}
+                                  className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500 shrink-0 pointer-events-none"
+                                />
+                                <span className="truncate min-w-0 flex-1">
+                                  {item.subtitle ? (
+                                    <>
+                                      <span className="text-slate-400 dark:text-slate-500">
+                                        {item.subtitle} ·{' '}
+                                      </span>
+                                      {item.title}
+                                    </>
+                                  ) : (
+                                    item.title
+                                  )}
+                                </span>
+                                {item.status && (
+                                  <span className="text-[11px] text-slate-400 dark:text-slate-500 shrink-0">
+                                    {TASK_STATUS_LABEL[item.status]}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 flex items-center justify-between gap-2 text-[11.5px] text-slate-400 dark:text-slate-500">
+                        <span>Drag to reorder · Shift+click for range</span>
+                        <button
+                          type="button"
+                          onClick={() => setTaskDropdownOpen(false)}
+                          className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs transition-colors"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* To-do Status */}
@@ -2165,6 +2557,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           )}
         </section>
       </div>
+        </>
+      )}
     </div>
   );
 }

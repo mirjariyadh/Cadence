@@ -164,6 +164,14 @@ export function cleanBackupPath(value: string): string {
     .slice(0, FIELD_LIMITS.BACKUP_PATH_MAX);
 }
 
+export function cleanCapturePath(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.replace(/[\x00-\x1f]/g, '').trim();
+  // Never permit raw data URLs / base64 strings inside cadence-backup.json
+  if (!trimmed || /^data:/i.test(trimmed) || trimmed.length > 260) return undefined;
+  return trimmed;
+}
+
 export function cleanBackupFileNameTemplate(value: string): string {
   const cleaned = String(value ?? '')
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
@@ -501,14 +509,40 @@ export function normalizeWorkspaceData(
 
   const tasks: Task[] = rawTasksSource
     .filter((t): t is Task => Boolean(t && t.id && t.title))
-    .map((t) => ({
-      ...t,
-      billable: t.billable !== false,
-      ...(t.archived ? { archived: true } : { archived: undefined }),
-      ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
-        ? { sortOrder: Math.round(t.sortOrder) }
-        : {}),
-    }));
+    .map((t) => {
+      const beforeImagePath = cleanCapturePath(t.beforeImagePath);
+      const afterImagePath = cleanCapturePath(t.afterImagePath);
+      const beforeCaption =
+        typeof t.beforeCaption === 'string' && t.beforeCaption.trim()
+          ? cleanText(t.beforeCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+          : undefined;
+      const afterCaption =
+        typeof t.afterCaption === 'string' && t.afterCaption.trim()
+          ? cleanText(t.afterCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+          : undefined;
+      const beforeCapturedAt =
+        typeof t.beforeCapturedAt === 'string' && t.beforeCapturedAt.trim()
+          ? t.beforeCapturedAt.trim().slice(0, 64)
+          : undefined;
+      const afterCapturedAt =
+        typeof t.afterCapturedAt === 'string' && t.afterCapturedAt.trim()
+          ? t.afterCapturedAt.trim().slice(0, 64)
+          : undefined;
+      return {
+        ...t,
+        billable: t.billable !== false,
+        ...(t.archived ? { archived: true } : { archived: undefined }),
+        ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
+          ? { sortOrder: Math.round(t.sortOrder) }
+          : {}),
+        beforeImagePath,
+        beforeCaption: beforeImagePath ? beforeCaption : undefined,
+        beforeCapturedAt: beforeImagePath ? beforeCapturedAt : undefined,
+        afterImagePath,
+        afterCaption: afterImagePath ? afterCaption : undefined,
+        afterCapturedAt: afterImagePath ? afterCapturedAt : undefined,
+      };
+    });
 
   const rawEntriesSource = Array.isArray(parsed.timeEntries)
     ? parsed.timeEntries

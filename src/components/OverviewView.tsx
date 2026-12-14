@@ -58,6 +58,7 @@ import {
   getProjectStalenessInfo,
   resolveClientForProject,
 } from '../lib/productivityUtils';
+import { TaskCaptureControls } from './TaskCaptureControls';
 import {
   WORK_TYPE_META,
   type CheckInDraftRequest,
@@ -2012,6 +2013,7 @@ export function OverviewView({
                               </>
                             )}
                           </div>
+                          <TaskCaptureControls task={task} isActive={isRunningThisTask} />
                         </div>
                       </div>
 

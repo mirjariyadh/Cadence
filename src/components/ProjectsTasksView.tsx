@@ -38,6 +38,7 @@ import {
   type TaskStatus,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
+import { TaskCaptureControls } from './TaskCaptureControls';
 
 const MAIN_TASKS_PAGE_SIZE = 25;
 const FOLDER_TASKS_PAGE_SIZE = 20;
@@ -1744,6 +1745,7 @@ export function ProjectsTasksView({
                         </>
                       )}
                     </div>
+                    <TaskCaptureControls task={task} isActive={isRunning} />
                   </div>
                 </div>
 

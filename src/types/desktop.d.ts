@@ -298,6 +298,153 @@ export interface CadenceDesktopBridge {
       draftId?: string | null;
     }) => void
   ) => () => void;
+  getCaptureSources?: () => Promise<CadenceCaptureSourcesResult>;
+  captureSourceHighRes?: (sourceId: string) => Promise<CadenceCaptureHighResResult>;
+  captureDesktopScreens?: () => Promise<CadenceCaptureDesktopScreensResult>;
+  saveCaptureImage?: (payload: {
+    taskId: string;
+    slot: 'before' | 'after';
+    dataUrl: string;
+    backupDir?: string;
+  }) => Promise<CadenceSaveCaptureResult>;
+  readCaptureImage?: (payload: {
+    imagePath: string;
+    backupDir?: string;
+  }) => Promise<CadenceReadCaptureResult>;
+  deleteCaptureImage?: (payload: {
+    imagePath: string;
+    backupDir?: string;
+  }) => Promise<{ ok: boolean; deleted: boolean; error?: string }>;
+  exportChangeSheetPdf?: (payload: CadenceExportChangeSheetPdfPayload) => Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    savedPath?: string;
+    error?: string;
+  }>;
+  revealFile?: (filePath: string) => Promise<{ ok: boolean }>;
+}
+
+export interface CadenceCaptureSourceItem {
+  id: string;
+  name: string;
+  kind: 'screen' | 'window';
+  displayId?: string;
+  thumbnailDataUrl: string;
+  width: number;
+  height: number;
+  appIconDataUrl?: string;
+}
+
+export interface CadenceCaptureSourcesResult {
+  ok: boolean;
+  sources: CadenceCaptureSourceItem[];
+  error?: string;
+}
+
+export interface CadenceCaptureHighResResult {
+  ok: boolean;
+  sourceId?: string;
+  name?: string;
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  error?: string;
+}
+
+export interface CadenceDesktopScreenFrame {
+  id: string;
+  name: string;
+  displayId?: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface CadenceCaptureDesktopScreensResult {
+  ok: boolean;
+  screens: CadenceDesktopScreenFrame[];
+  error?: string;
+}
+
+export interface CadenceSaveCaptureResult {
+  ok: boolean;
+  relativePath?: string;
+  fullPath?: string;
+  width?: number;
+  height?: number;
+  byteLength?: number;
+  error?: string;
+}
+
+export interface CadenceReadCaptureResult {
+  ok: boolean;
+  exists: boolean;
+  dataUrl?: string;
+  fullPath?: string;
+  byteLength?: number;
+  error?: string;
+}
+
+export interface CadenceChangeSheetTaskItem {
+  taskTitle: string;
+  beforeImagePath?: string;
+  beforeCaption?: string;
+  beforeCapturedAt?: string;
+  afterImagePath?: string;
+  afterCaption?: string;
+  afterCapturedAt?: string;
+}
+
+export type CadenceChangeSheetAccentTheme = 'blue' | 'monochrome' | 'emerald' | 'amber';
+export type CadenceChangeSheetImageFit = 'contain' | 'cover';
+export type CadenceChangeSheetDensity = 'standard' | 'compact';
+
+export interface CadenceChangeSheetDesignConfig {
+  showKicker: boolean;
+  sheetHeaderLabel: string;
+  showItemCounter: boolean;
+  showTaskTitle: boolean;
+  showClientName: boolean;
+  showProjectName: boolean;
+  showExportDate: boolean;
+  showHeaderDivider: boolean;
+  showBeforeFrame: boolean;
+  showAfterFrame: boolean;
+  beforeLabel: string;
+  afterLabel: string;
+  showFrameLabels: boolean;
+  showTimestamps: boolean;
+  showCaptions: boolean;
+  hideEmptyCaptions: boolean;
+  showFrameBorders: boolean;
+  showNotes: boolean;
+  showFooter: boolean;
+  showPreparedBy: boolean;
+  showFooterProjectDate: boolean;
+  showPageNumbers: boolean;
+  accentTheme: CadenceChangeSheetAccentTheme;
+  imageFit: CadenceChangeSheetImageFit;
+  density: CadenceChangeSheetDensity;
+}
+
+export interface CadenceExportChangeSheetPdfPayload {
+  projectName: string;
+  clientName: string;
+  taskTitle: string;
+  exportDate: string;
+  orientation?: 'landscape' | 'portrait';
+  preparedBy?: string;
+  customNotes?: string;
+  backupDir?: string;
+  fileName?: string;
+  beforeImagePath?: string;
+  beforeCaption?: string;
+  beforeCapturedAt?: string;
+  afterImagePath?: string;
+  afterCaption?: string;
+  afterCapturedAt?: string;
+  items?: CadenceChangeSheetTaskItem[];
+  design?: Partial<CadenceChangeSheetDesignConfig>;
 }
 
 export interface CadenceGmailImapConfig {

@@ -54,6 +54,7 @@ import {
   type TaskStatus,
   type WorkType,
 } from '../types/models';
+import { TaskCaptureControls } from './TaskCaptureControls';
 
 interface ItemDetailsModalProps {
   item: InspectableEntity | null;
@@ -1099,6 +1100,10 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                 <p className="mt-1.5 text-[14px] text-slate-200 leading-[1.55] whitespace-pre-wrap">
                   {resolvedTask.notes?.trim() || 'No notes added for this to-do.'}
                 </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">
+                <TaskCaptureControls task={resolvedTask} variant="modal" />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">

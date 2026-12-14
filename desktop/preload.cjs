@@ -184,4 +184,36 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     ipcRenderer.on('cadence:open-agent-inbox', listener);
     return () => ipcRenderer.removeListener('cadence:open-agent-inbox', listener);
   },
+
+  getCaptureSources() {
+    return ipcRenderer.invoke('cadence:get-capture-sources');
+  },
+
+  captureSourceHighRes(sourceId) {
+    return ipcRenderer.invoke('cadence:capture-source-high-res', sourceId);
+  },
+
+  captureDesktopScreens() {
+    return ipcRenderer.invoke('cadence:capture-desktop-screens');
+  },
+
+  saveCaptureImage(payload) {
+    return ipcRenderer.invoke('cadence:save-capture-image', payload || {});
+  },
+
+  readCaptureImage(payload) {
+    return ipcRenderer.invoke('cadence:read-capture-image', payload || {});
+  },
+
+  deleteCaptureImage(payload) {
+    return ipcRenderer.invoke('cadence:delete-capture-image', payload || {});
+  },
+
+  exportChangeSheetPdf(payload) {
+    return ipcRenderer.invoke('cadence:export-change-sheet-pdf', payload || {});
+  },
+
+  revealFile(filePath) {
+    return ipcRenderer.invoke('cadence:reveal-file', filePath);
+  },
 });

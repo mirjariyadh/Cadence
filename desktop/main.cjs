@@ -2256,6 +2256,973 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
   }
 });
 
+// ============================================================================
+// BEFORE & AFTER SCREEN CAPTURE + CONFINED DISK STORAGE + CHANGE SHEET PDF
+// ============================================================================
+const ALLOWED_CAPTURE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const MAX_CAPTURE_BUFFER_BYTES = 18 * 1024 * 1024; // 18 MB safety ceiling
+
+function getUserDataCapturesDir() {
+  return path.resolve(path.join(app.getPath('userData'), 'captures'));
+}
+
+function getBackupCapturesDir(rawBackupDir) {
+  const trimmed = String(rawBackupDir || '').replace(/[\x00-\x1f]/g, '').trim();
+  if (!trimmed) return null;
+  return path.resolve(path.join(path.resolve(trimmed), 'captures'));
+}
+
+function sanitizeCaptureFileName(rawName) {
+  const base = path.basename(String(rawName || '').trim()).replace(/[^a-zA-Z0-9._-]/g, '');
+  if (!base || base === '.' || base === '..') return '';
+  const ext = path.extname(base).toLowerCase();
+  if (!ALLOWED_CAPTURE_EXTS.has(ext)) return '';
+  return base;
+}
+
+function resolveConfinedFilePath(baseDir, fileName) {
+  if (!baseDir || !fileName) return null;
+  const resolvedBase = path.resolve(baseDir);
+  const resolvedTarget = path.resolve(resolvedBase, fileName);
+  const prefix = resolvedBase.endsWith(path.sep) ? resolvedBase : resolvedBase + path.sep;
+  if (!resolvedTarget.startsWith(prefix)) {
+    return null;
+  }
+  return resolvedTarget;
+}
+
+function escapePdfHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizePdfFileName(rawName) {
+  const cleaned = path
+    .basename(String(rawName || '').trim())
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  const base = cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : 'Cadence-Change-Sheet.pdf';
+  return /\.pdf$/i.test(base) ? base : `${base}.pdf`;
+}
+
+async function readCaptureDataUrlFromDisk(imagePath, backupDir) {
+  const safeFile = sanitizeCaptureFileName(imagePath);
+  if (!safeFile) return null;
+
+  const candidateDirs = [];
+  const backupCapDir = getBackupCapturesDir(backupDir);
+  if (backupCapDir) candidateDirs.push(backupCapDir);
+  candidateDirs.push(getUserDataCapturesDir());
+
+  for (const dir of candidateDirs) {
+    const confined = resolveConfinedFilePath(dir, safeFile);
+    if (!confined) continue;
+    if (await pathExistsAsync(confined)) {
+      const buf = await fs.promises.readFile(confined);
+      if (buf.length > MAX_CAPTURE_BUFFER_BYTES) continue;
+      const ext = path.extname(safeFile).toLowerCase();
+      const mime =
+        ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      return {
+        dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+        fullPath: confined,
+        byteLength: buf.length,
+      };
+    }
+  }
+  return null;
+}
+
+ipcMain.handle('cadence:get-capture-sources', async () => {
+  try {
+    const rawSources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 480, height: 270 },
+      fetchWindowIcons: true,
+    });
+
+    const sources = rawSources
+      .filter((src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty())
+      .map((src) => {
+        const isScreen = String(src.id).startsWith('screen:');
+        const thumbSize = src.thumbnail.getSize();
+        const iconDataUrl =
+          src.appIcon && !src.appIcon.isEmpty() ? src.appIcon.toDataURL() : undefined;
+        return {
+          id: src.id,
+          name: String(src.name || (isScreen ? 'Display' : 'Window')).trim(),
+          kind: isScreen ? 'screen' : 'window',
+          displayId: src.display_id || '',
+          thumbnailDataUrl: `data:image/jpeg;base64,${src.thumbnail.toJPEG(82).toString('base64')}`,
+          width: thumbSize.width,
+          height: thumbSize.height,
+          appIconDataUrl: iconDataUrl,
+        };
+      });
+
+    return { ok: true, sources };
+  } catch (err) {
+    return {
+      ok: false,
+      sources: [],
+      error: err instanceof Error ? err.message : 'Unable to enumerate displays and windows.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:capture-source-high-res', async (_event, sourceId) => {
+  try {
+    const targetId = String(sourceId || '').trim();
+    if (!targetId) {
+      return { ok: false, error: 'Missing capture source ID.' };
+    }
+
+    const isScreen = targetId.startsWith('screen:');
+    let captureWidth = 2560;
+    let captureHeight = 1440;
+
+    try {
+      const displays = screen.getAllDisplays();
+      if (isScreen && displays.length > 0) {
+        const matchedDisplay =
+          displays.find((d) => targetId.includes(String(d.id))) || screen.getPrimaryDisplay();
+        if (matchedDisplay?.size) {
+          const sf = Math.max(1, Number(matchedDisplay.scaleFactor) || 1);
+          captureWidth = Math.min(3840, Math.max(1600, Math.round(matchedDisplay.size.width * sf)));
+          captureHeight = Math.min(2160, Math.max(900, Math.round(matchedDisplay.size.height * sf)));
+        }
+      } else if (displays.length > 0) {
+        const maxW = Math.max(...displays.map((d) => Math.round((d.size?.width || 1920) * (d.scaleFactor || 1))));
+        const maxH = Math.max(...displays.map((d) => Math.round((d.size?.height || 1080) * (d.scaleFactor || 1))));
+        captureWidth = Math.min(3200, Math.max(1920, maxW));
+        captureHeight = Math.min(2000, Math.max(1080, maxH));
+      }
+    } catch {
+      // Fallback to 2560x1440
+    }
+
+    const rawSources = await desktopCapturer.getSources({
+      types: isScreen ? ['screen'] : ['window'],
+      thumbnailSize: { width: captureWidth, height: captureHeight },
+      fetchWindowIcons: false,
+    });
+
+    const matched = rawSources.find((s) => s.id === targetId);
+    if (!matched || !matched.thumbnail || matched.thumbnail.isEmpty()) {
+      return {
+        ok: false,
+        error: 'Selected screen or window is no longer available. Refresh sources and try again.',
+      };
+    }
+
+    const size = matched.thumbnail.getSize();
+    const pngBuffer = matched.thumbnail.toPNG();
+    return {
+      ok: true,
+      sourceId: matched.id,
+      name: String(matched.name || '').trim(),
+      dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+      width: size.width,
+      height: size.height,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'High-resolution capture failed.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:capture-desktop-screens', async () => {
+  let hidMainWindow = false;
+  let mainDisplayId = '';
+  try {
+    const displays = screen.getAllDisplays();
+    let captureWidth = 2560;
+    let captureHeight = 1440;
+    if (displays.length > 0) {
+      const maxW = Math.max(
+        ...displays.map((d) => Math.round((d.size?.width || 1920) * Math.max(1, d.scaleFactor || 1)))
+      );
+      const maxH = Math.max(
+        ...displays.map((d) => Math.round((d.size?.height || 1080) * Math.max(1, d.scaleFactor || 1)))
+      );
+      captureWidth = Math.min(3200, Math.max(1600, maxW));
+      captureHeight = Math.min(2000, Math.max(900, maxH));
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        const matched = screen.getDisplayMatching(mainWindow.getBounds());
+        if (matched?.id !== undefined) mainDisplayId = String(matched.id);
+      } catch {
+        // Ignore display bounds lookup error
+      }
+      if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
+        mainWindow.hide();
+        hidMainWindow = true;
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    }
+
+    const rawSources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: captureWidth, height: captureHeight },
+      fetchWindowIcons: false,
+    });
+
+    const screens = rawSources
+      .filter((src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty())
+      .map((src, index) => {
+        const sz = src.thumbnail.getSize();
+        const pngBuffer = src.thumbnail.toPNG();
+        const displayId = String(src.display_id || '');
+        const isMainWindowDisplay = Boolean(
+          mainDisplayId && (displayId === mainDisplayId || String(src.id).includes(mainDisplayId))
+        );
+        return {
+          id: src.id,
+          name: String(src.name || `Display ${index + 1}`).trim(),
+          displayId,
+          isMainWindowDisplay,
+          dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+          width: sz.width,
+          height: sz.height,
+        };
+      });
+
+    // Prefer non-Cadence monitor first in multi-monitor setups (e.g., Revit/AutoCAD on Monitor 1)
+    if (screens.length > 1) {
+      screens.sort((a, b) => Number(a.isMainWindowDisplay) - Number(b.isMainWindowDisplay));
+    }
+
+    if (screens.length === 0) {
+      return { ok: false, screens: [], error: 'No active displays were found to capture.' };
+    }
+
+    return {
+      ok: true,
+      screens: screens.map(({ isMainWindowDisplay: _ignored, ...rest }) => rest),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      screens: [],
+      error: err instanceof Error ? err.message : 'Failed to capture screen.',
+    };
+  } finally {
+    if (hidMainWindow && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  }
+});
+
+ipcMain.handle('cadence:save-capture-image', async (_event, payload) => {
+  try {
+    const rawDataUrl = typeof payload?.dataUrl === 'string' ? payload.dataUrl : '';
+    const match = rawDataUrl.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=\r\n]+)$/);
+    if (!match) {
+      return { ok: false, error: 'Invalid capture image format.' };
+    }
+
+    const rawBuf = Buffer.from(match[2], 'base64');
+    if (rawBuf.length === 0 || rawBuf.length > MAX_CAPTURE_BUFFER_BYTES) {
+      return { ok: false, error: 'Capture image exceeds size limit.' };
+    }
+
+    const img = nativeImage.createFromBuffer(rawBuf);
+    if (img.isEmpty()) {
+      return { ok: false, error: 'Failed to decode capture image.' };
+    }
+
+    const origSize = img.getSize();
+    let processed = img;
+    const MAX_DIM = 2200;
+    if (origSize.width > MAX_DIM || origSize.height > MAX_DIM) {
+      if (origSize.width >= origSize.height) {
+        processed = img.resize({ width: MAX_DIM, quality: 'best' });
+      } else {
+        processed = img.resize({ height: MAX_DIM, quality: 'best' });
+      }
+    }
+
+    const finalSize = processed.getSize();
+    // High-quality JPEG (90) preserves sharp CAD/BIM linework while staying compact on disk
+    const outBuf = processed.toJPEG(90);
+
+    const safeTaskId =
+      String(payload?.taskId || 'task')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 42) || 'task';
+    const slot = payload?.slot === 'after' ? 'after' : 'before';
+    const fileName = sanitizeCaptureFileName(`todo_${safeTaskId}_${slot}_${Date.now()}.jpg`);
+    if (!fileName) {
+      return { ok: false, error: 'Could not generate a valid capture filename.' };
+    }
+
+    const backupCapDir = getBackupCapturesDir(payload?.backupDir);
+    const userDataCapDir = getUserDataCapturesDir();
+    let savedFullPath = null;
+
+    if (backupCapDir) {
+      const target = resolveConfinedFilePath(backupCapDir, fileName);
+      if (target) {
+        try {
+          await fs.promises.mkdir(backupCapDir, { recursive: true });
+          await fs.promises.writeFile(target, outBuf);
+          savedFullPath = target;
+        } catch {
+          // Fall back to userData/captures if backup drive is temporarily unavailable
+        }
+      }
+    }
+
+    if (!savedFullPath) {
+      const fallbackTarget = resolveConfinedFilePath(userDataCapDir, fileName);
+      if (!fallbackTarget) {
+        return { ok: false, error: 'Capture storage directory validation failed.' };
+      }
+      await fs.promises.mkdir(userDataCapDir, { recursive: true });
+      await fs.promises.writeFile(fallbackTarget, outBuf);
+      savedFullPath = fallbackTarget;
+    }
+
+    return {
+      ok: true,
+      relativePath: `captures/${fileName}`,
+      fullPath: savedFullPath,
+      width: finalSize.width,
+      height: finalSize.height,
+      byteLength: outBuf.length,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to save capture image.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:read-capture-image', async (_event, payload) => {
+  try {
+    const result = await readCaptureDataUrlFromDisk(payload?.imagePath, payload?.backupDir);
+    if (!result) {
+      return { ok: false, exists: false };
+    }
+    return { ok: true, exists: true, ...result };
+  } catch (err) {
+    return {
+      ok: false,
+      exists: false,
+      error: err instanceof Error ? err.message : 'Failed to read capture image.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:delete-capture-image', async (_event, payload) => {
+  try {
+    const safeFile = sanitizeCaptureFileName(payload?.imagePath);
+    if (!safeFile) return { ok: true, deleted: false };
+
+    let deleted = false;
+    const dirs = [getBackupCapturesDir(payload?.backupDir), getUserDataCapturesDir()].filter(Boolean);
+    for (const dir of dirs) {
+      const confined = resolveConfinedFilePath(dir, safeFile);
+      if (!confined) continue;
+      if (await pathExistsAsync(confined)) {
+        try {
+          await fs.promises.unlink(confined);
+          deleted = true;
+        } catch {
+          // Ignore individual unlink failures
+        }
+      }
+    }
+    return { ok: true, deleted };
+  } catch (err) {
+    return {
+      ok: false,
+      deleted: false,
+      error: err instanceof Error ? err.message : 'Failed to delete capture image.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
+  let pdfWindow = null;
+  try {
+    const projectName = String(payload?.projectName || 'Project').trim();
+    const clientName = String(payload?.clientName || 'Client').trim();
+    const fallbackTaskTitle = String(payload?.taskTitle || 'To-Do Item').trim();
+    const exportDate = String(payload?.exportDate || new Date().toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    })).trim();
+    const orientation = payload?.orientation === 'portrait' ? 'portrait' : 'landscape';
+    const preparedBy = String(payload?.preparedBy || 'Riyadh').trim() || 'Riyadh';
+    const customNotes = String(payload?.customNotes || '').trim();
+    const backupDir = typeof payload?.backupDir === 'string' ? payload.backupDir : '';
+
+    const rawItems =
+      Array.isArray(payload?.items) && payload.items.length > 0
+        ? payload.items.slice(0, 60)
+        : [
+            {
+              taskTitle: fallbackTaskTitle,
+              beforeImagePath: payload?.beforeImagePath,
+              beforeCaption: payload?.beforeCaption,
+              beforeCapturedAt: payload?.beforeCapturedAt,
+              afterImagePath: payload?.afterImagePath,
+              afterCaption: payload?.afterCaption,
+              afterCapturedAt: payload?.afterCapturedAt,
+            },
+          ];
+
+    const resolvedItems = [];
+    for (const raw of rawItems) {
+      let beforeDataUrl = null;
+      if (raw?.beforeImagePath) {
+        const loaded = await readCaptureDataUrlFromDisk(raw.beforeImagePath, backupDir);
+        beforeDataUrl = loaded?.dataUrl || null;
+      }
+      let afterDataUrl = null;
+      if (raw?.afterImagePath) {
+        const loaded = await readCaptureDataUrlFromDisk(raw.afterImagePath, backupDir);
+        afterDataUrl = loaded?.dataUrl || null;
+      }
+      resolvedItems.push({
+        taskTitle: String(raw?.taskTitle || 'To-Do Item').trim() || 'To-Do Item',
+        beforeDataUrl,
+        beforeCaption: String(raw?.beforeCaption || '').trim(),
+        beforeCapturedAt: String(raw?.beforeCapturedAt || '').trim(),
+        afterDataUrl,
+        afterCaption: String(raw?.afterCaption || '').trim(),
+        afterCapturedAt: String(raw?.afterCapturedAt || '').trim(),
+      });
+    }
+
+    const totalPages = resolvedItems.length;
+    const defaultFileName = sanitizePdfFileName(
+      payload?.fileName ||
+        (totalPages > 1
+          ? `Change-Sheet-${projectName}-${totalPages}-Tasks-${new Date().toISOString().slice(0, 10)}.pdf`
+          : `Change-Sheet-${projectName}-${resolvedItems[0].taskTitle}-${new Date().toISOString().slice(0, 10)}.pdf`)
+    );
+    const defaultDir = resolveDefaultBackupDir(backupDir);
+    const dirExists = await pathExistsAsync(defaultDir);
+    const saveResult = await dialog.showSaveDialog(mainWindow || undefined, {
+      title: 'Export Before & After Change Sheet PDF',
+      defaultPath: path.join(dirExists ? defaultDir : app.getPath('documents'), defaultFileName),
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+    });
+
+    if (saveResult.canceled || !saveResult.filePath) {
+      return { ok: false, canceled: true };
+    }
+
+    const rawDesign = payload?.design && typeof payload.design === 'object' ? payload.design : {};
+    const design = {
+      showKicker: rawDesign.showKicker !== false,
+      sheetHeaderLabel:
+        String(rawDesign.sheetHeaderLabel ?? 'Before & After Change Sheet').trim().slice(0, 80) ||
+        'Before & After Change Sheet',
+      showItemCounter: rawDesign.showItemCounter !== false,
+      showTaskTitle: rawDesign.showTaskTitle !== false,
+      showClientName: rawDesign.showClientName !== false,
+      showProjectName: rawDesign.showProjectName !== false,
+      showExportDate: rawDesign.showExportDate !== false,
+      showHeaderDivider: rawDesign.showHeaderDivider !== false,
+      showBeforeFrame: rawDesign.showBeforeFrame !== false,
+      showAfterFrame: rawDesign.showAfterFrame !== false,
+      beforeLabel:
+        String(rawDesign.beforeLabel ?? 'BEFORE CHANGE').trim().slice(0, 40) || 'BEFORE CHANGE',
+      afterLabel:
+        String(rawDesign.afterLabel ?? 'AFTER CHANGE').trim().slice(0, 40) || 'AFTER CHANGE',
+      showFrameLabels: rawDesign.showFrameLabels !== false,
+      showTimestamps: rawDesign.showTimestamps !== false,
+      showCaptions: rawDesign.showCaptions !== false,
+      hideEmptyCaptions: Boolean(rawDesign.hideEmptyCaptions),
+      showFrameBorders: rawDesign.showFrameBorders !== false,
+      showNotes: rawDesign.showNotes !== false,
+      showFooter: rawDesign.showFooter !== false,
+      showPreparedBy: rawDesign.showPreparedBy !== false,
+      showFooterProjectDate: rawDesign.showFooterProjectDate !== false,
+      showPageNumbers: rawDesign.showPageNumbers !== false,
+      accentTheme:
+        rawDesign.accentTheme === 'monochrome' ||
+        rawDesign.accentTheme === 'emerald' ||
+        rawDesign.accentTheme === 'amber'
+          ? rawDesign.accentTheme
+          : 'blue',
+      imageFit: rawDesign.imageFit === 'cover' ? 'cover' : 'contain',
+      density: rawDesign.density === 'compact' ? 'compact' : 'standard',
+    };
+    if (!design.showBeforeFrame && !design.showAfterFrame) {
+      design.showBeforeFrame = true;
+      design.showAfterFrame = true;
+    }
+
+    const themePalettes = {
+      blue: {
+        kickerColor: '#2563eb',
+        headerRuleColor: '#0f172a',
+        beforeBadgeBg: '#fef3c7',
+        beforeBadgeText: '#92400e',
+        afterBadgeBg: '#dcfce7',
+        afterBadgeText: '#166534',
+      },
+      monochrome: {
+        kickerColor: '#334155',
+        headerRuleColor: '#0f172a',
+        beforeBadgeBg: '#e2e8f0',
+        beforeBadgeText: '#0f172a',
+        afterBadgeBg: '#0f172a',
+        afterBadgeText: '#ffffff',
+      },
+      emerald: {
+        kickerColor: '#059669',
+        headerRuleColor: '#064e3b',
+        beforeBadgeBg: '#fef3c7',
+        beforeBadgeText: '#92400e',
+        afterBadgeBg: '#d1fae5',
+        afterBadgeText: '#065f46',
+      },
+      amber: {
+        kickerColor: '#b45309',
+        headerRuleColor: '#1e293b',
+        beforeBadgeBg: '#ffedd5',
+        beforeBadgeText: '#9a3412',
+        afterBadgeBg: '#e0f2fe',
+        afterBadgeText: '#075985',
+      },
+    };
+    const theme = themePalettes[design.accentTheme];
+    const isPortrait = orientation === 'portrait';
+    const isCompact = design.density === 'compact';
+    const frameCount = (design.showBeforeFrame ? 1 : 0) + (design.showAfterFrame ? 1 : 0);
+
+    const renderFrame = (label, badgeBg, badgeColor, dataUrl, caption, capturedAt) => {
+      const showFrameHeader = design.showFrameLabels || design.showTimestamps;
+      const trimmedCaption = String(caption || '').trim();
+      const shouldRenderCaption =
+        design.showCaptions && (!design.hideEmptyCaptions || trimmedCaption.length > 0);
+      return `
+      <div class="frame-card${design.showFrameBorders ? '' : ' borderless'}">
+        ${
+          showFrameHeader
+            ? `<div class="frame-header">
+          ${
+            design.showFrameLabels
+              ? `<span class="frame-badge" style="background:${badgeBg};color:${badgeColor};">${escapePdfHtml(label)}</span>`
+              : '<span></span>'
+          }
+          ${
+            design.showTimestamps
+              ? `<span class="frame-time">${capturedAt ? escapePdfHtml(capturedAt) : 'Timestamp not recorded'}</span>`
+              : ''
+          }
+        </div>`
+            : ''
+        }
+        <div class="image-stage">
+          ${
+            dataUrl
+              ? `<img src="${dataUrl}" alt="${escapePdfHtml(label)}" />`
+              : `<div class="empty-stage">No ${escapePdfHtml(label.toLowerCase())} image attached</div>`
+          }
+        </div>
+        ${
+          shouldRenderCaption
+            ? `<div class="frame-caption">
+          ${trimmedCaption ? escapePdfHtml(trimmedCaption) : '<span class="caption-muted">No caption provided.</span>'}
+        </div>`
+            : ''
+        }
+      </div>`;
+    };
+
+    const sheetsHtml = resolvedItems
+      .map((item, idx) => {
+        const showLeftHeader =
+          design.showKicker ||
+          design.showTaskTitle ||
+          design.showClientName ||
+          design.showProjectName;
+        const showHeader = showLeftHeader || design.showExportDate;
+        const footerRightParts = [];
+        if (design.showFooterProjectDate) {
+          footerRightParts.push(escapePdfHtml(projectName));
+          footerRightParts.push(escapePdfHtml(exportDate));
+        }
+        if (design.showPageNumbers && totalPages > 1) {
+          footerRightParts.push(`Page ${idx + 1} of ${totalPages}`);
+        }
+        const showFooterRow =
+          design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
+
+        return `
+  <div class="sheet">
+    ${
+      showHeader
+        ? `<div class="header${design.showHeaderDivider ? '' : ' no-rule'}">
+      <div class="header-left">
+        ${
+          design.showKicker
+            ? `<div class="header-kicker">${escapePdfHtml(design.sheetHeaderLabel)}${
+                design.showItemCounter && totalPages > 1 ? ` · Item ${idx + 1} of ${totalPages}` : ''
+              }</div>`
+            : ''
+        }
+        ${design.showTaskTitle ? `<div class="header-title">${escapePdfHtml(item.taskTitle)}</div>` : ''}
+        ${
+          design.showClientName || design.showProjectName
+            ? `<div class="header-meta">
+          ${design.showClientName ? `<span><strong>Client:</strong> ${escapePdfHtml(clientName)}</span>` : ''}
+          ${design.showProjectName ? `<span><strong>Project:</strong> ${escapePdfHtml(projectName)}</span>` : ''}
+        </div>`
+            : ''
+        }
+      </div>
+      ${
+        design.showExportDate
+          ? `<div class="header-right">
+        <div class="export-label">Export Date</div>
+        <div class="export-date">${escapePdfHtml(exportDate)}</div>
+      </div>`
+          : ''
+      }
+    </div>`
+        : ''
+    }
+
+    <div class="grid">
+      ${
+        design.showBeforeFrame
+          ? renderFrame(
+              design.beforeLabel,
+              theme.beforeBadgeBg,
+              theme.beforeBadgeText,
+              item.beforeDataUrl,
+              item.beforeCaption,
+              item.beforeCapturedAt
+            )
+          : ''
+      }
+      ${
+        design.showAfterFrame
+          ? renderFrame(
+              design.afterLabel,
+              theme.afterBadgeBg,
+              theme.afterBadgeText,
+              item.afterDataUrl,
+              item.afterCaption,
+              item.afterCapturedAt
+            )
+          : ''
+      }
+    </div>
+
+    ${
+      design.showNotes && customNotes
+        ? `<div class="notes-box"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapePdfHtml(customNotes)}</div></div>`
+        : ''
+    }
+
+    ${
+      showFooterRow
+        ? `<div class="footer">
+      <div>${design.showPreparedBy ? `Prepared by <strong>${escapePdfHtml(preparedBy)}</strong>` : ''}</div>
+      <div>${footerRightParts.join(' · ')}</div>
+    </div>`
+        : ''
+    }
+  </div>`;
+      })
+      .join('\n');
+
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapePdfHtml(`Before & After Change Sheet - ${totalPages > 1 ? `${projectName} (${totalPages} Tasks)` : resolvedItems[0].taskTitle}`)}</title>
+<style>
+  @page { size: A4 ${isPortrait ? 'portrait' : 'landscape'}; margin: ${isCompact ? '6mm' : '10mm'}; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .sheet {
+    display: flex;
+    flex-direction: column;
+    height: ${isPortrait ? (isCompact ? '278mm' : '266mm') : isCompact ? '192mm' : '182mm'};
+    padding: 2px;
+    overflow: hidden;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sheet:not(:last-child) {
+    break-after: page;
+    page-break-after: always;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 18px;
+    padding-bottom: ${isCompact ? '6px' : '10px'};
+    border-bottom: 2px solid ${theme.headerRuleColor};
+    flex-shrink: 0;
+  }
+  .header.no-rule {
+    border-bottom: none;
+    padding-bottom: ${isCompact ? '4px' : '6px'};
+  }
+  .header-left {
+    min-width: 0;
+    flex: 1;
+  }
+  .header-kicker {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: ${theme.kickerColor};
+    margin-bottom: 3px;
+  }
+  .header-title {
+    font-size: ${isCompact ? '16px' : '19px'};
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.25;
+  }
+  .header-meta {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #475569;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+  }
+  .header-meta strong { color: #0f172a; font-weight: 600; }
+  .header-right {
+    text-align: right;
+    flex-shrink: 0;
+  }
+  .export-label {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #64748b;
+    font-weight: 600;
+  }
+  .export-date {
+    margin-top: 2px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+  }
+  .grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: ${frameCount === 1 || isPortrait ? '1fr' : '1fr 1fr'};
+    grid-template-rows: ${frameCount === 1 || !isPortrait ? '1fr' : '1fr 1fr'};
+    gap: ${isCompact ? '8px' : '14px'};
+    margin-top: ${isCompact ? '8px' : '14px'};
+    align-items: stretch;
+  }
+  .frame-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #ffffff;
+  }
+  .frame-card.borderless {
+    border: none;
+    border-radius: 4px;
+  }
+  .frame-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: ${isCompact ? '5px 10px' : '7px 12px'};
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+  }
+  .frame-card.borderless .frame-header {
+    background: transparent;
+    padding-left: 0;
+    padding-right: 0;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .frame-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 4px;
+  }
+  .frame-time {
+    font-size: 11px;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+  }
+  .image-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: ${design.showFrameBorders ? '#f1f5f9' : '#ffffff'};
+    padding: ${isCompact ? '4px' : '8px'};
+    overflow: hidden;
+  }
+  .image-stage img {
+    ${design.imageFit === 'cover' ? 'width: 100%; height: 100%; object-fit: cover;' : 'max-width: 100%; max-height: 100%; object-fit: contain;'}
+    border-radius: 4px;
+    box-shadow: ${design.showFrameBorders ? '0 1px 4px rgba(15, 23, 42, 0.12)' : 'none'};
+  }
+  .empty-stage {
+    font-size: 12.5px;
+    color: #64748b;
+    padding: 20px;
+    text-align: center;
+  }
+  .frame-caption {
+    padding: ${isCompact ? '6px 10px' : '9px 12px'};
+    font-size: 12px;
+    line-height: 1.4;
+    color: #0f172a;
+    border-top: 1px solid #e2e8f0;
+    background: #ffffff;
+    min-height: ${isCompact ? '30px' : '40px'};
+    flex-shrink: 0;
+  }
+  .caption-muted { color: #94a3b8; font-style: italic; }
+  .notes-box {
+    margin-top: ${isCompact ? '8px' : '12px'};
+    padding: ${isCompact ? '7px 10px' : '9px 12px'};
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    background: #f8fafc;
+    flex-shrink: 0;
+  }
+  .notes-title {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #475569;
+    margin-bottom: 3px;
+  }
+  .notes-body {
+    font-size: 11.5px;
+    color: #1e293b;
+    line-height: 1.45;
+    white-space: pre-wrap;
+  }
+  .footer {
+    margin-top: ${isCompact ? '8px' : '12px'};
+    padding-top: ${isCompact ? '6px' : '8px'};
+    border-top: 1px solid #cbd5e1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: #475569;
+    flex-shrink: 0;
+  }
+  .footer strong { color: #0f172a; font-weight: 600; }
+</style>
+</head>
+<body>
+${sheetsHtml}
+</body>
+</html>`;
+
+    pdfWindow = new BrowserWindow({
+      show: false,
+      width: isPortrait ? 900 : 1280,
+      height: isPortrait ? 1280 : 900,
+      webPreferences: {
+        javascript: false,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+
+    await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+
+    const marginIn = isCompact ? 0.18 : 0.3;
+    const pdfBuffer = await pdfWindow.webContents.printToPDF({
+      landscape: !isPortrait,
+      pageSize: 'A4',
+      printBackground: true,
+      margins: {
+        top: marginIn,
+        bottom: marginIn,
+        left: marginIn,
+        right: marginIn,
+      },
+    });
+
+    await fs.promises.mkdir(path.dirname(saveResult.filePath), { recursive: true });
+    await fs.promises.writeFile(saveResult.filePath, pdfBuffer);
+
+    return { ok: true, canceled: false, savedPath: saveResult.filePath };
+  } catch (err) {
+    return {
+      ok: false,
+      canceled: false,
+      error: err instanceof Error ? err.message : 'Failed to generate Change Sheet PDF.',
+    };
+  } finally {
+    if (pdfWindow && !pdfWindow.isDestroyed()) {
+      pdfWindow.destroy();
+    }
+  }
+});
+
+ipcMain.handle('cadence:reveal-file', async (_event, filePath) => {
+  try {
+    const cleanPath = String(filePath || '').replace(/[\x00-\x1f]/g, '').trim();
+    if (!cleanPath) return { ok: false };
+    const resolved = path.resolve(cleanPath);
+    const ext = path.extname(resolved).toLowerCase();
+    if (ext !== '.pdf' && !ALLOWED_CAPTURE_EXTS.has(ext)) {
+      return { ok: false };
+    }
+    if (!(await pathExistsAsync(resolved))) {
+      return { ok: false };
+    }
+    shell.showItemInFolder(resolved);
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+});
+
 const {
   configureSessionForGoogleAuth,
   createAgentBrowserHub,

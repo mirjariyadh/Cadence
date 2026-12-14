@@ -163,6 +163,17 @@ interface WorkspaceContextValue {
   updateTaskBillable: (taskId: string, billable: boolean) => Promise<void>;
   updateTaskTitle: (taskId: string, title: string) => Promise<void>;
   updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
+  updateTaskCapture: (
+    taskId: string,
+    patch: {
+      beforeImagePath?: string | null;
+      beforeCaption?: string | null;
+      beforeCapturedAt?: string | null;
+      afterImagePath?: string | null;
+      afterCaption?: string | null;
+      afterCapturedAt?: string | null;
+    }
+  ) => Promise<void>;
   setTaskStatus: (taskId: string, status: TaskStatus) => Promise<void>;
   toggleTaskArchived: (taskId: string, archived: boolean) => Promise<void>;
   reorderTasks: (orderedTaskIds: string[]) => Promise<void>;
@@ -2357,6 +2368,59 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const updateTaskCapture = useCallback(
+    async (
+      taskId: string,
+      patch: {
+        beforeImagePath?: string | null;
+        beforeCaption?: string | null;
+        beforeCapturedAt?: string | null;
+        afterImagePath?: string | null;
+        afterCaption?: string | null;
+        afterCapturedAt?: string | null;
+      }
+    ) => {
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const next = { ...t, updatedAt: nowIso };
+          if ('beforeImagePath' in patch) {
+            const p = patch.beforeImagePath ? patch.beforeImagePath.trim() : '';
+            next.beforeImagePath = p && !/^data:/i.test(p) ? p : undefined;
+          }
+          if ('beforeCaption' in patch) {
+            const c = patch.beforeCaption
+              ? cleanText(patch.beforeCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+              : '';
+            next.beforeCaption = c || undefined;
+          }
+          if ('beforeCapturedAt' in patch) {
+            const ts = patch.beforeCapturedAt ? patch.beforeCapturedAt.trim() : '';
+            next.beforeCapturedAt = ts || undefined;
+          }
+          if ('afterImagePath' in patch) {
+            const p = patch.afterImagePath ? patch.afterImagePath.trim() : '';
+            next.afterImagePath = p && !/^data:/i.test(p) ? p : undefined;
+          }
+          if ('afterCaption' in patch) {
+            const c = patch.afterCaption
+              ? cleanText(patch.afterCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+              : '';
+            next.afterCaption = c || undefined;
+          }
+          if ('afterCapturedAt' in patch) {
+            const ts = patch.afterCapturedAt ? patch.afterCapturedAt.trim() : '';
+            next.afterCapturedAt = ts || undefined;
+          }
+          return next;
+        }),
+      }));
+    },
+    []
+  );
+
   const setTaskStatus = useCallback(async (taskId: string, status: TaskStatus) => {
     const nowIso = new Date().toISOString();
     setStore((prev) => ({
@@ -3250,6 +3314,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskBillable,
       updateTaskTitle,
       updateTaskDueDate,
+      updateTaskCapture,
       setTaskStatus,
       toggleTaskArchived,
       reorderTasks,
@@ -3309,6 +3374,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskBillable,
       updateTaskTitle,
       updateTaskDueDate,
+      updateTaskCapture,
       setTaskStatus,
       toggleTaskArchived,
       reorderTasks,

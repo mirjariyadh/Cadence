@@ -72,6 +72,7 @@ export interface ReportFilterOptions {
   projectStatus?: ReportProjectStatusFilter;
   projectBillingType?: ReportProjectBillingFilter;
   taskId?: string; // 'all' | 'unassigned' | task.id
+  taskIds?: string[] | null; // Optional multi-select task IDs ('__unassigned__' for general/unlinked entries); null/undefined = all
   workType?: 'all' | WorkType;
   workTypes?: WorkType[]; // Optional multi-select categories
   billable?: ReportBillableFilter;
@@ -279,6 +280,8 @@ export function buildWeeklyReport(
   const projectStatusFilter: ReportProjectStatusFilter = options?.projectStatus ?? 'all';
   const projectBillingFilter: ReportProjectBillingFilter = options?.projectBillingType ?? 'all';
   const taskFilter = options?.taskId ?? 'all';
+  const taskIdsFilter = Array.isArray(options?.taskIds) ? options.taskIds : null;
+  const taskIdsSet = taskIdsFilter ? new Set(taskIdsFilter) : null;
   const workTypeFilter = options?.workType ?? 'all';
   const workTypesFilter = options?.workTypes && options.workTypes.length > 0 ? options.workTypes : null;
   const billableFilter: ReportBillableFilter = options?.billable ?? 'all';
@@ -348,7 +351,10 @@ export function buildWeeklyReport(
     if (projectBillingFilter !== 'all') {
       if (!proj || proj.billingType !== projectBillingFilter) return false;
     }
-    if (taskFilter === 'unassigned') {
+    if (taskIdsSet) {
+      const entryTaskKey = e.taskId || '__unassigned__';
+      if (!taskIdsSet.has(entryTaskKey)) return false;
+    } else if (taskFilter === 'unassigned') {
       if (e.taskId) return false;
     } else if (taskFilter !== 'all') {
       if (e.taskId !== taskFilter) return false;
@@ -655,10 +661,11 @@ export function buildWeeklyReport(
     if (projectBillingFilter !== 'all' && (!proj || proj.billingType !== projectBillingFilter)) {
       return false;
     }
-    if (taskFilter === 'unassigned') {
+    if (taskIdsSet) {
+      if (!taskIdsSet.has(t.id)) return false;
+    } else if (taskFilter === 'unassigned') {
       return false;
-    }
-    if (taskFilter !== 'all' && t.id !== taskFilter) {
+    } else if (taskFilter !== 'all' && t.id !== taskFilter) {
       return false;
     }
     if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) {
@@ -1090,7 +1097,20 @@ export function buildWeeklyReport(
       `Billing Model: ${projectBillingFilter === 'fixed' ? 'Fixed Price' : 'Hourly'}`
     );
   }
-  if (taskFilter === 'unassigned') {
+  if (taskIdsFilter) {
+    if (taskIdsFilter.length === 0) {
+      activeFilterSummary.push('To-dos: None selected');
+    } else if (taskIdsFilter.length === 1) {
+      const onlyId = taskIdsFilter[0];
+      const label =
+        onlyId === '__unassigned__'
+          ? 'General / Unassigned'
+          : taskMap.get(onlyId)?.title ?? 'Selected To-do';
+      activeFilterSummary.push(`To-do: ${label}`);
+    } else {
+      activeFilterSummary.push(`To-dos: ${taskIdsFilter.length} selected`);
+    }
+  } else if (taskFilter === 'unassigned') {
     activeFilterSummary.push('To-do: General / Unassigned');
   } else if (taskFilter !== 'all') {
     const tTitle = taskMap.get(taskFilter)?.title ?? 'Selected To-do';

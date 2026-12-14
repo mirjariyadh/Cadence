@@ -55,6 +55,7 @@ import {
   type TimerMode,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
+import { TaskCaptureControls } from './TaskCaptureControls';
 
 const FOCUS_FOLDER_PAGE_SIZE = 20;
 
@@ -1585,7 +1586,7 @@ export function FocusWorkspaceView({
                               <Circle className="w-[18px] h-[18px]" />
                             </button>
 
-                            {/* Task Title & Project Context */}
+                            {/* Task Title, Project Context & Before/After Capture Controls */}
                             <div className="flex-1 min-w-0 text-left py-0.5">
                               <span
                                 className={`block text-sm truncate transition-colors ${
@@ -1613,6 +1614,10 @@ export function FocusWorkspaceView({
                                   </span>
                                 );
                               })()}
+                              <TaskCaptureControls
+                                task={task}
+                                isActive={isRunningThis || isPausedThis}
+                              />
                             </div>
 
                             {/* Quiet Billable Indicator (read-only; edit inside Details modal) */}
@@ -1744,9 +1749,12 @@ export function FocusWorkspaceView({
                                     >
                                       <CheckCircle2 className="w-[18px] h-[18px]" />
                                     </button>
-                                    <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-[#94A3B8] line-through truncate">
-                                      {task.title}
-                                    </span>
+                                    <div className="flex-1 min-w-0">
+                                      <span className="block text-sm text-slate-500 dark:text-[#94A3B8] line-through truncate">
+                                        {task.title}
+                                      </span>
+                                      <TaskCaptureControls task={task} />
+                                    </div>
                                     {recordedSecs > 0 && (
                                       <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
                                         {formatHoursMinutes(recordedSecs)}

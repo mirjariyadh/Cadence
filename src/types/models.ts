@@ -38,7 +38,10 @@ export const FIELD_LIMITS = {
   MAX_DURATION_SECONDS: 86400,
   BACKUP_PATH_MAX: 400,
   BACKUP_FILENAME_MAX: 120,
+  CAPTURE_CAPTION_MAX: 300,
 } as const;
+
+export type CaptureSlot = 'before' | 'after';
 
 export const WORK_TYPE_META: Record<
   WorkType,
@@ -162,6 +165,12 @@ export interface Task {
   completedAt: string; // ISO string or ''
   archived?: boolean;
   sortOrder?: number;
+  beforeImagePath?: string;
+  beforeCaption?: string;
+  beforeCapturedAt?: string;
+  afterImagePath?: string;
+  afterCaption?: string;
+  afterCapturedAt?: string;
   createdAt?: string;
   updatedAt?: string;
 }
