@@ -788,7 +788,8 @@ export function saveStoredAiInsightReports(
   }
   if (!options?.silent) {
     notifyAiInsightsUpdated();
-    notifyAiMemoryUpdated();
+    const latestYear = clean[0]?.generatedAt?.slice(0, 4);
+    notifyAiMemoryUpdated('ai_history', latestYear);
   }
   return clean;
 }

@@ -10,6 +10,8 @@ files:
   - agentBrowserHub.cjs
   - gmailImapClient.cjs
   - mini-timer.html
+  - snip-overlay.html
+  - snip-overlay-preload.cjs
   - build/**/*
   - renderer/**/*
 asar: true

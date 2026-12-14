@@ -1,26 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Check,
-  Crop,
-  Loader2,
-  Monitor,
-  RefreshCw,
-  RotateCcw,
-  X,
-} from 'lucide-react';
+import { Check, Crop, Loader2, RefreshCw, X } from 'lucide-react';
+import { useWorkspace } from '../context/WorkspaceContext';
 import {
   captureBrowserScreenFrame,
-  captureDesktopScreensNow,
   deleteTaskCaptureFile,
-  isDesktopCaptureSupported,
+  isDesktopRegionSnipSupported,
   processAndCropImageDataUrl,
   saveTaskCaptureImage,
-  type NormalizedCropRect,
+  startDesktopRegionSnip,
 } from '../lib/captureService';
-import type { CadenceDesktopScreenFrame } from '../types/desktop';
 import { FIELD_LIMITS, type CaptureSlot, type Task } from '../types/models';
-import { useWorkspace } from '../context/WorkspaceContext';
 
 interface ScreenCaptureModalProps {
   open: boolean;
@@ -28,6 +18,25 @@ interface ScreenCaptureModalProps {
   slot: CaptureSlot;
   onClose: () => void;
   onSaved?: (relativePath: string) => void;
+}
+
+interface CroppedCaptureResult {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+interface BrowserSnapshotState {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+interface PixelSelectionBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export function ScreenCaptureModal({
@@ -38,144 +47,202 @@ export function ScreenCaptureModal({
   onSaved,
 }: ScreenCaptureModalProps) {
   const { settings, updateTaskCapture } = useWorkspace();
-  const desktopSupported = isDesktopCaptureSupported();
+  const desktopSnipSupported = isDesktopRegionSnipSupported();
 
-  const [screens, setScreens] = useState<CadenceDesktopScreenFrame[]>([]);
-  const [activeScreenIdx, setActiveScreenIdx] = useState(0);
-  const [capturing, setCapturing] = useState(false);
+  // Stage: 'snipping' (native Electron overlay or browser fullscreen snip), 'confirm' (Caption & Confirm popup), 'error'
+  const [stage, setStage] = useState<'snipping' | 'confirm' | 'error'>('snipping');
+  const [croppedCapture, setCroppedCapture] = useState<CroppedCaptureResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const [cropRect, setCropRect] = useState<NormalizedCropRect | null>(null);
-  const [isDraggingCrop, setIsDraggingCrop] = useState(false);
-  const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const imageStageRef = useRef<HTMLDivElement | null>(null);
-
   const [caption, setCaption] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const startDirectRegionCapture = useCallback(async () => {
-    setCapturing(true);
-    setErrorMsg(null);
-    setCropRect(null);
-    setScreens([]);
-    setActiveScreenIdx(0);
+  // Web-preview fallback Greenshot-style fullscreen snip state
+  const [browserSnapshot, setBrowserSnapshot] = useState<BrowserSnapshotState | null>(null);
+  const [browserDragging, setBrowserDragging] = useState(false);
+  const [browserSelBox, setBrowserSelBox] = useState<PixelSelectionBox | null>(null);
+  const [browserCursor, setBrowserCursor] = useState<{ x: number; y: number } | null>(null);
+  const browserOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const browserImgRef = useRef<HTMLImageElement | null>(null);
+  const activeRunIdRef = useRef(0);
+  const captionInputRef = useRef<HTMLInputElement | null>(null);
 
-    try {
-      if (desktopSupported) {
-        const res = await captureDesktopScreensNow();
-        if (!res.ok || !res.screens || res.screens.length === 0) {
-          setErrorMsg(res.error || 'Could not capture screen for region selection.');
+  const launchDirectRegionSnip = useCallback(async () => {
+    const runId = ++activeRunIdRef.current;
+    setStage('snipping');
+    setCroppedCapture(null);
+    setBrowserSnapshot(null);
+    setBrowserSelBox(null);
+    setBrowserDragging(false);
+    setErrorMsg(null);
+
+    if (desktopSnipSupported) {
+      try {
+        const res = await startDesktopRegionSnip();
+        if (activeRunIdRef.current !== runId) return;
+
+        if (res.canceled) {
+          onClose();
           return;
         }
-        setScreens(res.screens);
-        setActiveScreenIdx(0);
-      } else {
-        const res = await captureBrowserScreenFrame();
         if (!res.ok || !res.dataUrl) {
-          setErrorMsg(res.error || 'Screen capture was canceled. Click Retake to try again.');
+          setErrorMsg(res.error || 'Screen region capture failed.');
+          setStage('error');
           return;
         }
-        setScreens([
-          {
-            id: 'browser-screen',
-            name: 'Screen',
-            dataUrl: res.dataUrl,
-            width: res.width || 1920,
-            height: res.height || 1080,
-          },
-        ]);
-        setActiveScreenIdx(0);
+
+        setCroppedCapture({
+          dataUrl: res.dataUrl,
+          width: res.width || 0,
+          height: res.height || 0,
+        });
+        setStage('confirm');
+      } catch (err) {
+        if (activeRunIdRef.current !== runId) return;
+        setErrorMsg(err instanceof Error ? err.message : 'Screen region capture failed.');
+        setStage('error');
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Screen capture failed.');
-    } finally {
-      setCapturing(false);
+      return;
     }
-  }, [desktopSupported]);
+
+    // Browser preview fallback: capture screen frame then show fullscreen Greenshot-style drag overlay
+    try {
+      const res = await captureBrowserScreenFrame();
+      if (activeRunIdRef.current !== runId) return;
+      if (!res.ok || !res.dataUrl) {
+        onClose();
+        return;
+      }
+      setBrowserSnapshot({
+        dataUrl: res.dataUrl,
+        width: res.width || window.innerWidth,
+        height: res.height || window.innerHeight,
+      });
+    } catch (err) {
+      if (activeRunIdRef.current !== runId) return;
+      setErrorMsg(err instanceof Error ? err.message : 'Screen capture was canceled.');
+      setStage('error');
+    }
+  }, [desktopSnipSupported, onClose]);
 
   useEffect(() => {
     if (!open || !task) return;
     setSaving(false);
     setCaption(slot === 'before' ? task.beforeCaption || '' : task.afterCaption || '');
-    void startDirectRegionCapture();
-  }, [open, task, slot, startDirectRegionCapture]);
+    void launchDirectRegionSnip();
+  }, [open, task, slot, launchDirectRegionSnip]);
 
+  // Auto-focus Caption input when Caption & Confirm popup opens
+  useEffect(() => {
+    if (stage === 'confirm') {
+      const timer = window.setTimeout(() => {
+        captionInputRef.current?.focus();
+      }, 40);
+      return () => window.clearTimeout(timer);
+    }
+  }, [stage]);
+
+  // Escape cancels browser snip overlay or closes Caption & Confirm / error modal
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
+      if (e.key === 'Escape' && !saving) {
+        e.preventDefault();
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, saving, onClose]);
 
-  const activeScreen = screens[activeScreenIdx] || null;
-
-  const getRelativePoint = (clientX: number, clientY: number): { x: number; y: number } | null => {
-    const el = imageStageRef.current;
-    if (!el) return null;
-    const rect = el.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    return {
-      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
-    };
-  };
-
-  const handleCropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    const pt = getRelativePoint(e.clientX, e.clientY);
-    if (!pt) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragOriginRef.current = pt;
-    setIsDraggingCrop(true);
-    setCropRect({ x: pt.x, y: pt.y, width: 0, height: 0 });
-  };
-
-  const handleCropPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingCrop || !dragOriginRef.current) return;
-    const pt = getRelativePoint(e.clientX, e.clientY);
-    if (!pt) return;
-    const origin = dragOriginRef.current;
-    setCropRect({
-      x: Math.min(origin.x, pt.x),
-      y: Math.min(origin.y, pt.y),
-      width: Math.abs(pt.x - origin.x),
-      height: Math.abs(pt.y - origin.y),
-    });
-  };
-
-  const handleCropPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDraggingCrop) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+  const handleBrowserMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      e.preventDefault();
+      onClose();
+      return;
     }
-    setIsDraggingCrop(false);
-    dragOriginRef.current = null;
-    setCropRect((prev) => (prev && prev.width >= 0.015 && prev.height >= 0.015 ? prev : null));
+    if (e.button !== 0) return;
+    e.preventDefault();
+    browserOriginRef.current = { x: e.clientX, y: e.clientY };
+    setBrowserDragging(true);
+    setBrowserCursor({ x: e.clientX, y: e.clientY });
+    setBrowserSelBox({ x: e.clientX, y: e.clientY, width: 0, height: 0 });
   };
 
-  const hasValidRegion = Boolean(cropRect && cropRect.width >= 0.015 && cropRect.height >= 0.015);
+  const handleBrowserMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    setBrowserCursor({ x: e.clientX, y: e.clientY });
+    if (!browserDragging || !browserOriginRef.current) return;
+    const origin = browserOriginRef.current;
+    const x = Math.min(origin.x, e.clientX);
+    const y = Math.min(origin.y, e.clientY);
+    const width = Math.abs(e.clientX - origin.x);
+    const height = Math.abs(e.clientY - origin.y);
+    setBrowserSelBox({ x, y, width, height });
+  };
+
+  const handleBrowserMouseUp = async (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!browserDragging || !browserOriginRef.current || !browserSnapshot) return;
+    const origin = browserOriginRef.current;
+    const x = Math.min(origin.x, e.clientX);
+    const y = Math.min(origin.y, e.clientY);
+    const width = Math.abs(e.clientX - origin.x);
+    const height = Math.abs(e.clientY - origin.y);
+
+    setBrowserDragging(false);
+    browserOriginRef.current = null;
+
+    if (width < 6 || height < 6) {
+      setBrowserSelBox(null);
+      return;
+    }
+
+    const imgEl = browserImgRef.current;
+    const rect = imgEl ? imgEl.getBoundingClientRect() : null;
+    const stageLeft = rect ? rect.left : 0;
+    const stageTop = rect ? rect.top : 0;
+    const stageW = rect && rect.width > 0 ? rect.width : window.innerWidth;
+    const stageH = rect && rect.height > 0 ? rect.height : window.innerHeight;
+
+    const nx = Math.max(0, Math.min(1, (x - stageLeft) / stageW));
+    const ny = Math.max(0, Math.min(1, (y - stageTop) / stageH));
+    const nw = Math.max(0.005, Math.min(1 - nx, width / stageW));
+    const nh = Math.max(0.005, Math.min(1 - ny, height / stageH));
+
+    try {
+      const processed = await processAndCropImageDataUrl(browserSnapshot.dataUrl, {
+        x: nx,
+        y: ny,
+        width: nw,
+        height: nh,
+      });
+      setBrowserSnapshot(null);
+      setBrowserSelBox(null);
+      setCroppedCapture(processed);
+      setStage('confirm');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to crop selected region.');
+      setStage('error');
+    }
+  };
 
   const handleSaveCapture = async () => {
-    if (!task || !activeScreen || !hasValidRegion || !cropRect) return;
+    if (!task || !croppedCapture) return;
     setSaving(true);
     setErrorMsg(null);
     try {
-      const processed = await processAndCropImageDataUrl(activeScreen.dataUrl, cropRect);
       const backupDir = settings?.jsonBackupPath || '';
       const saved = await saveTaskCaptureImage({
         taskId: task.id,
         slot,
-        dataUrl: processed.dataUrl,
+        dataUrl: croppedCapture.dataUrl,
         backupDir,
       });
+
       if (!saved.ok || !saved.relativePath) {
-        setErrorMsg(saved.error || 'Failed to save region capture.');
+        setErrorMsg(saved.error || 'Failed to save capture PNG.');
         return;
       }
 
-      const previousPath =
-        slot === 'before' ? task.beforeImagePath : task.afterImagePath;
+      const previousPath = slot === 'before' ? task.beforeImagePath : task.afterImagePath;
       const nowIso = new Date().toISOString();
       const trimmedCaption = caption.trim();
 
@@ -200,7 +267,7 @@ export function ScreenCaptureModal({
       onSaved?.(saved.relativePath);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save region capture.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save capture.');
     } finally {
       setSaving(false);
     }
@@ -209,298 +276,332 @@ export function ScreenCaptureModal({
   if (!open || !task) return null;
 
   const isBefore = slot === 'before';
-  const cropPixelDims =
-    activeScreen && hasValidRegion && cropRect
-      ? {
-          w: Math.round(cropRect.width * activeScreen.width),
-          h: Math.round(cropRect.height * activeScreen.height),
-        }
-      : null;
 
+  // While native Electron transparent snipping overlay is active, render nothing in the main window
+  if (stage === 'snipping' && desktopSnipSupported) {
+    return null;
+  }
+
+  // Browser preview fallback: fullscreen Greenshot-style drag-to-snip overlay
+  if (stage === 'snipping' && !desktopSnipSupported) {
+    if (!browserSnapshot) return null;
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const imgRect = browserImgRef.current?.getBoundingClientRect();
+    const scaleX =
+      imgRect && imgRect.width > 0 ? browserSnapshot.width / imgRect.width : 1;
+    const scaleY =
+      imgRect && imgRect.height > 0 ? browserSnapshot.height / imgRect.height : 1;
+    const livePxW = browserSelBox ? Math.max(1, Math.round(browserSelBox.width * scaleX)) : 0;
+    const livePxH = browserSelBox ? Math.max(1, Math.round(browserSelBox.height * scaleY)) : 0;
+
+    const hasSel = Boolean(browserSelBox && browserSelBox.width >= 2 && browserSelBox.height >= 2);
+    const badgeLeft = browserCursor
+      ? browserCursor.x + 128 > vw
+        ? Math.max(8, browserCursor.x - 122)
+        : browserCursor.x + 14
+      : 16;
+    const badgeTop = browserCursor
+      ? browserCursor.y + 44 > vh
+        ? Math.max(8, browserCursor.y - 38)
+        : browserCursor.y + 16
+      : 16;
+
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[90] cursor-crosshair select-none overflow-hidden bg-slate-950"
+        onMouseDown={handleBrowserMouseDown}
+        onMouseMove={handleBrowserMouseMove}
+        onMouseUp={(e) => void handleBrowserMouseUp(e)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+      >
+        <img
+          ref={browserImgRef}
+          src={browserSnapshot.dataUrl}
+          alt="Screen snapshot for region selection"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className="fixed inset-0 w-full h-full object-fill pointer-events-none"
+        />
+
+        {/* Dim overlay (rgba(15, 23, 42, 0.38)) outside selection */}
+        {!hasSel ? (
+          <div className="fixed inset-0 pointer-events-none bg-[rgba(15,23,42,0.38)]" />
+        ) : (
+          browserSelBox && (
+            <>
+              <div
+                className="fixed left-0 right-0 top-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
+                style={{ height: browserSelBox.y }}
+              />
+              <div
+                className="fixed left-0 right-0 bottom-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
+                style={{ top: browserSelBox.y + browserSelBox.height }}
+              />
+              <div
+                className="fixed left-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
+                style={{
+                  top: browserSelBox.y,
+                  height: browserSelBox.height,
+                  width: browserSelBox.x,
+                }}
+              />
+              <div
+                className="fixed right-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
+                style={{
+                  top: browserSelBox.y,
+                  height: browserSelBox.height,
+                  left: browserSelBox.x + browserSelBox.width,
+                }}
+              />
+
+              {/* Crisp #38BDF8 2px border + 4 corner handles */}
+              <div
+                className="fixed pointer-events-none border-2 border-[#38BDF8] shadow-[0_0_0_1px_rgba(15,23,42,0.55)]"
+                style={{
+                  left: browserSelBox.x,
+                  top: browserSelBox.y,
+                  width: browserSelBox.width,
+                  height: browserSelBox.height,
+                }}
+              >
+                <span className="absolute -top-[5px] -left-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
+                <span className="absolute -top-[5px] -right-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
+                <span className="absolute -bottom-[5px] -left-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
+                <span className="absolute -bottom-[5px] -right-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
+              </div>
+            </>
+          )
+        )}
+
+        {/* Crosshair guide lines before dragging */}
+        {!browserDragging && browserCursor && (
+          <>
+            <div
+              className="fixed left-0 right-0 h-px pointer-events-none bg-[#38BDF8]/45"
+              style={{ top: browserCursor.y }}
+            />
+            <div
+              className="fixed top-0 bottom-0 w-px pointer-events-none bg-[#38BDF8]/45"
+              style={{ left: browserCursor.x }}
+            />
+          </>
+        )}
+
+        {/* Top floating hint */}
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 pointer-events-none px-3.5 py-1.5 rounded-lg bg-slate-900/85 border border-slate-500/35 text-slate-100 text-[12.5px] font-medium shadow-lg whitespace-nowrap">
+          Drag to select area · Press ESC to cancel
+        </div>
+
+        {/* Live floating dimension badge near cursor */}
+        {hasSel && browserCursor && (
+          <div
+            className="fixed pointer-events-none px-2.5 py-1 rounded-md bg-slate-900/92 border border-[#38BDF8]/75 text-slate-50 font-mono tabular-nums text-[12px] font-semibold shadow-lg whitespace-nowrap"
+            style={{ left: badgeLeft, top: badgeTop }}
+          >
+            {livePxW} × {livePxH} px
+          </div>
+        )}
+      </div>,
+      document.body
+    );
+  }
+
+  // Error fallback dialog (if OS denied screen recording permission or capture failed)
+  if (stage === 'error') {
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-4"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div
+          className="w-full max-w-md rounded-xl border border-slate-700 bg-[#0F131C] text-slate-100 shadow-2xl overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#121722]">
+            <h2 className="text-sm font-semibold text-slate-100">Region Capture Unavailable</h2>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="p-4 text-[13px] text-red-200 bg-red-950/25">
+            {errorMsg || 'Unable to start region capture.'}
+          </div>
+          <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-white/[0.08] bg-[#121722]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8 px-3 rounded-lg border border-slate-700 text-xs font-medium text-slate-300 hover:bg-slate-800"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={() => void launchDirectRegionSnip()}
+              className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Try Again</span>
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  }
+
+  // Compact Caption & Confirm Popup after mouseup crop
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/90 backdrop-blur-xs p-2.5 sm:p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-5"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
       <div
-        className="w-full max-w-6xl rounded-xl border border-slate-700/90 bg-[#0F131C] text-slate-100 shadow-2xl shadow-black/80 flex flex-col max-h-[94vh] overflow-hidden"
+        className="w-full max-w-xl rounded-xl border border-slate-700/90 bg-[#0F131C] text-slate-100 shadow-2xl shadow-black/80 flex flex-col max-h-[90vh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Compact Region Capture Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#121722] shrink-0">
+        {/* Compact Header */}
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#121722] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+              className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
                 isBefore
                   ? 'bg-amber-500/12 border-amber-500/30 text-amber-300'
                   : 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
               }`}
             >
-              <Crop className="w-4 h-4" />
+              <Crop className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-[14.5px] font-semibold text-slate-100">
-                  {isBefore ? 'Region Capture — Before' : 'Region Capture — After'}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-[14px] font-semibold text-slate-100 whitespace-nowrap">
+                  {isBefore ? 'Confirm Before Capture' : 'Confirm After Capture'}
                 </h2>
-                <span className="text-[12.5px] text-slate-400 truncate max-w-[320px]">
-                  · {task.title}
-                </span>
-                {cropPixelDims && (
+                {croppedCapture && croppedCapture.width > 0 && croppedCapture.height > 0 && (
                   <>
-                    <span className="text-slate-600" aria-hidden="true">·</span>
-                    <span className="text-[12px] font-mono tabular-nums text-blue-300 font-medium">
-                      {cropPixelDims.w} × {cropPixelDims.h} px
+                    <span className="text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[12px] font-mono tabular-nums text-sky-400">
+                      {croppedCapture.width} × {croppedCapture.height} px
                     </span>
                   </>
                 )}
               </div>
-              <p className="text-[12px] text-slate-400">
-                Click and drag directly on the screen below to select the region to capture.
-              </p>
+              <p className="text-[12px] text-slate-400 truncate">{task.title}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Multi-monitor quick switcher (only shown if 2+ displays exist) */}
-            {screens.length > 1 && (
-              <div
-                role="group"
-                aria-label="Select display"
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-950 border border-slate-700"
-              >
-                {screens.map((scr, idx) => (
-                  <button
-                    key={scr.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveScreenIdx(idx);
-                      setCropRect(null);
-                    }}
-                    className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap ${
-                      activeScreenIdx === idx
-                        ? 'bg-slate-800 text-slate-100'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Monitor className="w-3 h-3" />
-                    <span>{scr.name || `Display ${idx + 1}`}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {hasValidRegion && (
-              <button
-                type="button"
-                onClick={() => setCropRect(null)}
-                className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[12.5px] font-medium text-slate-200 transition-colors whitespace-nowrap"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Clear Selection</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => void startDirectRegionCapture()}
-              disabled={capturing || saving}
-              className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[12.5px] font-medium text-slate-200 disabled:opacity-50 transition-colors whitespace-nowrap"
-              title="Re-capture screen"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${capturing ? 'animate-spin' : ''}`} />
-              <span>Retake</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={saving}
-              aria-label="Close region capture"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            aria-label="Cancel capture"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        {/* Region Selection Canvas */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+        {/* Cropped Preview + Caption Input */}
+        <div className="p-4 space-y-3.5 overflow-y-auto">
           {errorMsg && (
-            <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-4 py-2.5 text-[13px] text-red-200 flex flex-wrap items-center justify-between gap-2">
-              <span>{errorMsg}</span>
-              <button
-                type="button"
-                onClick={() => void startDirectRegionCapture()}
-                className="text-xs font-semibold text-white underline hover:no-underline whitespace-nowrap"
-              >
-                Try Again
-              </button>
+            <div className="rounded-lg border border-red-500/40 bg-red-950/45 px-3.5 py-2 text-[12.5px] text-red-200">
+              {errorMsg}
             </div>
           )}
 
-          {capturing ? (
-            <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-400">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
-              <p className="text-sm">Capturing screen for region selection...</p>
-            </div>
-          ) : activeScreen ? (
-            <>
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 flex items-center justify-center overflow-hidden">
-                <div
-                  ref={imageStageRef}
-                  onPointerDown={handleCropPointerDown}
-                  onPointerMove={handleCropPointerMove}
-                  onPointerUp={handleCropPointerUp}
-                  className="relative inline-block max-w-full select-none cursor-crosshair touch-none"
-                >
-                  <img
-                    src={activeScreen.dataUrl}
-                    alt={activeScreen.name}
-                    draggable={false}
-                    referrerPolicy="no-referrer"
-                    className="block max-w-full max-h-[60vh] w-auto h-auto rounded-md pointer-events-none"
-                  />
-
-                  {/* Instruction prompt before drag */}
-                  {!cropRect && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 rounded-md">
-                      <div className="px-4 py-2 rounded-lg bg-slate-950/85 border border-blue-500/50 text-[13px] font-medium text-blue-100 shadow-lg">
-                        Click and drag to select capture region
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Active Region Selection Box + Darkened Mask */}
-                  {cropRect && cropRect.width > 0.004 && cropRect.height > 0.004 && (
-                    <>
-                      <div
-                        className="pointer-events-none absolute left-0 right-0 top-0 bg-slate-950/60"
-                        style={{ height: `${cropRect.y * 100}%` }}
-                      />
-                      <div
-                        className="pointer-events-none absolute left-0 right-0 bottom-0 bg-slate-950/60"
-                        style={{
-                          height: `${Math.max(0, 1 - cropRect.y - cropRect.height) * 100}%`,
-                        }}
-                      />
-                      <div
-                        className="pointer-events-none absolute left-0 bg-slate-950/60"
-                        style={{
-                          top: `${cropRect.y * 100}%`,
-                          height: `${cropRect.height * 100}%`,
-                          width: `${cropRect.x * 100}%`,
-                        }}
-                      />
-                      <div
-                        className="pointer-events-none absolute right-0 bg-slate-950/60"
-                        style={{
-                          top: `${cropRect.y * 100}%`,
-                          height: `${cropRect.height * 100}%`,
-                          width: `${Math.max(0, 1 - cropRect.x - cropRect.width) * 100}%`,
-                        }}
-                      />
-                      <div
-                        className="pointer-events-none absolute border-2 border-blue-400 shadow-[0_0_0_1px_rgba(15,23,42,0.85)]"
-                        style={{
-                          left: `${cropRect.x * 100}%`,
-                          top: `${cropRect.y * 100}%`,
-                          width: `${cropRect.width * 100}%`,
-                          height: `${cropRect.height * 100}%`,
-                        }}
-                      />
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Optional Caption Input */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <label
-                  htmlFor="capture-caption-input"
-                  className="text-[12.5px] font-medium text-slate-300 whitespace-nowrap shrink-0"
-                >
-                  Caption (Optional)
-                </label>
-                <input
-                  id="capture-caption-input"
-                  type="text"
-                  maxLength={FIELD_LIMITS.CAPTURE_CAPTION_MAX}
-                  value={caption}
-                  onChange={(e) => setCaption(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && hasValidRegion && !saving) {
-                      e.preventDefault();
-                      void handleSaveCapture();
-                    }
-                  }}
-                  placeholder={
-                    isBefore
-                      ? 'e.g., Before: Clash at Level 8 mechanical duct & beam'
-                      : 'e.g., After: Rerouted duct clearance verified at 150mm'
-                  }
-                  className="flex-1 h-9 px-3 text-sm rounded-lg border border-slate-700 bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </>
-          ) : (
-            <div className="py-16 text-center space-y-3">
-              <p className="text-sm text-slate-300">
-                Ready to capture your screen for region selection.
-              </p>
-              <button
-                type="button"
-                onClick={() => void startDirectRegionCapture()}
-                className="h-9 px-4 inline-flex items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-sm font-medium text-white transition-colors"
-              >
-                <Crop className="w-4 h-4" />
-                <span>Start Region Capture</span>
-              </button>
+          {croppedCapture && (
+            <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 flex items-center justify-center overflow-hidden">
+              <img
+                src={croppedCapture.dataUrl}
+                alt={`Cropped ${isBefore ? 'Before' : 'After'} preview`}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[46vh] w-auto h-auto object-contain rounded-sm"
+              />
             </div>
           )}
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="snip-caption-input"
+              className="block text-[12.5px] font-medium text-slate-300"
+            >
+              Caption <span className="text-slate-500 font-normal">(Optional)</span>
+            </label>
+            <input
+              ref={captionInputRef}
+              id="snip-caption-input"
+              type="text"
+              maxLength={FIELD_LIMITS.CAPTURE_CAPTION_MAX}
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !saving) {
+                  e.preventDefault();
+                  void handleSaveCapture();
+                }
+              }}
+              placeholder={
+                isBefore
+                  ? 'e.g., Clash #1123 at Level 8 duct & structural beam'
+                  : 'e.g., Clash #1123 resolved at Level 8'
+              }
+              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-700 bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+            />
+          </div>
         </div>
 
-        {/* Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-white/[0.08] bg-[#121722] shrink-0">
-          <span className="text-[12px] text-slate-400">
-            {hasValidRegion
-              ? 'Drag again anytime to adjust the selected region.'
-              : 'Drag a rectangle on the screen above to enable saving.'}
-          </span>
+        {/* Compact Footer Actions */}
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-white/[0.08] bg-[#121722] shrink-0">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void launchDirectRegionSnip()}
+            className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[13px] font-medium text-slate-200 disabled:opacity-45 transition-colors whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retake</span>
+          </button>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={saving}
               onClick={onClose}
-              className="h-9 px-3.5 rounded-lg border border-slate-700 bg-transparent hover:bg-slate-800 text-sm font-medium text-slate-300 transition-colors whitespace-nowrap"
+              className="h-9 px-3.5 rounded-lg border border-slate-700 bg-transparent hover:bg-slate-800 text-[13px] font-medium text-slate-300 transition-colors whitespace-nowrap"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={saving || !activeScreen || !hasValidRegion}
+              disabled={saving || !croppedCapture}
               onClick={() => void handleSaveCapture()}
-              className={`h-9 px-4 inline-flex items-center gap-2 rounded-lg text-sm font-semibold text-white transition-colors whitespace-nowrap disabled:opacity-45 ${
+              className={`h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13px] font-semibold text-white transition-colors whitespace-nowrap disabled:opacity-45 ${
                 isBefore
                   ? 'bg-amber-600 hover:bg-amber-500'
                   : 'bg-emerald-600 hover:bg-emerald-500'
               }`}
             >
               {saving ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Check className="w-4 h-4" />
+                <Check className="w-3.5 h-3.5" />
               )}
-              <span>
-                {saving
-                  ? 'Saving...'
-                  : isBefore
-                    ? 'Save Before Capture'
-                    : 'Save After Capture'}
-              </span>
+              <span>{saving ? 'Saving...' : 'Save Capture'}</span>
             </button>
           </div>
         </div>

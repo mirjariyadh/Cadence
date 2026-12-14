@@ -66,6 +66,61 @@ export interface CadenceDesktopReadDefaultJsonResult {
   error?: string;
 }
 
+export type CadenceModularCategory = 'core' | 'monthly' | 'ai' | 'legacy';
+
+export interface CadenceModularInspectResult {
+  ok: boolean;
+  dataRoot?: string;
+  corePath?: string;
+  legacyPath?: string;
+  hasModularCore: boolean;
+  hasLegacyBackup: boolean;
+  hasMigratedLegacy: boolean;
+  months: string[];
+  aiYears: string[];
+  error?: string;
+}
+
+export interface CadenceModularReadFileResult {
+  exists: boolean;
+  jsonText?: string;
+  filePath?: string;
+  mtimeMs?: number;
+  byteLength?: number;
+  error?: string;
+}
+
+export interface CadenceModularWriteFileResult {
+  ok: boolean;
+  savedPath?: string;
+  byteLength?: number;
+  error?: string;
+}
+
+export interface CadenceModularRenameLegacyResult {
+  ok: boolean;
+  renamed: boolean;
+  legacyPath?: string;
+  legacyFileName?: string;
+  error?: string;
+}
+
+export interface CadenceModularStorageStatsResult {
+  ok: boolean;
+  currentMonth: string;
+  coreBytes: number;
+  currentMonthBytes: number;
+  totalMonthlyBytes: number;
+  monthlyFileCount: number;
+  totalAiHistoryBytes: number;
+  aiHistoryFileCount: number;
+  captureFileCount: number;
+  captureBytes: number;
+  hasModularCore: boolean;
+  hasMigratedLegacy: boolean;
+  error?: string;
+}
+
 export type CadenceAgentPlatform = 'gmail' | 'zoho' | 'fiverr' | 'upwork';
 
 export interface CadenceInboxHubBounds {
@@ -212,6 +267,31 @@ export interface CadenceDesktopBridge {
     defaultDir?: string;
     fileName?: string;
   }) => Promise<CadenceDesktopReadDefaultJsonResult>;
+  modularInspect?: (payload: {
+    defaultDir?: string;
+    legacyFileName?: string;
+  }) => Promise<CadenceModularInspectResult>;
+  modularReadFile?: (payload: {
+    defaultDir?: string;
+    category: CadenceModularCategory;
+    key?: string;
+    legacyFileName?: string;
+  }) => Promise<CadenceModularReadFileResult>;
+  modularWriteFile?: (payload: {
+    defaultDir?: string;
+    category: Exclude<CadenceModularCategory, 'legacy'>;
+    key?: string;
+    jsonText: string;
+  }) => Promise<CadenceModularWriteFileResult>;
+  modularRenameLegacy?: (payload: {
+    defaultDir?: string;
+    legacyFileName?: string;
+  }) => Promise<CadenceModularRenameLegacyResult>;
+  modularStorageStats?: (payload: {
+    defaultDir?: string;
+    currentMonth?: string;
+    legacyFileName?: string;
+  }) => Promise<CadenceModularStorageStatsResult>;
   inboxHubOpen?: (payload: {
     platform?: CadenceAgentPlatform;
     bounds?: CadenceInboxHubBounds;
@@ -298,9 +378,7 @@ export interface CadenceDesktopBridge {
       draftId?: string | null;
     }) => void
   ) => () => void;
-  getCaptureSources?: () => Promise<CadenceCaptureSourcesResult>;
-  captureSourceHighRes?: (sourceId: string) => Promise<CadenceCaptureHighResResult>;
-  captureDesktopScreens?: () => Promise<CadenceCaptureDesktopScreensResult>;
+  startRegionSnip?: () => Promise<CadenceRegionSnipResult>;
   saveCaptureImage?: (payload: {
     taskId: string;
     slot: 'before' | 'after';
@@ -324,45 +402,12 @@ export interface CadenceDesktopBridge {
   revealFile?: (filePath: string) => Promise<{ ok: boolean }>;
 }
 
-export interface CadenceCaptureSourceItem {
-  id: string;
-  name: string;
-  kind: 'screen' | 'window';
-  displayId?: string;
-  thumbnailDataUrl: string;
-  width: number;
-  height: number;
-  appIconDataUrl?: string;
-}
-
-export interface CadenceCaptureSourcesResult {
+export interface CadenceRegionSnipResult {
   ok: boolean;
-  sources: CadenceCaptureSourceItem[];
-  error?: string;
-}
-
-export interface CadenceCaptureHighResResult {
-  ok: boolean;
-  sourceId?: string;
-  name?: string;
+  canceled?: boolean;
   dataUrl?: string;
   width?: number;
   height?: number;
-  error?: string;
-}
-
-export interface CadenceDesktopScreenFrame {
-  id: string;
-  name: string;
-  displayId?: string;
-  dataUrl: string;
-  width: number;
-  height: number;
-}
-
-export interface CadenceCaptureDesktopScreensResult {
-  ok: boolean;
-  screens: CadenceDesktopScreenFrame[];
   error?: string;
 }
 
@@ -387,6 +432,7 @@ export interface CadenceReadCaptureResult {
 
 export interface CadenceChangeSheetTaskItem {
   taskTitle: string;
+  timeSpent?: string;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;
@@ -406,6 +452,7 @@ export interface CadenceChangeSheetDesignConfig {
   showTaskTitle: boolean;
   showClientName: boolean;
   showProjectName: boolean;
+  showTimeSpent: boolean;
   showExportDate: boolean;
   showHeaderDivider: boolean;
   showBeforeFrame: boolean;
@@ -431,6 +478,7 @@ export interface CadenceExportChangeSheetPdfPayload {
   projectName: string;
   clientName: string;
   taskTitle: string;
+  timeSpent?: string;
   exportDate: string;
   orientation?: 'landscape' | 'portrait';
   preparedBy?: string;

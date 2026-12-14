@@ -139,6 +139,7 @@ function WorkspaceShell() {
     dismissReminder,
     startTimer,
     toggleAutoDisplayTracking,
+    loadHistoricalModularData,
   } = useWorkspace();
 
   const {
@@ -188,6 +189,20 @@ function WorkspaceShell() {
   useEffect(() => {
     setWorkspaceSelectedProjectId(selectedProjectId);
   }, [selectedProjectId, setWorkspaceSelectedProjectId]);
+
+  // Seamlessly load older historical monthly logs & AI history on demand when viewing reports/charts
+  useEffect(() => {
+    if (
+      activeTab === 'reports' ||
+      activeTab === 'overview' ||
+      activeTab === 'timer' ||
+      activeTab === 'insights' ||
+      activeTab === 'meetings' ||
+      activeTab === 'finance'
+    ) {
+      void loadHistoricalModularData();
+    }
+  }, [activeTab, loadHistoricalModularData]);
 
   // Preserve 'all' explicitly; only fall back to 'all' if a specific selected project was deleted
   useEffect(() => {

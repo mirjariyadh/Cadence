@@ -407,7 +407,8 @@ export function saveStoredBdtTransactions(
     window.localStorage.setItem(BDT_TRANSACTIONS_STORAGE_KEY, JSON.stringify(sanitized));
     notifyFinanceDataUpdated();
     if (!options?.silent) {
-      notifyAiMemoryUpdated();
+      const latestMonth = sanitized[0]?.date?.slice(0, 7);
+      notifyAiMemoryUpdated('monthly', latestMonth);
     }
   } catch {
     // Ignore storage quota errors

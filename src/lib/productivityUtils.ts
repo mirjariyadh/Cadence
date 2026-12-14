@@ -627,7 +627,8 @@ export function saveStoredDailyWrapUps(
     window.localStorage.setItem(DAILY_WRAPUPS_STORAGE_KEY, JSON.stringify(sanitized));
     notifyDailyWrapUpsUpdated();
     if (!options?.silent) {
-      notifyAiMemoryUpdated();
+      const latestMonth = sanitized[0]?.dateKey?.slice(0, 7);
+      notifyAiMemoryUpdated('monthly', latestMonth);
     }
   } catch {
     // Ignore storage quota errors

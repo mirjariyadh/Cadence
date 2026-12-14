@@ -196,6 +196,7 @@ export interface TimeEntry {
   endTime: string; // ISO string
   durationSeconds: number;
   archived?: boolean;
+  deviceId?: string;
   activity?: ActivityMetrics;
   createdAt?: string;
   updatedAt?: string;

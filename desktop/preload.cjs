@@ -105,6 +105,26 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:read-default-json-backup', payload);
   },
 
+  modularInspect(payload) {
+    return ipcRenderer.invoke('cadence:modular-inspect', payload || {});
+  },
+
+  modularReadFile(payload) {
+    return ipcRenderer.invoke('cadence:modular-read-file', payload || {});
+  },
+
+  modularWriteFile(payload) {
+    return ipcRenderer.invoke('cadence:modular-write-file', payload || {});
+  },
+
+  modularRenameLegacy(payload) {
+    return ipcRenderer.invoke('cadence:modular-rename-legacy', payload || {});
+  },
+
+  modularStorageStats(payload) {
+    return ipcRenderer.invoke('cadence:modular-storage-stats', payload || {});
+  },
+
   inboxHubOpen(payload) {
     return ipcRenderer.invoke('cadence:inbox-hub-open', payload || {});
   },
@@ -185,16 +205,8 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return () => ipcRenderer.removeListener('cadence:open-agent-inbox', listener);
   },
 
-  getCaptureSources() {
-    return ipcRenderer.invoke('cadence:get-capture-sources');
-  },
-
-  captureSourceHighRes(sourceId) {
-    return ipcRenderer.invoke('cadence:capture-source-high-res', sourceId);
-  },
-
-  captureDesktopScreens() {
-    return ipcRenderer.invoke('cadence:capture-desktop-screens');
+  startRegionSnip() {
+    return ipcRenderer.invoke('cadence:start-region-snip');
   },
 
   saveCaptureImage(payload) {

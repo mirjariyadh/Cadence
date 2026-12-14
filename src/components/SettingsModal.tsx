@@ -54,6 +54,11 @@ import {
   resolveBackupFileName,
 } from '../lib/localStorageService';
 import {
+  formatCompactBytes,
+  getModularStorageBreakdown,
+  type ModularStorageBreakdown,
+} from '../lib/modularStorageService';
+import {
   cleanGeminiModelName,
   DEFAULT_EMAIL_SIGNATURE,
   DEFAULT_GEMINI_EMAIL_MODEL,
@@ -116,12 +121,21 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   } = useAgentInbox();
   const {
     settings,
+    clients,
+    projects,
+    tasks,
+    timeEntries,
+    weeklySnapshots,
     deviceId,
     livePowerTelemetry,
     updateSettings,
     exportWorkspaceJson,
+    exportModularBackupJson,
     importWorkspaceJson,
     mergeWorkspaceBackupJson,
+    loadHistoricalModularData,
+    syncAllModularFilesToDisk,
+    migratedLegacyFileName,
   } = useWorkspace();
 
   const [displayName, setDisplayName] = useState('');
@@ -174,11 +188,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     text: string;
   } | null>(null);
 
-  // Local JSON backup notice
+  // Local JSON backup notice & modular CadenceData/ storage breakdown
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [storageStats, setStorageStats] = useState<ModularStorageBreakdown | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isDesktopBackupSupported = Boolean(window.cadenceDesktop?.exportJsonBackup);
 
@@ -266,7 +281,24 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         }
       })();
     }
-  }, [open, settings, driveConnected]);
+
+    let statsCanceled = false;
+    void getModularStorageBreakdown({
+      version: 2,
+      settings,
+      clients,
+      projects,
+      tasks,
+      timeEntries,
+      activeTimer: null,
+      weeklySnapshots,
+    }).then((stats) => {
+      if (!statsCanceled) setStorageStats(stats);
+    });
+    return () => {
+      statsCanceled = true;
+    };
+  }, [open, settings, driveConnected, clients, projects, tasks, timeEntries, weeklySnapshots]);
 
   useEffect(() => {
     if (!open) {
@@ -421,6 +453,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       if (!result.canceled && result.path) {
         setJsonBackupPath(result.path);
         await updateSettings(buildSettingsPayload(result.path, jsonBackupFileName));
+        await refreshStorageStats(result.path);
         setBackupNotice({
           type: 'ok',
           text: `Default folder set to ${result.path}`,
@@ -436,21 +469,41 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     }
   };
 
+  const refreshStorageStats = async (overridePath?: string) => {
+    const stats = await getModularStorageBreakdown({
+      version: 2,
+      settings: {
+        ...settings,
+        ...(overridePath !== undefined ? { jsonBackupPath: cleanBackupPath(overridePath) } : {}),
+      },
+      clients,
+      projects,
+      tasks,
+      timeEntries,
+      activeTimer: null,
+      weeklySnapshots,
+    });
+    setStorageStats(stats);
+  };
+
   const handleExportBackup = async (forceSaveAs = false) => {
     const cleanPath = cleanBackupPath(jsonBackupPath);
     const cleanTemplate = cleanBackupFileNameTemplate(jsonBackupFileName);
-    const resolvedName = resolveBackupFileName(cleanTemplate);
+    const baseName = resolveBackupFileName(cleanTemplate);
+    const bundleName = baseName.replace(/\.json$/i, '-full-bundle.json');
 
-    await updateSettings(buildSettingsPayload(cleanPath, cleanTemplate));
-    const json = exportWorkspaceJson();
+    setBackupBusy(true);
+    try {
+      await updateSettings(buildSettingsPayload(cleanPath, cleanTemplate));
+      // Ensure any older monthly-logs & AI history files on disk are loaded before bundling
+      await loadHistoricalModularData();
+      const json = exportModularBackupJson();
 
-    if (window.cadenceDesktop?.exportJsonBackup) {
-      setBackupBusy(true);
-      try {
+      if (window.cadenceDesktop?.exportJsonBackup) {
         const res = await window.cadenceDesktop.exportJsonBackup({
           jsonText: json,
           defaultDir: cleanPath,
-          fileName: resolvedName,
+          fileName: bundleName,
           directSave: Boolean(!forceSaveAs && cleanPath),
         });
         if (res.canceled) return;
@@ -461,30 +514,31 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         setBackupNotice({
           type: 'ok',
           text: res.savedPath
-            ? `Backup saved to ${res.savedPath}`
-            : `Backup saved as ${resolvedName}.`,
+            ? `Full CadenceData bundle saved to ${res.savedPath}`
+            : `Full CadenceData bundle saved as ${bundleName}.`,
         });
-      } catch {
-        setBackupNotice({
-          type: 'err',
-          text: 'Could not export JSON backup file.',
-        });
-      } finally {
-        setBackupBusy(false);
+        await refreshStorageStats(cleanPath);
+        return;
       }
-      return;
-    }
 
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = resolvedName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setBackupNotice({ type: 'ok', text: `Backup downloaded as "${resolvedName}".` });
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = bundleName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupNotice({ type: 'ok', text: `Full CadenceData bundle downloaded as "${bundleName}".` });
+    } catch {
+      setBackupNotice({
+        type: 'err',
+        text: 'Could not export CadenceData backup bundle.',
+      });
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const handleImportClick = async () => {
@@ -506,21 +560,25 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         if (res.error || typeof res.jsonText !== 'string') {
           setBackupNotice({
             type: 'err',
-            text: res.error || 'Could not read selected JSON backup file.',
+            text: res.error || 'Could not read selected backup file.',
           });
           return;
         }
         importWorkspaceJson(res.jsonText);
+        if (cleanPath && window.cadenceDesktop?.modularWriteFile) {
+          await syncAllModularFilesToDisk();
+        }
+        await refreshStorageStats(cleanPath);
         setBackupNotice({
           type: 'ok',
           text: res.filePath
-            ? `Workspace restored from ${res.filePath}`
-            : 'Workspace restored from local JSON backup.',
+            ? `Workspace restored to CadenceData/ from ${res.filePath}`
+            : 'Workspace restored from backup bundle.',
         });
       } catch {
         setBackupNotice({
           type: 'err',
-          text: 'Could not import file. Select a valid Cadence JSON backup.',
+          text: 'Could not import file. Select a valid Cadence backup bundle or legacy JSON.',
         });
       } finally {
         setBackupBusy(false);
@@ -537,11 +595,12 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     try {
       const text = await file.text();
       importWorkspaceJson(text);
+      await refreshStorageStats();
       setBackupNotice({ type: 'ok', text: `Workspace restored from "${file.name}".` });
     } catch {
       setBackupNotice({
         type: 'err',
-        text: 'Could not import file. Select a valid Cadence JSON backup.',
+        text: 'Could not import file. Select a valid Cadence backup bundle or legacy JSON.',
       });
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1516,23 +1575,36 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
             )}
           </div>
 
-          {/* Local JSON File Backup & Restore */}
+          {/* Local Modular Storage (CadenceData/) & Backup */}
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
-                Local JSON Backup (No Sign-In Needed)
+                Modular Storage &amp; Backup (<span className="font-mono">CadenceData/</span>)
               </p>
-              {isDesktopBackupSupported && jsonBackupPath.trim() && (
-                <button
-                  type="button"
-                  disabled={backupBusy}
-                  onClick={() => void handleExportBackup(true)}
-                  className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-50 whitespace-nowrap"
-                >
-                  Save As...
-                </button>
-              )}
             </div>
+
+            {storageStats && (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/50 px-3 py-2.5 space-y-1">
+                <p className="text-[12.5px] font-medium text-slate-800 dark:text-slate-100 tabular-nums">
+                  Core: <span className="font-semibold">{formatCompactBytes(storageStats.coreBytes)}</span>
+                  {' · '}
+                  This Month: <span className="font-semibold">{formatCompactBytes(storageStats.currentMonthBytes)}</span>
+                  {' · '}
+                  Captures:{' '}
+                  <span className="font-semibold">
+                    {storageStats.captureFileCount} {storageStats.captureFileCount === 1 ? 'file' : 'files'}
+                  </span>
+                </p>
+                <p className="text-[11.5px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                  CadenceData/core-state.json · monthly-logs/logs-{storageStats.currentMonth}.json · captures/{storageStats.currentMonth}/
+                </p>
+                {(migratedLegacyFileName || storageStats.hasMigratedLegacy) && (
+                  <p className="text-[11.5px] text-emerald-700 dark:text-emerald-400">
+                    Legacy backup migrated safely (archived as {migratedLegacyFileName || 'cadence-backup.legacy.json'}).
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-4">
               <div>
@@ -1540,7 +1612,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   htmlFor="settings-backup-path"
                   className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
-                  Default Folder Path
+                  Sync &amp; Backup Folder Path
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -1551,7 +1623,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                     onChange={(e) => setJsonBackupPath(e.target.value)}
                     placeholder={
                       isDesktopBackupSupported
-                        ? 'Select or enter folder path (e.g. Documents/Cadence)'
+                        ? 'Select shared sync folder (e.g. OneDrive/Cadence)'
                         : 'Optional folder path (used on Desktop app)'
                     }
                     className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
@@ -1570,7 +1642,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 </div>
                 {!isDesktopBackupSupported && (
                   <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                    Used automatically by the desktop app; browsers save downloads to your default Downloads folder.
+                    Desktop app organizes files into <span className="font-mono">CadenceData/</span> inside this folder automatically.
                   </p>
                 )}
               </div>
@@ -1580,7 +1652,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   htmlFor="settings-backup-filename"
                   className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
                 >
-                  Default File Name
+                  Export Bundle Base Name
                 </label>
                 <input
                   id="settings-backup-filename"
@@ -1592,9 +1664,9 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
                 />
                 <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                  File:{' '}
+                  Bundle:{' '}
                   <span className="font-mono text-slate-700 dark:text-[#CBD5E1]">
-                    {resolveBackupFileName(jsonBackupFileName)}
+                    {resolveBackupFileName(jsonBackupFileName).replace(/\.json$/i, '-full-bundle.json')}
                   </span>{' '}
                   · Tip: use <span className="font-mono">{'{date}'}</span> for today&apos;s date
                 </p>
@@ -1603,14 +1675,14 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div className="flex items-center justify-between gap-3 pt-1">
                 <div>
                   <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9]">
-                    Auto-Save Backup File
+                    Auto-Sync Modular Folder
                   </p>
                   <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                    Automatically save and load changes from your backup file.
+                    Writes only changed monthly/core files and merges dual-PC updates safely.
                   </p>
                   {jsonAutoSyncEnabled && isDesktopBackupSupported && !jsonBackupPath.trim() && (
                     <p className="text-[12.5px] text-amber-600 dark:text-amber-400 mt-1">
-                      Set a Default Folder Path above so auto-save can run automatically.
+                      Set a Sync &amp; Backup Folder Path above so auto-sync can run automatically.
                     </p>
                   )}
                 </div>
@@ -1618,7 +1690,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                   type="button"
                   role="switch"
                   aria-checked={jsonAutoSyncEnabled}
-                  aria-label="Toggle Auto-Save Backup File"
+                  aria-label="Toggle Auto-Sync Modular Folder"
                   onClick={() => void handleToggleAutoSync()}
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                     jsonAutoSyncEnabled
@@ -1639,11 +1711,11 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
               <button
                 type="button"
                 disabled={backupBusy}
-                onClick={() => void handleExportBackup(false)}
+                onClick={() => void handleExportBackup(true)}
                 className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
-                Export JSON
+                Export Full Backup
               </button>
               <button
                 type="button"
@@ -1652,7 +1724,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
               >
                 <Upload className="w-4 h-4" />
-                Import JSON
+                Import Backup
               </button>
               <input
                 ref={fileInputRef}

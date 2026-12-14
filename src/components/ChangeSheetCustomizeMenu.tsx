@@ -18,6 +18,7 @@ const TRACKED_KEEP_KEYS: Array<keyof ChangeSheetDesignConfig> = [
   'showTaskTitle',
   'showClientName',
   'showProjectName',
+  'showTimeSpent',
   'showExportDate',
   'showHeaderDivider',
   'showBeforeFrame',
@@ -67,6 +68,7 @@ const PRESETS: Array<{
       showTaskTitle: true,
       showClientName: true,
       showProjectName: true,
+      showTimeSpent: true,
       showExportDate: true,
       showHeaderDivider: true,
       showBeforeFrame: true,
@@ -94,6 +96,7 @@ const PRESETS: Array<{
       showTaskTitle: true,
       showClientName: false,
       showProjectName: false,
+      showTimeSpent: false,
       showExportDate: false,
       showHeaderDivider: false,
       showBeforeFrame: true,
@@ -262,6 +265,7 @@ export function ChangeSheetCustomizeMenu({ design, onChange }: ChangeSheetCustom
                 {renderToggle('showTaskTitle', 'Task / To-Do Title')}
                 {renderToggle('showClientName', 'Client Name')}
                 {renderToggle('showProjectName', 'Project Name')}
+                {renderToggle('showTimeSpent', 'Time Spent on Task')}
                 {renderToggle('showExportDate', 'Export Date')}
                 {renderToggle('showItemCounter', 'Item Counter (1 of N)', {
                   disabled: !design.showKicker,

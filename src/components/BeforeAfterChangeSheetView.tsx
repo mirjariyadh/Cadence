@@ -3,6 +3,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  Clock,
   FileDown,
   FolderOpen,
   GripVertical,
@@ -10,9 +11,11 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { projectMatchesClient } from '../lib/analytics';
+import { formatHoursMinutes } from '../lib/formatters';
 import {
   CAPTURE_IMAGE_UPDATED_EVENT,
   CHANGE_SHEET_ACCENT_THEMES,
@@ -52,6 +55,7 @@ function getTaskCaptureStatusLabel(task: Task): string {
 }
 
 const CHANGE_SHEET_TASK_ORDER_KEY = 'cadence_change_sheet_task_order_v1';
+const CHANGE_SHEET_CUSTOM_TIME_KEY = 'cadence_change_sheet_custom_time_v1';
 
 function readSavedTaskOrderMap(): Record<string, string[]> {
   try {
@@ -64,10 +68,28 @@ function readSavedTaskOrderMap(): Record<string, string[]> {
   }
 }
 
+function readSavedCustomTimeMap(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(CHANGE_SHEET_CUSTOM_TIME_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function formatTaskLoggedTime(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  if (safe <= 0) return '';
+  if (safe < 60) return '< 1m';
+  return formatHoursMinutes(safe);
+}
+
 export function BeforeAfterChangeSheetView({
   selectedProjectId,
 }: BeforeAfterChangeSheetViewProps) {
-  const { clients, projects, tasks, settings } = useWorkspace();
+  const { clients, projects, tasks, timeEntries, settings } = useWorkspace();
   const backupDir = settings?.jsonBackupPath || '';
 
   const projectMap = useMemo(
@@ -122,6 +144,9 @@ export function BeforeAfterChangeSheetView({
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
   const [preparedBy, setPreparedBy] = useState<string>('Riyadh');
   const [customNotes, setCustomNotes] = useState<string>('');
+  const [customTimeByTask, setCustomTimeByTask] = useState<Record<string, string>>(() =>
+    readSavedCustomTimeMap()
+  );
   const [sheetDesign, setSheetDesign] = useState<ChangeSheetDesignConfig>(() =>
     loadChangeSheetDesignConfig()
   );
@@ -129,6 +154,41 @@ export function BeforeAfterChangeSheetView({
   const handleUpdateSheetDesign = (next: ChangeSheetDesignConfig) => {
     setSheetDesign(next);
     saveChangeSheetDesignConfig(next);
+  };
+
+  const handleUpdateTaskCustomTime = (taskId: string, value: string) => {
+    setCustomTimeByTask((prev) => {
+      const next = { ...prev };
+      if (!value) {
+        delete next[taskId];
+      } else {
+        next[taskId] = value.slice(0, 60);
+      }
+      try {
+        window.localStorage.setItem(CHANGE_SHEET_CUSTOM_TIME_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const loggedSecondsByTask = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId) continue;
+      map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
+    }
+    return map;
+  }, [timeEntries]);
+
+  const getAutoTimeLabel = (taskId: string): string =>
+    formatTaskLoggedTime(loggedSecondsByTask.get(taskId) ?? 0);
+
+  const getResolvedTimeSpent = (taskId: string): string => {
+    const custom = (customTimeByTask[taskId] || '').trim();
+    if (custom) return custom;
+    return getAutoTimeLabel(taskId);
   };
 
   const activeTheme = CHANGE_SHEET_ACCENT_THEMES[sheetDesign.accentTheme];
@@ -299,6 +359,12 @@ export function BeforeAfterChangeSheetView({
     [projectTasks, selectedTaskIdSet]
   );
 
+  const selectedTrackedSecondsTotal = useMemo(
+    () =>
+      selectedTasks.reduce((sum, task) => sum + (loggedSecondsByTask.get(task.id) ?? 0), 0),
+    [selectedTasks, loggedSecondsByTask]
+  );
+
   const activeProject = selectedProjId ? projectMap.get(selectedProjId) || null : null;
   const activeClientName = useMemo(() => {
     if (activeProject?.clientId) {
@@ -405,6 +471,7 @@ export function BeforeAfterChangeSheetView({
         const pair = imageMap[t.id];
         return {
           taskTitle: t.title,
+          timeSpent: getResolvedTimeSpent(t.id),
           beforeImagePath: t.beforeImagePath,
           beforeCaption: t.beforeCaption,
           beforeCapturedAt: formatCaptureTimestamp(t.beforeCapturedAt),
@@ -420,6 +487,7 @@ export function BeforeAfterChangeSheetView({
         projectName: activeProject.name,
         clientName: activeClientName,
         taskTitle: primaryTask.title,
+        timeSpent: getResolvedTimeSpent(primaryTask.id),
         exportDate: exportDateLabel,
         orientation,
         preparedBy: preparedBy.trim() || 'Riyadh',
@@ -773,17 +841,24 @@ export function BeforeAfterChangeSheetView({
                             />
                             <span className="truncate font-medium">{t.title}</span>
                           </div>
-                          <span
-                            className={`text-[11.5px] font-mono tabular-nums whitespace-nowrap shrink-0 ${
-                              rank === 2
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : rank === 1
-                                  ? 'text-amber-600 dark:text-amber-400'
-                                  : 'text-slate-400 dark:text-slate-500'
-                            }`}
-                          >
-                            {statusLabel}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {getResolvedTimeSpent(t.id) && (
+                              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                {getResolvedTimeSpent(t.id)}
+                              </span>
+                            )}
+                            <span
+                              className={`text-[11.5px] font-mono tabular-nums whitespace-nowrap ${
+                                rank === 2
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : rank === 1
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-400 dark:text-slate-500'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
                         </div>
                       );
                     })}
@@ -913,6 +988,29 @@ export function BeforeAfterChangeSheetView({
               </>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {sheetDesign.showTimeSpent && selectedTrackedSecondsTotal > 0 && (
+              <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                Tracked total: {formatTaskLoggedTime(selectedTrackedSecondsTotal)}
+              </span>
+            )}
+            <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={sheetDesign.showTimeSpent}
+                onChange={(e) =>
+                  handleUpdateSheetDesign({
+                    ...sheetDesign,
+                    showTimeSpent: e.target.checked,
+                  })
+                }
+                className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500"
+              />
+              <Clock className="w-3.5 h-3.5 text-slate-400" />
+              <span>Include Time Spent</span>
+            </label>
+          </div>
         </div>
 
         {selectedTasks.length === 0 || !activeProject ? (
@@ -931,10 +1029,13 @@ export function BeforeAfterChangeSheetView({
               const beforeDataUrl = pair?.before ?? null;
               const afterDataUrl = pair?.after ?? null;
               const totalPages = selectedTasks.length;
+              const autoTimeLabel = getAutoTimeLabel(sheetTask.id);
+              const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
+              const resolvedTimeSpent = getResolvedTimeSpent(sheetTask.id);
 
               return (
                 <div key={sheetTask.id} className="space-y-2">
-                  {/* Per-sheet quick capture bar */}
+                  {/* Per-sheet quick capture & time bar */}
                   <div
                     className={`mx-auto flex flex-wrap items-center justify-between gap-2 ${
                       orientation === 'portrait' ? 'max-w-[780px]' : 'max-w-[1120px]'
@@ -943,7 +1044,47 @@ export function BeforeAfterChangeSheetView({
                     <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                       Page {idx + 1} of {totalPages} · {sheetTask.title}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {sheetDesign.showTimeSpent && (
+                        <div className="relative flex items-center">
+                          <Clock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={customTimeValue}
+                            onChange={(e) =>
+                              handleUpdateTaskCustomTime(sheetTask.id, e.target.value)
+                            }
+                            aria-label={`Time spent for ${sheetTask.title}`}
+                            title={
+                              autoTimeLabel
+                                ? `Auto-tracked: ${autoTimeLabel}. Type to override on this sheet.`
+                                : 'Enter time spent to complete this task (e.g., 1h 30m)'
+                            }
+                            placeholder={
+                              autoTimeLabel ? `Auto: ${autoTimeLabel}` : 'Time (e.g. 1h 30m)'
+                            }
+                            className={`h-7 pl-6 ${
+                              customTimeValue ? 'pr-6' : 'pr-2'
+                            } w-36 sm:w-40 text-[12px] font-mono tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500`}
+                          />
+                          {customTimeValue && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateTaskCustomTime(sheetTask.id, '')}
+                              title={
+                                autoTimeLabel
+                                  ? `Reset to tracked time (${autoTimeLabel})`
+                                  : 'Clear custom time'
+                              }
+                              aria-label="Reset custom time"
+                              className="absolute right-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => setCaptureTarget({ task: sheetTask, slot: 'before' })}
@@ -977,7 +1118,8 @@ export function BeforeAfterChangeSheetView({
                       sheetDesign.showKicker ||
                       sheetDesign.showTaskTitle ||
                       sheetDesign.showClientName ||
-                      sheetDesign.showProjectName;
+                      sheetDesign.showProjectName ||
+                      sheetDesign.showTimeSpent;
                     const showHeader = showLeftHeader || sheetDesign.showExportDate;
                     const showFrameHeader =
                       sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
@@ -1051,7 +1193,9 @@ export function BeforeAfterChangeSheetView({
                                   {sheetTask.title}
                                 </h3>
                               )}
-                              {(sheetDesign.showClientName || sheetDesign.showProjectName) && (
+                              {(sheetDesign.showClientName ||
+                                sheetDesign.showProjectName ||
+                                sheetDesign.showTimeSpent) && (
                                 <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-slate-600">
                                   {sheetDesign.showClientName && (
                                     <span>
@@ -1067,6 +1211,14 @@ export function BeforeAfterChangeSheetView({
                                         Project:
                                       </strong>{' '}
                                       {activeProject.name}
+                                    </span>
+                                  )}
+                                  {sheetDesign.showTimeSpent && (
+                                    <span className="tabular-nums">
+                                      <strong className="text-slate-900 font-semibold">
+                                        Time Spent:
+                                      </strong>{' '}
+                                      {resolvedTimeSpent || '—'}
                                     </span>
                                   )}
                                 </div>

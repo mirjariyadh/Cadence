@@ -154,7 +154,7 @@ function notifyEmailUiRefresh(): void {
   }
 }
 
-function getLocalSyncedAppPreferences(): SyncedAppPreferences {
+export function getLocalSyncedAppPreferences(): SyncedAppPreferences {
   const updatedAt = getStoredAppPreferencesUpdatedAt();
   return {
     theme: getStoredThemePreference(),
@@ -167,7 +167,7 @@ function getLocalSyncedAppPreferences(): SyncedAppPreferences {
   };
 }
 
-function sanitizeSyncedAppPreferences(raw: unknown): Partial<SyncedAppPreferences> | null {
+export function sanitizeSyncedAppPreferences(raw: unknown): Partial<SyncedAppPreferences> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
   const out: Partial<SyncedAppPreferences> = {};
@@ -203,7 +203,7 @@ function sanitizeSyncedAppPreferences(raw: unknown): Partial<SyncedAppPreference
   return Object.keys(out).length > 0 ? out : null;
 }
 
-function applySyncedAppPreferences(prefs: Partial<SyncedAppPreferences>): {
+export function applySyncedAppPreferences(prefs: Partial<SyncedAppPreferences>): {
   emailChanged: boolean;
   financeChanged: boolean;
 } {
@@ -519,7 +519,7 @@ export function restoreAiMemoryFromBackup(parsed: Record<string, unknown>): void
   }
 }
 
-function mergeStyleProfiles(
+export function mergeStyleProfiles(
   local: UserStyleProfile,
   remote: UserStyleProfile
 ): { merged: UserStyleProfile; pulledChanges: number } {
@@ -568,7 +568,7 @@ function mergeStyleProfiles(
   return { merged, pulledChanges: changed ? 1 : 0 };
 }
 
-function mergeClientToneMemory(
+export function mergeClientToneMemory(
   local: Record<string, ClientReplyMemoryItem[]>,
   remote: Record<string, ClientReplyMemoryItem[]>
 ): { merged: Record<string, ClientReplyMemoryItem[]>; pulledChanges: number } {
@@ -605,7 +605,7 @@ function mergeClientToneMemory(
   return { merged, pulledChanges };
 }
 
-function mergeMeetingMinutesLists(
+export function mergeMeetingMinutesLists(
   local: SavedMeetingMinutesRecord[],
   remote: SavedMeetingMinutesRecord[],
   deletedIds?: Record<string, string>
@@ -651,7 +651,7 @@ function mergeMeetingMinutesLists(
   };
 }
 
-function mergeDeletedIdMaps(
+export function mergeDeletedIdMaps(
   local: Record<string, string>,
   remote: Record<string, string>
 ): { merged: Record<string, string>; changed: boolean } {
@@ -674,7 +674,7 @@ function getBdtDeletionTs(tx: BdtTransaction, deletedIds?: Record<string, string
   return byId >= byTx ? byId : byTx;
 }
 
-function mergeBdtTransactions(
+export function mergeBdtTransactions(
   local: BdtTransaction[],
   remote: BdtTransaction[],
   deletedIds?: Record<string, string>
@@ -737,7 +737,7 @@ function mergeBdtTransactions(
   return { merged, pulledChanges };
 }
 
-function mergeProcessedImapIds(
+export function mergeProcessedImapIds(
   local: string[],
   remote: string[]
 ): { merged: string[]; pulledChanges: number } {
@@ -752,7 +752,7 @@ function mergeProcessedImapIds(
   return { merged, pulledChanges };
 }
 
-function mergeCategoryBudgets(
+export function mergeCategoryBudgets(
   local: CategoryBudgets,
   remote: CategoryBudgets,
   localUpdatedAt: string,
@@ -782,7 +782,7 @@ function mergeCategoryBudgets(
   };
 }
 
-function mergeDailyWrapUps(
+export function mergeDailyWrapUps(
   local: DailyWrapUpEntry[],
   remote: DailyWrapUpEntry[],
   deletedIds?: Record<string, string>
@@ -828,7 +828,7 @@ function mergeDailyWrapUps(
   };
 }
 
-function mergeProcessedAgentIds(
+export function mergeProcessedAgentIds(
   local: string[],
   remote: string[]
 ): { merged: string[]; pulledChanges: number } {
@@ -843,7 +843,7 @@ function mergeProcessedAgentIds(
   return { merged, pulledChanges };
 }
 
-function mergeAgentSummaries(
+export function mergeAgentSummaries(
   local: AgentInboxSummary[],
   remote: AgentInboxSummary[],
   deletedIds?: Record<string, string>
@@ -889,7 +889,7 @@ function mergeAgentSummaries(
   };
 }
 
-function mergeAiInsightReports(
+export function mergeAiInsightReports(
   local: AiInsightReport[],
   remote: AiInsightReport[],
   deletedIds?: Record<string, string>

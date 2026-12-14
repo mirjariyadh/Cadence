@@ -7,9 +7,23 @@ export const USER_STYLE_PROFILE_STORAGE_KEY = 'userStyleProfile';
 export const CLIENT_REPLY_HISTORY_STORAGE_KEY = 'cadence_client_reply_history_v1';
 export const AI_MEMORY_UPDATED_EVENT = 'cadence:ai-memory-updated';
 
-export function notifyAiMemoryUpdated(): void {
+export type AiMemorySyncScope = 'core' | 'monthly' | 'ai_history' | 'all';
+
+export interface AiMemoryUpdateDetail {
+  scope: AiMemorySyncScope;
+  periodKey?: string;
+}
+
+export function notifyAiMemoryUpdated(
+  scope: AiMemorySyncScope = 'core',
+  periodKey?: string
+): void {
   try {
-    window.dispatchEvent(new Event(AI_MEMORY_UPDATED_EVENT));
+    window.dispatchEvent(
+      new CustomEvent<AiMemoryUpdateDetail>(AI_MEMORY_UPDATED_EVENT, {
+        detail: { scope, ...(periodKey ? { periodKey } : {}) },
+      })
+    );
   } catch {
     // Ignore non-DOM environment errors
   }

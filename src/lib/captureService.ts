@@ -1,10 +1,9 @@
 import type { CaptureSlot } from '../types/models';
 import type {
-  CadenceCaptureSourceItem,
   CadenceChangeSheetAccentTheme,
   CadenceChangeSheetDesignConfig,
-  CadenceDesktopScreenFrame,
   CadenceExportChangeSheetPdfPayload,
+  CadenceRegionSnipResult,
 } from '../types/desktop';
 
 const CAPTURE_IDB_NAME = 'cadence_captures_store_v1';
@@ -88,82 +87,26 @@ async function idbDeleteImage(key: string): Promise<void> {
   });
 }
 
-export function isDesktopCaptureSupported(): boolean {
+export function isDesktopRegionSnipSupported(): boolean {
   return Boolean(
-    (window.cadenceDesktop?.captureDesktopScreens ||
-      (window.cadenceDesktop?.getCaptureSources && window.cadenceDesktop?.captureSourceHighRes)) &&
-      window.cadenceDesktop?.saveCaptureImage
+    window.cadenceDesktop?.startRegionSnip && window.cadenceDesktop?.saveCaptureImage
   );
 }
 
-export async function listDesktopCaptureSources(): Promise<{
-  ok: boolean;
-  sources: CadenceCaptureSourceItem[];
-  error?: string;
-}> {
-  if (!window.cadenceDesktop?.getCaptureSources) {
+/**
+ * Launches the native Electron Greenshot-style multi-display transparent snipping overlay.
+ * Hides Cadence, captures each active display at full DPI, lets the user drag-select directly
+ * on their screen, crops on mouseup, and restores Cadence.
+ */
+export async function startDesktopRegionSnip(): Promise<CadenceRegionSnipResult> {
+  if (!window.cadenceDesktop?.startRegionSnip) {
     return {
       ok: false,
-      sources: [],
-      error: 'Desktop screen capture is available in the Cadence Electron app.',
+      canceled: false,
+      error: 'Desktop region snipping is available in the Cadence Electron app.',
     };
   }
-  return window.cadenceDesktop.getCaptureSources();
-}
-
-export async function captureDesktopSourceHighRes(sourceId: string): Promise<{
-  ok: boolean;
-  dataUrl?: string;
-  width?: number;
-  height?: number;
-  name?: string;
-  error?: string;
-}> {
-  if (!window.cadenceDesktop?.captureSourceHighRes) {
-    return { ok: false, error: 'Desktop high-res capture is unavailable.' };
-  }
-  return window.cadenceDesktop.captureSourceHighRes(sourceId);
-}
-
-/**
- * Instantly captures connected desktop screen(s) at high resolution for direct Region Capture.
- */
-export async function captureDesktopScreensNow(): Promise<{
-  ok: boolean;
-  screens: CadenceDesktopScreenFrame[];
-  error?: string;
-}> {
-  if (window.cadenceDesktop?.captureDesktopScreens) {
-    return window.cadenceDesktop.captureDesktopScreens();
-  }
-  if (window.cadenceDesktop?.getCaptureSources && window.cadenceDesktop?.captureSourceHighRes) {
-    const list = await window.cadenceDesktop.getCaptureSources();
-    if (!list.ok) {
-      return { ok: false, screens: [], error: list.error || 'Unable to list displays.' };
-    }
-    const screenSources = (list.sources || []).filter((s) => s.kind === 'screen');
-    if (screenSources.length === 0) {
-      return { ok: false, screens: [], error: 'No displays available to capture.' };
-    }
-    const frames: CadenceDesktopScreenFrame[] = [];
-    for (const s of screenSources) {
-      const res = await window.cadenceDesktop.captureSourceHighRes(s.id);
-      if (res.ok && res.dataUrl) {
-        frames.push({
-          id: s.id,
-          name: res.name || s.name,
-          displayId: s.displayId,
-          dataUrl: res.dataUrl,
-          width: res.width || s.width,
-          height: res.height || s.height,
-        });
-      }
-    }
-    return frames.length > 0
-      ? { ok: true, screens: frames }
-      : { ok: false, screens: [], error: 'Failed to capture screen frame.' };
-  }
-  return { ok: false, screens: [], error: 'Desktop screen capture is unavailable.' };
+  return window.cadenceDesktop.startRegionSnip();
 }
 
 /**
@@ -249,7 +192,7 @@ export async function processAndCropImageDataUrl(
           sh = Math.max(2, Math.min(natH - sy, Math.round(crop.height * natH)));
         }
 
-        const MAX_DIM = 2200;
+        const MAX_DIM = 2400;
         let outW = sw;
         let outH = sh;
         if (outW > MAX_DIM || outH > MAX_DIM) {
@@ -268,11 +211,9 @@ export async function processAndCropImageDataUrl(
         }
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, outW, outH);
         ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
 
-        const outDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        const outDataUrl = canvas.toDataURL('image/png');
         resolve({ dataUrl: outDataUrl, width: outW, height: outH });
       } catch (err) {
         reject(err);
@@ -284,7 +225,7 @@ export async function processAndCropImageDataUrl(
 }
 
 /**
- * Persists a capture image to Electron's captures/ directory (alongside backupDir or userData fallback)
+ * Persists a capture PNG to Electron's captures/ directory (alongside backupDir or userData fallback)
  * or IndexedDB in web preview. Always returns a lightweight relative path (never base64 for JSON!).
  */
 export async function saveTaskCaptureImage(params: {
@@ -309,9 +250,11 @@ export async function saveTaskCaptureImage(params: {
     return res;
   }
 
-  // Web browser preview fallback: store optimized JPEG in IndexedDB (never in cadence-backup.json!)
+  // Web browser preview fallback: store lossless PNG in IndexedDB (never in JSON backup!)
+  const now = new Date();
+  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const safeTaskId = taskId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 42) || 'task';
-  const relativePath = `captures/todo_${safeTaskId}_${slot}_${Date.now()}.jpg`;
+  const relativePath = `captures/${monthKey}/todo_${safeTaskId}_${slot}_${Date.now()}.png`;
   await idbPutImage(relativePath, dataUrl);
   setCacheEntry(relativePath, dataUrl);
   window.dispatchEvent(new CustomEvent(CAPTURE_IMAGE_UPDATED_EVENT, { detail: relativePath }));
@@ -395,6 +338,7 @@ export const DEFAULT_CHANGE_SHEET_DESIGN: ChangeSheetDesignConfig = {
   showTaskTitle: true,
   showClientName: true,
   showProjectName: true,
+  showTimeSpent: true,
   showExportDate: true,
   showHeaderDivider: true,
   showBeforeFrame: true,
@@ -536,6 +480,7 @@ export function saveChangeSheetDesignConfig(config: ChangeSheetDesignConfig): vo
 
 export interface ChangeSheetTaskPrintItem {
   taskTitle: string;
+  timeSpent?: string;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;
@@ -571,6 +516,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       : [
           {
             taskTitle: payload.taskTitle,
+            timeSpent: payload.timeSpent,
             beforeImagePath: payload.beforeImagePath,
             beforeCaption: payload.beforeCaption,
             beforeCapturedAt: payload.beforeCapturedAt,
@@ -587,6 +533,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       projectName: payload.projectName,
       clientName: payload.clientName,
       taskTitle: payload.taskTitle,
+      timeSpent: payload.timeSpent,
       exportDate: payload.exportDate,
       orientation: payload.orientation,
       preparedBy: payload.preparedBy,
@@ -602,6 +549,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       design,
       items: normalizedItems.map((item) => ({
         taskTitle: item.taskTitle,
+        timeSpent: item.timeSpent,
         beforeImagePath: item.beforeImagePath,
         beforeCaption: item.beforeCaption,
         beforeCapturedAt: item.beforeCapturedAt,
@@ -691,8 +639,10 @@ export async function exportBeforeAfterChangeSheetPdf(
         design.showKicker ||
         design.showTaskTitle ||
         design.showClientName ||
-        design.showProjectName;
+        design.showProjectName ||
+        design.showTimeSpent;
       const showHeader = showLeftHeader || design.showExportDate;
+      const timeSpentText = (item.timeSpent || '').trim();
 
       const footerRightParts: string[] = [];
       if (design.showFooterProjectDate) {
@@ -720,10 +670,11 @@ export async function exportBeforeAfterChangeSheetPdf(
         }
         ${design.showTaskTitle ? `<div class="title">${escapeHtmlSafe(item.taskTitle)}</div>` : ''}
         ${
-          design.showClientName || design.showProjectName
+          design.showClientName || design.showProjectName || design.showTimeSpent
             ? `<div class="meta">
           ${design.showClientName ? `<span><strong>Client:</strong> ${escapeHtmlSafe(payload.clientName)}</span>` : ''}
           ${design.showProjectName ? `<span><strong>Project:</strong> ${escapeHtmlSafe(payload.projectName)}</span>` : ''}
+          ${design.showTimeSpent ? `<span class="meta-time"><strong>Time Spent:</strong> ${escapeHtmlSafe(timeSpentText || '—')}</span>` : ''}
         </div>`
             : ''
         }
@@ -804,6 +755,7 @@ export async function exportBeforeAfterChangeSheetPdf(
   .title { font-size: ${isCompact ? '16px' : '19px'}; font-weight: 700; color: #0f172a; line-height: 1.25; }
   .meta { margin-top: 4px; font-size: 12px; color: #475569; display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .meta strong { color: #0f172a; }
+  .meta-time { font-variant-numeric: tabular-nums; }
   .right { text-align: right; flex-shrink: 0; }
   .date-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 600; }
   .date-val { margin-top: 2px; font-size: 13px; font-weight: 600; color: #0f172a; }

@@ -583,7 +583,8 @@ export function saveStoredMeetingMinutesList(
   }
   notifyMeetingMinutesUiUpdated();
   if (!options?.silent) {
-    notifyAiMemoryUpdated();
+    const latestYear = sanitized[0]?.generatedAt?.slice(0, 4);
+    notifyAiMemoryUpdated('ai_history', latestYear);
   }
   return sanitized;
 }

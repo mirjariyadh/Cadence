@@ -17,7 +17,35 @@ import {
   setLastPulledBackupUpdatedAt,
 } from '../lib/energyService';
 import { toDateKey } from '../lib/formatters';
-import { AI_MEMORY_UPDATED_EVENT } from '../lib/geminiEmailService';
+import {
+  AI_MEMORY_UPDATED_EVENT,
+  type AiMemoryUpdateDetail,
+} from '../lib/geminiEmailService';
+import {
+  areAiHistoryJsonsEquivalent,
+  areCoreStateJsonsEquivalent,
+  areMonthlyLogJsonsEquivalent,
+  buildAiHistoryFileForYear,
+  buildCoreStateFile,
+  buildModularBackupBundleJson,
+  buildMonthlyLogFileForMonth,
+  collectAllPresentAiYearKeys,
+  collectAllPresentMonthKeys,
+  extractMonthKey,
+  flattenModularBundleToWorkspacePayload,
+  getCurrentMonthKey,
+  getCurrentYearKey,
+  isModularBackupBundle,
+  mergeAiHistoryYearIntoLocal,
+  mergeCoreStateIntoLocal,
+  mergeMonthlyLogIntoLocal,
+  partitionAllAiHistoryByYear,
+  partitionAllMonthlyLogs,
+  splitLegacyMonolithicBackup,
+  type AiHistoryYearFile,
+  type CoreStateFile,
+  type MonthlyLogFile,
+} from '../lib/modularStorageService';
 import { cleanTimeZone } from '../lib/productivityUtils';
 import type { CadenceDesktopPowerTelemetry } from '../types/desktop';
 import {
@@ -209,6 +237,7 @@ interface WorkspaceContextValue {
   ) => Promise<void>;
   loadSampleWorkspace: () => Promise<void>;
   exportWorkspaceJson: () => string;
+  exportModularBackupJson: () => string;
   importWorkspaceJson: (jsonText: string) => void;
   mergeWorkspaceBackupJson: (
     jsonText: string,
@@ -223,7 +252,11 @@ interface WorkspaceContextValue {
   syncJsonBackup: (options?: {
     silent?: boolean;
     promptFolderIfMissing?: boolean;
+    dirtyOnly?: boolean;
   }) => Promise<JsonSyncResult>;
+  loadHistoricalModularData: (options?: { force?: boolean }) => Promise<number>;
+  syncAllModularFilesToDisk: () => Promise<JsonSyncResult>;
+  migratedLegacyFileName: string | null;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefined);
@@ -297,6 +330,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     sessionId: '',
     step: 0,
   });
+  // Per-module dirty flags so timer ticks only write monthly-logs/logs-YYYY-MM.json
+  const isCoreDirtyRef = useRef(false);
+  const dirtyMonthsRef = useRef<Set<string>>(new Set());
+  const dirtyAiYearsRef = useRef<Set<string>>(new Set());
+  const loadedHistoricalMonthsRef = useRef<Set<string>>(new Set());
+  const loadedHistoricalAiYearsRef = useRef<Set<string>>(new Set());
+  const prevCoreFingerprintRef = useRef<string | null>(null);
+  const prevTimeByMonthRef = useRef<Map<string, string> | null>(null);
+  const hasCheckedLegacyMigrationRef = useRef<string>('');
+  const [migratedLegacyFileName, setMigratedLegacyFileName] = useState<string | null>(null);
 
   // Hydrate desktop deviceId + subscribe to async 5-second power telemetry (Laptop vs Desktop PC)
   useEffect(() => {
@@ -1700,6 +1743,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           FIELD_LIMITS.MIN_DURATION_SECONDS,
           FIELD_LIMITS.MAX_DURATION_SECONDS
         ),
+        deviceId: getCurrentDeviceId(),
         activity: finalActivity
           ? {
               ...finalActivity,
@@ -1714,7 +1758,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         clients: nextClients,
         projects: nextProjects.map((p) =>
-          p.id === resolvedProjectId ? { ...p, lastActivityAt: nowIso, updatedAt: nowIso } : p
+          p.id === resolvedProjectId ? { ...p, lastActivityAt: nowIso } : p
         ),
         timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
           b.startTime.localeCompare(a.startTime)
@@ -2505,6 +2549,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         FIELD_LIMITS.MIN_DURATION_SECONDS,
         FIELD_LIMITS.MAX_DURATION_SECONDS
       ),
+      deviceId: getCurrentDeviceId(),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -2519,7 +2564,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 p.lastActivityAt && p.lastActivityAt >= newEntry.endTime
                   ? p.lastActivityAt
                   : newEntry.endTime,
-              updatedAt: nowIso,
             }
           : p
       ),
@@ -2750,46 +2794,72 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return buildWorkspaceBackupJson(storeRef.current);
   }, []);
 
+  const exportModularBackupJson = useCallback(() => {
+    return buildModularBackupBundleJson(storeRef.current);
+  }, []);
+
   const importWorkspaceJson = useCallback((jsonText: string) => {
-    const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData> & Record<string, unknown>;
+    const rawParsed = JSON.parse(jsonText) as Record<string, unknown>;
+    const parsed: Partial<WorkspaceStoreData> & Record<string, unknown> = isModularBackupBundle(
+      rawParsed
+    )
+      ? flattenModularBundleToWorkspacePayload(rawParsed)
+      : (rawParsed as Partial<WorkspaceStoreData> & Record<string, unknown>);
+
     const normalized = normalizeWorkspaceData(parsed);
     restoreAiMemoryFromBackup(parsed);
     const remoteUpdatedAt = extractBackupUpdatedAt(parsed);
     if (remoteUpdatedAt) {
       setLastPulledBackupUpdatedAt('json', remoteUpdatedAt);
     }
+
+    // Mark all restored modular partitions dirty so desktop backup folder mirrors the restored state
+    isCoreDirtyRef.current = true;
+    const restoredMonths = collectAllPresentMonthKeys(normalized, { includeCurrentMonth: true });
+    for (const m of restoredMonths) dirtyMonthsRef.current.add(m);
+    const restoredYears = collectAllPresentAiYearKeys({ includeCurrentYear: true });
+    for (const y of restoredYears) dirtyAiYearsRef.current.add(y);
+
     suppressAutoSyncRef.current = true;
-    setStore((prev) => ({
-      ...normalized,
-      settings: {
-        ...normalized.settings,
-        jsonBackupPath:
-          parsed.settings?.jsonBackupPath !== undefined &&
-          cleanBackupPath(parsed.settings.jsonBackupPath)
-            ? normalized.settings.jsonBackupPath
-            : prev.settings.jsonBackupPath,
-        jsonBackupFileName:
-          parsed.settings?.jsonBackupFileName !== undefined &&
-          String(parsed.settings.jsonBackupFileName).trim()
-            ? normalized.settings.jsonBackupFileName
-            : prev.settings.jsonBackupFileName,
-        jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
-        autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
-        desktopIdleWatts: prev.settings.desktopIdleWatts,
-        desktopMaxWatts: prev.settings.desktopMaxWatts,
-      },
-    }));
+    setStore((prev) => {
+      const nextStore: WorkspaceStoreData = {
+        ...normalized,
+        settings: {
+          ...normalized.settings,
+          jsonBackupPath:
+            parsed.settings?.jsonBackupPath !== undefined &&
+            cleanBackupPath(parsed.settings.jsonBackupPath)
+              ? normalized.settings.jsonBackupPath
+              : prev.settings.jsonBackupPath,
+          jsonBackupFileName:
+            parsed.settings?.jsonBackupFileName !== undefined &&
+            String(parsed.settings.jsonBackupFileName).trim()
+              ? normalized.settings.jsonBackupFileName
+              : prev.settings.jsonBackupFileName,
+          jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
+          autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
+          desktopIdleWatts: prev.settings.desktopIdleWatts,
+          desktopMaxWatts: prev.settings.desktopMaxWatts,
+        },
+      };
+      storeRef.current = nextStore;
+      return nextStore;
+    });
   }, []);
 
   /**
    * Merge-safe import/sync helper used by Google Drive Backup and dual-device sync.
-   * Merges all arrays by unique ID (`clients`, `projects`, `tasks`, `timeEntries`,
-   * `bdtTransactions`, `processedImapIds`, `meetingMinutes`, `dailyWrapUps`, `dailyEnergyLogs`)
-   * without overwriting work logged on another machine.
+   * Supports both the new structured `CadenceModularBundle` and legacy `cadence-backup.json`.
    */
   const mergeWorkspaceBackupJson = useCallback(
     (jsonText: string, sourceTarget: 'json' | 'drive' = 'drive') => {
-      const parsed = JSON.parse(jsonText) as Partial<WorkspaceStoreData> & Record<string, unknown>;
+      const rawParsed = JSON.parse(jsonText) as Record<string, unknown>;
+      const parsed: Partial<WorkspaceStoreData> & Record<string, unknown> = isModularBackupBundle(
+        rawParsed
+      )
+        ? flattenModularBundleToWorkspacePayload(rawParsed)
+        : (rawParsed as Partial<WorkspaceStoreData> & Record<string, unknown>);
+
       const remoteUpdatedAt = extractBackupUpdatedAt(parsed);
       const remoteDeviceId = extractBackupDeviceId(parsed);
       const lastPulledAt = getLastPulledBackupUpdatedAt(sourceTarget);
@@ -2825,14 +2895,226 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // Two-way JSON sync (pull + smart merge + push) against the configured default path & filename
+  /**
+   * One-time zero-data-loss migration from legacy monolithic `cadence-backup.json`
+   * into the modular `CadenceData/` folder hierarchy, renaming the old file to `cadence-backup.legacy.json`.
+   */
+  const runLegacyMigrationIfNeeded = useCallback(
+    async (targetDir: string, legacyFileName: string): Promise<{ migrated: boolean; legacyRenamedName?: string; error?: string }> => {
+      const desktop = window.cadenceDesktop;
+      if (
+        !desktop?.modularInspect ||
+        !desktop?.modularReadFile ||
+        !desktop?.modularWriteFile ||
+        !desktop?.modularRenameLegacy
+      ) {
+        return { migrated: false };
+      }
+
+      const inspect = await desktop.modularInspect({ defaultDir: targetDir, legacyFileName });
+      if (!inspect.ok || inspect.hasModularCore || !inspect.hasLegacyBackup) {
+        return { migrated: false };
+      }
+
+      const legacyRead = await desktop.modularReadFile({
+        defaultDir: targetDir,
+        category: 'legacy',
+        legacyFileName,
+      });
+      if (!legacyRead.exists || typeof legacyRead.jsonText !== 'string' || !legacyRead.jsonText.trim()) {
+        return { migrated: false };
+      }
+
+      let parsedLegacy: Partial<WorkspaceStoreData> & Record<string, unknown>;
+      try {
+        const raw = JSON.parse(legacyRead.jsonText) as Record<string, unknown>;
+        parsedLegacy = isModularBackupBundle(raw)
+          ? flattenModularBundleToWorkspacePayload(raw)
+          : (raw as Partial<WorkspaceStoreData> & Record<string, unknown>);
+      } catch {
+        return { migrated: false, error: 'Legacy cadence-backup.json could not be parsed.' };
+      }
+
+      // First merge legacy backup safely with any in-memory/localStorage data so zero work is lost
+      const mergedStoreRes = mergeWorkspaceStores(storeRef.current, parsedLegacy);
+      mergeAiMemoryFromBackup(parsedLegacy, mergedStoreRes.merged.deletedIds);
+      const combinedStore = mergedStoreRes.merged;
+
+      if (mergedStoreRes.pulledChanges > 0) {
+        suppressAutoSyncRef.current = true;
+        storeRef.current = combinedStore;
+        setStore(combinedStore);
+      }
+
+      const migrationTs = new Date().toISOString();
+      const splitFromLegacy = splitLegacyMonolithicBackup(parsedLegacy, {
+        updatedAt: migrationTs,
+      });
+
+      // Build unified modular files from the merged local + legacy state
+      const coreFile = buildCoreStateFile(combinedStore, { updatedAt: migrationTs });
+      const monthlyFiles = partitionAllMonthlyLogs(combinedStore, {
+        updatedAt: migrationTs,
+        includeCurrentMonth: true,
+      });
+      // Ensure any month present in the legacy file that wasn't already captured is preserved
+      for (const [mKey, mFile] of Object.entries(splitFromLegacy.monthlyLogs)) {
+        if (!monthlyFiles[mKey]) {
+          monthlyFiles[mKey] = mFile;
+        }
+      }
+      const aiFiles = partitionAllAiHistoryByYear({
+        updatedAt: migrationTs,
+        includeCurrentYear: true,
+      });
+      for (const [yKey, yFile] of Object.entries(splitFromLegacy.aiHistory)) {
+        if (!aiFiles[yKey]) {
+          aiFiles[yKey] = yFile;
+        }
+      }
+
+      // Write all monthly logs & AI history first, then core-state.json last as commit marker
+      for (const [mKey, mFile] of Object.entries(monthlyFiles)) {
+        const res = await desktop.modularWriteFile({
+          defaultDir: targetDir,
+          category: 'monthly',
+          key: mKey,
+          jsonText: JSON.stringify(mFile, null, 2),
+        });
+        if (!res.ok) {
+          return { migrated: false, error: res.error || `Failed migrating logs-${mKey}.json` };
+        }
+        loadedHistoricalMonthsRef.current.add(mKey);
+      }
+
+      for (const [yKey, yFile] of Object.entries(aiFiles)) {
+        const res = await desktop.modularWriteFile({
+          defaultDir: targetDir,
+          category: 'ai',
+          key: yKey,
+          jsonText: JSON.stringify(yFile, null, 2),
+        });
+        if (!res.ok) {
+          return { migrated: false, error: res.error || `Failed migrating insights-${yKey}.json` };
+        }
+        loadedHistoricalAiYearsRef.current.add(yKey);
+      }
+
+      const coreWrite = await desktop.modularWriteFile({
+        defaultDir: targetDir,
+        category: 'core',
+        jsonText: JSON.stringify(coreFile, null, 2),
+      });
+      if (!coreWrite.ok) {
+        return { migrated: false, error: coreWrite.error || 'Failed writing CadenceData/core-state.json' };
+      }
+
+      // Safely rename cadence-backup.json -> cadence-backup.legacy.json as fallback
+      const renameRes = await desktop.modularRenameLegacy({
+        defaultDir: targetDir,
+        legacyFileName,
+      });
+
+      isCoreDirtyRef.current = false;
+      dirtyMonthsRef.current.clear();
+      dirtyAiYearsRef.current.clear();
+      setLastPulledBackupUpdatedAt('json', migrationTs);
+
+      const renamedName = renameRes.legacyFileName || 'cadence-backup.legacy.json';
+      setMigratedLegacyFileName(renamedName);
+      return { migrated: true, legacyRenamedName: renamedName };
+    },
+    []
+  );
+
+  /**
+   * Seamlessly loads older historical monthly-logs (`logs-YYYY-MM.json`) and
+   * AI history files (`insights-YYYY.json`) on demand when viewing reports, charts, or AI history.
+   */
+  const loadHistoricalModularData = useCallback(
+    async (options?: { force?: boolean }): Promise<number> => {
+      const desktop = window.cadenceDesktop;
+      const targetDir = cleanBackupPath(storeRef.current.settings.jsonBackupPath);
+      if (!desktop?.modularInspect || !desktop?.modularReadFile || !targetDir) {
+        return 0;
+      }
+
+      const legacyFileName = resolveBackupFileName(storeRef.current.settings.jsonBackupFileName);
+      const inspect = await desktop.modularInspect({ defaultDir: targetDir, legacyFileName });
+      if (!inspect.ok || !inspect.hasModularCore) return 0;
+
+      let totalPulled = 0;
+      let latestStore = storeRef.current;
+      let storeEntriesChanged = false;
+
+      for (const monthKey of inspect.months) {
+        if (!options?.force && loadedHistoricalMonthsRef.current.has(monthKey)) continue;
+        const read = await desktop.modularReadFile({
+          defaultDir: targetDir,
+          category: 'monthly',
+          key: monthKey,
+        });
+        if (read.exists && typeof read.jsonText === 'string' && read.jsonText.trim()) {
+          try {
+            const parsed = JSON.parse(read.jsonText) as Partial<MonthlyLogFile> &
+              Record<string, unknown>;
+            const merged = mergeMonthlyLogIntoLocal(latestStore, parsed);
+            totalPulled += merged.pulledChanges;
+            if (merged.timeEntriesChanged) {
+              latestStore = {
+                ...latestStore,
+                timeEntries: merged.nextTimeEntries,
+              };
+              storeEntriesChanged = true;
+            }
+          } catch {
+            // Skip malformed historical file safely
+          }
+        }
+        loadedHistoricalMonthsRef.current.add(monthKey);
+      }
+
+      for (const yearKey of inspect.aiYears) {
+        if (!options?.force && loadedHistoricalAiYearsRef.current.has(yearKey)) continue;
+        const read = await desktop.modularReadFile({
+          defaultDir: targetDir,
+          category: 'ai',
+          key: yearKey,
+        });
+        if (read.exists && typeof read.jsonText === 'string' && read.jsonText.trim()) {
+          try {
+            const parsed = JSON.parse(read.jsonText) as Partial<AiHistoryYearFile> &
+              Record<string, unknown>;
+            const merged = mergeAiHistoryYearIntoLocal(parsed, latestStore.deletedIds);
+            totalPulled += merged.pulledChanges;
+          } catch {
+            // Skip malformed AI history file safely
+          }
+        }
+        loadedHistoricalAiYearsRef.current.add(yearKey);
+      }
+
+      if (storeEntriesChanged) {
+        suppressAutoSyncRef.current = true;
+        storeRef.current = latestStore;
+        setStore(latestStore);
+      }
+
+      return totalPulled;
+    },
+    []
+  );
+
+  // Two-way modular CadenceData/ sync (dirty-flag per-module pull + merge + push)
   const syncJsonBackup = useCallback(
     async (options?: {
       silent?: boolean;
       promptFolderIfMissing?: boolean;
+      dirtyOnly?: boolean;
     }): Promise<JsonSyncResult> => {
       const silent = Boolean(options?.silent);
       const promptFolderIfMissing = options?.promptFolderIfMissing ?? !silent;
+      const dirtyOnly = Boolean(options?.dirtyOnly);
 
       if (syncInFlightRef.current) {
         if (silent) {
@@ -2848,23 +3130,25 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       try {
         let currentStore = storeRef.current;
         const fileName = resolveBackupFileName(currentStore.settings.jsonBackupFileName);
+        const desktop = window.cadenceDesktop;
 
-        // 1) Electron Desktop: direct silent read & write to configured default folder
+        // 1) Electron Desktop: Modular CadenceData/ architecture with dirty-flag writes & dual-PC merge guard
         if (
-          window.cadenceDesktop?.readDefaultJsonBackup &&
-          window.cadenceDesktop?.exportJsonBackup
+          desktop?.modularInspect &&
+          desktop?.modularReadFile &&
+          desktop?.modularWriteFile
         ) {
           let targetDir = cleanBackupPath(currentStore.settings.jsonBackupPath);
 
           if (!targetDir) {
-            if (!promptFolderIfMissing || !window.cadenceDesktop.pickBackupFolder) {
+            if (!promptFolderIfMissing || !desktop.pickBackupFolder) {
               return {
                 ok: false,
                 mode: 'canceled',
                 message: 'Set a default folder in Settings & Backup.',
               };
             }
-            const picked = await window.cadenceDesktop.pickBackupFolder('');
+            const picked = await desktop.pickBackupFolder('');
             if (picked.canceled || !picked.path) {
               return { ok: false, mode: 'canceled', message: '' };
             }
@@ -2887,96 +3171,254 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             currentStore = updatedLocal;
           }
 
-          const readRes = await window.cadenceDesktop.readDefaultJsonBackup({
-            defaultDir: targetDir,
-            fileName,
-          });
-
-          if (readRes.error) {
-            return { ok: false, mode: 'error', message: readRes.error };
+          // Step A: Automatic one-time safe migration from legacy cadence-backup.json -> CadenceData/
+          const migResult = await runLegacyMigrationIfNeeded(targetDir, fileName);
+          if (migResult.error) {
+            return { ok: false, mode: 'error', message: migResult.error };
           }
-
-          let mergedStore = storeRef.current;
-          let pulledChanges = 0;
-          let remoteUpdatedAt = '';
-          const lastPulledAt = getLastPulledBackupUpdatedAt('json');
-
-          if (readRes.exists && typeof readRes.jsonText === 'string' && readRes.jsonText.trim()) {
-            let parsed: Partial<WorkspaceStoreData> & Record<string, unknown>;
-            try {
-              parsed = JSON.parse(readRes.jsonText) as Partial<WorkspaceStoreData> &
-                Record<string, unknown>;
-            } catch {
-              return {
-                ok: false,
-                mode: 'error',
-                message: 'Default JSON file is corrupted or invalid.',
-              };
-            }
-            remoteUpdatedAt = extractBackupUpdatedAt(parsed);
-            const remoteDeviceId = extractBackupDeviceId(parsed);
-            const shouldMergeRemote =
-              !lastPulledAt ||
-              !remoteUpdatedAt ||
-              remoteUpdatedAt > lastPulledAt ||
-              (remoteDeviceId && remoteDeviceId !== getCurrentDeviceId());
-
-            if (shouldMergeRemote) {
-              const mergeResult = mergeWorkspaceStores(storeRef.current, parsed);
-              const aiMergeResult = mergeAiMemoryFromBackup(parsed, mergeResult.merged.deletedIds);
-              mergedStore = mergeResult.merged;
-              pulledChanges = mergeResult.pulledChanges + aiMergeResult.pulledChanges;
-
-              if (mergeResult.pulledChanges > 0) {
-                suppressAutoSyncRef.current = true;
-                storeRef.current = mergedStore;
-                setStore(mergedStore);
-              }
-            }
-            if (remoteUpdatedAt) {
-              setLastPulledBackupUpdatedAt('json', remoteUpdatedAt);
-            }
-          }
-
-          const pushTimestamp = new Date().toISOString();
-          const nextJson = buildWorkspaceBackupJson(mergedStore, { updatedAt: pushTimestamp });
-          const needsPush =
-            !readRes.exists ||
-            typeof readRes.jsonText !== 'string' ||
-            !areBackupJsonContentsEquivalent(nextJson, readRes.jsonText);
-
-          if (needsPush) {
-            const writeRes = await window.cadenceDesktop.exportJsonBackup({
-              jsonText: nextJson,
-              defaultDir: targetDir,
-              fileName,
-              directSave: true,
-            });
-            if (writeRes.error) {
-              return { ok: false, mode: 'error', message: writeRes.error };
-            }
-            setLastPulledBackupUpdatedAt('json', pushTimestamp);
+          if (migResult.migrated) {
             return {
               ok: true,
-              mode: pulledChanges > 0 ? 'synced' : 'pushed',
-              pulledChanges,
-              filePath: writeRes.savedPath || readRes.filePath,
-              message:
-                pulledChanges > 0
-                  ? `Pulled ${pulledChanges} & pushed`
-                  : 'Synced to JSON',
+              mode: 'synced',
+              filePath: `${targetDir}/CadenceData`,
+              message: `Migrated to CadenceData/ (saved ${migResult.legacyRenamedName || 'cadence-backup.legacy.json'})`,
             };
+          }
+
+          const inspect = await desktop.modularInspect({
+            defaultDir: targetDir,
+            legacyFileName: fileName,
+          });
+          if (!inspect.ok) {
+            return { ok: false, mode: 'error', message: inspect.error || 'Could not inspect CadenceData folder.' };
+          }
+
+          const currentMonth = getCurrentMonthKey();
+          const currentYear = getCurrentYearKey();
+          const isBootstrap = !inspect.hasModularCore;
+
+          // If brand-new backup folder (no core-state.json yet), mark all local partitions to bootstrap cleanly
+          if (isBootstrap) {
+            isCoreDirtyRef.current = true;
+            for (const m of collectAllPresentMonthKeys(storeRef.current, { includeCurrentMonth: true })) {
+              dirtyMonthsRef.current.add(m);
+            }
+            for (const y of collectAllPresentAiYearKeys({ includeCurrentYear: true })) {
+              dirtyAiYearsRef.current.add(y);
+            }
+          }
+
+          let workingStore = storeRef.current;
+          let workingStoreMutated = false;
+          let totalPulled = 0;
+          let filesWritten = 0;
+          const pushTimestamp = new Date().toISOString();
+
+          // Step B: Core state (`CadenceData/core-state.json`)
+          // During dirty-only debounced writes, SKIP core-state completely if isCoreDirty is false!
+          const shouldTouchCore = !dirtyOnly || isCoreDirtyRef.current || isBootstrap;
+          if (shouldTouchCore) {
+            const coreRead = await desktop.modularReadFile({
+              defaultDir: targetDir,
+              category: 'core',
+            });
+            if (coreRead.error) {
+              return { ok: false, mode: 'error', message: coreRead.error };
+            }
+
+            if (coreRead.exists && typeof coreRead.jsonText === 'string' && coreRead.jsonText.trim()) {
+              let parsedCore: Partial<CoreStateFile> & Record<string, unknown>;
+              try {
+                parsedCore = JSON.parse(coreRead.jsonText) as Partial<CoreStateFile> &
+                  Record<string, unknown>;
+              } catch {
+                return {
+                  ok: false,
+                  mode: 'error',
+                  message: 'CadenceData/core-state.json is invalid JSON.',
+                };
+              }
+              const coreMerge = mergeCoreStateIntoLocal(workingStore, parsedCore);
+              workingStore = coreMerge.mergedStore;
+              totalPulled += coreMerge.pulledChanges;
+              if (coreMerge.storeChanged) {
+                workingStoreMutated = true;
+              }
+            }
+
+            const nextCoreObj = buildCoreStateFile(workingStore, { updatedAt: pushTimestamp });
+            const nextCoreJson = JSON.stringify(nextCoreObj, null, 2);
+            const needsCoreWrite =
+              !coreRead.exists ||
+              typeof coreRead.jsonText !== 'string' ||
+              !areCoreStateJsonsEquivalent(nextCoreJson, coreRead.jsonText);
+
+            if (needsCoreWrite) {
+              const writeRes = await desktop.modularWriteFile({
+                defaultDir: targetDir,
+                category: 'core',
+                jsonText: nextCoreJson,
+              });
+              if (!writeRes.ok) {
+                return { ok: false, mode: 'error', message: writeRes.error || 'Failed writing core-state.json' };
+              }
+              filesWritten += 1;
+            }
+            isCoreDirtyRef.current = false;
+          }
+
+          // Step C: Monthly Logs (`CadenceData/monthly-logs/logs-YYYY-MM.json`)
+          // In daily work, ONLY touches the current month (and any specifically edited/dirty month)
+          const monthsToSync = new Set<string>(dirtyMonthsRef.current);
+          if (!dirtyOnly) {
+            monthsToSync.add(currentMonth);
+          }
+
+          for (const monthKey of monthsToSync) {
+            const monthRead = await desktop.modularReadFile({
+              defaultDir: targetDir,
+              category: 'monthly',
+              key: monthKey,
+            });
+            if (monthRead.error) {
+              return { ok: false, mode: 'error', message: monthRead.error };
+            }
+
+            if (monthRead.exists && typeof monthRead.jsonText === 'string' && monthRead.jsonText.trim()) {
+              try {
+                const parsedMonth = JSON.parse(monthRead.jsonText) as Partial<MonthlyLogFile> &
+                  Record<string, unknown>;
+                const monthMerge = mergeMonthlyLogIntoLocal(workingStore, parsedMonth);
+                totalPulled += monthMerge.pulledChanges;
+                if (monthMerge.timeEntriesChanged) {
+                  workingStore = {
+                    ...workingStore,
+                    timeEntries: monthMerge.nextTimeEntries,
+                  };
+                  workingStoreMutated = true;
+                }
+              } catch {
+                // If remote monthly file was corrupted, overwrite safely with clean local partition
+              }
+            }
+
+            const nextMonthObj = buildMonthlyLogFileForMonth(workingStore, monthKey, {
+              updatedAt: pushTimestamp,
+            });
+            const hasMonthData =
+              nextMonthObj.timeLogs.length > 0 ||
+              nextMonthObj.bdtTransactions.length > 0 ||
+              nextMonthObj.dailyWrapUps.length > 0 ||
+              nextMonthObj.dailyEnergyLogs.length > 0;
+            const nextMonthJson = JSON.stringify(nextMonthObj, null, 2);
+
+            const shouldWriteMonth =
+              (hasMonthData || monthRead.exists || monthKey === currentMonth) &&
+              (!monthRead.exists ||
+                typeof monthRead.jsonText !== 'string' ||
+                !areMonthlyLogJsonsEquivalent(nextMonthJson, monthRead.jsonText));
+
+            if (shouldWriteMonth) {
+              const writeRes = await desktop.modularWriteFile({
+                defaultDir: targetDir,
+                category: 'monthly',
+                key: monthKey,
+                jsonText: nextMonthJson,
+              });
+              if (!writeRes.ok) {
+                return {
+                  ok: false,
+                  mode: 'error',
+                  message: writeRes.error || `Failed writing logs-${monthKey}.json`,
+                };
+              }
+              filesWritten += 1;
+            }
+            dirtyMonthsRef.current.delete(monthKey);
+            loadedHistoricalMonthsRef.current.add(monthKey);
+          }
+
+          // Step D: AI History (`CadenceData/ai-history/insights-YYYY.json`)
+          const aiYearsToSync = new Set<string>(dirtyAiYearsRef.current);
+          if (!dirtyOnly) {
+            aiYearsToSync.add(currentYear);
+          }
+
+          for (const yearKey of aiYearsToSync) {
+            const aiRead = await desktop.modularReadFile({
+              defaultDir: targetDir,
+              category: 'ai',
+              key: yearKey,
+            });
+            if (aiRead.error) {
+              return { ok: false, mode: 'error', message: aiRead.error };
+            }
+
+            if (aiRead.exists && typeof aiRead.jsonText === 'string' && aiRead.jsonText.trim()) {
+              try {
+                const parsedAi = JSON.parse(aiRead.jsonText) as Partial<AiHistoryYearFile> &
+                  Record<string, unknown>;
+                const aiMerge = mergeAiHistoryYearIntoLocal(parsedAi, workingStore.deletedIds);
+                totalPulled += aiMerge.pulledChanges;
+              } catch {
+                // Ignore corrupted remote year file
+              }
+            }
+
+            const nextAiObj = buildAiHistoryFileForYear(yearKey, { updatedAt: pushTimestamp });
+            const hasAiData =
+              nextAiObj.aiInsightReports.length > 0 || nextAiObj.meetingMinutes.length > 0;
+            const nextAiJson = JSON.stringify(nextAiObj, null, 2);
+
+            const shouldWriteAi =
+              (hasAiData || aiRead.exists) &&
+              (!aiRead.exists ||
+                typeof aiRead.jsonText !== 'string' ||
+                !areAiHistoryJsonsEquivalent(nextAiJson, aiRead.jsonText));
+
+            if (shouldWriteAi) {
+              const writeRes = await desktop.modularWriteFile({
+                defaultDir: targetDir,
+                category: 'ai',
+                key: yearKey,
+                jsonText: nextAiJson,
+              });
+              if (!writeRes.ok) {
+                return {
+                  ok: false,
+                  mode: 'error',
+                  message: writeRes.error || `Failed writing insights-${yearKey}.json`,
+                };
+              }
+              filesWritten += 1;
+            }
+            dirtyAiYearsRef.current.delete(yearKey);
+            loadedHistoricalAiYearsRef.current.add(yearKey);
+          }
+
+          if (workingStoreMutated) {
+            suppressAutoSyncRef.current = true;
+            storeRef.current = workingStore;
+            setStore(workingStore);
+          }
+
+          if (filesWritten > 0 || totalPulled > 0) {
+            setLastPulledBackupUpdatedAt('json', pushTimestamp);
           }
 
           return {
             ok: true,
-            mode: 'synced',
-            pulledChanges,
-            filePath: readRes.filePath,
+            mode: filesWritten > 0 && totalPulled === 0 ? 'pushed' : 'synced',
+            pulledChanges: totalPulled,
+            filePath: `${targetDir}/CadenceData`,
             message:
-              pulledChanges > 0
-                ? `Pulled ${pulledChanges} update${pulledChanges === 1 ? '' : 's'}`
-                : 'Up to date',
+              totalPulled > 0 && filesWritten > 0
+                ? `Pulled ${totalPulled} & updated ${filesWritten} file${filesWritten === 1 ? '' : 's'}`
+                : totalPulled > 0
+                  ? `Pulled ${totalPulled} update${totalPulled === 1 ? '' : 's'}`
+                  : filesWritten > 0
+                    ? `Saved ${filesWritten} CadenceData file${filesWritten === 1 ? '' : 's'}`
+                    : 'CadenceData up to date',
           };
         }
 
@@ -2992,8 +3434,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (existingText.trim()) {
             let parsed: Partial<WorkspaceStoreData> & Record<string, unknown>;
             try {
-              parsed = JSON.parse(existingText) as Partial<WorkspaceStoreData> &
-                Record<string, unknown>;
+              const raw = JSON.parse(existingText) as Record<string, unknown>;
+              parsed = isModularBackupBundle(raw)
+                ? flattenModularBundleToWorkspacePayload(raw)
+                : (raw as Partial<WorkspaceStoreData> & Record<string, unknown>);
             } catch {
               return {
                 ok: false,
@@ -3090,7 +3534,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
 
         // Fallback for browsers without direct file-handle access (or iframe preview)
-        const json = buildWorkspaceBackupJson(storeRef.current);
+        const json = buildModularBackupBundleJson(storeRef.current);
         const blob = new Blob([json], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -3118,17 +3562,49 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (pendingAutoSyncRef.current && storeRef.current.settings.jsonAutoSyncEnabled) {
           pendingAutoSyncRef.current = false;
           window.setTimeout(() => {
-            void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+            void syncJsonBackup({ silent: true, promptFolderIfMissing: false, dirtyOnly: true });
           }, 5000);
         }
       }
     },
-    []
+    [runLegacyMigrationIfNeeded]
   );
 
-  // Listen for AI learning / client tone memory / meeting minutes updates to trigger Auto Sync JSON
+  /**
+   * Forces all present modular partitions (core-state, all monthly-logs, all ai-history)
+   * to be written to the configured CadenceData/ folder (used after restoring a full backup).
+   */
+  const syncAllModularFilesToDisk = useCallback(async (): Promise<JsonSyncResult> => {
+    isCoreDirtyRef.current = true;
+    for (const m of collectAllPresentMonthKeys(storeRef.current, { includeCurrentMonth: true })) {
+      dirtyMonthsRef.current.add(m);
+    }
+    for (const y of collectAllPresentAiYearKeys({ includeCurrentYear: true })) {
+      dirtyAiYearsRef.current.add(y);
+    }
+    return syncJsonBackup({ silent: false, promptFolderIfMissing: false, dirtyOnly: true });
+  }, [syncJsonBackup]);
+
+  // Listen for scoped AI / Finance / Wrap-Up / Energy / Meeting Minutes updates to mark exact dirty module
   useEffect(() => {
-    const handleAiMemoryUpdate = () => {
+    const handleAiMemoryUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<AiMemoryUpdateDetail | undefined>).detail;
+      const scope = detail?.scope || 'core';
+      if (scope === 'monthly') {
+        dirtyMonthsRef.current.add(extractMonthKey(detail?.periodKey, getCurrentMonthKey()));
+      } else if (scope === 'ai_history') {
+        dirtyAiYearsRef.current.add(
+          detail?.periodKey && /^\d{4}$/.test(detail.periodKey)
+            ? detail.periodKey
+            : getCurrentYearKey()
+        );
+      } else if (scope === 'all') {
+        isCoreDirtyRef.current = true;
+        dirtyMonthsRef.current.add(getCurrentMonthKey());
+        dirtyAiYearsRef.current.add(getCurrentYearKey());
+      } else {
+        isCoreDirtyRef.current = true;
+      }
       setAiMemoryRevision((rev) => rev + 1);
     };
     window.addEventListener(AI_MEMORY_UPDATED_EVENT, handleAiMemoryUpdate);
@@ -3137,17 +3613,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Stable fingerprint of syncable workspace data (excludes live timer ticks & local path prefs)
-  const syncDataFingerprint = useMemo(
+  // Core state fingerprint (excludes timeEntries, live activeTimer, & volatile project.lastActivityAt)
+  const coreSyncFingerprint = useMemo(
     () =>
       JSON.stringify({
         clients: store.clients,
-        projects: store.projects,
+        projects: store.projects.map(({ lastActivityAt: _ignoreLastActivity, ...rest }) => rest),
         tasks: store.tasks,
-        timeEntries: store.timeEntries,
         weeklySnapshots: store.weeklySnapshots,
         deletedIds: store.deletedIds || {},
-        aiMemoryRevision,
         settings: {
           displayName: store.settings.displayName,
           weeklyTargetHours: store.settings.weeklyTargetHours,
@@ -3168,10 +3642,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.clients,
       store.projects,
       store.tasks,
-      store.timeEntries,
       store.weeklySnapshots,
       store.deletedIds,
-      aiMemoryRevision,
       store.settings.displayName,
       store.settings.weeklyTargetHours,
       store.settings.dailyTargetHours,
@@ -3187,17 +3659,47 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  // Per-month TimeEntry map so edits/saves mark ONLY the affected YYYY-MM monthly-log file dirty
+  const timeEntriesByMonthMap = useMemo(() => {
+    const grouped = new Map<string, TimeEntry[]>();
+    for (const entry of store.timeEntries) {
+      const mKey = extractMonthKey(entry.dateKey || entry.startTime);
+      const list = grouped.get(mKey);
+      if (list) list.push(entry);
+      else grouped.set(mKey, [entry]);
+    }
+    const serialized = new Map<string, string>();
+    for (const [mKey, list] of grouped.entries()) {
+      serialized.set(mKey, JSON.stringify(list));
+    }
+    return serialized;
+  }, [store.timeEntries]);
+
+  // Automatic one-time legacy cadence-backup.json migration on startup whenever a backup folder is configured
+  useEffect(() => {
+    const targetDir = cleanBackupPath(store.settings.jsonBackupPath);
+    if (!targetDir || !window.cadenceDesktop?.modularInspect) return;
+    if (hasCheckedLegacyMigrationRef.current === targetDir) return;
+    hasCheckedLegacyMigrationRef.current = targetDir;
+    const legacyFileName = resolveBackupFileName(store.settings.jsonBackupFileName);
+    void runLegacyMigrationIfNeeded(targetDir, legacyFileName);
+  }, [
+    store.settings.jsonBackupPath,
+    store.settings.jsonBackupFileName,
+    runLegacyMigrationIfNeeded,
+  ]);
+
   // Auto-sync on startup / toggle enable / target path change + Electron/browser window focus + 60s poll
   useEffect(() => {
     if (!store.settings.jsonAutoSyncEnabled) return;
 
-    void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+    void syncJsonBackup({ silent: true, promptFolderIfMissing: false, dirtyOnly: false });
 
     const triggerFocusPull = () => {
       const now = Date.now();
       if (now - lastFocusSyncMsRef.current < 2500) return;
       lastFocusSyncMsRef.current = now;
-      void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+      void syncJsonBackup({ silent: true, promptFolderIfMissing: false, dirtyOnly: false });
     };
 
     window.addEventListener('focus', triggerFocusPull);
@@ -3206,7 +3708,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
 
     const interval = window.setInterval(() => {
-      void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+      void syncJsonBackup({ silent: true, promptFolderIfMissing: false, dirtyOnly: false });
     }, 60_000);
 
     return () => {
@@ -3221,7 +3723,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     syncJsonBackup,
   ]);
 
-  // Debounced auto-sync whenever local workspace or finance/AI data changes
+  // Debounced per-module dirty-flag sync whenever local core, monthly logs, or AI history changes
   useEffect(() => {
     const aiRevisionChanged = aiMemoryRevision !== lastHandledAiRevRef.current;
     if (aiRevisionChanged) {
@@ -3230,8 +3732,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
     if (!hasMountedAutoSyncRef.current) {
       hasMountedAutoSyncRef.current = true;
+      prevCoreFingerprintRef.current = coreSyncFingerprint;
+      prevTimeByMonthRef.current = timeEntriesByMonthMap;
       return;
     }
+
+    const coreChanged = prevCoreFingerprintRef.current !== coreSyncFingerprint;
+    prevCoreFingerprintRef.current = coreSyncFingerprint;
+
+    const changedMonths: string[] = [];
+    const prevMonths = prevTimeByMonthRef.current;
+    if (prevMonths) {
+      const allMonthKeys = new Set<string>([
+        ...prevMonths.keys(),
+        ...timeEntriesByMonthMap.keys(),
+      ]);
+      for (const mKey of allMonthKeys) {
+        if (prevMonths.get(mKey) !== timeEntriesByMonthMap.get(mKey)) {
+          changedMonths.push(mKey);
+        }
+      }
+    }
+    prevTimeByMonthRef.current = timeEntriesByMonthMap;
 
     // Never let suppressAutoSyncRef (from a store import/pull) swallow a fresh Finance/AI edit
     if (suppressAutoSyncRef.current && !aiRevisionChanged) {
@@ -3242,18 +3764,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       suppressAutoSyncRef.current = false;
     }
 
-    if (!store.settings.jsonAutoSyncEnabled) return;
+    if (coreChanged) {
+      isCoreDirtyRef.current = true;
+    }
+    for (const mKey of changedMonths) {
+      dirtyMonthsRef.current.add(mKey);
+    }
 
-    // Debounce disk backup writes by at least 5 seconds so disk I/O stays quiet and never stalls UI
+    const hasAnyDirtyModule =
+      isCoreDirtyRef.current ||
+      dirtyMonthsRef.current.size > 0 ||
+      dirtyAiYearsRef.current.size > 0;
+
+    if (!store.settings.jsonAutoSyncEnabled || !hasAnyDirtyModule) return;
+
+    // Debounce disk writes by 5 seconds and ONLY write dirty module files (e.g. logs-YYYY-MM.json)
     const delayMs = 5000;
     const timeout = window.setTimeout(() => {
-      void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+      void syncJsonBackup({ silent: true, promptFolderIfMissing: false, dirtyOnly: true });
     }, delayMs);
 
     const flushOnHide = () => {
       if (document.visibilityState === 'hidden') {
         window.clearTimeout(timeout);
-        void syncJsonBackup({ silent: true, promptFolderIfMissing: false });
+        void syncJsonBackup({ silent: true, promptFolderIfMissing: false, dirtyOnly: true });
       }
     };
     document.addEventListener('visibilitychange', flushOnHide);
@@ -3262,7 +3796,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       window.clearTimeout(timeout);
       document.removeEventListener('visibilitychange', flushOnHide);
     };
-  }, [syncDataFingerprint, aiMemoryRevision, store.settings.jsonAutoSyncEnabled, syncJsonBackup]);
+  }, [
+    coreSyncFingerprint,
+    timeEntriesByMonthMap,
+    aiMemoryRevision,
+    store.settings.jsonAutoSyncEnabled,
+    syncJsonBackup,
+  ]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -3328,9 +3868,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       loadSampleWorkspace,
       exportWorkspaceJson,
+      exportModularBackupJson,
       importWorkspaceJson,
       mergeWorkspaceBackupJson,
       syncJsonBackup,
+      loadHistoricalModularData,
+      syncAllModularFilesToDisk,
+      migratedLegacyFileName,
     }),
     [
       store,
@@ -3388,9 +3932,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateSettings,
       loadSampleWorkspace,
       exportWorkspaceJson,
+      exportModularBackupJson,
       importWorkspaceJson,
       mergeWorkspaceBackupJson,
       syncJsonBackup,
+      loadHistoricalModularData,
+      syncAllModularFilesToDisk,
+      migratedLegacyFileName,
     ]
   );
 

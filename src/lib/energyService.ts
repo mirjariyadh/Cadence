@@ -143,7 +143,8 @@ export function saveStoredDailyEnergyLogs(
     window.localStorage.setItem(DAILY_ENERGY_LOGS_STORAGE_KEY, JSON.stringify(sanitized));
     notifyEnergyDataUpdated();
     if (!options?.silent) {
-      notifyAiMemoryUpdated();
+      const latestMonth = sanitized[0]?.dateKey?.slice(0, 7);
+      notifyAiMemoryUpdated('monthly', latestMonth);
     }
   } catch {
     // Ignore storage quota errors

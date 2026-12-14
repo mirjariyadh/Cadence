@@ -3,6 +3,7 @@ const {
   BrowserWindow,
   desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
@@ -2257,13 +2258,401 @@ ipcMain.handle('cadence:read-default-json-backup', async (_event, payload) => {
 });
 
 // ============================================================================
+// MODULAR CADENCEDATA/ STORAGE IPC HANDLERS (ATOMIC WRITES + MONTHLY PARTITION)
+// ============================================================================
+const CADENCE_DATA_DIR_NAME = 'CadenceData';
+
+function getCadenceDataRoot(rawBackupDir) {
+  const trimmed = String(rawBackupDir || '').replace(/[\x00-\x1f]/g, '').trim();
+  if (!trimmed) return null;
+  return path.resolve(path.join(path.resolve(trimmed), CADENCE_DATA_DIR_NAME));
+}
+
+function sanitizeMonthKey(raw) {
+  const s = String(raw || '').trim();
+  return /^\d{4}-\d{2}$/.test(s) ? s : '';
+}
+
+function sanitizeYearKey(raw) {
+  const s = String(raw || '').trim();
+  return /^\d{4}$/.test(s) ? s : '';
+}
+
+function getCurrentLocalMonthKey() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+function enqueueAtomicJsonWrite(targetPath, jsonText) {
+  const task = backupWriteChain.then(async () => {
+    const dir = path.dirname(targetPath);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      await fs.promises.writeFile(tmpPath, jsonText, 'utf8');
+      await fs.promises.rename(tmpPath, targetPath);
+    } catch (err) {
+      try {
+        if (await pathExistsAsync(tmpPath)) {
+          await fs.promises.unlink(tmpPath);
+        }
+      } catch {
+        // Ignore temp cleanup errors
+      }
+      // Fallback direct write on filesystems that restrict atomic rename across sync locks
+      await fs.promises.writeFile(targetPath, jsonText, 'utf8');
+    }
+  });
+  backupWriteChain = task.catch(() => {});
+  return task;
+}
+
+function resolveModularTargetPath(rawBackupDir, category, key, legacyFileName) {
+  const baseDir = resolveDefaultBackupDir(rawBackupDir);
+  const dataRoot = path.resolve(path.join(baseDir, CADENCE_DATA_DIR_NAME));
+
+  if (category === 'legacy') {
+    const fileName = sanitizeBackupFileName(legacyFileName);
+    return resolveConfinedFilePath(baseDir, fileName);
+  }
+  if (category === 'core') {
+    return resolveConfinedFilePath(dataRoot, 'core-state.json');
+  }
+  if (category === 'monthly') {
+    const monthKey = sanitizeMonthKey(key);
+    if (!monthKey) return null;
+    const monthlyDir = path.join(dataRoot, 'monthly-logs');
+    return resolveConfinedFilePath(monthlyDir, `logs-${monthKey}.json`);
+  }
+  if (category === 'ai') {
+    const yearKey = sanitizeYearKey(key);
+    if (!yearKey) return null;
+    const aiDir = path.join(dataRoot, 'ai-history');
+    return resolveConfinedFilePath(aiDir, `insights-${yearKey}.json`);
+  }
+  return null;
+}
+
+async function listModularDirectoryKeys(dirPath, regex) {
+  try {
+    if (!(await pathExistsAsync(dirPath))) return [];
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    const keys = [];
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const m = entry.name.match(regex);
+      if (m && m[1]) keys.push(m[1]);
+    }
+    return keys.sort((a, b) => b.localeCompare(a));
+  } catch {
+    return [];
+  }
+}
+
+async function collectCaptureFilesInDir(dirPath, seenNames) {
+  let count = 0;
+  let bytes = 0;
+  if (!dirPath || !(await pathExistsAsync(dirPath))) return { count, bytes };
+  try {
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        if (/^\d{4}-\d{2}$/.test(entry.name)) {
+          const sub = await collectCaptureFilesInDir(fullPath, seenNames);
+          count += sub.count;
+          bytes += sub.bytes;
+        }
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!ALLOWED_CAPTURE_EXTS.has(ext)) continue;
+        if (seenNames.has(entry.name)) continue;
+        seenNames.add(entry.name);
+        try {
+          const st = await fs.promises.stat(fullPath);
+          count += 1;
+          bytes += st.size || 0;
+        } catch {
+          count += 1;
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable capture folders
+  }
+  return { count, bytes };
+}
+
+ipcMain.handle('cadence:modular-inspect', async (_event, payload) => {
+  try {
+    const rawDir = String(payload?.defaultDir || '').trim();
+    if (!rawDir) {
+      return {
+        ok: false,
+        hasModularCore: false,
+        hasLegacyBackup: false,
+        hasMigratedLegacy: false,
+        months: [],
+        aiYears: [],
+        error: 'No backup folder configured.',
+      };
+    }
+
+    const baseDir = resolveDefaultBackupDir(rawDir);
+    const dataRoot = path.join(baseDir, CADENCE_DATA_DIR_NAME);
+    const corePath = path.join(dataRoot, 'core-state.json');
+    const legacyFileName = sanitizeBackupFileName(payload?.legacyFileName);
+    const legacyPath = path.join(baseDir, legacyFileName);
+    const legacyRenamedName = legacyFileName.replace(/\.json$/i, '.legacy.json');
+    const legacyRenamedPath = path.join(baseDir, legacyRenamedName);
+    const defaultLegacyRenamedPath = path.join(baseDir, 'cadence-backup.legacy.json');
+
+    const [hasModularCore, hasLegacyBackup, hasLegacyRenamed, hasDefaultLegacyRenamed, months, aiYears] =
+      await Promise.all([
+        pathExistsAsync(corePath),
+        pathExistsAsync(legacyPath),
+        pathExistsAsync(legacyRenamedPath),
+        pathExistsAsync(defaultLegacyRenamedPath),
+        listModularDirectoryKeys(path.join(dataRoot, 'monthly-logs'), /^logs-(\d{4}-\d{2})\.json$/),
+        listModularDirectoryKeys(path.join(dataRoot, 'ai-history'), /^insights-(\d{4})\.json$/),
+      ]);
+
+    return {
+      ok: true,
+      dataRoot,
+      corePath,
+      legacyPath,
+      hasModularCore,
+      hasLegacyBackup,
+      hasMigratedLegacy: hasLegacyRenamed || hasDefaultLegacyRenamed,
+      months,
+      aiYears,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      hasModularCore: false,
+      hasLegacyBackup: false,
+      hasMigratedLegacy: false,
+      months: [],
+      aiYears: [],
+      error: err instanceof Error ? err.message : 'Failed to inspect CadenceData folder.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:modular-read-file', async (_event, payload) => {
+  try {
+    const rawDir = String(payload?.defaultDir || '').trim();
+    if (!rawDir) return { exists: false, error: 'No backup folder configured.' };
+    const targetPath = resolveModularTargetPath(
+      rawDir,
+      payload?.category,
+      payload?.key,
+      payload?.legacyFileName
+    );
+    if (!targetPath) {
+      return { exists: false, error: 'Invalid modular storage target.' };
+    }
+    if (!(await pathExistsAsync(targetPath))) {
+      return { exists: false, filePath: targetPath };
+    }
+    const [stat, jsonText] = await Promise.all([
+      fs.promises.stat(targetPath),
+      fs.promises.readFile(targetPath, 'utf8'),
+    ]);
+    return {
+      exists: true,
+      jsonText,
+      filePath: targetPath,
+      mtimeMs: stat.mtimeMs,
+      byteLength: stat.size || Buffer.byteLength(jsonText, 'utf8'),
+    };
+  } catch (err) {
+    return {
+      exists: false,
+      error: err instanceof Error ? err.message : 'Failed to read modular storage file.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:modular-write-file', async (_event, payload) => {
+  try {
+    const rawDir = String(payload?.defaultDir || '').trim();
+    if (!rawDir) return { ok: false, error: 'No backup folder configured.' };
+    const jsonText = typeof payload?.jsonText === 'string' ? payload.jsonText : '';
+    const targetPath = resolveModularTargetPath(rawDir, payload?.category, payload?.key);
+    if (!targetPath) {
+      return { ok: false, error: 'Invalid modular storage target.' };
+    }
+    await enqueueAtomicJsonWrite(targetPath, jsonText);
+    return {
+      ok: true,
+      savedPath: targetPath,
+      byteLength: Buffer.byteLength(jsonText, 'utf8'),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to write modular storage file.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:modular-rename-legacy', async (_event, payload) => {
+  try {
+    const rawDir = String(payload?.defaultDir || '').trim();
+    if (!rawDir) return { ok: false, renamed: false, error: 'No backup folder configured.' };
+    const baseDir = resolveDefaultBackupDir(rawDir);
+    const legacyFileName = sanitizeBackupFileName(payload?.legacyFileName);
+    const sourcePath = resolveConfinedFilePath(baseDir, legacyFileName);
+    if (!sourcePath || !(await pathExistsAsync(sourcePath))) {
+      return { ok: true, renamed: false };
+    }
+    let targetName = legacyFileName.replace(/\.json$/i, '.legacy.json');
+    let targetPath = resolveConfinedFilePath(baseDir, targetName);
+    if (targetPath && (await pathExistsAsync(targetPath))) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      targetName = legacyFileName.replace(/\.json$/i, `.legacy-${stamp}.json`);
+      targetPath = resolveConfinedFilePath(baseDir, targetName);
+    }
+    if (!targetPath) {
+      return { ok: false, renamed: false, error: 'Invalid legacy rename destination.' };
+    }
+    await fs.promises.rename(sourcePath, targetPath);
+    return { ok: true, renamed: true, legacyPath: targetPath, legacyFileName: targetName };
+  } catch (err) {
+    return {
+      ok: false,
+      renamed: false,
+      error: err instanceof Error ? err.message : 'Failed to rename legacy backup file.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:modular-storage-stats', async (_event, payload) => {
+  try {
+    const rawDir = String(payload?.defaultDir || '').trim();
+    const currentMonth = sanitizeMonthKey(payload?.currentMonth) || getCurrentLocalMonthKey();
+    const dataRoot = rawDir ? getCadenceDataRoot(rawDir) : null;
+    const baseDir = rawDir ? resolveDefaultBackupDir(rawDir) : null;
+
+    let coreBytes = 0;
+    let currentMonthBytes = 0;
+    let totalMonthlyBytes = 0;
+    let monthlyFileCount = 0;
+    let totalAiHistoryBytes = 0;
+    let aiHistoryFileCount = 0;
+    let hasModularCore = false;
+    let hasMigratedLegacy = false;
+
+    if (dataRoot && baseDir) {
+      const corePath = path.join(dataRoot, 'core-state.json');
+      if (await pathExistsAsync(corePath)) {
+        hasModularCore = true;
+        try {
+          coreBytes = (await fs.promises.stat(corePath)).size || 0;
+        } catch {
+          coreBytes = 0;
+        }
+      }
+
+      const legacyFileName = sanitizeBackupFileName(payload?.legacyFileName);
+      const renamedLegacy = path.join(baseDir, legacyFileName.replace(/\.json$/i, '.legacy.json'));
+      const defaultRenamedLegacy = path.join(baseDir, 'cadence-backup.legacy.json');
+      hasMigratedLegacy =
+        (await pathExistsAsync(renamedLegacy)) || (await pathExistsAsync(defaultRenamedLegacy));
+
+      const monthlyDir = path.join(dataRoot, 'monthly-logs');
+      const months = await listModularDirectoryKeys(monthlyDir, /^logs-(\d{4}-\d{2})\.json$/);
+      monthlyFileCount = months.length;
+      for (const m of months) {
+        const p = path.join(monthlyDir, `logs-${m}.json`);
+        try {
+          const sz = (await fs.promises.stat(p)).size || 0;
+          totalMonthlyBytes += sz;
+          if (m === currentMonth) currentMonthBytes = sz;
+        } catch {
+          // Ignore individual stat error
+        }
+      }
+
+      const aiDir = path.join(dataRoot, 'ai-history');
+      const years = await listModularDirectoryKeys(aiDir, /^insights-(\d{4})\.json$/);
+      aiHistoryFileCount = years.length;
+      for (const y of years) {
+        const p = path.join(aiDir, `insights-${y}.json`);
+        try {
+          totalAiHistoryBytes += (await fs.promises.stat(p)).size || 0;
+        } catch {
+          // Ignore individual stat error
+        }
+      }
+    }
+
+    const seenCaptures = new Set();
+    let captureFileCount = 0;
+    let captureBytes = 0;
+    const captureRoots = [
+      dataRoot ? path.join(dataRoot, 'captures') : null,
+      getBackupCapturesDir(rawDir),
+      getUserDataModularCapturesDir(),
+      getUserDataCapturesDir(),
+    ].filter(Boolean);
+
+    for (const root of captureRoots) {
+      const res = await collectCaptureFilesInDir(root, seenCaptures);
+      captureFileCount += res.count;
+      captureBytes += res.bytes;
+    }
+
+    return {
+      ok: true,
+      currentMonth,
+      coreBytes,
+      currentMonthBytes,
+      totalMonthlyBytes,
+      monthlyFileCount,
+      totalAiHistoryBytes,
+      aiHistoryFileCount,
+      captureFileCount,
+      captureBytes,
+      hasModularCore,
+      hasMigratedLegacy,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      currentMonth: getCurrentLocalMonthKey(),
+      coreBytes: 0,
+      currentMonthBytes: 0,
+      totalMonthlyBytes: 0,
+      monthlyFileCount: 0,
+      totalAiHistoryBytes: 0,
+      aiHistoryFileCount: 0,
+      captureFileCount: 0,
+      captureBytes: 0,
+      hasModularCore: false,
+      hasMigratedLegacy: false,
+      error: err instanceof Error ? err.message : 'Failed to compute storage stats.',
+    };
+  }
+});
+
+// ============================================================================
 // BEFORE & AFTER SCREEN CAPTURE + CONFINED DISK STORAGE + CHANGE SHEET PDF
 // ============================================================================
 const ALLOWED_CAPTURE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
-const MAX_CAPTURE_BUFFER_BYTES = 18 * 1024 * 1024; // 18 MB safety ceiling
+const MAX_CAPTURE_BUFFER_BYTES = 24 * 1024 * 1024; // 24 MB safety ceiling for high-DPI PNGs
 
 function getUserDataCapturesDir() {
   return path.resolve(path.join(app.getPath('userData'), 'captures'));
+}
+
+function getUserDataModularCapturesDir() {
+  return path.resolve(path.join(app.getPath('userData'), CADENCE_DATA_DIR_NAME, 'captures'));
 }
 
 function getBackupCapturesDir(rawBackupDir) {
@@ -2272,12 +2661,35 @@ function getBackupCapturesDir(rawBackupDir) {
   return path.resolve(path.join(path.resolve(trimmed), 'captures'));
 }
 
+function getBackupModularCapturesDir(rawBackupDir) {
+  const dataRoot = getCadenceDataRoot(rawBackupDir);
+  if (!dataRoot) return null;
+  return path.resolve(path.join(dataRoot, 'captures'));
+}
+
 function sanitizeCaptureFileName(rawName) {
   const base = path.basename(String(rawName || '').trim()).replace(/[^a-zA-Z0-9._-]/g, '');
   if (!base || base === '.' || base === '..') return '';
   const ext = path.extname(base).toLowerCase();
   if (!ALLOWED_CAPTURE_EXTS.has(ext)) return '';
   return base;
+}
+
+function parseSafeCaptureRelativePath(rawPath) {
+  const normalized = String(rawPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim();
+  if (!normalized || normalized.includes('..')) {
+    return { monthKey: '', fileName: '' };
+  }
+  const match = normalized.match(/^(?:CadenceData\/)?(?:captures\/)?(?:(\d{4}-\d{2})\/)?([^/]+)$/);
+  if (!match) {
+    return { monthKey: '', fileName: sanitizeCaptureFileName(normalized) };
+  }
+  const monthKey = sanitizeMonthKey(match[1] || '');
+  const fileName = sanitizeCaptureFileName(match[2] || '');
+  return { monthKey, fileName };
 }
 
 function resolveConfinedFilePath(baseDir, fileName) {
@@ -2311,22 +2723,45 @@ function sanitizePdfFileName(rawName) {
   return /\.pdf$/i.test(base) ? base : `${base}.pdf`;
 }
 
+function buildCaptureCandidatePaths(imagePath, backupDir) {
+  const { monthKey, fileName } = parseSafeCaptureRelativePath(imagePath);
+  if (!fileName) return { fileName: '', candidates: [] };
+
+  const candidates = [];
+  const backupModDir = getBackupModularCapturesDir(backupDir);
+  const backupLegacyDir = getBackupCapturesDir(backupDir);
+  const userModDir = getUserDataModularCapturesDir();
+  const userLegacyDir = getUserDataCapturesDir();
+
+  const pushConfined = (dir, rel) => {
+    if (!dir || !rel) return;
+    const confined = resolveConfinedFilePath(dir, rel);
+    if (confined && !candidates.includes(confined)) {
+      candidates.push(confined);
+    }
+  };
+
+  if (monthKey) {
+    pushConfined(backupModDir, path.join(monthKey, fileName));
+    pushConfined(userModDir, path.join(monthKey, fileName));
+  }
+  pushConfined(backupModDir, fileName);
+  pushConfined(backupLegacyDir, fileName);
+  pushConfined(userModDir, fileName);
+  pushConfined(userLegacyDir, fileName);
+
+  return { fileName, candidates };
+}
+
 async function readCaptureDataUrlFromDisk(imagePath, backupDir) {
-  const safeFile = sanitizeCaptureFileName(imagePath);
-  if (!safeFile) return null;
+  const { fileName, candidates } = buildCaptureCandidatePaths(imagePath, backupDir);
+  if (!fileName) return null;
 
-  const candidateDirs = [];
-  const backupCapDir = getBackupCapturesDir(backupDir);
-  if (backupCapDir) candidateDirs.push(backupCapDir);
-  candidateDirs.push(getUserDataCapturesDir());
-
-  for (const dir of candidateDirs) {
-    const confined = resolveConfinedFilePath(dir, safeFile);
-    if (!confined) continue;
+  for (const confined of candidates) {
     if (await pathExistsAsync(confined)) {
       const buf = await fs.promises.readFile(confined);
       if (buf.length > MAX_CAPTURE_BUFFER_BYTES) continue;
-      const ext = path.extname(safeFile).toLowerCase();
+      const ext = path.extname(fileName).toLowerCase();
       const mime =
         ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
       return {
@@ -2339,188 +2774,356 @@ async function readCaptureDataUrlFromDisk(imagePath, backupDir) {
   return null;
 }
 
-ipcMain.handle('cadence:get-capture-sources', async () => {
+const SNIP_OVERLAY_HTML = path.join(__dirname, 'snip-overlay.html');
+const SNIP_OVERLAY_PRELOAD = path.join(__dirname, 'snip-overlay-preload.cjs');
+
+let activeSnipSession = null;
+
+function finalizeActiveSnipSession(result) {
+  const sessionRef = activeSnipSession;
+  if (!sessionRef || sessionRef.settled) return;
+  sessionRef.settled = true;
+  activeSnipSession = null;
+
   try {
-    const rawSources = await desktopCapturer.getSources({
-      types: ['screen', 'window'],
-      thumbnailSize: { width: 480, height: 270 },
-      fetchWindowIcons: true,
-    });
-
-    const sources = rawSources
-      .filter((src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty())
-      .map((src) => {
-        const isScreen = String(src.id).startsWith('screen:');
-        const thumbSize = src.thumbnail.getSize();
-        const iconDataUrl =
-          src.appIcon && !src.appIcon.isEmpty() ? src.appIcon.toDataURL() : undefined;
-        return {
-          id: src.id,
-          name: String(src.name || (isScreen ? 'Display' : 'Window')).trim(),
-          kind: isScreen ? 'screen' : 'window',
-          displayId: src.display_id || '',
-          thumbnailDataUrl: `data:image/jpeg;base64,${src.thumbnail.toJPEG(82).toString('base64')}`,
-          width: thumbSize.width,
-          height: thumbSize.height,
-          appIconDataUrl: iconDataUrl,
-        };
-      });
-
-    return { ok: true, sources };
-  } catch (err) {
-    return {
-      ok: false,
-      sources: [],
-      error: err instanceof Error ? err.message : 'Unable to enumerate displays and windows.',
-    };
+    globalShortcut.unregister('Escape');
+  } catch {
+    // Ignore shortcut cleanup errors
   }
-});
 
-ipcMain.handle('cadence:capture-source-high-res', async (_event, sourceId) => {
-  try {
-    const targetId = String(sourceId || '').trim();
-    if (!targetId) {
-      return { ok: false, error: 'Missing capture source ID.' };
-    }
-
-    const isScreen = targetId.startsWith('screen:');
-    let captureWidth = 2560;
-    let captureHeight = 1440;
-
+  for (const win of sessionRef.windows) {
     try {
-      const displays = screen.getAllDisplays();
-      if (isScreen && displays.length > 0) {
-        const matchedDisplay =
-          displays.find((d) => targetId.includes(String(d.id))) || screen.getPrimaryDisplay();
-        if (matchedDisplay?.size) {
-          const sf = Math.max(1, Number(matchedDisplay.scaleFactor) || 1);
-          captureWidth = Math.min(3840, Math.max(1600, Math.round(matchedDisplay.size.width * sf)));
-          captureHeight = Math.min(2160, Math.max(900, Math.round(matchedDisplay.size.height * sf)));
-        }
-      } else if (displays.length > 0) {
-        const maxW = Math.max(...displays.map((d) => Math.round((d.size?.width || 1920) * (d.scaleFactor || 1))));
-        const maxH = Math.max(...displays.map((d) => Math.round((d.size?.height || 1080) * (d.scaleFactor || 1))));
-        captureWidth = Math.min(3200, Math.max(1920, maxW));
-        captureHeight = Math.min(2000, Math.max(1080, maxH));
+      if (win && !win.isDestroyed()) {
+        win.destroy();
       }
     } catch {
-      // Fallback to 2560x1440
+      // Ignore already-closed overlay windows
     }
+  }
+  sessionRef.windows = [];
+  sessionRef.displayCaptures.clear();
 
-    const rawSources = await desktopCapturer.getSources({
-      types: isScreen ? ['screen'] : ['window'],
-      thumbnailSize: { width: captureWidth, height: captureHeight },
-      fetchWindowIcons: false,
-    });
+  if (sessionRef.hidMiniWindow && miniWindow && !miniWindow.isDestroyed()) {
+    try {
+      miniWindow.showInactive();
+    } catch {
+      // Ignore mini-timer restore error
+    }
+  }
 
-    const matched = rawSources.find((s) => s.id === targetId);
-    if (!matched || !matched.thumbnail || matched.thumbnail.isEmpty()) {
-      return {
+  if (sessionRef.hidMainWindow && mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.show();
+      mainWindow.focus();
+    } catch {
+      // Ignore main window restore error
+    }
+  }
+
+  sessionRef.resolve(result);
+}
+
+ipcMain.on('cadence:snip-cancel', () => {
+  finalizeActiveSnipSession({ ok: false, canceled: true });
+});
+
+ipcMain.on('cadence:snip-complete', (_event, sel) => {
+  const sessionRef = activeSnipSession;
+  if (!sessionRef || sessionRef.settled) return;
+
+  try {
+    const displayKey = String(sel?.displayId || '');
+    const captureEntry =
+      sessionRef.displayCaptures.get(displayKey) ||
+      sessionRef.displayCaptures.values().next().value;
+
+    if (!captureEntry || !captureEntry.nativeImg || captureEntry.nativeImg.isEmpty()) {
+      finalizeActiveSnipSession({
         ok: false,
-        error: 'Selected screen or window is no longer available. Refresh sources and try again.',
-      };
+        canceled: false,
+        error: 'Captured display snapshot was unavailable for cropping.',
+      });
+      return;
     }
 
-    const size = matched.thumbnail.getSize();
-    const pngBuffer = matched.thumbnail.toPNG();
-    return {
+    const { display, nativeImg, imgW, imgH } = captureEntry;
+    const vpW = Math.max(1, Number(sel?.viewportWidth) || display.bounds?.width || 1);
+    const vpH = Math.max(1, Number(sel?.viewportHeight) || display.bounds?.height || 1);
+    const scaleX = imgW / vpW;
+    const scaleY = imgH / vpH;
+
+    const rawX = Math.max(0, Number(sel?.x) || 0);
+    const rawY = Math.max(0, Number(sel?.y) || 0);
+    const rawW = Math.max(1, Number(sel?.width) || 0);
+    const rawH = Math.max(1, Number(sel?.height) || 0);
+
+    const cropX = Math.max(0, Math.min(imgW - 2, Math.round(rawX * scaleX)));
+    const cropY = Math.max(0, Math.min(imgH - 2, Math.round(rawY * scaleY)));
+    const cropW = Math.max(2, Math.min(imgW - cropX, Math.round(rawW * scaleX)));
+    const cropH = Math.max(2, Math.min(imgH - cropY, Math.round(rawH * scaleY)));
+
+    const cropped = nativeImg.crop({
+      x: cropX,
+      y: cropY,
+      width: cropW,
+      height: cropH,
+    });
+    const finalSize = cropped.getSize();
+    const pngBuffer = cropped.toPNG();
+
+    finalizeActiveSnipSession({
       ok: true,
-      sourceId: matched.id,
-      name: String(matched.name || '').trim(),
+      canceled: false,
       dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
-      width: size.width,
-      height: size.height,
-    };
+      width: finalSize.width,
+      height: finalSize.height,
+    });
   } catch (err) {
-    return {
+    finalizeActiveSnipSession({
       ok: false,
-      error: err instanceof Error ? err.message : 'High-resolution capture failed.',
-    };
+      canceled: false,
+      error: err instanceof Error ? err.message : 'Failed to crop selected screen region.',
+    });
   }
 });
 
-ipcMain.handle('cadence:capture-desktop-screens', async () => {
+ipcMain.handle('cadence:start-region-snip', async () => {
+  if (activeSnipSession) {
+    finalizeActiveSnipSession({ ok: false, canceled: true });
+  }
+
   let hidMainWindow = false;
-  let mainDisplayId = '';
+  let hidMiniWindow = false;
+
   try {
-    const displays = screen.getAllDisplays();
-    let captureWidth = 2560;
-    let captureHeight = 1440;
-    if (displays.length > 0) {
-      const maxW = Math.max(
-        ...displays.map((d) => Math.round((d.size?.width || 1920) * Math.max(1, d.scaleFactor || 1)))
-      );
-      const maxH = Math.max(
-        ...displays.map((d) => Math.round((d.size?.height || 1080) * Math.max(1, d.scaleFactor || 1)))
-      );
-      captureWidth = Math.min(3200, Math.max(1600, maxW));
-      captureHeight = Math.min(2000, Math.max(900, maxH));
+    if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
+      miniWindow.hide();
+      hidMiniWindow = true;
     }
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      try {
-        const matched = screen.getDisplayMatching(mainWindow.getBounds());
-        if (matched?.id !== undefined) mainDisplayId = String(matched.id);
-      } catch {
-        // Ignore display bounds lookup error
-      }
-      if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
-        mainWindow.hide();
-        hidMainWindow = true;
-        await new Promise((r) => setTimeout(r, 180));
-      }
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+      mainWindow.hide();
+      hidMainWindow = true;
     }
+
+    if (hidMainWindow || hidMiniWindow) {
+      await new Promise((r) => setTimeout(r, 180));
+    }
+
+    const displays = screen.getAllDisplays();
+    if (!displays || displays.length === 0) {
+      throw new Error('No active displays were detected.');
+    }
+
+    const maxPhysW = Math.min(
+      4096,
+      Math.max(
+        1920,
+        ...displays.map((d) =>
+          Math.round((d.size?.width || d.bounds?.width || 1920) * Math.max(1, d.scaleFactor || 1))
+        )
+      )
+    );
+    const maxPhysH = Math.min(
+      2560,
+      Math.max(
+        1080,
+        ...displays.map((d) =>
+          Math.round((d.size?.height || d.bounds?.height || 1080) * Math.max(1, d.scaleFactor || 1))
+        )
+      )
+    );
 
     const rawSources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: { width: captureWidth, height: captureHeight },
+      thumbnailSize: { width: maxPhysW, height: maxPhysH },
       fetchWindowIcons: false,
     });
 
-    const screens = rawSources
-      .filter((src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty())
-      .map((src, index) => {
-        const sz = src.thumbnail.getSize();
-        const pngBuffer = src.thumbnail.toPNG();
-        const displayId = String(src.display_id || '');
-        const isMainWindowDisplay = Boolean(
-          mainDisplayId && (displayId === mainDisplayId || String(src.id).includes(mainDisplayId))
-        );
-        return {
-          id: src.id,
-          name: String(src.name || `Display ${index + 1}`).trim(),
-          displayId,
-          isMainWindowDisplay,
-          dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
-          width: sz.width,
-          height: sz.height,
-        };
+    const validSources = rawSources.filter(
+      (src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty()
+    );
+    if (validSources.length === 0) {
+      throw new Error('Could not capture any active display.');
+    }
+
+    const usedSourceIds = new Set();
+    const matchedPairs = [];
+
+    for (const d of displays) {
+      const idStr = String(d.id);
+      let src =
+        validSources.find(
+          (s) => !usedSourceIds.has(s.id) && String(s.display_id || '') === idStr
+        ) ||
+        validSources.find(
+          (s) => !usedSourceIds.has(s.id) && String(s.id || '').includes(idStr)
+        ) ||
+        validSources.find((s) => !usedSourceIds.has(s.id));
+
+      if (!src) continue;
+      usedSourceIds.add(src.id);
+      const sz = src.thumbnail.getSize();
+      matchedPairs.push({
+        key: idStr,
+        display: d,
+        nativeImg: src.thumbnail,
+        imgW: sz.width,
+        imgH: sz.height,
+        dataUrl: `data:image/png;base64,${src.thumbnail.toPNG().toString('base64')}`,
+      });
+    }
+
+    if (matchedPairs.length === 0) {
+      throw new Error('No matching display snapshot was captured.');
+    }
+
+    let cursorDisplayId = '';
+    try {
+      const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      if (cursorDisplay?.id !== undefined) cursorDisplayId = String(cursorDisplay.id);
+    } catch {
+      // Ignore cursor display query errors
+    }
+
+    return await new Promise((resolve) => {
+      const displayCaptures = new Map();
+      const overlayWindows = [];
+
+      const sessionRef = {
+        settled: false,
+        hidMainWindow,
+        hidMiniWindow,
+        windows: overlayWindows,
+        displayCaptures,
+        resolve,
+      };
+      activeSnipSession = sessionRef;
+
+      try {
+        globalShortcut.register('Escape', () => {
+          finalizeActiveSnipSession({ ok: false, canceled: true });
+        });
+      } catch {
+        // Overlay window keydown/before-input-event still handles Escape
+      }
+
+      const loadPromises = matchedPairs.map((pair) => {
+        displayCaptures.set(pair.key, {
+          display: pair.display,
+          nativeImg: pair.nativeImg,
+          imgW: pair.imgW,
+          imgH: pair.imgH,
+        });
+
+        const bounds = pair.display.bounds;
+        const win = new BrowserWindow({
+          x: bounds.x,
+          y: bounds.y,
+          width: bounds.width,
+          height: bounds.height,
+          frame: false,
+          transparent: true,
+          backgroundColor: '#00000000',
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          enableLargerThanScreen: true,
+          resizable: false,
+          movable: false,
+          minimizable: false,
+          maximizable: false,
+          fullscreenable: false,
+          hasShadow: false,
+          focusable: true,
+          show: false,
+          webPreferences: {
+            preload: SNIP_OVERLAY_PRELOAD,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        });
+
+        overlayWindows.push(win);
+
+        win.webContents.on('before-input-event', (_event, input) => {
+          if (input.type === 'keyDown' && input.key === 'Escape') {
+            finalizeActiveSnipSession({ ok: false, canceled: true });
+          }
+        });
+
+        return new Promise((readyResolve) => {
+          win.webContents.once('did-finish-load', () => {
+            if (sessionRef.settled || win.isDestroyed()) {
+              readyResolve();
+              return;
+            }
+            win.webContents.send('cadence:snip-init', {
+              displayId: pair.key,
+              dataUrl: pair.dataUrl,
+              imageWidth: pair.imgW,
+              imageHeight: pair.imgH,
+              scaleFactor: pair.display.scaleFactor || 1,
+            });
+            try {
+              win.setBounds(bounds);
+              win.setAlwaysOnTop(true, 'screen-saver');
+              if (typeof win.setVisibleOnAllWorkspaces === 'function') {
+                win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+              }
+            } catch {
+              // Ignore OS-specific window placement quirks
+            }
+            readyResolve();
+          });
+
+          win.loadFile(SNIP_OVERLAY_HTML).catch(() => {
+            readyResolve();
+          });
+        });
       });
 
-    // Prefer non-Cadence monitor first in multi-monitor setups (e.g., Revit/AutoCAD on Monitor 1)
-    if (screens.length > 1) {
-      screens.sort((a, b) => Number(a.isMainWindowDisplay) - Number(b.isMainWindowDisplay));
-    }
-
-    if (screens.length === 0) {
-      return { ok: false, screens: [], error: 'No active displays were found to capture.' };
-    }
-
-    return {
-      ok: true,
-      screens: screens.map(({ isMainWindowDisplay: _ignored, ...rest }) => rest),
-    };
+      Promise.all(loadPromises).then(() => {
+        if (sessionRef.settled) return;
+        setTimeout(() => {
+          if (sessionRef.settled) return;
+          let focusTarget = overlayWindows[0] || null;
+          matchedPairs.forEach((pair, idx) => {
+            const win = overlayWindows[idx];
+            if (!win || win.isDestroyed()) return;
+            if (pair.key === cursorDisplayId) {
+              focusTarget = win;
+            }
+            win.showInactive();
+          });
+          if (focusTarget && !focusTarget.isDestroyed()) {
+            focusTarget.show();
+            focusTarget.focus();
+          }
+        }, 35);
+      });
+    });
   } catch (err) {
+    if (hidMiniWindow && miniWindow && !miniWindow.isDestroyed()) {
+      try {
+        miniWindow.showInactive();
+      } catch {
+        // Ignore
+      }
+    }
+    if (hidMainWindow && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.show();
+        mainWindow.focus();
+      } catch {
+        // Ignore
+      }
+    }
     return {
       ok: false,
-      screens: [],
-      error: err instanceof Error ? err.message : 'Failed to capture screen.',
+      canceled: false,
+      error: err instanceof Error ? err.message : 'Failed to start screen region capture.',
     };
-  } finally {
-    if (hidMainWindow && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
   }
 });
 
@@ -2544,7 +3147,7 @@ ipcMain.handle('cadence:save-capture-image', async (_event, payload) => {
 
     const origSize = img.getSize();
     let processed = img;
-    const MAX_DIM = 2200;
+    const MAX_DIM = 2400;
     if (origSize.width > MAX_DIM || origSize.height > MAX_DIM) {
       if (origSize.width >= origSize.height) {
         processed = img.resize({ width: MAX_DIM, quality: 'best' });
@@ -2554,49 +3157,51 @@ ipcMain.handle('cadence:save-capture-image', async (_event, payload) => {
     }
 
     const finalSize = processed.getSize();
-    // High-quality JPEG (90) preserves sharp CAD/BIM linework while staying compact on disk
-    const outBuf = processed.toJPEG(90);
+    // Crisp lossless PNG preserves razor-sharp CAD/BIM linework & annotations
+    const outBuf = processed.toPNG();
 
     const safeTaskId =
       String(payload?.taskId || 'task')
         .replace(/[^a-zA-Z0-9_-]/g, '')
         .slice(0, 42) || 'task';
     const slot = payload?.slot === 'after' ? 'after' : 'before';
-    const fileName = sanitizeCaptureFileName(`todo_${safeTaskId}_${slot}_${Date.now()}.jpg`);
+    const monthKey = getCurrentLocalMonthKey();
+    const fileName = sanitizeCaptureFileName(`todo_${safeTaskId}_${slot}_${Date.now()}.png`);
     if (!fileName) {
       return { ok: false, error: 'Could not generate a valid capture filename.' };
     }
 
-    const backupCapDir = getBackupCapturesDir(payload?.backupDir);
-    const userDataCapDir = getUserDataCapturesDir();
+    const relInCaptures = path.join(monthKey, fileName);
+    const backupModCapDir = getBackupModularCapturesDir(payload?.backupDir);
+    const userDataModCapDir = getUserDataModularCapturesDir();
     let savedFullPath = null;
 
-    if (backupCapDir) {
-      const target = resolveConfinedFilePath(backupCapDir, fileName);
+    if (backupModCapDir) {
+      const target = resolveConfinedFilePath(backupModCapDir, relInCaptures);
       if (target) {
         try {
-          await fs.promises.mkdir(backupCapDir, { recursive: true });
+          await fs.promises.mkdir(path.dirname(target), { recursive: true });
           await fs.promises.writeFile(target, outBuf);
           savedFullPath = target;
         } catch {
-          // Fall back to userData/captures if backup drive is temporarily unavailable
+          // Fall back to userData/CadenceData/captures/YYYY-MM if backup drive is temporarily unavailable
         }
       }
     }
 
     if (!savedFullPath) {
-      const fallbackTarget = resolveConfinedFilePath(userDataCapDir, fileName);
+      const fallbackTarget = resolveConfinedFilePath(userDataModCapDir, relInCaptures);
       if (!fallbackTarget) {
         return { ok: false, error: 'Capture storage directory validation failed.' };
       }
-      await fs.promises.mkdir(userDataCapDir, { recursive: true });
+      await fs.promises.mkdir(path.dirname(fallbackTarget), { recursive: true });
       await fs.promises.writeFile(fallbackTarget, outBuf);
       savedFullPath = fallbackTarget;
     }
 
     return {
       ok: true,
-      relativePath: `captures/${fileName}`,
+      relativePath: `captures/${monthKey}/${fileName}`,
       fullPath: savedFullPath,
       width: finalSize.width,
       height: finalSize.height,
@@ -2628,14 +3233,14 @@ ipcMain.handle('cadence:read-capture-image', async (_event, payload) => {
 
 ipcMain.handle('cadence:delete-capture-image', async (_event, payload) => {
   try {
-    const safeFile = sanitizeCaptureFileName(payload?.imagePath);
-    if (!safeFile) return { ok: true, deleted: false };
+    const { fileName, candidates } = buildCaptureCandidatePaths(
+      payload?.imagePath,
+      payload?.backupDir
+    );
+    if (!fileName) return { ok: true, deleted: false };
 
     let deleted = false;
-    const dirs = [getBackupCapturesDir(payload?.backupDir), getUserDataCapturesDir()].filter(Boolean);
-    for (const dir of dirs) {
-      const confined = resolveConfinedFilePath(dir, safeFile);
-      if (!confined) continue;
+    for (const confined of candidates) {
       if (await pathExistsAsync(confined)) {
         try {
           await fs.promises.unlink(confined);
@@ -2677,6 +3282,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         : [
             {
               taskTitle: fallbackTaskTitle,
+              timeSpent: payload?.timeSpent,
               beforeImagePath: payload?.beforeImagePath,
               beforeCaption: payload?.beforeCaption,
               beforeCapturedAt: payload?.beforeCapturedAt,
@@ -2700,6 +3306,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       }
       resolvedItems.push({
         taskTitle: String(raw?.taskTitle || 'To-Do Item').trim() || 'To-Do Item',
+        timeSpent: String(raw?.timeSpent || '').trim().slice(0, 60),
         beforeDataUrl,
         beforeCaption: String(raw?.beforeCaption || '').trim(),
         beforeCapturedAt: String(raw?.beforeCapturedAt || '').trim(),
@@ -2738,6 +3345,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       showTaskTitle: rawDesign.showTaskTitle !== false,
       showClientName: rawDesign.showClientName !== false,
       showProjectName: rawDesign.showProjectName !== false,
+      showTimeSpent: rawDesign.showTimeSpent !== false,
       showExportDate: rawDesign.showExportDate !== false,
       showHeaderDivider: rawDesign.showHeaderDivider !== false,
       showBeforeFrame: rawDesign.showBeforeFrame !== false,
@@ -2855,7 +3463,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           design.showKicker ||
           design.showTaskTitle ||
           design.showClientName ||
-          design.showProjectName;
+          design.showProjectName ||
+          design.showTimeSpent;
         const showHeader = showLeftHeader || design.showExportDate;
         const footerRightParts = [];
         if (design.showFooterProjectDate) {
@@ -2883,10 +3492,11 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         }
         ${design.showTaskTitle ? `<div class="header-title">${escapePdfHtml(item.taskTitle)}</div>` : ''}
         ${
-          design.showClientName || design.showProjectName
+          design.showClientName || design.showProjectName || design.showTimeSpent
             ? `<div class="header-meta">
           ${design.showClientName ? `<span><strong>Client:</strong> ${escapePdfHtml(clientName)}</span>` : ''}
           ${design.showProjectName ? `<span><strong>Project:</strong> ${escapePdfHtml(projectName)}</span>` : ''}
+          ${design.showTimeSpent ? `<span class="header-meta-time"><strong>Time Spent:</strong> ${escapePdfHtml(item.timeSpent || '—')}</span>` : ''}
         </div>`
             : ''
         }
@@ -3017,6 +3627,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     gap: 4px 14px;
   }
   .header-meta strong { color: #0f172a; font-weight: 600; }
+  .header-meta-time { font-variant-numeric: tabular-nums; }
   .header-right {
     text-align: right;
     flex-shrink: 0;
@@ -3426,6 +4037,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    finalizeActiveSnipSession({ ok: false, canceled: true });
     agentBrowserHub.destroyAll();
     stopTrayPulse();
     stopDesktopActivityMonitor();
