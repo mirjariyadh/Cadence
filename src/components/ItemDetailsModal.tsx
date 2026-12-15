@@ -38,6 +38,7 @@ import {
   formatHoursMinutes,
   formatShortDate,
   formatTimeRange,
+  toDateKey,
 } from '../lib/formatters';
 import {
   CLIENT_TIME_ZONE_OPTIONS,
@@ -45,6 +46,7 @@ import {
   stepTimeZoneByHours,
 } from '../lib/productivityUtils';
 import {
+  FIELD_LIMITS,
   PROJECT_PALETTE,
   SYSTEM_MISC_PROJECT_ID,
   WORK_TYPE_META,
@@ -98,6 +100,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
     updateTask,
     toggleTaskArchived,
     deleteTask,
+    createManualEntry,
     updateEntry,
     toggleEntryArchived,
     deleteEntry,
@@ -192,6 +195,17 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const [taskEstMin, setTaskEstMin] = useState('0');
   const [taskBillable, setTaskBillable] = useState(true);
   const [taskDueDate, setTaskDueDate] = useState('');
+  // Manual time log inside Task edit
+  const [taskLogHours, setTaskLogHours] = useState('');
+  const [taskLogMinutes, setTaskLogMinutes] = useState('');
+  const [taskLogDateKey, setTaskLogDateKey] = useState(() => toDateKey(new Date()));
+  const [taskLogStartClock, setTaskLogStartClock] = useState(() =>
+    toLocalTimeInput(new Date().toISOString())
+  );
+  const [taskLogWorkType, setTaskLogWorkType] = useState<WorkType>('deep_work');
+  const [taskLogNote, setTaskLogNote] = useState('');
+  const [taskLogFeedback, setTaskLogFeedback] = useState('');
+  const [addingTaskLog, setAddingTaskLog] = useState(false);
 
   // TimeEntry
   const [entryProjectId, setEntryProjectId] = useState('');
@@ -247,6 +261,13 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       setTaskEstMin(String(resolvedTask.estimatedMinutes ?? 0));
       setTaskBillable(resolvedTask.billable !== false);
       setTaskDueDate(resolvedTask.dueDate || '');
+      setTaskLogHours('');
+      setTaskLogMinutes('');
+      setTaskLogDateKey(toDateKey(new Date()));
+      setTaskLogStartClock(toLocalTimeInput(new Date().toISOString()));
+      setTaskLogWorkType('deep_work');
+      setTaskLogNote('');
+      setTaskLogFeedback('');
     } else if (resolvedEntry) {
       setEntryProjectId(resolvedEntry.projectId);
       setEntryTaskId(resolvedEntry.taskId || '');
@@ -356,10 +377,19 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
           setSaving(false);
           return;
         }
+        const pendingHours = Math.max(0, Math.floor(Number(taskLogHours) || 0));
+        const pendingMinutes = Math.max(0, Math.floor(Number(taskLogMinutes) || 0));
+        const pendingLogSeconds = pendingHours * 3600 + pendingMinutes * 60;
+        if (pendingLogSeconds > FIELD_LIMITS.MAX_DURATION_SECONDS) {
+          setErrorMsg('Manual log duration cannot exceed 24 hours per entry.');
+          setSaving(false);
+          return;
+        }
+        const resolvedProjectId = taskProjectId || resolvedTask.projectId;
         await updateTask(
           resolvedTask.id,
           {
-            projectId: taskProjectId || resolvedTask.projectId,
+            projectId: resolvedProjectId,
             title: taskTitle.trim(),
             notes: taskNotes,
             priority: taskPriority,
@@ -370,6 +400,36 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
           },
           resolvedTask.completedAt
         );
+        if (pendingLogSeconds >= 60) {
+          const safeDateKey = taskLogDateKey || toDateKey(new Date());
+          const [y, m, d] = safeDateKey.split('-').map(Number);
+          const [hh, mm] = (taskLogStartClock || '09:00').split(':').map(Number);
+          const startDt = new Date(
+            y,
+            (m || 1) - 1,
+            d || 1,
+            Number.isFinite(hh) ? hh : 9,
+            Number.isFinite(mm) ? mm : 0,
+            0,
+            0
+          );
+          const safeStart = Number.isNaN(startDt.getTime()) ? new Date() : startDt;
+          const safeEnd = new Date(safeStart.getTime() + pendingLogSeconds * 1000);
+          await createManualEntry({
+            projectId: resolvedProjectId,
+            taskId: resolvedTask.id,
+            description: taskLogNote.trim() || taskTitle.trim() || resolvedTask.title,
+            workType: taskLogWorkType,
+            billable: taskBillable,
+            dateKey: safeDateKey,
+            startTime: safeStart.toISOString(),
+            endTime: safeEnd.toISOString(),
+            durationSeconds: pendingLogSeconds,
+          });
+          setTaskLogHours('');
+          setTaskLogMinutes('');
+          setTaskLogNote('');
+        }
       } else if (resolvedEntry) {
         const mins = Math.max(1, Math.round(Number(entryDurationMin) || 0));
         const durationSeconds = mins * 60;
@@ -497,11 +557,67 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const taskProject = resolvedTask
     ? projects.find((p) => p.id === resolvedTask.projectId) || null
     : null;
-  const taskLoggedSeconds = resolvedTask
-    ? timeEntries
-        .filter((e) => !e.archived && e.taskId === resolvedTask.id)
-        .reduce((sum, e) => sum + e.durationSeconds, 0)
-    : 0;
+  const taskEntries = resolvedTask
+    ? timeEntries.filter((e) => !e.archived && e.taskId === resolvedTask.id)
+    : [];
+  const taskLoggedSeconds = taskEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
+
+  const handleAddTaskManualLog = async () => {
+    if (!resolvedTask) return;
+    setErrorMsg('');
+    setTaskLogFeedback('');
+    const hrs = Math.max(0, Math.floor(Number(taskLogHours) || 0));
+    const mins = Math.max(0, Math.floor(Number(taskLogMinutes) || 0));
+    const totalSeconds = hrs * 3600 + mins * 60;
+    if (totalSeconds < 60) {
+      setErrorMsg('Enter at least 1 minute to add a manual time log.');
+      return;
+    }
+    if (totalSeconds > FIELD_LIMITS.MAX_DURATION_SECONDS) {
+      setErrorMsg('Manual log duration cannot exceed 24 hours per entry.');
+      return;
+    }
+
+    const safeDateKey = taskLogDateKey || toDateKey(new Date());
+    const [y, m, d] = safeDateKey.split('-').map(Number);
+    const [hh, mm] = (taskLogStartClock || '09:00').split(':').map(Number);
+    const startDt = new Date(
+      y,
+      (m || 1) - 1,
+      d || 1,
+      Number.isFinite(hh) ? hh : 9,
+      Number.isFinite(mm) ? mm : 0,
+      0,
+      0
+    );
+    const safeStart = Number.isNaN(startDt.getTime()) ? new Date() : startDt;
+    const safeEnd = new Date(safeStart.getTime() + totalSeconds * 1000);
+
+    setAddingTaskLog(true);
+    try {
+      await createManualEntry({
+        projectId: taskProjectId || resolvedTask.projectId,
+        taskId: resolvedTask.id,
+        description: taskLogNote.trim() || taskTitle.trim() || resolvedTask.title,
+        workType: taskLogWorkType,
+        billable: taskBillable,
+        dateKey: safeDateKey,
+        startTime: safeStart.toISOString(),
+        endTime: safeEnd.toISOString(),
+        durationSeconds: totalSeconds,
+      });
+      setTaskLogHours('');
+      setTaskLogMinutes('');
+      setTaskLogNote('');
+      setTaskLogFeedback(
+        `Added ${formatHoursMinutes(totalSeconds)} log (${formatShortDate(safeDateKey)}).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to add manual time log.');
+    } finally {
+      setAddingTaskLog(false);
+    }
+  };
 
   const entryProject = resolvedEntry
     ? projects.find((p) => p.id === resolvedEntry.projectId) || null
@@ -1222,6 +1338,161 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   onChange={(e) => setTaskNotes(e.target.value)}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] leading-[1.55] text-slate-100 focus:border-blue-500 focus:outline-none"
                 />
+              </div>
+
+              {/* Add Manual Time Log */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-blue-400 shrink-0" />
+                    <span className="text-[14px] font-medium text-slate-100">
+                      Add Manual Time Log
+                    </span>
+                  </div>
+                  <span className="text-[12.5px] font-mono tabular-nums text-slate-400">
+                    Logged: {formatHoursMinutes(taskLoggedSeconds)}
+                    {taskEntries.length > 0
+                      ? ` (${taskEntries.length} ${taskEntries.length === 1 ? 'log' : 'logs'})`
+                      : ''}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[12.5px] text-slate-400">Duration</span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '15m', h: '0', m: '15' },
+                      { label: '30m', h: '0', m: '30' },
+                      { label: '1h', h: '1', m: '0' },
+                      { label: '2h', h: '2', m: '0' },
+                    ].map((preset) => {
+                      const active =
+                        (Number(taskLogHours) || 0) === Number(preset.h) &&
+                        (Number(taskLogMinutes) || 0) === Number(preset.m) &&
+                        (taskLogHours !== '' || taskLogMinutes !== '');
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setTaskLogHours(preset.h);
+                            setTaskLogMinutes(preset.m);
+                            setTaskLogFeedback('');
+                          }}
+                          className={`px-2 py-0.5 text-[12px] font-mono tabular-nums rounded border transition-colors ${
+                            active
+                              ? 'border-blue-500/70 bg-blue-500/15 text-blue-300'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
+                          }`}
+                        >
+                          +{preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="relative">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={24}
+                      placeholder="0"
+                      aria-label="Manual log hours"
+                      value={taskLogHours}
+                      onChange={(e) => {
+                        setTaskLogHours(e.target.value);
+                        setTaskLogFeedback('');
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-3 pr-10 py-2 text-[13.5px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[12px] text-slate-400">
+                      hrs
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={0}
+                      max={59}
+                      placeholder="0"
+                      aria-label="Manual log minutes"
+                      value={taskLogMinutes}
+                      onChange={(e) => {
+                        setTaskLogMinutes(e.target.value);
+                        setTaskLogFeedback('');
+                      }}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 pl-3 pr-10 py-2 text-[13.5px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[12px] text-slate-400">
+                      min
+                    </span>
+                  </div>
+                  <div>
+                    <input
+                      type="date"
+                      aria-label="Manual log date"
+                      value={taskLogDateKey}
+                      onChange={(e) => setTaskLogDateKey(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-[13px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <input
+                      type="time"
+                      aria-label="Manual log start time"
+                      value={taskLogStartClock}
+                      onChange={(e) => setTaskLogStartClock(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-[13px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                  <div className="sm:col-span-4">
+                    <select
+                      aria-label="Manual log work category"
+                      value={taskLogWorkType}
+                      onChange={(e) => setTaskLogWorkType(e.target.value as WorkType)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[13px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                    >
+                      {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
+                        <option key={key} value={key}>
+                          {WORK_TYPE_META[key].shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-5">
+                    <input
+                      type="text"
+                      maxLength={FIELD_LIMITS.ENTRY_DESCRIPTION_MAX}
+                      value={taskLogNote}
+                      onChange={(e) => setTaskLogNote(e.target.value)}
+                      placeholder="Session note (optional)"
+                      aria-label="Manual log description"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[13px] text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button
+                      type="button"
+                      disabled={addingTaskLog || saving}
+                      onClick={() => void handleAddTaskManualLog()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-500/60 bg-blue-600/15 hover:bg-blue-600/25 disabled:opacity-50 px-3 py-2 text-[13px] font-medium text-blue-300 transition-colors whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{addingTaskLog ? 'Adding...' : 'Add Log'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {taskLogFeedback && (
+                  <p className="text-[12.5px] text-emerald-400">{taskLogFeedback}</p>
+                )}
               </div>
             </div>
           )}
