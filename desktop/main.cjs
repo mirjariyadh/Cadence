@@ -3420,6 +3420,7 @@ ipcMain.handle('cadence:delete-capture-image', async (_event, payload) => {
 
 ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
   let pdfWindow = null;
+  let tempHtmlPath = null;
   try {
     const projectName = String(payload?.projectName || 'Project').trim();
     const clientName = String(payload?.clientName || 'Client').trim();
@@ -3985,7 +3986,15 @@ ${sheetsHtml}
       },
     });
 
-    await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    // Write HTML to a temp file instead of a data: URL so multi-task / high-DPI
+    // exports never hit Chromium's ~2 MB URL length cap (ERR_INVALID_URL -300).
+    tempHtmlPath = path.join(
+      os.tmpdir(),
+      `cadence-change-sheet-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.html`
+    );
+    await fs.promises.writeFile(tempHtmlPath, html, 'utf8');
+
+    await pdfWindow.loadFile(tempHtmlPath);
     await new Promise((resolve) => setTimeout(resolve, 120));
 
     const pdfBuffer = await pdfWindow.webContents.printToPDF({
@@ -4014,6 +4023,9 @@ ${sheetsHtml}
   } finally {
     if (pdfWindow && !pdfWindow.isDestroyed()) {
       pdfWindow.destroy();
+    }
+    if (tempHtmlPath) {
+      await fs.promises.unlink(tempHtmlPath).catch(() => {});
     }
   }
 });
