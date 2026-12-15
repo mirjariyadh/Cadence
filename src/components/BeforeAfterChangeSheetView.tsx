@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -31,8 +32,9 @@ import {
 } from '../lib/captureService';
 import type { CaptureSlot, Task, TaskPriority, TaskStatus } from '../types/models';
 import {
-  ChangeSheetCustomizeMenu,
+  ChangeSheetCustomizePanel,
   countHiddenSheetElements,
+  isSheetDesignCustomized,
 } from './ChangeSheetCustomizeMenu';
 import { ScreenCaptureModal } from './ScreenCaptureModal';
 
@@ -232,6 +234,7 @@ export function BeforeAfterChangeSheetView({
   const [customNotes, setCustomNotes] = useState<string>('');
   const [additionalMinutesInput, setAdditionalMinutesInput] = useState<string>('0');
   const [showCustomFilterPanel, setShowCustomFilterPanel] = useState(false);
+  const [showCustomizeSheetPanel, setShowCustomizeSheetPanel] = useState(false);
   const [customFilter, setCustomFilter] = useState<CustomTaskFilterState>(
     DEFAULT_CUSTOM_TASK_FILTER
   );
@@ -303,6 +306,7 @@ export function BeforeAfterChangeSheetView({
 
   const activeTheme = CHANGE_SHEET_ACCENT_THEMES[sheetDesign.accentTheme];
   const hiddenElementsCount = countHiddenSheetElements(sheetDesign);
+  const isSheetCustomized = isSheetDesignCustomized(sheetDesign);
   const isCompactSheet = sheetDesign.density === 'compact';
 
   const [imageMap, setImageMap] = useState<
@@ -912,7 +916,13 @@ export function BeforeAfterChangeSheetView({
 
             <button
               type="button"
-              onClick={() => setShowCustomFilterPanel((v) => !v)}
+              onClick={() => {
+                setShowCustomFilterPanel((v) => {
+                  const next = !v;
+                  if (next) setShowCustomizeSheetPanel(false);
+                  return next;
+                });
+              }}
               aria-expanded={showCustomFilterPanel}
               className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                 showCustomFilterPanel ||
@@ -936,7 +946,35 @@ export function BeforeAfterChangeSheetView({
               )}
             </button>
 
-            <ChangeSheetCustomizeMenu design={sheetDesign} onChange={handleUpdateSheetDesign} />
+            <button
+              type="button"
+              onClick={() => {
+                setShowCustomizeSheetPanel((v) => {
+                  const next = !v;
+                  if (next) setShowCustomFilterPanel(false);
+                  return next;
+                });
+              }}
+              aria-expanded={showCustomizeSheetPanel}
+              className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                showCustomizeSheetPanel || isSheetCustomized
+                  ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Customize Sheet</span>
+              {hiddenElementsCount > 0 && (
+                <span className="text-[11.5px] font-mono tabular-nums opacity-80">
+                  · {hiddenElementsCount} hidden
+                </span>
+              )}
+              {showCustomizeSheetPanel ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
 
             <button
               type="button"
@@ -1370,6 +1408,15 @@ export function BeforeAfterChangeSheetView({
               </div>
             </div>
           </div>
+        )}
+
+        {/* Customize Sheet Design Inline Panel (opens identically to Custom Filter) */}
+        {showCustomizeSheetPanel && (
+          <ChangeSheetCustomizePanel
+            design={sheetDesign}
+            onChange={handleUpdateSheetDesign}
+            onClose={() => setShowCustomizeSheetPanel(false)}
+          />
         )}
 
         {/* Additional Time Distribution, Footer Author & Optional Custom Notes */}
