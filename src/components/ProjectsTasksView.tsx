@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowUpDown,
   Briefcase,
   CheckCircle2,
   ChevronDown,
@@ -19,6 +20,18 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { parseMatchKeywords } from '../lib/autoTrackerUtils';
+import {
+  COMPLETED_TASK_SORT_OPTIONS,
+  CURRENT_TASK_SORT_OPTIONS,
+  loadCompletedTaskSort,
+  loadCurrentTaskSort,
+  saveCompletedTaskSort,
+  saveCurrentTaskSort,
+  sortCompletedTasks,
+  sortCurrentTasks,
+  type CompletedTaskSort,
+  type CurrentTaskSort,
+} from '../lib/taskSorting';
 import {
   formatCurrency,
   formatDecimalHours,
@@ -95,9 +108,30 @@ export function ProjectsTasksView({
   const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
   const [archivedTasksFolderOpen, setArchivedTasksFolderOpen] = useState(false);
   const [taskSearch, setTaskSearch] = useState('');
+  const [currentTaskSort, setCurrentTaskSort] = useState<CurrentTaskSort>(() =>
+    loadCurrentTaskSort()
+  );
+  const [completedTaskSort, setCompletedTaskSort] = useState<CompletedTaskSort>(() =>
+    loadCompletedTaskSort()
+  );
   const [mainTasksPage, setMainTasksPage] = useState(1);
   const [completedTasksPage, setCompletedTasksPage] = useState(1);
   const [archivedTasksPage, setArchivedTasksPage] = useState(1);
+
+  const handleCurrentTaskSortChange = (next: CurrentTaskSort) => {
+    setCurrentTaskSort(next);
+    saveCurrentTaskSort(next);
+    setMainTasksPage(1);
+  };
+
+  const handleCompletedTaskSortChange = (next: CompletedTaskSort) => {
+    setCompletedTaskSort(next);
+    saveCompletedTaskSort(next);
+    setCompletedTasksPage(1);
+    if (statusFilter === 'done') {
+      setMainTasksPage(1);
+    }
+  };
 
   // Client category expand/collapse & new client creation
   const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
@@ -541,55 +575,33 @@ export function ProjectsTasksView({
 
   const filteredTasks = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
-    const statusRank: Record<TaskStatus, number> = { in_progress: 0, todo: 1, done: 2 };
-    const priorityRank: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 };
 
-    return tasks
-      .filter((t) => {
-        if (t.archived) return false;
-        if (selectedProjectFilter !== 'all') {
-          if (t.projectId !== selectedProjectFilter) return false;
-        } else if (selectedClientFilter !== 'all') {
-          if (projectClientCategoryMap.get(t.projectId) !== selectedClientFilter) {
-            return false;
-          }
+    return tasks.filter((t) => {
+      if (t.archived) return false;
+      if (selectedProjectFilter !== 'all') {
+        if (t.projectId !== selectedProjectFilter) return false;
+      } else if (selectedClientFilter !== 'all') {
+        if (projectClientCategoryMap.get(t.projectId) !== selectedClientFilter) {
+          return false;
         }
-        if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-        if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
-        if (q) {
-          const proj = projectMap.get(t.projectId);
-          const pNameMatch = proj?.name.toLowerCase().includes(q) ?? false;
-          const cNameMatch = proj?.client.toLowerCase().includes(q) ?? false;
-          if (
-            !t.title.toLowerCase().includes(q) &&
-            !t.notes.toLowerCase().includes(q) &&
-            !pNameMatch &&
-            !cNameMatch
-          ) {
-            return false;
-          }
+      }
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
+      if (q) {
+        const proj = projectMap.get(t.projectId);
+        const pNameMatch = proj?.name.toLowerCase().includes(q) ?? false;
+        const cNameMatch = proj?.client.toLowerCase().includes(q) ?? false;
+        if (
+          !t.title.toLowerCase().includes(q) &&
+          !t.notes.toLowerCase().includes(q) &&
+          !pNameMatch &&
+          !cNameMatch
+        ) {
+          return false;
         }
-        return true;
-      })
-      .sort((a, b) => {
-        const aDone = a.status === 'done' ? 1 : 0;
-        const bDone = b.status === 'done' ? 1 : 0;
-        if (aDone !== bDone) return aDone - bDone;
-
-        const aOrder =
-          typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
-        const bOrder =
-          typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
-        if (aOrder !== bOrder) return aOrder - bOrder;
-
-        if (statusRank[a.status] !== statusRank[b.status]) {
-          return statusRank[a.status] - statusRank[b.status];
-        }
-        if (priorityRank[a.priority] !== priorityRank[b.priority]) {
-          return priorityRank[a.priority] - priorityRank[b.priority];
-        }
-        return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
-      });
+      }
+      return true;
+    });
   }, [
     tasks,
     selectedClientFilter,
@@ -1509,6 +1521,44 @@ export function ProjectsTasksView({
               <option value="low">Low Priority</option>
             </select>
 
+            <label className="relative inline-flex items-center w-full sm:w-auto max-w-full min-w-0">
+              <ArrowUpDown
+                className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 absolute left-2.5 pointer-events-none"
+                aria-hidden="true"
+              />
+              {statusFilter === 'done' ? (
+                <select
+                  aria-label="Sort completed tasks"
+                  value={completedTaskSort}
+                  onChange={(e) =>
+                    handleCompletedTaskSortChange(e.target.value as CompletedTaskSort)
+                  }
+                  className="min-h-[34px] w-full sm:w-auto max-w-full min-w-0 pl-8 pr-2.5 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                >
+                  {COMPLETED_TASK_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  aria-label="Sort current tasks"
+                  value={currentTaskSort}
+                  onChange={(e) =>
+                    handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
+                  }
+                  className="min-h-[34px] w-full sm:w-auto max-w-full min-w-0 pl-8 pr-2.5 py-1 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                >
+                  {CURRENT_TASK_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+
             <div className="relative w-full sm:w-40">
               <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -1585,15 +1635,28 @@ export function ProjectsTasksView({
           </div>
         ) : (() => {
           const splitCompletedFolder = statusFilter === 'all';
-          const mainTasks = splitCompletedFolder
-            ? filteredTasks.filter((t) => t.status !== 'done')
-            : filteredTasks;
+          const mainTasks =
+            statusFilter === 'done'
+              ? sortCompletedTasks(filteredTasks, completedTaskSort, secondsByTask)
+              : sortCurrentTasks(
+                  splitCompletedFolder
+                    ? filteredTasks.filter((t) => t.status !== 'done')
+                    : filteredTasks,
+                  currentTaskSort,
+                  secondsByTask,
+                  { preferStatusRankInManual: true }
+                );
           const folderCompletedTasks = splitCompletedFolder
-            ? filteredTasks.filter((t) => t.status === 'done')
+            ? sortCompletedTasks(
+                filteredTasks.filter((t) => t.status === 'done'),
+                completedTaskSort,
+                secondsByTask
+              )
             : [];
 
           const mainTaskIds = mainTasks.map((t) => t.id);
-          const canDragMainTasks = statusFilter !== 'done' && mainTasks.length > 1;
+          const canDragMainTasks =
+            statusFilter !== 'done' && currentTaskSort === 'manual' && mainTasks.length > 1;
 
           const renderTaskRow = (task: Task, allowDrag = false) => {
             const project = projectMap.get(task.projectId);
@@ -1698,7 +1761,7 @@ export function ProjectsTasksView({
                     <p
                       className={`text-sm font-medium leading-[1.55] break-words ${
                         task.status === 'done'
-                          ? 'line-through text-slate-500 dark:text-[#94A3B8]'
+                          ? 'text-slate-700 dark:text-[#CBD5E1]'
                           : 'text-slate-900 dark:text-[#F1F5F9]'
                       }`}
                     >
@@ -1734,6 +1797,14 @@ export function ProjectsTasksView({
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="tabular-nums">Due {formatShortDate(task.dueDate)}</span>
+                        </>
+                      )}
+                      {task.status === 'done' && task.completedAt && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums text-emerald-700 dark:text-emerald-400">
+                            Done {formatShortDate(task.completedAt.slice(0, 10))}
+                          </span>
                         </>
                       )}
                       {task.notes && (
@@ -1853,6 +1924,28 @@ export function ProjectsTasksView({
 
                   {completedFolderOpen && (
                     <div className="border-t border-slate-200/70 dark:border-slate-800">
+                      <div className="px-4 sm:px-6 py-2 bg-slate-50/50 dark:bg-slate-800/30 border-b border-slate-200/60 dark:border-slate-800 flex items-center justify-between gap-2">
+                        <span className="text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                          Sort completed tasks
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                          <ArrowUpDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <select
+                            aria-label="Sort completed tasks"
+                            value={completedTaskSort}
+                            onChange={(e) =>
+                              handleCompletedTaskSortChange(e.target.value as CompletedTaskSort)
+                            }
+                            className="h-7 px-2 text-[12px] font-medium bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                          >
+                            {COMPLETED_TASK_SORT_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                       <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
                         {pagedCompletedTasks.map((t) => renderTaskRow(t, false))}
                       </div>

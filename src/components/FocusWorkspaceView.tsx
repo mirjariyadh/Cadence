@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  ArrowUpDown,
   BookOpen,
   Calendar,
   Check,
@@ -46,6 +47,18 @@ import {
   getProjectStalenessInfo,
   resolveClientForProject,
 } from '../lib/productivityUtils';
+import {
+  COMPLETED_TASK_SORT_OPTIONS,
+  CURRENT_TASK_SORT_OPTIONS,
+  loadCompletedTaskSort,
+  loadCurrentTaskSort,
+  saveCompletedTaskSort,
+  saveCurrentTaskSort,
+  sortCompletedTasks,
+  sortCurrentTasks,
+  type CompletedTaskSort,
+  type CurrentTaskSort,
+} from '../lib/taskSorting';
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
@@ -145,6 +158,23 @@ export function FocusWorkspaceView({
   const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
   const [completedPage, setCompletedPage] = useState(1);
   const [archivedPage, setArchivedPage] = useState(1);
+  const [currentTaskSort, setCurrentTaskSort] = useState<CurrentTaskSort>(() =>
+    loadCurrentTaskSort()
+  );
+  const [completedTaskSort, setCompletedTaskSort] = useState<CompletedTaskSort>(() =>
+    loadCompletedTaskSort()
+  );
+
+  const handleCurrentTaskSortChange = (next: CurrentTaskSort) => {
+    setCurrentTaskSort(next);
+    saveCurrentTaskSort(next);
+  };
+
+  const handleCompletedTaskSortChange = (next: CompletedTaskSort) => {
+    setCompletedTaskSort(next);
+    saveCompletedTaskSort(next);
+    setCompletedPage(1);
+  };
 
   useEffect(() => {
     setCompletedFolderOpen(false);
@@ -305,38 +335,6 @@ export function FocusWorkspaceView({
     };
   }, [selectedProject, selectedProjectTotalSeconds]);
 
-  // Tasks for the selected project or filtered All Projects (active projects only in All mode)
-  const projectTasks = useMemo(() => {
-    return tasks
-      .filter((t) => {
-        if (scopedProjectIds) return scopedProjectIds.has(t.projectId);
-        return projectMap.get(t.projectId)?.status !== 'archived';
-      })
-      .sort((a, b) => {
-        if (a.status === 'done' && b.status !== 'done') return 1;
-        if (a.status !== 'done' && b.status === 'done') return -1;
-        const aOrder =
-          typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
-        const bOrder =
-          typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
-        if (aOrder !== bOrder) return aOrder - bOrder;
-        return (b.createdAt || '').localeCompare(a.createdAt || '');
-      });
-  }, [tasks, scopedProjectIds, projectMap]);
-
-  const openTasks = useMemo(
-    () => projectTasks.filter((t) => !t.archived && t.status !== 'done'),
-    [projectTasks]
-  );
-  const completedTasks = useMemo(
-    () => projectTasks.filter((t) => !t.archived && t.status === 'done'),
-    [projectTasks]
-  );
-  const archivedTasks = useMemo(
-    () => projectTasks.filter((t) => Boolean(t.archived)),
-    [projectTasks]
-  );
-
   // Total recorded seconds per task (lifetime + active timer, excluding archived logs)
   const taskRecordedMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -352,6 +350,37 @@ export function FocusWorkspaceView({
     }
     return map;
   }, [timeEntries, activeTimer, elapsedSeconds]);
+
+  // Tasks for the selected project or filtered All Projects (active projects only in All mode)
+  const projectTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (scopedProjectIds) return scopedProjectIds.has(t.projectId);
+      return projectMap.get(t.projectId)?.status !== 'archived';
+    });
+  }, [tasks, scopedProjectIds, projectMap]);
+
+  const openTasks = useMemo(
+    () =>
+      sortCurrentTasks(
+        projectTasks.filter((t) => !t.archived && t.status !== 'done'),
+        currentTaskSort,
+        taskRecordedMap
+      ),
+    [projectTasks, currentTaskSort, taskRecordedMap]
+  );
+  const completedTasks = useMemo(
+    () =>
+      sortCompletedTasks(
+        projectTasks.filter((t) => !t.archived && t.status === 'done'),
+        completedTaskSort,
+        taskRecordedMap
+      ),
+    [projectTasks, completedTaskSort, taskRecordedMap]
+  );
+  const archivedTasks = useMemo(
+    () => projectTasks.filter((t) => Boolean(t.archived)),
+    [projectTasks]
+  );
 
   const taskTitleMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1535,18 +1564,42 @@ export function FocusWorkspaceView({
                 <>
                   {/* Open Tasks */}
                   {openTasks.length > 0 && (
-                    <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                      {openTasks.map((task) => {
-                        const isRunningThis =
-                          activeTimer?.taskId === task.id && !activeTimer.isPaused;
-                        const isPausedThis =
-                          activeTimer?.taskId === task.id && activeTimer.isPaused;
-                        const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                        const isTaskBillable = task.billable !== false;
-                        const canDragTasks = openTasks.length > 1;
-                        const isDraggingThis = draggedTaskId === task.id;
-                        const dropPos =
-                          taskDropTarget?.id === task.id ? taskDropTarget.position : null;
+                    <div>
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
+                          Current Tasks ({openTasks.length})
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                          <ArrowUpDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span className="sr-only">Sort current tasks</span>
+                          <select
+                            aria-label="Sort current tasks"
+                            value={currentTaskSort}
+                            onChange={(e) =>
+                              handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
+                            }
+                            className="h-7 px-2 text-[12px] font-medium bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-blue-500"
+                          >
+                            {CURRENT_TASK_SORT_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                        {openTasks.map((task) => {
+                          const isRunningThis =
+                            activeTimer?.taskId === task.id && !activeTimer.isPaused;
+                          const isPausedThis =
+                            activeTimer?.taskId === task.id && activeTimer.isPaused;
+                          const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                          const isTaskBillable = task.billable !== false;
+                          const canDragTasks = currentTaskSort === 'manual' && openTasks.length > 1;
+                          const isDraggingThis = draggedTaskId === task.id;
+                          const dropPos =
+                            taskDropTarget?.id === task.id ? taskDropTarget.position : null;
 
                         return (
                           <li
@@ -1748,7 +1801,8 @@ export function FocusWorkspaceView({
                           </li>
                         );
                       })}
-                    </ul>
+                      </ul>
+                    </div>
                   )}
 
                   {/* Completed Tasks Folder (collapsed by default, opens on click) */}
@@ -1782,6 +1836,30 @@ export function FocusWorkspaceView({
 
                       {completedFolderOpen && (
                         <div className="mt-2 rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/40 dark:bg-[#0D1017] overflow-hidden">
+                          <div className="px-3.5 py-2 border-b border-slate-200/70 dark:border-white/[0.06] bg-slate-50/80 dark:bg-white/[0.02] flex items-center justify-between gap-2">
+                            <span className="text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                              Sort completed
+                            </span>
+                            <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                              <ArrowUpDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <select
+                                aria-label="Sort completed tasks"
+                                value={completedTaskSort}
+                                onChange={(e) =>
+                                  handleCompletedTaskSortChange(
+                                    e.target.value as CompletedTaskSort
+                                  )
+                                }
+                                className="h-7 px-2 text-[12px] font-medium bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-blue-500"
+                              >
+                                {COMPLETED_TASK_SORT_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
                           <ul className="px-3 py-1 divide-y divide-slate-100 dark:divide-white/[0.06]">
                             {completedTasks
                               .slice(
@@ -1790,6 +1868,9 @@ export function FocusWorkspaceView({
                               )
                               .map((task) => {
                                 const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                                const completedDateLabel = task.completedAt
+                                  ? formatShortDate(task.completedAt.slice(0, 10))
+                                  : null;
                                 return (
                                   <li
                                     key={task.id}
@@ -1810,16 +1891,19 @@ export function FocusWorkspaceView({
                                       <CheckCircle2 className="w-[18px] h-[18px]" />
                                     </button>
                                     <div className="flex-1 min-w-0">
-                                      <span className="block text-sm text-slate-500 dark:text-[#94A3B8] line-through truncate">
+                                      <span className="block text-sm text-slate-700 dark:text-[#CBD5E1] truncate">
                                         {task.title}
                                       </span>
                                       <TaskCaptureControls task={task} />
                                     </div>
-                                    {recordedSecs > 0 && (
-                                      <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-[#94A3B8] shrink-0">
-                                        {formatHoursMinutes(recordedSecs)}
-                                      </span>
-                                    )}
+                                    <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                                      {completedDateLabel && completedDateLabel !== '—' && (
+                                        <span>{completedDateLabel}</span>
+                                      )}
+                                      {recordedSecs > 0 && (
+                                        <span>{formatHoursMinutes(recordedSecs)}</span>
+                                      )}
+                                    </div>
                                   </li>
                                 );
                               })}

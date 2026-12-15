@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   Camera,
   Check,
   ChevronDown,
@@ -21,6 +22,13 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { projectMatchesClient } from '../lib/analytics';
 import { formatHoursMinutes } from '../lib/formatters';
+import {
+  CHANGE_SHEET_TASK_SORT_OPTIONS,
+  loadChangeSheetTaskSort,
+  saveChangeSheetTaskSort,
+  sortChangeSheetTasks,
+  type ChangeSheetTaskSort,
+} from '../lib/taskSorting';
 import {
   CAPTURE_IMAGE_UPDATED_EVENT,
   CHANGE_SHEET_ACCENT_THEMES,
@@ -245,6 +253,15 @@ export function BeforeAfterChangeSheetView({
   const [sheetDesign, setSheetDesign] = useState<ChangeSheetDesignConfig>(() =>
     loadChangeSheetDesignConfig()
   );
+  const [taskSort, setTaskSort] = useState<ChangeSheetTaskSort>(() =>
+    loadChangeSheetTaskSort()
+  );
+
+  const handleTaskSortChange = (next: ChangeSheetTaskSort) => {
+    setTaskSort(next);
+    saveChangeSheetTaskSort(next);
+    lastClickedIdxRef.current = null;
+  };
 
   const additionalMinutes = useMemo(() => {
     const parsed = Number(additionalMinutesInput);
@@ -362,25 +379,38 @@ export function BeforeAfterChangeSheetView({
     }
   }, [clientProjects, selectedProjId, tasks]);
 
-  // Filtered To-Dos for chosen Project — respect custom dragged order, falling back to captured-first
+  // Effective base seconds per task (respects custom time override if parseable, else tracked time)
+  const sortableSecondsByTask = useMemo(() => {
+    const map = new Map<string, number>(loggedSecondsByTask);
+    for (const [taskId, raw] of Object.entries(customTimeByTask)) {
+      const parsed = parseDurationTextToSeconds(raw);
+      if (parsed !== null) {
+        map.set(taskId, parsed);
+      }
+    }
+    return map;
+  }, [loggedSecondsByTask, customTimeByTask]);
+
+  // Filtered To-Dos for chosen Project — applies selected Sort option (default: Manual Order with captured-first fallback)
   const projectTasks = useMemo(() => {
     if (!selectedProjId) return [];
     const customOrder = taskOrderByProject[selectedProjId] || [];
     const orderIndexMap = new Map(customOrder.map((id, idx) => [id, idx]));
 
-    return tasks
-      .filter((t) => t.projectId === selectedProjId)
-      .sort((a, b) => {
-        const idxA = orderIndexMap.get(a.id);
-        const idxB = orderIndexMap.get(b.id);
-        if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
-        if (idxA !== undefined) return -1;
-        if (idxB !== undefined) return 1;
-        const diff = getTaskCaptureRank(b) - getTaskCaptureRank(a);
-        if (diff !== 0) return diff;
-        return (b.updatedAt || '').localeCompare(a.updatedAt || '');
-      });
-  }, [tasks, selectedProjId, taskOrderByProject]);
+    const manualCompare = (a: Task, b: Task) => {
+      const idxA = orderIndexMap.get(a.id);
+      const idxB = orderIndexMap.get(b.id);
+      if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+      const diff = getTaskCaptureRank(b) - getTaskCaptureRank(a);
+      if (diff !== 0) return diff;
+      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+    };
+
+    const scoped = tasks.filter((t) => t.projectId === selectedProjId);
+    return sortChangeSheetTasks(scoped, taskSort, sortableSecondsByTask, manualCompare);
+  }, [tasks, selectedProjId, taskOrderByProject, taskSort, sortableSecondsByTask]);
 
   const handleReorderProjectTask = (
     sourceId: string,
@@ -1005,6 +1035,29 @@ export function BeforeAfterChangeSheetView({
                   <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                 )}
               </button>
+
+              <label className="relative inline-flex items-center">
+                <ArrowUpDown
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <select
+                  aria-label="Sort change sheet tasks"
+                  value={taskSort}
+                  onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
+                  className={`h-9 pl-8 pr-2.5 text-[13px] font-medium rounded-lg border transition-colors focus:outline-none focus:border-blue-500 ${
+                    taskSort !== 'manual'
+                      ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      Sort: {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <button
@@ -1260,16 +1313,36 @@ export function BeforeAfterChangeSheetView({
               </div>
             </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={customFilter.keyword}
-                onChange={(e) => handleUpdateCustomFilter({ keyword: e.target.value })}
-                placeholder="Search or filter tasks by title, note, or caption..."
-                aria-label="Custom filter keyword"
-                className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-              />
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={customFilter.keyword}
+                  onChange={(e) => handleUpdateCustomFilter({ keyword: e.target.value })}
+                  placeholder="Search or filter tasks by title, note, or caption..."
+                  aria-label="Custom filter keyword"
+                  className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <label className="relative inline-flex items-center shrink-0">
+                <ArrowUpDown
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <select
+                  aria-label="Sort filtered tasks"
+                  value={taskSort}
+                  onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
+                  className="w-full sm:w-auto h-8 pl-8 pr-2.5 text-xs font-medium bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                >
+                  {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      Sort: {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             {/* Draggable Task Checkbox Selection List */}
@@ -1330,16 +1403,20 @@ export function BeforeAfterChangeSheetView({
                           : 'border-b-2 border-b-blue-500'
                         : '';
 
+                    const canDragReorder = taskSort === 'manual';
+
                     return (
                       <div
                         key={t.id}
-                        draggable
+                        draggable={canDragReorder}
                         onDragStart={(e) => {
+                          if (!canDragReorder) return;
                           setDraggedTaskId(t.id);
                           e.dataTransfer.effectAllowed = 'move';
                           e.dataTransfer.setData('text/plain', t.id);
                         }}
                         onDragOver={(e) => {
+                          if (!canDragReorder) return;
                           e.preventDefault();
                           e.dataTransfer.dropEffect = 'move';
                           if (!draggedTaskId || draggedTaskId === t.id) return;
@@ -1355,6 +1432,7 @@ export function BeforeAfterChangeSheetView({
                           }
                         }}
                         onDrop={(e) => {
+                          if (!canDragReorder) return;
                           e.preventDefault();
                           const sourceId = draggedTaskId || e.dataTransfer.getData('text/plain');
                           const pos = dragOverInfo?.id === t.id ? dragOverInfo.position : 'above';
@@ -1381,13 +1459,15 @@ export function BeforeAfterChangeSheetView({
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            title="Drag up or down to reorder"
-                            className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 cursor-grab active:cursor-grabbing shrink-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <GripVertical className="w-3.5 h-3.5" />
-                          </span>
+                          {canDragReorder && (
+                            <span
+                              title="Drag up or down to reorder"
+                              className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 cursor-grab active:cursor-grabbing shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <GripVertical className="w-3.5 h-3.5" />
+                            </span>
+                          )}
                           <input
                             type="checkbox"
                             checked={checked}
@@ -1428,7 +1508,11 @@ export function BeforeAfterChangeSheetView({
               )}
 
               <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 flex items-center justify-between gap-2 text-[11.5px] text-slate-400 dark:text-slate-500">
-                <span>Drag tasks up/down to reorder · Shift+click to select a range</span>
+                <span>
+                  {taskSort === 'manual'
+                    ? 'Drag tasks up/down to reorder · Shift+click to select a range'
+                    : 'Switch Sort to Manual Order to drag tasks · Shift+click to select a range'}
+                </span>
                 <button
                   type="button"
                   onClick={() => setShowCustomFilterPanel(false)}
