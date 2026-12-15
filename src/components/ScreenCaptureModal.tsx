@@ -63,6 +63,8 @@ export function ScreenCaptureModal({
   const [browserCursor, setBrowserCursor] = useState<{ x: number; y: number } | null>(null);
   const browserOriginRef = useRef<{ x: number; y: number } | null>(null);
   const browserImgRef = useRef<HTMLImageElement | null>(null);
+  const browserMoveRafRef = useRef<number>(0);
+  const browserLatestPtrRef = useRef<{ x: number; y: number } | null>(null);
   const activeRunIdRef = useRef(0);
   const snipInFlightRef = useRef(false);
   const launchedKeyRef = useRef<string | null>(null);
@@ -199,14 +201,21 @@ export function ScreenCaptureModal({
   };
 
   const handleBrowserMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    setBrowserCursor({ x: e.clientX, y: e.clientY });
-    if (!browserDragging || !browserOriginRef.current) return;
-    const origin = browserOriginRef.current;
-    const x = Math.min(origin.x, e.clientX);
-    const y = Math.min(origin.y, e.clientY);
-    const width = Math.abs(e.clientX - origin.x);
-    const height = Math.abs(e.clientY - origin.y);
-    setBrowserSelBox({ x, y, width, height });
+    browserLatestPtrRef.current = { x: e.clientX, y: e.clientY };
+    if (browserMoveRafRef.current) return;
+    browserMoveRafRef.current = window.requestAnimationFrame(() => {
+      browserMoveRafRef.current = 0;
+      const ptr = browserLatestPtrRef.current;
+      if (!ptr) return;
+      setBrowserCursor(ptr);
+      const origin = browserOriginRef.current;
+      if (!origin) return;
+      const x = Math.min(origin.x, ptr.x);
+      const y = Math.min(origin.y, ptr.y);
+      const width = Math.abs(ptr.x - origin.x);
+      const height = Math.abs(ptr.y - origin.y);
+      setBrowserSelBox({ x, y, width, height });
+    });
   };
 
   const handleBrowserMouseUp = async (e: React.MouseEvent<HTMLDivElement>) => {
@@ -217,6 +226,10 @@ export function ScreenCaptureModal({
     const width = Math.abs(e.clientX - origin.x);
     const height = Math.abs(e.clientY - origin.y);
 
+    if (browserMoveRafRef.current) {
+      window.cancelAnimationFrame(browserMoveRafRef.current);
+      browserMoveRafRef.current = 0;
+    }
     setBrowserDragging(false);
     browserOriginRef.current = null;
 
@@ -494,7 +507,7 @@ export function ScreenCaptureModal({
   // Compact Caption & Confirm Popup after mouseup crop
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-5"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 p-3 sm:p-5"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}

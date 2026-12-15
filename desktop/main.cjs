@@ -2776,16 +2776,132 @@ async function readCaptureDataUrlFromDisk(imagePath, backupDir) {
 
 const SNIP_OVERLAY_HTML = path.join(__dirname, 'snip-overlay.html');
 const SNIP_OVERLAY_PRELOAD = path.join(__dirname, 'snip-overlay-preload.cjs');
+const SNIP_POOL_IDLE_TTL_MS = 5 * 60 * 1000;
 
 let activeSnipSession = null;
 let snipLaunchInProgress = false;
+const snipOverlayPool = new Map();
+let snipPoolIdleTimer = null;
+let snipDisplayListenersBound = false;
 
-function finalizeActiveSnipSession(result) {
-  const sessionRef = activeSnipSession;
-  if (!sessionRef || sessionRef.settled) return;
-  sessionRef.settled = true;
-  activeSnipSession = null;
-  snipLaunchInProgress = false;
+function clearSnipPoolIdleTimer() {
+  if (snipPoolIdleTimer) {
+    clearTimeout(snipPoolIdleTimer);
+    snipPoolIdleTimer = null;
+  }
+}
+
+function destroySnipOverlayPool() {
+  clearSnipPoolIdleTimer();
+  for (const entry of snipOverlayPool.values()) {
+    try {
+      if (entry.win && !entry.win.isDestroyed()) {
+        entry.win.destroy();
+      }
+    } catch {
+      // Ignore already-closed pooled overlay windows
+    }
+  }
+  snipOverlayPool.clear();
+}
+
+function scheduleSnipPoolIdleCleanup() {
+  clearSnipPoolIdleTimer();
+  if (snipOverlayPool.size === 0) return;
+  snipPoolIdleTimer = setTimeout(() => {
+    if (!activeSnipSession && !snipLaunchInProgress) {
+      destroySnipOverlayPool();
+    }
+  }, SNIP_POOL_IDLE_TTL_MS);
+}
+
+function ensureSnipDisplayListeners() {
+  if (snipDisplayListenersBound) return;
+  snipDisplayListenersBound = true;
+  const invalidateIfIdle = () => {
+    if (!activeSnipSession && !snipLaunchInProgress) {
+      destroySnipOverlayPool();
+    }
+  };
+  try {
+    screen.on('display-added', invalidateIfIdle);
+    screen.on('display-removed', invalidateIfIdle);
+    screen.on('display-metrics-changed', invalidateIfIdle);
+  } catch {
+    // Ignore if screen events unavailable
+  }
+}
+
+function getOrCreatePooledSnipWindow(displayKey, bounds) {
+  const existing = snipOverlayPool.get(displayKey);
+  if (existing && existing.win && !existing.win.isDestroyed()) {
+    return existing;
+  }
+
+  // Opaque hardware-accelerated window (transparent: false) avoids Windows DWM per-pixel
+  // alpha compositing overhead across 2K/4K displays while still showing the frozen desktop snapshot.
+  const win = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    transparent: false,
+    backgroundColor: '#0f172a',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    enableLargerThanScreen: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    hasShadow: false,
+    focusable: true,
+    show: false,
+    webPreferences: {
+      preload: SNIP_OVERLAY_PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+
+  win.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      finalizeActiveSnipSession({ ok: false, canceled: true });
+    }
+  });
+
+  const entry = {
+    win,
+    loaded: false,
+    loadPromise: null,
+  };
+
+  win.on('closed', () => {
+    if (snipOverlayPool.get(displayKey) === entry) {
+      snipOverlayPool.delete(displayKey);
+    }
+  });
+
+  entry.loadPromise = win
+    .loadFile(SNIP_OVERLAY_HTML)
+    .then(() => {
+      entry.loaded = true;
+    })
+    .catch(() => {
+      entry.loaded = false;
+    });
+
+  snipOverlayPool.set(displayKey, entry);
+  return entry;
+}
+
+function hideOverlaysAndRestoreWindows(sessionRef) {
+  if (!sessionRef || sessionRef.uiRestored) return;
+  sessionRef.uiRestored = true;
 
   try {
     globalShortcut.unregister('Escape');
@@ -2796,14 +2912,14 @@ function finalizeActiveSnipSession(result) {
   for (const win of sessionRef.windows) {
     try {
       if (win && !win.isDestroyed()) {
-        win.destroy();
+        win.hide();
+        win.webContents.send('cadence:snip-reset');
       }
     } catch {
       // Ignore already-closed overlay windows
     }
   }
   sessionRef.windows = [];
-  sessionRef.displayCaptures.clear();
 
   if (sessionRef.hidMiniWindow && miniWindow && !miniWindow.isDestroyed()) {
     try {
@@ -2822,6 +2938,18 @@ function finalizeActiveSnipSession(result) {
     }
   }
 
+  scheduleSnipPoolIdleCleanup();
+}
+
+function finalizeActiveSnipSession(result) {
+  const sessionRef = activeSnipSession;
+  if (!sessionRef || sessionRef.settled) return;
+  sessionRef.settled = true;
+  activeSnipSession = null;
+  snipLaunchInProgress = false;
+
+  hideOverlaysAndRestoreWindows(sessionRef);
+  sessionRef.displayCaptures.clear();
   sessionRef.resolve(result);
 }
 
@@ -2833,60 +2961,71 @@ ipcMain.on('cadence:snip-complete', (_event, sel) => {
   const sessionRef = activeSnipSession;
   if (!sessionRef || sessionRef.settled) return;
 
-  try {
-    const displayKey = String(sel?.displayId || '');
-    const captureEntry =
-      sessionRef.displayCaptures.get(displayKey) ||
-      sessionRef.displayCaptures.values().next().value;
+  const displayKey = String(sel?.displayId || '');
+  const captureEntry =
+    sessionRef.displayCaptures.get(displayKey) ||
+    sessionRef.displayCaptures.values().next().value;
 
-    if (!captureEntry || !captureEntry.nativeImg || captureEntry.nativeImg.isEmpty()) {
-      finalizeActiveSnipSession({
-        ok: false,
-        canceled: false,
-        error: 'Captured display snapshot was unavailable for cropping.',
-      });
-      return;
-    }
-
-    const { display, nativeImg, imgW, imgH } = captureEntry;
-    const vpW = Math.max(1, Number(sel?.viewportWidth) || display.bounds?.width || 1);
-    const vpH = Math.max(1, Number(sel?.viewportHeight) || display.bounds?.height || 1);
-    const scaleX = imgW / vpW;
-    const scaleY = imgH / vpH;
-
-    const rawX = Math.max(0, Number(sel?.x) || 0);
-    const rawY = Math.max(0, Number(sel?.y) || 0);
-    const rawW = Math.max(1, Number(sel?.width) || 0);
-    const rawH = Math.max(1, Number(sel?.height) || 0);
-
-    const cropX = Math.max(0, Math.min(imgW - 2, Math.round(rawX * scaleX)));
-    const cropY = Math.max(0, Math.min(imgH - 2, Math.round(rawY * scaleY)));
-    const cropW = Math.max(2, Math.min(imgW - cropX, Math.round(rawW * scaleX)));
-    const cropH = Math.max(2, Math.min(imgH - cropY, Math.round(rawH * scaleY)));
-
-    const cropped = nativeImg.crop({
-      x: cropX,
-      y: cropY,
-      width: cropW,
-      height: cropH,
-    });
-    const finalSize = cropped.getSize();
-    const pngBuffer = cropped.toPNG();
-
-    finalizeActiveSnipSession({
-      ok: true,
-      canceled: false,
-      dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
-      width: finalSize.width,
-      height: finalSize.height,
-    });
-  } catch (err) {
+  if (!captureEntry || !captureEntry.nativeImg || captureEntry.nativeImg.isEmpty()) {
     finalizeActiveSnipSession({
       ok: false,
       canceled: false,
-      error: err instanceof Error ? err.message : 'Failed to crop selected screen region.',
+      error: 'Captured display snapshot was unavailable for cropping.',
     });
+    return;
   }
+
+  // Mark settled & hide overlays + restore Cadence IMMEDIATELY so mouseup feels instant (<5ms)
+  sessionRef.settled = true;
+  activeSnipSession = null;
+  snipLaunchInProgress = false;
+  hideOverlaysAndRestoreWindows(sessionRef);
+
+  // Perform lossless PNG crop on the next tick so Windows compositor paints the restored app first
+  setImmediate(() => {
+    try {
+      const { display, nativeImg, imgW, imgH } = captureEntry;
+      const vpW = Math.max(1, Number(sel?.viewportWidth) || display.bounds?.width || 1);
+      const vpH = Math.max(1, Number(sel?.viewportHeight) || display.bounds?.height || 1);
+      const scaleX = imgW / vpW;
+      const scaleY = imgH / vpH;
+
+      const rawX = Math.max(0, Number(sel?.x) || 0);
+      const rawY = Math.max(0, Number(sel?.y) || 0);
+      const rawW = Math.max(1, Number(sel?.width) || 0);
+      const rawH = Math.max(1, Number(sel?.height) || 0);
+
+      const cropX = Math.max(0, Math.min(imgW - 2, Math.round(rawX * scaleX)));
+      const cropY = Math.max(0, Math.min(imgH - 2, Math.round(rawY * scaleY)));
+      const cropW = Math.max(2, Math.min(imgW - cropX, Math.round(rawW * scaleX)));
+      const cropH = Math.max(2, Math.min(imgH - cropY, Math.round(rawH * scaleY)));
+
+      const cropped = nativeImg.crop({
+        x: cropX,
+        y: cropY,
+        width: cropW,
+        height: cropH,
+      });
+      const finalSize = cropped.getSize();
+      const pngBuffer = cropped.toPNG();
+      sessionRef.displayCaptures.clear();
+
+      sessionRef.resolve({
+        ok: true,
+        canceled: false,
+        dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+        width: finalSize.width,
+        height: finalSize.height,
+      });
+    } catch (err) {
+      sessionRef.displayCaptures.clear();
+      sessionRef.resolve({
+        ok: false,
+        canceled: false,
+        error: err instanceof Error ? err.message : 'Failed to crop selected screen region.',
+      });
+    }
+  });
 });
 
 ipcMain.handle('cadence:start-region-snip', async () => {
@@ -2895,11 +3034,36 @@ ipcMain.handle('cadence:start-region-snip', async () => {
     return { ok: false, canceled: true };
   }
 
+  ensureSnipDisplayListeners();
+  clearSnipPoolIdleTimer();
   snipLaunchInProgress = true;
   let hidMainWindow = false;
   let hidMiniWindow = false;
 
   try {
+    const displays = screen.getAllDisplays();
+    if (!displays || displays.length === 0) {
+      throw new Error('No active displays were detected.');
+    }
+
+    // Pre-create/warm overlay windows in parallel while mainWindow hides so they are ready ASAP
+    const activeDisplayKeys = new Set(displays.map((d) => String(d.id)));
+    for (const [pooledKey, entry] of snipOverlayPool.entries()) {
+      if (!activeDisplayKeys.has(pooledKey)) {
+        try {
+          if (entry.win && !entry.win.isDestroyed()) entry.win.destroy();
+        } catch {
+          // Ignore stale display cleanup errors
+        }
+        snipOverlayPool.delete(pooledKey);
+      }
+    }
+    const poolEntries = new Map();
+    for (const d of displays) {
+      const idStr = String(d.id);
+      poolEntries.set(idStr, getOrCreatePooledSnipWindow(idStr, d.bounds));
+    }
+
     if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
       miniWindow.hide();
       hidMiniWindow = true;
@@ -2911,16 +3075,12 @@ ipcMain.handle('cadence:start-region-snip', async () => {
     }
 
     if (hidMainWindow || hidMiniWindow) {
-      await new Promise((r) => setTimeout(r, 180));
-    }
-
-    const displays = screen.getAllDisplays();
-    if (!displays || displays.length === 0) {
-      throw new Error('No active displays were detected.');
+      // Short DWM flush (~65ms) so Cadence is completely off-screen before grabbing desktop pixels
+      await new Promise((r) => setTimeout(r, 65));
     }
 
     const maxPhysW = Math.min(
-      4096,
+      3840,
       Math.max(
         1920,
         ...displays.map((d) =>
@@ -2929,7 +3089,7 @@ ipcMain.handle('cadence:start-region-snip', async () => {
       )
     );
     const maxPhysH = Math.min(
-      2560,
+      2160,
       Math.max(
         1080,
         ...displays.map((d) =>
@@ -2968,20 +3128,17 @@ ipcMain.handle('cadence:start-region-snip', async () => {
       if (!src) continue;
       usedSourceIds.add(src.id);
       const sz = src.thumbnail.getSize();
-      // Encode overlay backdrop as high-quality JPEG for instant decode (final crop still outputs lossless PNG from nativeImg)
-      const backdropBuf =
-        typeof src.thumbnail.toJPEG === 'function'
-          ? src.thumbnail.toJPEG(94)
-          : src.thumbnail.toPNG();
-      const backdropMime =
-        typeof src.thumbnail.toJPEG === 'function' ? 'image/jpeg' : 'image/png';
+      // Fast binary JPEG(80) buffer for instant zero-base64 overlay display (final crop still outputs lossless PNG from nativeImg)
+      const useJpeg = typeof src.thumbnail.toJPEG === 'function';
+      const backdropBuf = useJpeg ? src.thumbnail.toJPEG(80) : src.thumbnail.toPNG();
       matchedPairs.push({
         key: idStr,
         display: d,
         nativeImg: src.thumbnail,
         imgW: sz.width,
         imgH: sz.height,
-        dataUrl: `data:${backdropMime};base64,${backdropBuf.toString('base64')}`,
+        imageBuffer: backdropBuf,
+        mimeType: useJpeg ? 'image/jpeg' : 'image/png',
       });
     }
 
@@ -3003,6 +3160,7 @@ ipcMain.handle('cadence:start-region-snip', async () => {
 
       const sessionRef = {
         settled: false,
+        uiRestored: false,
         hidMainWindow,
         hidMiniWindow,
         windows: overlayWindows,
@@ -3020,7 +3178,7 @@ ipcMain.handle('cadence:start-region-snip', async () => {
         // Overlay window keydown/before-input-event still handles Escape
       }
 
-      const loadPromises = matchedPairs.map((pair) => {
+      const loadPromises = matchedPairs.map(async (pair) => {
         displayCaptures.set(pair.key, {
           display: pair.display,
           nativeImg: pair.nativeImg,
@@ -3029,42 +3187,17 @@ ipcMain.handle('cadence:start-region-snip', async () => {
         });
 
         const bounds = pair.display.bounds;
-        const win = new BrowserWindow({
-          x: bounds.x,
-          y: bounds.y,
-          width: bounds.width,
-          height: bounds.height,
-          frame: false,
-          transparent: true,
-          backgroundColor: '#00000000',
-          alwaysOnTop: true,
-          skipTaskbar: true,
-          enableLargerThanScreen: true,
-          resizable: false,
-          movable: false,
-          minimizable: false,
-          maximizable: false,
-          fullscreenable: false,
-          hasShadow: false,
-          focusable: true,
-          show: false,
-          webPreferences: {
-            preload: SNIP_OVERLAY_PRELOAD,
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-          },
-        });
-
+        const poolEntry =
+          poolEntries.get(pair.key) || getOrCreatePooledSnipWindow(pair.key, bounds);
+        const win = poolEntry.win;
         overlayWindows.push(win);
 
-        win.webContents.on('before-input-event', (_event, input) => {
-          if (input.type === 'keyDown' && input.key === 'Escape') {
-            finalizeActiveSnipSession({ ok: false, canceled: true });
-          }
-        });
+        if (!poolEntry.loaded && poolEntry.loadPromise) {
+          await poolEntry.loadPromise;
+        }
+        if (sessionRef.settled || win.isDestroyed()) return;
 
-        return new Promise((readyResolve) => {
+        await new Promise((readyResolve) => {
           let done = false;
           const finishReady = () => {
             if (done) return;
@@ -3083,34 +3216,26 @@ ipcMain.handle('cadence:start-region-snip', async () => {
             }
           };
 
-          const fallbackTimer = setTimeout(finishReady, 800);
+          const fallbackTimer = setTimeout(finishReady, 450);
           ipcMain.on('cadence:snip-ready', onPaintReady);
 
-          win.webContents.once('did-finish-load', () => {
-            if (sessionRef.settled || win.isDestroyed()) {
-              finishReady();
-              return;
+          try {
+            win.setBounds(bounds);
+            win.setAlwaysOnTop(true, 'screen-saver');
+            if (typeof win.setVisibleOnAllWorkspaces === 'function') {
+              win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
             }
-            try {
-              win.setBounds(bounds);
-              win.setAlwaysOnTop(true, 'screen-saver');
-              if (typeof win.setVisibleOnAllWorkspaces === 'function') {
-                win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-              }
-            } catch {
-              // Ignore OS-specific window placement quirks
-            }
-            win.webContents.send('cadence:snip-init', {
-              displayId: pair.key,
-              dataUrl: pair.dataUrl,
-              imageWidth: pair.imgW,
-              imageHeight: pair.imgH,
-              scaleFactor: pair.display.scaleFactor || 1,
-            });
-          });
+          } catch {
+            // Ignore OS-specific window placement quirks
+          }
 
-          win.loadFile(SNIP_OVERLAY_HTML).catch(() => {
-            finishReady();
+          win.webContents.send('cadence:snip-init', {
+            displayId: pair.key,
+            imageBuffer: pair.imageBuffer,
+            mimeType: pair.mimeType,
+            imageWidth: pair.imgW,
+            imageHeight: pair.imgH,
+            scaleFactor: pair.display.scaleFactor || 1,
           });
         });
       });
@@ -3450,8 +3575,18 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     const isCompact = design.density === 'compact';
     const frameCount = (design.showBeforeFrame ? 1 : 0) + (design.showAfterFrame ? 1 : 0);
 
-    const renderFrame = (label, badgeBg, badgeColor, dataUrl, caption, capturedAt) => {
-      const showFrameHeader = design.showFrameLabels || design.showTimestamps;
+    const renderFrame = (
+      label,
+      badgeBg,
+      badgeColor,
+      dataUrl,
+      caption,
+      capturedAt,
+      isSingleShot = false
+    ) => {
+      const showFrameHeader = isSingleShot
+        ? design.showTimestamps && Boolean(capturedAt)
+        : design.showFrameLabels || design.showTimestamps;
       const trimmedCaption = String(caption || '').trim();
       const shouldRenderCaption =
         design.showCaptions && (!design.hideEmptyCaptions || trimmedCaption.length > 0);
@@ -3461,7 +3596,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           showFrameHeader
             ? `<div class="frame-header">
           ${
-            design.showFrameLabels
+            !isSingleShot && design.showFrameLabels
               ? `<span class="frame-badge" style="background:${badgeBg};color:${badgeColor};">${escapePdfHtml(label)}</span>`
               : '<span></span>'
           }
@@ -3476,7 +3611,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         <div class="image-stage">
           ${
             dataUrl
-              ? `<img src="${dataUrl}" alt="${escapePdfHtml(label)}" />`
+              ? `<img src="${dataUrl}" alt="${escapePdfHtml(isSingleShot ? 'Task screenshot' : label)}" />`
               : `<div class="empty-stage">No ${escapePdfHtml(label.toLowerCase())} image attached</div>`
           }
         </div>
@@ -3490,8 +3625,22 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       </div>`;
     };
 
+    const isDefaultBeforeAfterLabel =
+      design.sheetHeaderLabel.toLowerCase() === 'before & after change sheet';
+
     const sheetsHtml = resolvedItems
       .map((item, idx) => {
+        const hasBefore = Boolean(item.beforeDataUrl);
+        const hasAfter = Boolean(item.afterDataUrl);
+        const isSingleShot =
+          (hasBefore && !hasAfter && design.showBeforeFrame) ||
+          (!hasBefore && hasAfter && design.showAfterFrame);
+        const renderBefore = isSingleShot ? hasBefore : design.showBeforeFrame;
+        const renderAfter = isSingleShot ? hasAfter : design.showAfterFrame;
+        const pageFrameCount = (renderBefore ? 1 : 0) + (renderAfter ? 1 : 0);
+        const pageHeaderKicker =
+          isSingleShot && isDefaultBeforeAfterLabel ? 'Task Report' : design.sheetHeaderLabel;
+
         const showLeftHeader =
           design.showKicker ||
           design.showTaskTitle ||
@@ -3518,7 +3667,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       <div class="header-left">
         ${
           design.showKicker
-            ? `<div class="header-kicker">${escapePdfHtml(design.sheetHeaderLabel)}${
+            ? `<div class="header-kicker">${escapePdfHtml(pageHeaderKicker)}${
                 design.showItemCounter && totalPages > 1 ? ` · Item ${idx + 1} of ${totalPages}` : ''
               }</div>`
             : ''
@@ -3546,28 +3695,30 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         : ''
     }
 
-    <div class="grid">
+    <div class="grid${pageFrameCount === 1 ? ' single-frame' : ''}">
       ${
-        design.showBeforeFrame
+        renderBefore
           ? renderFrame(
               design.beforeLabel,
               theme.beforeBadgeBg,
               theme.beforeBadgeText,
               item.beforeDataUrl,
               item.beforeCaption,
-              item.beforeCapturedAt
+              item.beforeCapturedAt,
+              isSingleShot
             )
           : ''
       }
       ${
-        design.showAfterFrame
+        renderAfter
           ? renderFrame(
               design.afterLabel,
               theme.afterBadgeBg,
               theme.afterBadgeText,
               item.afterDataUrl,
               item.afterCaption,
-              item.afterCapturedAt
+              item.afterCapturedAt,
+              isSingleShot
             )
           : ''
       }
@@ -3597,10 +3748,15 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
 <meta charset="utf-8" />
 <title>${escapePdfHtml(`Before & After Change Sheet - ${totalPages > 1 ? `${projectName} (${totalPages} Tasks)` : resolvedItems[0].taskTitle}`)}</title>
 <style>
-  @page { size: A4 ${isPortrait ? 'portrait' : 'landscape'}; margin: ${isCompact ? '6mm' : '10mm'}; }
+  @page {
+    size: ${isPortrait ? '210mm 297mm' : '297mm 210mm'};
+    margin: 0;
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 100%;
+    margin: 0;
+    padding: 0;
+    width: ${isPortrait ? '210mm' : '297mm'};
     background: #ffffff;
     color: #0f172a;
     font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
@@ -3608,11 +3764,13 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     print-color-adjust: exact;
   }
   .sheet {
+    width: ${isPortrait ? '210mm' : '297mm'};
+    height: ${isPortrait ? '296.6mm' : '209.6mm'};
+    padding: ${isCompact ? '16px 20px' : '24px 30px'};
     display: flex;
     flex-direction: column;
-    height: ${isPortrait ? (isCompact ? '278mm' : '266mm') : isCompact ? '192mm' : '182mm'};
-    padding: 2px;
     overflow: hidden;
+    background: #ffffff;
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -3624,14 +3782,14 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 18px;
-    padding-bottom: ${isCompact ? '6px' : '10px'};
+    gap: 16px;
+    padding-bottom: ${isCompact ? '6px' : '8px'};
     border-bottom: 2px solid ${theme.headerRuleColor};
     flex-shrink: 0;
   }
   .header.no-rule {
     border-bottom: none;
-    padding-bottom: ${isCompact ? '4px' : '6px'};
+    padding-bottom: ${isCompact ? '3px' : '4px'};
   }
   .header-left {
     min-width: 0;
@@ -3643,7 +3801,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: ${theme.kickerColor};
-    margin-bottom: 3px;
+    margin-bottom: 2px;
   }
   .header-title {
     font-size: ${isCompact ? '16px' : '19px'};
@@ -3652,7 +3810,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     line-height: 1.25;
   }
   .header-meta {
-    margin-top: 4px;
+    margin-top: ${isCompact ? '3px' : '4px'};
     font-size: 12px;
     color: #475569;
     display: flex;
@@ -3680,21 +3838,27 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     font-variant-numeric: tabular-nums;
   }
   .grid {
-    flex: 1;
+    flex: 1 1 0%;
     min-height: 0;
     display: grid;
-    grid-template-columns: ${frameCount === 1 || isPortrait ? '1fr' : '1fr 1fr'};
-    grid-template-rows: ${frameCount === 1 || !isPortrait ? '1fr' : '1fr 1fr'};
-    gap: ${isCompact ? '8px' : '14px'};
-    margin-top: ${isCompact ? '8px' : '14px'};
+    grid-template-columns: ${frameCount === 1 || isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'};
+    grid-template-rows: ${frameCount === 1 || !isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'};
+    gap: ${isCompact ? '8px' : '12px'};
+    margin-top: ${isCompact ? '7px' : '10px'};
     align-items: stretch;
+  }
+  .grid.single-frame {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
   .frame-card {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
+    height: 100%;
     border: 1px solid #cbd5e1;
-    border-radius: 8px;
+    border-radius: 7px;
     overflow: hidden;
     background: #ffffff;
   }
@@ -3707,7 +3871,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: ${isCompact ? '5px 10px' : '7px 12px'};
+    padding: ${isCompact ? '4px 10px' : '6px 12px'};
     background: #f8fafc;
     border-bottom: 1px solid #e2e8f0;
     flex-shrink: 0;
@@ -3723,7 +3887,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    padding: 3px 8px;
+    padding: 2px 8px;
     border-radius: 4px;
   }
   .frame-time {
@@ -3732,19 +3896,24 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     font-variant-numeric: tabular-nums;
   }
   .image-stage {
-    flex: 1;
+    flex: 1 1 0%;
+    min-width: 0;
     min-height: 0;
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: ${design.showFrameBorders ? '#f1f5f9' : '#ffffff'};
-    padding: ${isCompact ? '4px' : '8px'};
+    background: ${design.showFrameBorders ? '#f8fafc' : '#ffffff'};
+    padding: ${isCompact ? '4px' : '6px'};
     overflow: hidden;
   }
   .image-stage img {
-    ${design.imageFit === 'cover' ? 'width: 100%; height: 100%; object-fit: cover;' : 'max-width: 100%; max-height: 100%; object-fit: contain;'}
-    border-radius: 4px;
-    box-shadow: ${design.showFrameBorders ? '0 1px 4px rgba(15, 23, 42, 0.12)' : 'none'};
+    width: 100%;
+    height: 100%;
+    object-fit: ${design.imageFit === 'cover' ? 'cover' : 'contain'};
+    object-position: center;
+    display: block;
+    border-radius: 3px;
   }
   .empty-stage {
     font-size: 12.5px;
@@ -3753,19 +3922,19 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     text-align: center;
   }
   .frame-caption {
-    padding: ${isCompact ? '6px 10px' : '9px 12px'};
+    padding: ${isCompact ? '5px 10px' : '8px 12px'};
     font-size: 12px;
     line-height: 1.4;
     color: #0f172a;
     border-top: 1px solid #e2e8f0;
     background: #ffffff;
-    min-height: ${isCompact ? '30px' : '40px'};
+    min-height: ${isCompact ? '28px' : '36px'};
     flex-shrink: 0;
   }
   .caption-muted { color: #94a3b8; font-style: italic; }
   .notes-box {
-    margin-top: ${isCompact ? '8px' : '12px'};
-    padding: ${isCompact ? '7px 10px' : '9px 12px'};
+    margin-top: ${isCompact ? '7px' : '10px'};
+    padding: ${isCompact ? '6px 10px' : '8px 12px'};
     border: 1px solid #e2e8f0;
     border-radius: 6px;
     background: #f8fafc;
@@ -3786,8 +3955,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     white-space: pre-wrap;
   }
   .footer {
-    margin-top: ${isCompact ? '8px' : '12px'};
-    padding-top: ${isCompact ? '6px' : '8px'};
+    margin-top: ${isCompact ? '7px' : '10px'};
+    padding-top: ${isCompact ? '5px' : '7px'};
     border-top: 1px solid #cbd5e1;
     display: flex;
     justify-content: space-between;
@@ -3806,8 +3975,8 @@ ${sheetsHtml}
 
     pdfWindow = new BrowserWindow({
       show: false,
-      width: isPortrait ? 900 : 1280,
-      height: isPortrait ? 1280 : 900,
+      width: isPortrait ? 794 : 1123,
+      height: isPortrait ? 1123 : 794,
       webPreferences: {
         javascript: false,
         nodeIntegration: false,
@@ -3817,17 +3986,18 @@ ${sheetsHtml}
     });
 
     await pdfWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    await new Promise((resolve) => setTimeout(resolve, 120));
 
-    const marginIn = isCompact ? 0.18 : 0.3;
     const pdfBuffer = await pdfWindow.webContents.printToPDF({
       landscape: !isPortrait,
       pageSize: 'A4',
+      preferCSSPageSize: true,
       printBackground: true,
       margins: {
-        top: marginIn,
-        bottom: marginIn,
-        left: marginIn,
-        right: marginIn,
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
       },
     });
 
@@ -4071,6 +4241,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     finalizeActiveSnipSession({ ok: false, canceled: true });
+    destroySnipOverlayPool();
     agentBrowserHub.destroyAll();
     stopTrayPulse();
     stopDesktopActivityMonitor();

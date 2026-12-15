@@ -583,9 +583,12 @@ export async function exportBeforeAfterChangeSheetPdf(
     badgeColor: string,
     imgUrl: string | null,
     caption?: string,
-    capturedAt?: string
+    capturedAt?: string,
+    isSingleShot = false
   ) => {
-    const showFrameHeader = design.showFrameLabels || design.showTimestamps;
+    const showFrameHeader = isSingleShot
+      ? design.showTimestamps && Boolean(capturedAt)
+      : design.showFrameLabels || design.showTimestamps;
     const trimmedCaption = (caption || '').trim();
     const shouldRenderCaption =
       design.showCaptions && (!design.hideEmptyCaptions || trimmedCaption.length > 0);
@@ -596,7 +599,7 @@ export async function exportBeforeAfterChangeSheetPdf(
         showFrameHeader
           ? `<div class="frame-header">
         ${
-          design.showFrameLabels
+          !isSingleShot && design.showFrameLabels
             ? `<span class="frame-badge" style="background:${badgeBg};color:${badgeColor};">${escapeHtmlSafe(label)}</span>`
             : '<span></span>'
         }
@@ -611,7 +614,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       <div class="image-stage">
         ${
           imgUrl
-            ? `<img src="${imgUrl}" alt="${escapeHtmlSafe(label)}" />`
+            ? `<img src="${imgUrl}" alt="${escapeHtmlSafe(isSingleShot ? 'Task screenshot' : label)}" />`
             : `<div class="empty-stage">No ${escapeHtmlSafe(label.toLowerCase())} image attached</div>`
         }
       </div>
@@ -626,7 +629,9 @@ export async function exportBeforeAfterChangeSheetPdf(
   };
 
   const totalPages = normalizedItems.length;
-  const headerKickerText = (design.sheetHeaderLabel || 'Before & After Change Sheet').trim();
+  const rawHeaderLabel = (design.sheetHeaderLabel || '').trim();
+  const isDefaultBeforeAfterLabel =
+    !rawHeaderLabel || rawHeaderLabel.toLowerCase() === 'before & after change sheet';
   const beforeLabelText = (design.beforeLabel || 'BEFORE CHANGE').trim();
   const afterLabelText = (design.afterLabel || 'AFTER CHANGE').trim();
 
@@ -634,6 +639,19 @@ export async function exportBeforeAfterChangeSheetPdf(
     .map((item, idx) => {
       const beforeImg = safeDataUrl(item.beforeDataUrl);
       const afterImg = safeDataUrl(item.afterDataUrl);
+      const hasBefore = Boolean(beforeImg);
+      const hasAfter = Boolean(afterImg);
+      const isSingleShot =
+        (hasBefore && !hasAfter && design.showBeforeFrame) ||
+        (!hasBefore && hasAfter && design.showAfterFrame);
+      const renderBefore = isSingleShot ? hasBefore : design.showBeforeFrame;
+      const renderAfter = isSingleShot ? hasAfter : design.showAfterFrame;
+      const pageFrameCount = (renderBefore ? 1 : 0) + (renderAfter ? 1 : 0);
+
+      const headerKickerText =
+        isSingleShot && isDefaultBeforeAfterLabel
+          ? 'Task Report'
+          : rawHeaderLabel || 'Before & After Change Sheet';
 
       const showLeftHeader =
         design.showKicker ||
@@ -690,28 +708,30 @@ export async function exportBeforeAfterChangeSheetPdf(
     </div>`
         : ''
     }
-    <div class="grid">
+    <div class="grid${pageFrameCount === 1 ? ' single-frame' : ''}">
       ${
-        design.showBeforeFrame
+        renderBefore
           ? renderFrame(
               beforeLabelText,
               theme.beforeBadgeBg,
               theme.beforeBadgeText,
               beforeImg,
               item.beforeCaption,
-              item.beforeCapturedAt
+              item.beforeCapturedAt,
+              isSingleShot
             )
           : ''
       }
       ${
-        design.showAfterFrame
+        renderAfter
           ? renderFrame(
               afterLabelText,
               theme.afterBadgeBg,
               theme.afterBadgeText,
               afterImg,
               item.afterCaption,
-              item.afterCapturedAt
+              item.afterCapturedAt,
+              isSingleShot
             )
           : ''
       }
@@ -743,39 +763,40 @@ export async function exportBeforeAfterChangeSheetPdf(
 <meta charset="utf-8" />
 <title>${escapeHtmlSafe(`Before & After Change Sheet - ${totalPages > 1 ? `${payload.projectName} (${totalPages} Tasks)` : normalizedItems[0].taskTitle}`)}</title>
 <style>
-  @page { size: A4 ${isPortrait ? 'portrait' : 'landscape'}; margin: ${isCompact ? '6mm' : '10mm'}; }
+  @page { size: ${isPortrait ? '210mm 297mm' : '297mm 210mm'}; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { background: #fff; color: #0f172a; font-family: "Segoe UI", system-ui, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .sheet { display: flex; flex-direction: column; height: ${isPortrait ? (isCompact ? '278mm' : '266mm') : isCompact ? '192mm' : '182mm'}; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+  html, body { margin: 0; padding: 0; width: ${isPortrait ? '210mm' : '297mm'}; background: #fff; color: #0f172a; font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet { width: ${isPortrait ? '210mm' : '297mm'}; height: ${isPortrait ? '296.6mm' : '209.6mm'}; padding: ${isCompact ? '16px 20px' : '24px 30px'}; display: flex; flex-direction: column; overflow: hidden; background: #fff; break-inside: avoid; page-break-inside: avoid; }
   .sheet:not(:last-child) { break-after: page; page-break-after: always; }
-  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: ${isCompact ? '6px' : '10px'}; border-bottom: 2px solid ${theme.headerRuleColor}; flex-shrink: 0; }
-  .header.no-rule { border-bottom: none; padding-bottom: ${isCompact ? '4px' : '6px'}; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: ${isCompact ? '6px' : '8px'}; border-bottom: 2px solid ${theme.headerRuleColor}; flex-shrink: 0; }
+  .header.no-rule { border-bottom: none; padding-bottom: ${isCompact ? '3px' : '4px'}; }
   .header-left { min-width: 0; flex: 1; }
-  .kicker { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: ${theme.kickerColor}; margin-bottom: 3px; }
+  .kicker { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: ${theme.kickerColor}; margin-bottom: 2px; }
   .title { font-size: ${isCompact ? '16px' : '19px'}; font-weight: 700; color: #0f172a; line-height: 1.25; }
-  .meta { margin-top: 4px; font-size: 12px; color: #475569; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-  .meta strong { color: #0f172a; }
+  .meta { margin-top: ${isCompact ? '3px' : '4px'}; font-size: 12px; color: #475569; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .meta strong { color: #0f172a; font-weight: 600; }
   .meta-time { font-variant-numeric: tabular-nums; }
   .right { text-align: right; flex-shrink: 0; }
   .date-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 600; }
-  .date-val { margin-top: 2px; font-size: 13px; font-weight: 600; color: #0f172a; }
-  .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: ${frameCount === 1 || isPortrait ? '1fr' : '1fr 1fr'}; grid-template-rows: ${frameCount === 1 || !isPortrait ? '1fr' : '1fr 1fr'}; gap: ${isCompact ? '8px' : '14px'}; margin-top: ${isCompact ? '8px' : '14px'}; }
-  .frame-card { display: flex; flex-direction: column; min-height: 0; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #fff; }
+  .date-val { margin-top: 2px; font-size: 13px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
+  .grid { flex: 1 1 0%; min-height: 0; display: grid; grid-template-columns: ${frameCount === 1 || isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; grid-template-rows: ${frameCount === 1 || !isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; gap: ${isCompact ? '8px' : '12px'}; margin-top: ${isCompact ? '7px' : '10px'}; align-items: stretch; }
+  .grid.single-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .frame-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; border: 1px solid #cbd5e1; border-radius: 7px; overflow: hidden; background: #fff; }
   .frame-card.borderless { border: none; border-radius: 4px; }
-  .frame-header { display: flex; align-items: center; justify-content: space-between; padding: ${isCompact ? '5px 10px' : '7px 12px'}; background: #f8fafc; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
+  .frame-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: ${isCompact ? '4px 10px' : '6px 12px'}; background: #f8fafc; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
   .frame-card.borderless .frame-header { background: transparent; padding-left: 0; padding-right: 0; border-bottom: 1px solid #e2e8f0; }
-  .frame-badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; padding: 3px 8px; border-radius: 4px; }
-  .frame-time { font-size: 11px; color: #475569; }
-  .image-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: ${design.showFrameBorders ? '#f1f5f9' : '#ffffff'}; padding: ${isCompact ? '4px' : '8px'}; overflow: hidden; }
-  .image-stage img { ${design.imageFit === 'cover' ? 'width: 100%; height: 100%; object-fit: cover;' : 'max-width: 100%; max-height: 100%; object-fit: contain;'} border-radius: 4px; }
-  .empty-stage { font-size: 12.5px; color: #64748b; }
-  .frame-caption { padding: ${isCompact ? '6px 10px' : '9px 12px'}; font-size: 12px; color: #0f172a; border-top: 1px solid #e2e8f0; min-height: ${isCompact ? '30px' : '40px'}; flex-shrink: 0; }
+  .frame-badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; }
+  .frame-time { font-size: 11px; color: #475569; font-variant-numeric: tabular-nums; }
+  .image-stage { flex: 1 1 0%; min-width: 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; background: ${design.showFrameBorders ? '#f8fafc' : '#ffffff'}; padding: ${isCompact ? '4px' : '6px'}; overflow: hidden; }
+  .image-stage img { width: 100%; height: 100%; object-fit: ${design.imageFit === 'cover' ? 'cover' : 'contain'}; object-position: center; display: block; border-radius: 3px; }
+  .empty-stage { font-size: 12.5px; color: #64748b; padding: 20px; text-align: center; }
+  .frame-caption { padding: ${isCompact ? '5px 10px' : '8px 12px'}; font-size: 12px; line-height: 1.4; color: #0f172a; border-top: 1px solid #e2e8f0; background: #ffffff; min-height: ${isCompact ? '28px' : '36px'}; flex-shrink: 0; }
   .caption-muted { color: #94a3b8; font-style: italic; }
-  .notes-box { margin-top: ${isCompact ? '8px' : '12px'}; padding: ${isCompact ? '7px 10px' : '9px 12px'}; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; flex-shrink: 0; }
+  .notes-box { margin-top: ${isCompact ? '7px' : '10px'}; padding: ${isCompact ? '6px 10px' : '8px 12px'}; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; flex-shrink: 0; }
   .notes-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569; margin-bottom: 3px; }
-  .notes-body { font-size: 11.5px; color: #1e293b; white-space: pre-wrap; }
-  .footer { margin-top: ${isCompact ? '8px' : '12px'}; padding-top: ${isCompact ? '6px' : '8px'}; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; font-size: 11.5px; color: #475569; flex-shrink: 0; }
-  .footer strong { color: #0f172a; }
+  .notes-body { font-size: 11.5px; color: #1e293b; line-height: 1.45; white-space: pre-wrap; }
+  .footer { margin-top: ${isCompact ? '7px' : '10px'}; padding-top: ${isCompact ? '5px' : '7px'}; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: #475569; flex-shrink: 0; }
+  .footer strong { color: #0f172a; font-weight: 600; }
 </style>
 </head>
 <body>

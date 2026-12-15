@@ -18,7 +18,7 @@
       width: 100vw;
       height: 100vh;
       overflow: hidden;
-      background: transparent;
+      background: #0f172a;
       cursor: crosshair !important;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     }
@@ -31,6 +31,7 @@
       object-fit: fill;
       display: block;
       pointer-events: none;
+      will-change: opacity;
       opacity: 0;
     }
 
@@ -38,75 +39,21 @@
       opacity: 1;
     }
 
-    /* Full-screen dim shown before dragging starts */
-    #dim-full {
+    #hud {
       position: fixed;
       inset: 0;
-      background: rgba(15, 23, 42, 0.38);
+      width: 100vw;
+      height: 100vh;
+      display: block;
       pointer-events: none;
+      z-index: 10;
     }
 
-    /* Four surrounding dim strips used during drag so the selection stays 100% bright */
-    .dim-strip {
-      position: fixed;
-      background: rgba(15, 23, 42, 0.38);
-      pointer-events: none;
-      display: none;
-    }
-
-    /* Precision crosshair guide lines before dragging */
-    #guide-x,
-    #guide-y {
-      position: fixed;
-      pointer-events: none;
-      background: rgba(56, 189, 248, 0.45);
-      display: none;
-      z-index: 15;
-    }
-
-    #guide-x {
-      left: 0;
-      right: 0;
-      height: 1px;
-    }
-
-    #guide-y {
-      top: 0;
-      bottom: 0;
-      width: 1px;
-    }
-
-    /* Active selection frame */
-    #selection-box {
-      position: fixed;
-      display: none;
-      pointer-events: none;
-      border: 2px solid #38BDF8;
-      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.55);
-      z-index: 20;
-    }
-
-    .corner-handle {
-      position: absolute;
-      width: 8px;
-      height: 8px;
-      background: #38BDF8;
-      border: 1.5px solid #ffffff;
-      border-radius: 1px;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.55);
-    }
-
-    .corner-nw { top: -5px; left: -5px; }
-    .corner-ne { top: -5px; right: -5px; }
-    .corner-sw { bottom: -5px; left: -5px; }
-    .corner-se { bottom: -5px; right: -5px; }
-
-    /* Top instruction bar */
     #hint-bar {
       position: fixed;
       top: 18px;
       left: 50%;
-      transform: translateX(-50%);
+      transform: translate3d(-50%, 0, 0);
       padding: 7px 14px;
       border-radius: 8px;
       background: rgba(15, 23, 42, 0.86);
@@ -117,193 +64,276 @@
       letter-spacing: 0.01em;
       white-space: nowrap;
       pointer-events: none;
-      z-index: 30;
+      z-index: 20;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    }
-
-    /* Live pixel dimension badge near cursor */
-    #dim-badge {
-      position: fixed;
-      display: none;
-      padding: 4px 9px;
-      border-radius: 6px;
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(56, 189, 248, 0.75);
-      color: #f8fafc;
-      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-      font-variant-numeric: tabular-nums;
-      font-size: 12px;
-      font-weight: 600;
-      white-space: nowrap;
-      pointer-events: none;
-      z-index: 35;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
     }
   </style>
 </head>
 <body>
   <img id="snapshot" alt="" draggable="false" />
-
-  <div id="dim-full"></div>
-  <div id="dim-top" class="dim-strip"></div>
-  <div id="dim-bottom" class="dim-strip"></div>
-  <div id="dim-left" class="dim-strip"></div>
-  <div id="dim-right" class="dim-strip"></div>
-
-  <div id="guide-x"></div>
-  <div id="guide-y"></div>
-
-  <div id="selection-box">
-    <div class="corner-handle corner-nw"></div>
-    <div class="corner-handle corner-ne"></div>
-    <div class="corner-handle corner-sw"></div>
-    <div class="corner-handle corner-se"></div>
-  </div>
-
+  <canvas id="hud"></canvas>
   <div id="hint-bar">Drag to select area &middot; Press ESC to cancel</div>
-  <div id="dim-badge">0 &times; 0 px</div>
 
   <script>
     (function () {
       const api = window.cadenceSnipOverlay;
       const imgEl = document.getElementById('snapshot');
-      const dimFull = document.getElementById('dim-full');
-      const dimTop = document.getElementById('dim-top');
-      const dimBottom = document.getElementById('dim-bottom');
-      const dimLeft = document.getElementById('dim-left');
-      const dimRight = document.getElementById('dim-right');
-      const guideX = document.getElementById('guide-x');
-      const guideY = document.getElementById('guide-y');
-      const selBox = document.getElementById('selection-box');
-      const dimBadge = document.getElementById('dim-badge');
+      const canvas = document.getElementById('hud');
+      const ctx = canvas.getContext('2d', { alpha: true });
 
       let displayId = '';
       let imageWidth = 0;
       let imageHeight = 0;
       let scaleFactor = 1;
+      let currentBlobUrl = null;
+      let initGeneration = 0;
+
+      let vw = window.innerWidth;
+      let vh = window.innerHeight;
+      let dpr = Math.max(1, window.devicePixelRatio || 1);
 
       let dragging = false;
       let completed = false;
+      let hasCursor = false;
       let startX = 0;
       let startY = 0;
       let currX = 0;
       let currY = 0;
+      let rafId = 0;
+
+      const DIM_FILL = 'rgba(15, 23, 42, 0.38)';
+      const GUIDE_FILL = 'rgba(56, 189, 248, 0.45)';
+      const BORDER_STROKE = '#38BDF8';
+      const BORDER_SHADOW = 'rgba(15, 23, 42, 0.55)';
+      const BADGE_BG = 'rgba(15, 23, 42, 0.92)';
+      const BADGE_BORDER = 'rgba(56, 189, 248, 0.78)';
+      const BADGE_FONT = '600 12px ui-monospace, "Cascadia Mono", Consolas, monospace';
+
+      function syncCanvasSize() {
+        vw = window.innerWidth || 1;
+        vh = window.innerHeight || 1;
+        dpr = Math.max(1, window.devicePixelRatio || 1);
+        const targetW = Math.round(vw * dpr);
+        const targetH = Math.round(vh * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
 
       function clamp(val, min, max) {
-        return Math.max(min, Math.min(max, val));
+        return val < min ? min : val > max ? max : val;
       }
 
       function getRect() {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
         const x1 = clamp(startX, 0, vw);
         const y1 = clamp(startY, 0, vh);
         const x2 = clamp(currX, 0, vw);
         const y2 = clamp(currY, 0, vh);
-        const x = Math.min(x1, x2);
-        const y = Math.min(y1, y2);
-        const width = Math.abs(x2 - x1);
-        const height = Math.abs(y2 - y1);
-        return { x, y, width, height };
+        const x = x1 < x2 ? x1 : x2;
+        const y = y1 < y2 ? y1 : y2;
+        return {
+          x: x,
+          y: y,
+          width: Math.abs(x2 - x1),
+          height: Math.abs(y2 - y1),
+        };
       }
 
-      function resetVisuals() {
-        dragging = false;
-        dimFull.style.display = 'block';
-        dimTop.style.display = 'none';
-        dimBottom.style.display = 'none';
-        dimLeft.style.display = 'none';
-        dimRight.style.display = 'none';
-        selBox.style.display = 'none';
-        dimBadge.style.display = 'none';
+      function drawRoundedRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
       }
 
-      function renderSelection(cursorX, cursorY) {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const r = getRect();
+      function drawHud() {
+        rafId = 0;
+        syncCanvasSize();
+        ctx.clearRect(0, 0, vw, vh);
 
-        if (r.width < 2 && r.height < 2) {
-          dimFull.style.display = 'block';
-          dimTop.style.display = 'none';
-          dimBottom.style.display = 'none';
-          dimLeft.style.display = 'none';
-          dimRight.style.display = 'none';
-          selBox.style.display = 'none';
-          dimBadge.style.display = 'none';
+        if (!dragging) {
+          ctx.fillStyle = DIM_FILL;
+          ctx.fillRect(0, 0, vw, vh);
+          if (hasCursor) {
+            ctx.fillStyle = GUIDE_FILL;
+            ctx.fillRect(0, Math.round(currY), vw, 1);
+            ctx.fillRect(Math.round(currX), 0, 1, vh);
+          }
           return;
         }
 
-        dimFull.style.display = 'none';
+        const r = getRect();
+        if (r.width < 2 && r.height < 2) {
+          ctx.fillStyle = DIM_FILL;
+          ctx.fillRect(0, 0, vw, vh);
+          return;
+        }
 
-        dimTop.style.display = 'block';
-        dimTop.style.left = '0px';
-        dimTop.style.top = '0px';
-        dimTop.style.width = vw + 'px';
-        dimTop.style.height = r.y + 'px';
+        const rx = Math.round(r.x);
+        const ry = Math.round(r.y);
+        const rw = Math.round(r.width);
+        const rh = Math.round(r.height);
+        const rightX = rx + rw;
+        const bottomY = ry + rh;
 
-        dimBottom.style.display = 'block';
-        dimBottom.style.left = '0px';
-        dimBottom.style.top = (r.y + r.height) + 'px';
-        dimBottom.style.width = vw + 'px';
-        dimBottom.style.height = Math.max(0, vh - (r.y + r.height)) + 'px';
+        // 4 surrounding dim strips keep the selected region at 100% original brightness
+        ctx.fillStyle = DIM_FILL;
+        if (ry > 0) ctx.fillRect(0, 0, vw, ry);
+        if (bottomY < vh) ctx.fillRect(0, bottomY, vw, vh - bottomY);
+        if (rx > 0 && rh > 0) ctx.fillRect(0, ry, rx, rh);
+        if (rightX < vw && rh > 0) ctx.fillRect(rightX, ry, vw - rightX, rh);
 
-        dimLeft.style.display = 'block';
-        dimLeft.style.left = '0px';
-        dimLeft.style.top = r.y + 'px';
-        dimLeft.style.width = r.x + 'px';
-        dimLeft.style.height = r.height + 'px';
+        // Subtle outer contrast hairline + crisp 2px #38BDF8 selection border
+        ctx.strokeStyle = BORDER_SHADOW;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(rx - 0.5, ry - 0.5, rw + 1, rh + 1);
 
-        dimRight.style.display = 'block';
-        dimRight.style.left = (r.x + r.width) + 'px';
-        dimRight.style.top = r.y + 'px';
-        dimRight.style.width = Math.max(0, vw - (r.x + r.width)) + 'px';
-        dimRight.style.height = r.height + 'px';
+        ctx.strokeStyle = BORDER_STROKE;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(rx + 1, ry + 1, Math.max(0, rw - 2), Math.max(0, rh - 2));
 
-        selBox.style.display = 'block';
-        selBox.style.left = r.x + 'px';
-        selBox.style.top = r.y + 'px';
-        selBox.style.width = r.width + 'px';
-        selBox.style.height = r.height + 'px';
+        // 4 crisp corner handles
+        const handleSize = 8;
+        const half = 4;
+        const corners = [
+          [rx - half, ry - half],
+          [rightX - half, ry - half],
+          [rx - half, bottomY - half],
+          [rightX - half, bottomY - half],
+        ];
+        ctx.fillStyle = BORDER_STROKE;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        for (let i = 0; i < 4; i++) {
+          const cx = corners[i][0];
+          const cy = corners[i][1];
+          ctx.fillRect(cx, cy, handleSize, handleSize);
+          ctx.strokeRect(cx, cy, handleSize, handleSize);
+        }
 
-        // Compute true high-DPI pixel dimensions
+        // Live high-DPI pixel dimension badge near cursor
         const sx = imageWidth > 0 && vw > 0 ? imageWidth / vw : scaleFactor;
         const sy = imageHeight > 0 && vh > 0 ? imageHeight / vh : scaleFactor;
         const pxW = Math.max(1, Math.round(r.width * sx));
         const pxH = Math.max(1, Math.round(r.height * sy));
-        dimBadge.textContent = pxW + ' \u00d7 ' + pxH + ' px';
-        dimBadge.style.display = 'block';
+        const label = pxW + ' \u00d7 ' + pxH + ' px';
 
-        const badgeW = dimBadge.offsetWidth || 105;
-        const badgeH = dimBadge.offsetHeight || 26;
-        let bx = cursorX + 14;
-        let by = cursorY + 16;
-        if (bx + badgeW + 8 > vw) bx = Math.max(8, cursorX - badgeW - 14);
-        if (by + badgeH + 8 > vh) by = Math.max(8, cursorY - badgeH - 14);
-        dimBadge.style.left = bx + 'px';
-        dimBadge.style.top = by + 'px';
+        ctx.font = BADGE_FONT;
+        const textW = Math.ceil(ctx.measureText(label).width);
+        const badgeW = textW + 18;
+        const badgeH = 26;
+        let bx = currX + 14;
+        let by = currY + 16;
+        if (bx + badgeW + 8 > vw) bx = Math.max(8, currX - badgeW - 14);
+        if (by + badgeH + 8 > vh) by = Math.max(8, currY - badgeH - 14);
+
+        drawRoundedRect(bx, by, badgeW, badgeH, 6);
+        ctx.fillStyle = BADGE_BG;
+        ctx.fill();
+        ctx.strokeStyle = BADGE_BORDER;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, bx + 9, by + badgeH / 2 + 0.5);
+      }
+
+      function scheduleDraw() {
+        if (!rafId) {
+          rafId = requestAnimationFrame(drawHud);
+        }
+      }
+
+      function revokeCurrentBlob() {
+        if (currentBlobUrl) {
+          try {
+            URL.revokeObjectURL(currentBlobUrl);
+          } catch {
+            // Ignore revoke error
+          }
+          currentBlobUrl = null;
+        }
+      }
+
+      function resetAllState(clearImage) {
+        dragging = false;
+        completed = false;
+        hasCursor = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (clearImage) {
+          imgEl.classList.remove('ready');
+          imgEl.onload = null;
+          imgEl.onerror = null;
+          imgEl.removeAttribute('src');
+          revokeCurrentBlob();
+        }
+        drawHud();
+      }
+
+      if (api && typeof api.onReset === 'function') {
+        api.onReset(function () {
+          initGeneration += 1;
+          resetAllState(true);
+        });
       }
 
       if (api && typeof api.onInit === 'function') {
         api.onInit(function (payload) {
+          const gen = ++initGeneration;
           displayId = String(payload.displayId || '');
           imageWidth = Number(payload.imageWidth) || 0;
           imageHeight = Number(payload.imageHeight) || 0;
           scaleFactor = Math.max(1, Number(payload.scaleFactor) || 1);
 
+          dragging = false;
+          completed = false;
+          hasCursor = false;
+          imgEl.classList.remove('ready');
+          drawHud();
+
           const signalPainted = function () {
+            if (gen !== initGeneration) return;
             imgEl.classList.add('ready');
+            drawHud();
             requestAnimationFrame(function () {
-              requestAnimationFrame(function () {
-                if (api && typeof api.notifyReady === 'function') {
-                  api.notifyReady(displayId);
-                }
-              });
+              if (gen !== initGeneration) return;
+              if (api && typeof api.notifyReady === 'function') {
+                api.notifyReady(displayId);
+              }
             });
           };
 
-          if (payload.dataUrl) {
+          revokeCurrentBlob();
+
+          let srcUrl = '';
+          if (payload.imageBuffer) {
+            const bytes =
+              payload.imageBuffer instanceof Uint8Array
+                ? payload.imageBuffer
+                : new Uint8Array(payload.imageBuffer);
+            const blob = new Blob([bytes], { type: payload.mimeType || 'image/jpeg' });
+            currentBlobUrl = URL.createObjectURL(blob);
+            srcUrl = currentBlobUrl;
+          } else if (payload.dataUrl) {
+            srcUrl = payload.dataUrl;
+          }
+
+          if (srcUrl) {
             imgEl.onload = function () {
+              if (gen !== initGeneration) return;
               if (typeof imgEl.decode === 'function') {
                 imgEl.decode().then(signalPainted).catch(signalPainted);
               } else {
@@ -311,33 +341,37 @@
               }
             };
             imgEl.onerror = signalPainted;
-            imgEl.src = payload.dataUrl;
+            imgEl.src = srcUrl;
           } else {
             signalPainted();
           }
         });
       }
 
-      window.addEventListener('mousemove', function (e) {
-        if (completed) return;
-        if (!dragging) {
-          guideX.style.display = 'block';
-          guideY.style.display = 'block';
-          guideX.style.top = e.clientY + 'px';
-          guideY.style.left = e.clientX + 'px';
-          return;
-        }
-        currX = e.clientX;
-        currY = e.clientY;
-        renderSelection(e.clientX, e.clientY);
-      });
+      window.addEventListener('resize', scheduleDraw, { passive: true });
 
-      window.addEventListener('mouseleave', function () {
-        if (!dragging) {
-          guideX.style.display = 'none';
-          guideY.style.display = 'none';
-        }
-      });
+      window.addEventListener(
+        'mousemove',
+        function (e) {
+          if (completed) return;
+          hasCursor = true;
+          currX = e.clientX;
+          currY = e.clientY;
+          scheduleDraw();
+        },
+        { passive: true }
+      );
+
+      window.addEventListener(
+        'mouseleave',
+        function () {
+          if (!dragging && hasCursor) {
+            hasCursor = false;
+            scheduleDraw();
+          }
+        },
+        { passive: true }
+      );
 
       window.addEventListener('mousedown', function (e) {
         if (completed) return;
@@ -350,13 +384,12 @@
         if (e.button !== 0) return;
         e.preventDefault();
         dragging = true;
+        hasCursor = true;
         startX = e.clientX;
         startY = e.clientY;
         currX = e.clientX;
         currY = e.clientY;
-        guideX.style.display = 'none';
-        guideY.style.display = 'none';
-        renderSelection(e.clientX, e.clientY);
+        scheduleDraw();
       });
 
       window.addEventListener('mouseup', function (e) {
@@ -365,7 +398,8 @@
         currY = e.clientY;
         const r = getRect();
         if (r.width < 6 || r.height < 6) {
-          resetVisuals();
+          dragging = false;
+          scheduleDraw();
           return;
         }
         completed = true;
@@ -377,8 +411,8 @@
             y: r.y,
             width: r.width,
             height: r.height,
-            viewportWidth: window.innerWidth,
-            viewportHeight: window.innerHeight,
+            viewportWidth: vw,
+            viewportHeight: vh,
           });
         }
       });
@@ -398,6 +432,9 @@
           if (api) api.cancel();
         }
       });
+
+      syncCanvasSize();
+      drawHud();
     })();
   </script>
 </body>

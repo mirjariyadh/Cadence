@@ -3,13 +3,16 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronUp,
   Clock,
   FileDown,
+  Filter,
   FolderOpen,
   GripVertical,
   ImageOff,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
@@ -26,12 +29,96 @@ import {
   saveChangeSheetDesignConfig,
   type ChangeSheetDesignConfig,
 } from '../lib/captureService';
-import type { CaptureSlot, Task } from '../types/models';
+import type { CaptureSlot, Task, TaskPriority, TaskStatus } from '../types/models';
 import {
   ChangeSheetCustomizeMenu,
   countHiddenSheetElements,
 } from './ChangeSheetCustomizeMenu';
 import { ScreenCaptureModal } from './ScreenCaptureModal';
+
+type CustomCaptureFilter = 'all' | 'any' | 'both' | 'single' | 'none';
+type CustomLoggedTimeFilter = 'all' | 'with_time' | 'without_time';
+
+interface CustomTaskFilterState {
+  status: 'all' | TaskStatus;
+  capture: CustomCaptureFilter;
+  priority: 'all' | TaskPriority;
+  loggedTime: CustomLoggedTimeFilter;
+  dateFrom: string;
+  dateTo: string;
+  keyword: string;
+}
+
+const DEFAULT_CUSTOM_TASK_FILTER: CustomTaskFilterState = {
+  status: 'all',
+  capture: 'all',
+  priority: 'all',
+  loggedTime: 'all',
+  dateFrom: '',
+  dateTo: '',
+  keyword: '',
+};
+
+function countActiveCustomTaskFilters(f: CustomTaskFilterState): number {
+  let count = 0;
+  if (f.status !== 'all') count += 1;
+  if (f.capture !== 'all') count += 1;
+  if (f.priority !== 'all') count += 1;
+  if (f.loggedTime !== 'all') count += 1;
+  if (f.dateFrom) count += 1;
+  if (f.dateTo) count += 1;
+  if (f.keyword.trim()) count += 1;
+  return count;
+}
+
+/**
+ * Parses human-readable duration strings (e.g. "1h 30m", "2.5h", "45m", "1:30", "60")
+ * into total seconds so manual per-task time inputs can still participate in ratio distribution.
+ */
+function parseDurationTextToSeconds(raw?: string): number | null {
+  const s = (raw || '').trim().toLowerCase();
+  if (!s) return null;
+
+  // Format: "H:MM" or "H:MM:SS"
+  const colonMatch = s.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+  if (colonMatch) {
+    const h = Number(colonMatch[1]);
+    const m = Number(colonMatch[2]);
+    const sec = colonMatch[3] ? Number(colonMatch[3]) : 0;
+    const total = h * 3600 + m * 60 + sec;
+    return Number.isFinite(total) && total > 0 ? total : null;
+  }
+
+  // Format: "1h 30m", "2.5 hrs", "45 min", "90m"
+  let totalSec = 0;
+  let matchedUnit = false;
+  const hourMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b/);
+  if (hourMatch) {
+    totalSec += Number(hourMatch[1]) * 3600;
+    matchedUnit = true;
+  }
+  const minMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:m|min|mins|minute|minutes)\b/);
+  if (minMatch) {
+    totalSec += Number(minMatch[1]) * 60;
+    matchedUnit = true;
+  }
+  const secMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b/);
+  if (secMatch) {
+    totalSec += Number(secMatch[1]);
+    matchedUnit = true;
+  }
+  if (matchedUnit) {
+    return Number.isFinite(totalSec) && totalSec > 0 ? Math.round(totalSec) : null;
+  }
+
+  // Plain numeric value treated as minutes
+  if (/^\d+(?:\.\d+)?$/.test(s)) {
+    const mins = Number(s);
+    return Number.isFinite(mins) && mins > 0 ? Math.round(mins * 60) : null;
+  }
+
+  return null;
+}
 
 interface BeforeAfterChangeSheetViewProps {
   selectedProjectId: string | 'all';
@@ -128,9 +215,6 @@ export function BeforeAfterChangeSheetView({
   const [selectedClientId, setSelectedClientId] = useState<string>(initialSelection.clientId);
   const [selectedProjId, setSelectedProjId] = useState<string>(initialSelection.projectId);
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
-  const [taskDropdownOpen, setTaskDropdownOpen] = useState(false);
-  const taskDropdownRef = useRef<HTMLDivElement | null>(null);
-  const [taskSearch, setTaskSearch] = useState<string>('');
   const [taskOrderByProject, setTaskOrderByProject] = useState<Record<string, string[]>>(() =>
     readSavedTaskOrderMap()
   );
@@ -142,13 +226,31 @@ export function BeforeAfterChangeSheetView({
   const lastProjectRef = useRef<string>('');
 
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
+  const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const [previewStageWidth, setPreviewStageWidth] = useState<number>(1123);
   const [preparedBy, setPreparedBy] = useState<string>('Riyadh');
   const [customNotes, setCustomNotes] = useState<string>('');
+  const [additionalMinutesInput, setAdditionalMinutesInput] = useState<string>('0');
+  const [showCustomFilterPanel, setShowCustomFilterPanel] = useState(false);
+  const [customFilter, setCustomFilter] = useState<CustomTaskFilterState>(
+    DEFAULT_CUSTOM_TASK_FILTER
+  );
   const [customTimeByTask, setCustomTimeByTask] = useState<Record<string, string>>(() =>
     readSavedCustomTimeMap()
   );
   const [sheetDesign, setSheetDesign] = useState<ChangeSheetDesignConfig>(() =>
     loadChangeSheetDesignConfig()
+  );
+
+  const additionalMinutes = useMemo(() => {
+    const parsed = Number(additionalMinutesInput);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+    return Math.min(100000, Math.round(parsed));
+  }, [additionalMinutesInput]);
+
+  const activeCustomFilterCount = useMemo(
+    () => countActiveCustomTaskFilters(customFilter),
+    [customFilter]
   );
 
   const handleUpdateSheetDesign = (next: ChangeSheetDesignConfig) => {
@@ -182,20 +284,26 @@ export function BeforeAfterChangeSheetView({
     return map;
   }, [timeEntries]);
 
+  const entryDateKeysByTask = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId || !entry.dateKey) continue;
+      let set = map.get(entry.taskId);
+      if (!set) {
+        set = new Set<string>();
+        map.set(entry.taskId, set);
+      }
+      set.add(entry.dateKey);
+    }
+    return map;
+  }, [timeEntries]);
+
   const getAutoTimeLabel = (taskId: string): string =>
     formatTaskLoggedTime(loggedSecondsByTask.get(taskId) ?? 0);
-
-  const getResolvedTimeSpent = (taskId: string): string => {
-    const custom = (customTimeByTask[taskId] || '').trim();
-    if (custom) return custom;
-    return getAutoTimeLabel(taskId);
-  };
 
   const activeTheme = CHANGE_SHEET_ACCENT_THEMES[sheetDesign.accentTheme];
   const hiddenElementsCount = countHiddenSheetElements(sheetDesign);
   const isCompactSheet = sheetDesign.density === 'compact';
-  const visibleFrameCount =
-    (sheetDesign.showBeforeFrame ? 1 : 0) + (sheetDesign.showAfterFrame ? 1 : 0);
 
   const [imageMap, setImageMap] = useState<
     Record<string, { before: string | null; after: string | null }>
@@ -298,48 +406,137 @@ export function BeforeAfterChangeSheetView({
     lastClickedIdxRef.current = null;
   };
 
-  const visibleProjectTasks = useMemo(() => {
-    const q = taskSearch.trim().toLowerCase();
-    if (!q) return projectTasks;
-    return projectTasks.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        (t.beforeCaption || '').toLowerCase().includes(q) ||
-        (t.afterCaption || '').toLowerCase().includes(q)
-    );
-  }, [projectTasks, taskSearch]);
+  // Separate Custom Filter applied over projectTasks
+  const customFilteredTasks = useMemo(() => {
+    const kw = customFilter.keyword.trim().toLowerCase();
+    return projectTasks.filter((t) => {
+      if (customFilter.status !== 'all' && t.status !== customFilter.status) return false;
+      if (customFilter.priority !== 'all' && t.priority !== customFilter.priority) return false;
 
-  const capturedTasksInProject = useMemo(
-    () => projectTasks.filter((t) => t.beforeImagePath || t.afterImagePath),
-    [projectTasks]
+      const rank = getTaskCaptureRank(t);
+      if (customFilter.capture === 'any' && rank === 0) return false;
+      if (customFilter.capture === 'both' && rank !== 2) return false;
+      if (customFilter.capture === 'single' && rank !== 1) return false;
+      if (customFilter.capture === 'none' && rank !== 0) return false;
+
+      const secs = loggedSecondsByTask.get(t.id) ?? 0;
+      if (customFilter.loggedTime === 'with_time' && secs <= 0) return false;
+      if (customFilter.loggedTime === 'without_time' && secs > 0) return false;
+
+      if (customFilter.dateFrom || customFilter.dateTo) {
+        const from = customFilter.dateFrom || '0000-01-01';
+        const to = customFilter.dateTo || '9999-12-31';
+        const candidateDates = new Set<string>();
+        const loggedDates = entryDateKeysByTask.get(t.id);
+        if (loggedDates) {
+          loggedDates.forEach((dk) => candidateDates.add(dk));
+        }
+        if (t.completedAt && t.completedAt.length >= 10) {
+          candidateDates.add(t.completedAt.slice(0, 10));
+        }
+        if (t.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) {
+          candidateDates.add(t.dueDate);
+        }
+        if (t.updatedAt && t.updatedAt.length >= 10) {
+          candidateDates.add(t.updatedAt.slice(0, 10));
+        }
+        if (t.createdAt && t.createdAt.length >= 10) {
+          candidateDates.add(t.createdAt.slice(0, 10));
+        }
+        let matchesDate = false;
+        for (const dk of candidateDates) {
+          if (dk >= from && dk <= to) {
+            matchesDate = true;
+            break;
+          }
+        }
+        if (!matchesDate) return false;
+      }
+
+      if (kw) {
+        const hay = `${t.title} ${t.notes || ''} ${t.beforeCaption || ''} ${t.afterCaption || ''}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+
+      return true;
+    });
+  }, [projectTasks, customFilter, loggedSecondsByTask, entryDateKeysByTask]);
+
+  const handleUpdateCustomFilter = (patch: Partial<CustomTaskFilterState>) => {
+    const nextFilter = { ...customFilter, ...patch };
+    setCustomFilter(nextFilter);
+
+    // Immediately sync task selection to match the updated custom filter criteria
+    const kw = nextFilter.keyword.trim().toLowerCase();
+    const matchingIds = projectTasks
+      .filter((t) => {
+        if (nextFilter.status !== 'all' && t.status !== nextFilter.status) return false;
+        if (nextFilter.priority !== 'all' && t.priority !== nextFilter.priority) return false;
+
+        const rank = getTaskCaptureRank(t);
+        if (nextFilter.capture === 'any' && rank === 0) return false;
+        if (nextFilter.capture === 'both' && rank !== 2) return false;
+        if (nextFilter.capture === 'single' && rank !== 1) return false;
+        if (nextFilter.capture === 'none' && rank !== 0) return false;
+
+        const secs = loggedSecondsByTask.get(t.id) ?? 0;
+        if (nextFilter.loggedTime === 'with_time' && secs <= 0) return false;
+        if (nextFilter.loggedTime === 'without_time' && secs > 0) return false;
+
+        if (nextFilter.dateFrom || nextFilter.dateTo) {
+          const from = nextFilter.dateFrom || '0000-01-01';
+          const to = nextFilter.dateTo || '9999-12-31';
+          const candidateDates = new Set<string>();
+          const loggedDates = entryDateKeysByTask.get(t.id);
+          if (loggedDates) loggedDates.forEach((dk) => candidateDates.add(dk));
+          if (t.completedAt && t.completedAt.length >= 10) candidateDates.add(t.completedAt.slice(0, 10));
+          if (t.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) candidateDates.add(t.dueDate);
+          if (t.updatedAt && t.updatedAt.length >= 10) candidateDates.add(t.updatedAt.slice(0, 10));
+          if (t.createdAt && t.createdAt.length >= 10) candidateDates.add(t.createdAt.slice(0, 10));
+          let matchesDate = false;
+          for (const dk of candidateDates) {
+            if (dk >= from && dk <= to) {
+              matchesDate = true;
+              break;
+            }
+          }
+          if (!matchesDate) return false;
+        }
+
+        if (kw) {
+          const hay = `${t.title} ${t.notes || ''} ${t.beforeCaption || ''} ${t.afterCaption || ''}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      })
+      .map((t) => t.id);
+
+    setSelectedTaskIds(matchingIds);
+    lastClickedIdxRef.current = null;
+  };
+
+  const handleResetCustomFilter = () => {
+    setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
+    setSelectedTaskIds(projectTasks.map((t) => t.id));
+    lastClickedIdxRef.current = null;
+  };
+
+  const visibleProjectTasks = useMemo(
+    () => (activeCustomFilterCount > 0 ? customFilteredTasks : projectTasks),
+    [activeCustomFilterCount, customFilteredTasks, projectTasks]
   );
 
-  // Close Select Tasks dropdown on outside click or Escape
-  useEffect(() => {
-    if (!taskDropdownOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (taskDropdownRef.current && !taskDropdownRef.current.contains(e.target as Node)) {
-        setTaskDropdownOpen(false);
-      }
-    };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setTaskDropdownOpen(false);
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [taskDropdownOpen]);
+  const capturedTasksInProject = useMemo(
+    () => visibleProjectTasks.filter((t) => t.beforeImagePath || t.afterImagePath),
+    [visibleProjectTasks]
+  );
 
-  // Whenever a project is selected, select ALL tasks in that project by default
+  // Whenever a project is selected, select ALL tasks in that project by default and reset filters
   useEffect(() => {
     if (selectedProjId !== lastProjectRef.current) {
       lastProjectRef.current = selectedProjId;
       lastClickedIdxRef.current = null;
-      setTaskSearch('');
-      setTaskDropdownOpen(false);
+      setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
       setSelectedTaskIds(projectTasks.map((t) => t.id));
       return;
     }
@@ -359,11 +556,116 @@ export function BeforeAfterChangeSheetView({
     [projectTasks, selectedTaskIdSet]
   );
 
-  const selectedTrackedSecondsTotal = useMemo(
-    () =>
-      selectedTasks.reduce((sum, task) => sum + (loggedSecondsByTask.get(task.id) ?? 0), 0),
-    [selectedTasks, loggedSecondsByTask]
-  );
+  // Distribute additionalMinutes across selectedTasks proportionally by spent-time ratio
+  const timeAllocationByTask = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        baseSeconds: number;
+        extraMinutes: number;
+        ratioPct: number;
+        totalSeconds: number;
+        unparseableCustomText: string | null;
+      }
+    >();
+
+    const eligible: Array<{ taskId: string; baseSeconds: number }> = [];
+
+    for (const task of selectedTasks) {
+      const customRaw = (customTimeByTask[task.id] || '').trim();
+      if (customRaw) {
+        const parsed = parseDurationTextToSeconds(customRaw);
+        if (parsed !== null) {
+          eligible.push({ taskId: task.id, baseSeconds: parsed });
+        } else {
+          map.set(task.id, {
+            baseSeconds: 0,
+            extraMinutes: 0,
+            ratioPct: 0,
+            totalSeconds: 0,
+            unparseableCustomText: customRaw,
+          });
+        }
+      } else {
+        eligible.push({
+          taskId: task.id,
+          baseSeconds: loggedSecondsByTask.get(task.id) ?? 0,
+        });
+      }
+    }
+
+    const totalBaseSeconds = eligible.reduce((sum, item) => sum + item.baseSeconds, 0);
+
+    if (additionalMinutes <= 0 || eligible.length === 0) {
+      for (const item of eligible) {
+        const ratio = totalBaseSeconds > 0 ? item.baseSeconds / totalBaseSeconds : 0;
+        map.set(item.taskId, {
+          baseSeconds: item.baseSeconds,
+          extraMinutes: 0,
+          ratioPct: Math.round(ratio * 100),
+          totalSeconds: item.baseSeconds,
+          unparseableCustomText: null,
+        });
+      }
+      return { map, totalBaseSeconds, distributedMinutes: 0 };
+    }
+
+    // Hamilton / Largest Remainder apportionment so allocated minutes sum to EXACTLY additionalMinutes
+    const shares = eligible.map((item) => {
+      const weight =
+        totalBaseSeconds > 0 ? item.baseSeconds / totalBaseSeconds : 1 / eligible.length;
+      const exactMinutes = additionalMinutes * weight;
+      const floored = Math.floor(exactMinutes);
+      return {
+        taskId: item.taskId,
+        baseSeconds: item.baseSeconds,
+        weight,
+        allocatedMinutes: floored,
+        remainder: exactMinutes - floored,
+      };
+    });
+
+    const remainderMinutes =
+      additionalMinutes - shares.reduce((sum, s) => sum + s.allocatedMinutes, 0);
+    if (remainderMinutes > 0) {
+      const ranked = [...shares].sort((a, b) => {
+        if (b.remainder !== a.remainder) return b.remainder - a.remainder;
+        return b.weight - a.weight;
+      });
+      for (let i = 0; i < remainderMinutes && i < ranked.length; i++) {
+        ranked[i].allocatedMinutes += 1;
+      }
+    }
+
+    let distributedMinutes = 0;
+    for (const s of shares) {
+      distributedMinutes += s.allocatedMinutes;
+      map.set(s.taskId, {
+        baseSeconds: s.baseSeconds,
+        extraMinutes: s.allocatedMinutes,
+        ratioPct: Math.round(s.weight * 100),
+        totalSeconds: s.baseSeconds + s.allocatedMinutes * 60,
+        unparseableCustomText: null,
+      });
+    }
+
+    return { map, totalBaseSeconds, distributedMinutes };
+  }, [selectedTasks, customTimeByTask, loggedSecondsByTask, additionalMinutes]);
+
+  const getResolvedTimeSpent = (taskId: string): string => {
+    const alloc = timeAllocationByTask.map.get(taskId);
+    if (alloc) {
+      if (alloc.unparseableCustomText) return alloc.unparseableCustomText;
+      return formatTaskLoggedTime(alloc.totalSeconds);
+    }
+    const custom = (customTimeByTask[taskId] || '').trim();
+    if (custom) return custom;
+    return getAutoTimeLabel(taskId);
+  };
+
+  const selectedTrackedSecondsTotal = timeAllocationByTask.totalBaseSeconds;
+  const selectedFinalSecondsTotal =
+    timeAllocationByTask.totalBaseSeconds + timeAllocationByTask.distributedMinutes * 60;
 
   const activeProject = selectedProjId ? projectMap.get(selectedProjId) || null : null;
   const activeClientName = useMemo(() => {
@@ -450,6 +752,35 @@ export function BeforeAfterChangeSheetView({
       }),
     []
   );
+
+  // Measure the Live Print Preview container so the true A4 sheet (1123x794 or 794x1123)
+  // scales proportionally to match the exported PDF 1:1 without horizontal overflow.
+  const hasPreviewSheets = selectedTasks.length > 0 && Boolean(activeProject);
+  useEffect(() => {
+    const el = previewStageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const style = window.getComputedStyle(el);
+      const padX =
+        (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const inner = Math.max(280, Math.floor(el.clientWidth - padX));
+      setPreviewStageWidth(inner);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [hasPreviewSheets]);
+
+  const a4SheetWidthPx = orientation === 'portrait' ? 794 : 1123;
+  const a4SheetHeightPx = orientation === 'portrait' ? 1123 : 794;
+  const previewScale = Math.min(1, previewStageWidth / a4SheetWidthPx);
+  const scaledSheetWidthPx = Math.round(a4SheetWidthPx * previewScale);
+  const scaledSheetHeightPx = Math.round(a4SheetHeightPx * previewScale);
 
   const handleExportPdf = async () => {
     if (selectedTasks.length === 0 || !activeProject) return;
@@ -579,6 +910,32 @@ export function BeforeAfterChangeSheetView({
               </button>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setShowCustomFilterPanel((v) => !v)}
+              aria-expanded={showCustomFilterPanel}
+              className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                showCustomFilterPanel ||
+                activeCustomFilterCount > 0 ||
+                (projectTasks.length > 0 && selectedTasks.length !== projectTasks.length)
+                  ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Filter className="w-3.5 h-3.5 shrink-0" />
+              <span>Custom Filter</span>
+              {projectTasks.length > 0 && (
+                <span className="text-[11.5px] font-mono tabular-nums opacity-80">
+                  · {selectedTasks.length}/{projectTasks.length}
+                </span>
+              )}
+              {showCustomFilterPanel ? (
+                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+              )}
+            </button>
+
             <ChangeSheetCustomizeMenu design={sheetDesign} onChange={handleUpdateSheetDesign} />
 
             <button
@@ -603,8 +960,8 @@ export function BeforeAfterChangeSheetView({
           </div>
         </div>
 
-        {/* 1. Client, 2. Project & 3. Select Tasks Dropdown Row */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+        {/* 1. Client & 2. Project Row */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
           <div>
             <label
               htmlFor="change-sheet-client"
@@ -629,12 +986,19 @@ export function BeforeAfterChangeSheetView({
           </div>
 
           <div>
-            <label
-              htmlFor="change-sheet-project"
-              className="block text-[12.5px] font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-            >
-              2. Project
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="change-sheet-project"
+                className="text-[12.5px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                2. Project
+              </label>
+              {projectTasks.length > 0 && (
+                <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                  {selectedTasks.length}/{projectTasks.length} tasks · {capturedTasksInProject.length} captured
+                </span>
+              )}
+            </div>
             <select
               id="change-sheet-project"
               value={selectedProjId}
@@ -660,230 +1024,422 @@ export function BeforeAfterChangeSheetView({
               )}
             </select>
           </div>
+        </div>
 
-          {/* 3. Select Tasks Dropdown Trigger + Popover */}
-          <div ref={taskDropdownRef} className="relative">
-            <div className="flex items-center justify-between gap-2 mb-1.5">
-              <span className="text-[12.5px] font-medium text-slate-600 dark:text-slate-400">
-                3. Select Tasks
-              </span>
-              <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
-                {capturedTasksInProject.length}/{projectTasks.length} captured
-              </span>
-            </div>
-
-            <button
-              type="button"
-              disabled={projectTasks.length === 0}
-              aria-expanded={taskDropdownOpen}
-              aria-haspopup="listbox"
-              onClick={() => setTaskDropdownOpen((v) => !v)}
-              className="w-full h-9 px-3 flex items-center justify-between gap-2 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-600 rounded-lg focus:outline-none focus:border-blue-500 disabled:opacity-50 transition-colors text-left"
-            >
-              <span className="truncate">
-                {projectTasks.length === 0
-                  ? 'No To-Dos in this project'
-                  : selectedTasks.length === projectTasks.length
-                    ? `All Tasks (${projectTasks.length})`
-                    : selectedTasks.length === 0
-                      ? 'No Tasks Selected'
-                      : selectedTasks.length === 1
-                        ? selectedTasks[0].title
-                        : `${selectedTasks.length} of ${projectTasks.length} Tasks Selected`}
-              </span>
-              <ChevronDown
-                className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                  taskDropdownOpen ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
-
-            {taskDropdownOpen && projectTasks.length > 0 && (
-              <div className="absolute right-0 mt-1.5 z-40 w-full sm:w-[440px] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl shadow-slate-950/25 dark:shadow-black/60 overflow-hidden">
-                {/* Dropdown Header Controls */}
-                <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                    <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                      {selectedTasks.length}/{projectTasks.length} checked
-                    </span>
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTaskIds(projectTasks.map((t) => t.id))}
-                        className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-                      >
-                        Select All
-                      </button>
-                      {capturedTasksInProject.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTaskIds(capturedTasksInProject.map((t) => t.id))}
-                          className="font-medium text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
-                        >
-                          Captured ({capturedTasksInProject.length})
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={selectedTaskIds.length === 0}
-                        onClick={() => setSelectedTaskIds([])}
-                        className="font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-40 whitespace-nowrap"
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  </div>
-
-                  {projectTasks.length > 5 && (
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="text"
-                        value={taskSearch}
-                        onChange={(e) => setTaskSearch(e.target.value)}
-                        placeholder="Search tasks..."
-                        aria-label="Filter project tasks"
-                        className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Draggable Checkbox List */}
-                {visibleProjectTasks.length === 0 ? (
-                  <div className="px-4 py-5 text-center text-[13px] text-slate-500 dark:text-slate-400">
-                    No To-Dos match "{taskSearch.trim()}".
-                  </div>
-                ) : (
-                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800/80">
-                    {visibleProjectTasks.map((t, idx) => {
-                      const checked = selectedTaskIdSet.has(t.id);
-                      const statusLabel = getTaskCaptureStatusLabel(t);
-                      const rank = getTaskCaptureRank(t);
-                      const isDragging = draggedTaskId === t.id;
-                      const dropIndicatorClass =
-                        dragOverInfo?.id === t.id && draggedTaskId && draggedTaskId !== t.id
-                          ? dragOverInfo.position === 'above'
-                            ? 'border-t-2 border-t-blue-500'
-                            : 'border-b-2 border-b-blue-500'
-                          : '';
-
-                      return (
-                        <div
-                          key={t.id}
-                          draggable
-                          onDragStart={(e) => {
-                            setDraggedTaskId(t.id);
-                            e.dataTransfer.effectAllowed = 'move';
-                            e.dataTransfer.setData('text/plain', t.id);
-                          }}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = 'move';
-                            if (!draggedTaskId || draggedTaskId === t.id) return;
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const pos = e.clientY - rect.top > rect.height / 2 ? 'below' : 'above';
-                            if (dragOverInfo?.id !== t.id || dragOverInfo.position !== pos) {
-                              setDragOverInfo({ id: t.id, position: pos });
-                            }
-                          }}
-                          onDragLeave={(e) => {
-                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                              setDragOverInfo((prev) => (prev?.id === t.id ? null : prev));
-                            }
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            const sourceId = draggedTaskId || e.dataTransfer.getData('text/plain');
-                            const pos = dragOverInfo?.id === t.id ? dragOverInfo.position : 'above';
-                            setDraggedTaskId(null);
-                            setDragOverInfo(null);
-                            if (sourceId && sourceId !== t.id) {
-                              handleReorderProjectTask(sourceId, t.id, pos);
-                            }
-                          }}
-                          onDragEnd={() => {
-                            setDraggedTaskId(null);
-                            setDragOverInfo(null);
-                          }}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            handleToggleTaskCheckbox(t.id, idx, e.shiftKey);
-                          }}
-                          className={`flex items-center justify-between gap-2.5 px-3 py-2 text-[13px] cursor-pointer select-none transition-colors ${dropIndicatorClass} ${
-                            isDragging
-                              ? 'opacity-45 bg-blue-50 dark:bg-blue-950/40'
-                              : checked
-                                ? 'bg-blue-50/70 dark:bg-blue-950/30 text-slate-900 dark:text-slate-100'
-                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              title="Drag up or down to reorder"
-                              className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 cursor-grab active:cursor-grabbing shrink-0"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <GripVertical className="w-3.5 h-3.5" />
-                            </span>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              readOnly
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === ' ' || e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleToggleTaskCheckbox(t.id, idx, e.shiftKey);
-                                }
-                              }}
-                              className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500 shrink-0 pointer-events-none"
-                            />
-                            <span className="truncate font-medium">{t.title}</span>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {getResolvedTimeSpent(t.id) && (
-                              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                                {getResolvedTimeSpent(t.id)}
-                              </span>
-                            )}
-                            <span
-                              className={`text-[11.5px] font-mono tabular-nums whitespace-nowrap ${
-                                rank === 2
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : rank === 1
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-slate-400 dark:text-slate-500'
-                              }`}
-                            >
-                              {statusLabel}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Dropdown Footer */}
-                <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 flex items-center justify-between gap-2 text-[11.5px] text-slate-400 dark:text-slate-500">
-                  <span>Drag to reorder · Shift+click for range</span>
+        {/* Custom Filter & Task Checkbox Selection Panel */}
+        {showCustomFilterPanel && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  Custom Filter &amp; Task Selection
+                </span>
+                <span className="text-slate-400" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  {selectedTasks.length} selected · {visibleProjectTasks.length} of {projectTasks.length} shown
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {activeCustomFilterCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => setTaskDropdownOpen(false)}
-                    className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs transition-colors"
+                    onClick={handleResetCustomFilter}
+                    className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap"
                   >
-                    Done
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Filter</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowCustomFilterPanel(false)}
+                  aria-label="Close custom filter panel"
+                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+              <div>
+                <label
+                  htmlFor="cf-task-status"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Task Status
+                </label>
+                <select
+                  id="cf-task-status"
+                  value={customFilter.status}
+                  onChange={(e) =>
+                    handleUpdateCustomFilter({
+                      status: e.target.value as CustomTaskFilterState['status'],
+                    })
+                  }
+                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="done">Completed</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="todo">To-Do</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cf-task-capture"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Screenshots
+                </label>
+                <select
+                  id="cf-task-capture"
+                  value={customFilter.capture}
+                  onChange={(e) =>
+                    handleUpdateCustomFilter({
+                      capture: e.target.value as CustomCaptureFilter,
+                    })
+                  }
+                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">All</option>
+                  <option value="any">Has Screenshots</option>
+                  <option value="both">Before + After</option>
+                  <option value="single">Single Screenshot</option>
+                  <option value="none">No Screenshots</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cf-task-priority"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Priority
+                </label>
+                <select
+                  id="cf-task-priority"
+                  value={customFilter.priority}
+                  onChange={(e) =>
+                    handleUpdateCustomFilter({
+                      priority: e.target.value as CustomTaskFilterState['priority'],
+                    })
+                  }
+                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">All Priorities</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cf-task-time"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Logged Time
+                </label>
+                <select
+                  id="cf-task-time"
+                  value={customFilter.loggedTime}
+                  onChange={(e) =>
+                    handleUpdateCustomFilter({
+                      loggedTime: e.target.value as CustomLoggedTimeFilter,
+                    })
+                  }
+                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">Any Time</option>
+                  <option value="with_time">Has Logged Time</option>
+                  <option value="without_time">No Logged Time</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cf-date-from"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Date From
+                </label>
+                <input
+                  id="cf-date-from"
+                  type="date"
+                  value={customFilter.dateFrom}
+                  onChange={(e) => handleUpdateCustomFilter({ dateFrom: e.target.value })}
+                  className="w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cf-date-to"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Date To
+                </label>
+                <input
+                  id="cf-date-to"
+                  type="date"
+                  value={customFilter.dateTo}
+                  onChange={(e) => handleUpdateCustomFilter({ dateTo: e.target.value })}
+                  className="w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={customFilter.keyword}
+                onChange={(e) => handleUpdateCustomFilter({ keyword: e.target.value })}
+                placeholder="Search or filter tasks by title, note, or caption..."
+                aria-label="Custom filter keyword"
+                className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+              />
+            </div>
+
+            {/* Draggable Task Checkbox Selection List */}
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  {selectedTasks.length}/{visibleProjectTasks.length} checked
+                  {activeCustomFilterCount > 0 ? ' (filtered)' : ''}
+                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={visibleProjectTasks.length === 0}
+                    onClick={() => setSelectedTaskIds(visibleProjectTasks.map((t) => t.id))}
+                    className="font-medium text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-40 whitespace-nowrap"
+                  >
+                    {activeCustomFilterCount > 0 ? 'Select Filtered' : 'Select All'}
+                  </button>
+                  {capturedTasksInProject.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTaskIds(capturedTasksInProject.map((t) => t.id))}
+                      className="font-medium text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
+                    >
+                      Captured ({capturedTasksInProject.length})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={selectedTaskIds.length === 0}
+                    onClick={() => setSelectedTaskIds([])}
+                    className="font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Clear
                   </button>
                 </div>
               </div>
+
+              {projectTasks.length === 0 ? (
+                <div className="px-4 py-5 text-center text-[13px] text-slate-500 dark:text-slate-400">
+                  No To-Dos found in this project.
+                </div>
+              ) : visibleProjectTasks.length === 0 ? (
+                <div className="px-4 py-5 text-center text-[13px] text-slate-500 dark:text-slate-400">
+                  No To-Dos match your current filter criteria.
+                </div>
+              ) : (
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                  {visibleProjectTasks.map((t, idx) => {
+                    const checked = selectedTaskIdSet.has(t.id);
+                    const statusLabel = getTaskCaptureStatusLabel(t);
+                    const rank = getTaskCaptureRank(t);
+                    const isDragging = draggedTaskId === t.id;
+                    const dropIndicatorClass =
+                      dragOverInfo?.id === t.id && draggedTaskId && draggedTaskId !== t.id
+                        ? dragOverInfo.position === 'above'
+                          ? 'border-t-2 border-t-blue-500'
+                          : 'border-b-2 border-b-blue-500'
+                        : '';
+
+                    return (
+                      <div
+                        key={t.id}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedTaskId(t.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', t.id);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (!draggedTaskId || draggedTaskId === t.id) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const pos = e.clientY - rect.top > rect.height / 2 ? 'below' : 'above';
+                          if (dragOverInfo?.id !== t.id || dragOverInfo.position !== pos) {
+                            setDragOverInfo({ id: t.id, position: pos });
+                          }
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                            setDragOverInfo((prev) => (prev?.id === t.id ? null : prev));
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceId = draggedTaskId || e.dataTransfer.getData('text/plain');
+                          const pos = dragOverInfo?.id === t.id ? dragOverInfo.position : 'above';
+                          setDraggedTaskId(null);
+                          setDragOverInfo(null);
+                          if (sourceId && sourceId !== t.id) {
+                            handleReorderProjectTask(sourceId, t.id, pos);
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggedTaskId(null);
+                          setDragOverInfo(null);
+                        }}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          handleToggleTaskCheckbox(t.id, idx, e.shiftKey);
+                        }}
+                        className={`flex items-center justify-between gap-2.5 px-3 py-2 text-[13px] cursor-pointer select-none transition-colors ${dropIndicatorClass} ${
+                          isDragging
+                            ? 'opacity-45 bg-blue-50 dark:bg-blue-950/40'
+                            : checked
+                              ? 'bg-blue-50/70 dark:bg-blue-950/30 text-slate-900 dark:text-slate-100'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            title="Drag up or down to reorder"
+                            className="text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 cursor-grab active:cursor-grabbing shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            readOnly
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === ' ' || e.key === 'Enter') {
+                                e.preventDefault();
+                                handleToggleTaskCheckbox(t.id, idx, e.shiftKey);
+                              }
+                            }}
+                            className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500 shrink-0 pointer-events-none"
+                          />
+                          <span className="truncate font-medium">{t.title}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          {getResolvedTimeSpent(t.id) && (
+                            <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                              {getResolvedTimeSpent(t.id)}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[11.5px] font-mono tabular-nums whitespace-nowrap ${
+                              rank === 2
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : rank === 1
+                                  ? 'text-amber-600 dark:text-amber-400'
+                                  : 'text-slate-400 dark:text-slate-500'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="px-3.5 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70 flex items-center justify-between gap-2 text-[11.5px] text-slate-400 dark:text-slate-500">
+                <span>Drag tasks up/down to reorder · Shift+click to select a range</span>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomFilterPanel(false)}
+                  className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs transition-colors"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Additional Time Distribution, Footer Author & Optional Custom Notes */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className={`md:col-span-3 ${!sheetDesign.showTimeSpent ? 'opacity-55' : ''}`}>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label
+                htmlFor="change-sheet-additional-time"
+                className="text-[12.5px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                Additional Time (min)
+              </label>
+              {!sheetDesign.showTimeSpent ? (
+                <span className="text-[11px] text-slate-400 dark:text-slate-500">Hidden on sheet</span>
+              ) : additionalMinutes > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setAdditionalMinutesInput('0')}
+                  className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Reset to 0
+                </button>
+              ) : null}
+            </div>
+            <div className="relative flex items-center">
+              <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+              <input
+                id="change-sheet-additional-time"
+                type="number"
+                min={0}
+                max={100000}
+                step={5}
+                value={additionalMinutesInput}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '') {
+                    setAdditionalMinutesInput('');
+                    return;
+                  }
+                  const num = Number(val);
+                  if (Number.isFinite(num) && num >= 0) {
+                    setAdditionalMinutesInput(val);
+                  }
+                }}
+                onBlur={() => {
+                  if (additionalMinutesInput.trim() === '') {
+                    setAdditionalMinutesInput('0');
+                  }
+                }}
+                placeholder="0"
+                className="w-full h-9 pl-8 pr-11 text-sm font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+              />
+              <span className="absolute right-3 text-xs font-mono text-slate-400 dark:text-slate-500 pointer-events-none">
+                min
+              </span>
+            </div>
+            {additionalMinutes > 0 && selectedTasks.length > 0 && (
+              <p className="mt-1 text-[11px] text-blue-600 dark:text-blue-400 tabular-nums">
+                {selectedTrackedSecondsTotal > 0
+                  ? `+${additionalMinutes}m distributed by spent-time ratio (${selectedTasks.length} ${selectedTasks.length === 1 ? 'task' : 'tasks'})`
+                  : `+${additionalMinutes}m distributed equally (${selectedTasks.length} ${selectedTasks.length === 1 ? 'task' : 'tasks'})`}
+              </p>
             )}
           </div>
-        </div>
 
-        {/* Footer Author & Optional Custom Notes */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className={!sheetDesign.showFooter || !sheetDesign.showPreparedBy ? 'opacity-55' : ''}>
+          <div
+            className={`md:col-span-3 ${
+              !sheetDesign.showFooter || !sheetDesign.showPreparedBy ? 'opacity-55' : ''
+            }`}
+          >
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label
                 htmlFor="change-sheet-prepared-by"
@@ -906,7 +1462,7 @@ export function BeforeAfterChangeSheetView({
             />
           </div>
 
-          <div className={`md:col-span-2 ${!sheetDesign.showNotes ? 'opacity-55' : ''}`}>
+          <div className={`md:col-span-6 ${!sheetDesign.showNotes ? 'opacity-55' : ''}`}>
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label
                 htmlFor="change-sheet-notes"
@@ -969,7 +1525,9 @@ export function BeforeAfterChangeSheetView({
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              {orientation === 'landscape' ? 'A4 Landscape (Side-by-Side)' : 'A4 Portrait (Stacked)'}
+              {orientation === 'landscape'
+                ? 'A4 Landscape · 297 × 210 mm'
+                : 'A4 Portrait · 210 × 297 mm'}
             </span>
             {selectedTasks.length > 0 && (
               <>
@@ -990,9 +1548,15 @@ export function BeforeAfterChangeSheetView({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {sheetDesign.showTimeSpent && selectedTrackedSecondsTotal > 0 && (
+            {sheetDesign.showTimeSpent && selectedFinalSecondsTotal > 0 && (
               <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                Tracked total: {formatTaskLoggedTime(selectedTrackedSecondsTotal)}
+                {timeAllocationByTask.distributedMinutes > 0
+                  ? `Total: ${formatTaskLoggedTime(selectedFinalSecondsTotal)} (${
+                      selectedTrackedSecondsTotal > 0
+                        ? formatTaskLoggedTime(selectedTrackedSecondsTotal)
+                        : '0m'
+                    } + ${formatTaskLoggedTime(timeAllocationByTask.distributedMinutes * 60)})`
+                  : `Tracked total: ${formatTaskLoggedTime(selectedTrackedSecondsTotal)}`}
               </span>
             )}
             <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
@@ -1014,16 +1578,31 @@ export function BeforeAfterChangeSheetView({
         </div>
 
         {selectedTasks.length === 0 || !activeProject ? (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-16 px-6 text-center space-y-2">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-16 px-6 text-center space-y-3">
             <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              Check one or more To-Dos above to preview the Before &amp; After Change Sheet.
+              No To-Dos selected for the Before &amp; After Change Sheet.
             </p>
             <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
-              Tip: Hold Shift while clicking a second checkbox to select a full range of tasks at once.
+              Open Custom Filter to choose tasks from the checkbox list (Shift+click to select a range).
             </p>
+            {!showCustomFilterPanel && projectTasks.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomFilterPanel(true)}
+                  className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                  <span>Open Custom Filter</span>
+                </button>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/80 dark:bg-[#0B0E15] p-3 sm:p-6 overflow-x-auto space-y-6">
+          <div
+            ref={previewStageRef}
+            className="rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/80 dark:bg-[#0B0E15] p-3 sm:p-6 overflow-hidden space-y-6"
+          >
             {selectedTasks.map((sheetTask, idx) => {
               const pair = imageMap[sheetTask.id];
               const beforeDataUrl = pair?.before ?? null;
@@ -1032,56 +1611,66 @@ export function BeforeAfterChangeSheetView({
               const autoTimeLabel = getAutoTimeLabel(sheetTask.id);
               const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
               const resolvedTimeSpent = getResolvedTimeSpent(sheetTask.id);
+              const taskAlloc = timeAllocationByTask.map.get(sheetTask.id);
 
               return (
                 <div key={sheetTask.id} className="space-y-2">
                   {/* Per-sheet quick capture & time bar */}
                   <div
-                    className={`mx-auto flex flex-wrap items-center justify-between gap-2 ${
-                      orientation === 'portrait' ? 'max-w-[780px]' : 'max-w-[1120px]'
-                    }`}
+                    className="mx-auto flex flex-wrap items-center justify-between gap-2"
+                    style={{ maxWidth: `${scaledSheetWidthPx}px` }}
                   >
                     <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                       Page {idx + 1} of {totalPages} · {sheetTask.title}
                     </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {sheetDesign.showTimeSpent && (
-                        <div className="relative flex items-center">
-                          <Clock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
-                          <input
-                            type="text"
-                            maxLength={60}
-                            value={customTimeValue}
-                            onChange={(e) =>
-                              handleUpdateTaskCustomTime(sheetTask.id, e.target.value)
-                            }
-                            aria-label={`Time spent for ${sheetTask.title}`}
-                            title={
-                              autoTimeLabel
-                                ? `Auto-tracked: ${autoTimeLabel}. Type to override on this sheet.`
-                                : 'Enter time spent to complete this task (e.g., 1h 30m)'
-                            }
-                            placeholder={
-                              autoTimeLabel ? `Auto: ${autoTimeLabel}` : 'Time (e.g. 1h 30m)'
-                            }
-                            className={`h-7 pl-6 ${
-                              customTimeValue ? 'pr-6' : 'pr-2'
-                            } w-36 sm:w-40 text-[12px] font-mono tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500`}
-                          />
-                          {customTimeValue && (
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateTaskCustomTime(sheetTask.id, '')}
+                        <div className="flex items-center gap-1.5">
+                          <div className="relative flex items-center">
+                            <Clock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={customTimeValue}
+                              onChange={(e) =>
+                                handleUpdateTaskCustomTime(sheetTask.id, e.target.value)
+                              }
+                              aria-label={`Time spent for ${sheetTask.title}`}
                               title={
                                 autoTimeLabel
-                                  ? `Reset to tracked time (${autoTimeLabel})`
-                                  : 'Clear custom time'
+                                  ? `Base tracked: ${autoTimeLabel}. Type to override base time on this sheet.`
+                                  : 'Enter base time spent to complete this task (e.g., 1h 30m)'
                               }
-                              aria-label="Reset custom time"
-                              className="absolute right-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              placeholder={
+                                autoTimeLabel ? `Auto: ${autoTimeLabel}` : 'Time (e.g. 1h 30m)'
+                              }
+                              className={`h-7 pl-6 ${
+                                customTimeValue ? 'pr-6' : 'pr-2'
+                              } w-36 sm:w-40 text-[12px] font-mono tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500`}
+                            />
+                            {customTimeValue && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateTaskCustomTime(sheetTask.id, '')}
+                                title={
+                                  autoTimeLabel
+                                    ? `Reset to tracked time (${autoTimeLabel})`
+                                    : 'Clear custom time'
+                                }
+                                aria-label="Reset custom time"
+                                className="absolute right-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          {taskAlloc && taskAlloc.extraMinutes > 0 && (
+                            <span
+                              title={`+${taskAlloc.extraMinutes}m added from ${additionalMinutes}m additional time (${taskAlloc.ratioPct}% share)`}
+                              className="text-[11.5px] font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap"
                             >
-                              <X className="w-3 h-3" />
-                            </button>
+                              +{formatTaskLoggedTime(taskAlloc.extraMinutes * 60)} ({taskAlloc.ratioPct}%)
+                            </span>
                           )}
                         </div>
                       )}
@@ -1112,8 +1701,21 @@ export function BeforeAfterChangeSheetView({
                     </div>
                   </div>
 
-                  {/* White A4 Sheet Container */}
+                  {/* True 1:1 A4 Sheet Container (scaled to fit viewport, identical to exported PDF) */}
                   {(() => {
+                    const hasBeforeCapture = Boolean(sheetTask.beforeImagePath || beforeDataUrl);
+                    const hasAfterCapture = Boolean(sheetTask.afterImagePath || afterDataUrl);
+                    const isSingleShotMode =
+                      (hasBeforeCapture && !hasAfterCapture && sheetDesign.showBeforeFrame) ||
+                      (!hasBeforeCapture && hasAfterCapture && sheetDesign.showAfterFrame);
+                    const renderBeforeFrame = isSingleShotMode
+                      ? hasBeforeCapture
+                      : sheetDesign.showBeforeFrame;
+                    const renderAfterFrame = isSingleShotMode
+                      ? hasAfterCapture
+                      : sheetDesign.showAfterFrame;
+                    const pageFrameCount = (renderBeforeFrame ? 1 : 0) + (renderAfterFrame ? 1 : 0);
+
                     const showLeftHeader =
                       sheetDesign.showKicker ||
                       sheetDesign.showTaskTitle ||
@@ -1121,8 +1723,12 @@ export function BeforeAfterChangeSheetView({
                       sheetDesign.showProjectName ||
                       sheetDesign.showTimeSpent;
                     const showHeader = showLeftHeader || sheetDesign.showExportDate;
-                    const showFrameHeader =
-                      sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
+                    const showBeforeFrameHeader = isSingleShotMode
+                      ? sheetDesign.showTimestamps && Boolean(sheetTask.beforeCapturedAt)
+                      : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
+                    const showAfterFrameHeader = isSingleShotMode
+                      ? sheetDesign.showTimestamps && Boolean(sheetTask.afterCapturedAt)
+                      : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
 
                     const beforeCaptionTrimmed = (sheetTask.beforeCaption || '').trim();
                     const afterCaptionTrimmed = (sheetTask.afterCaption || '').trim();
@@ -1145,357 +1751,388 @@ export function BeforeAfterChangeSheetView({
                       sheetDesign.showFooter &&
                       (sheetDesign.showPreparedBy || footerRightParts.length > 0);
 
-                    const headerKickerText =
-                      sheetDesign.sheetHeaderLabel.trim() || 'Before & After Change Sheet';
+                    const rawHeaderLabel = sheetDesign.sheetHeaderLabel.trim();
+                    const isDefaultBeforeAfterLabel =
+                      !rawHeaderLabel ||
+                      rawHeaderLabel.toLowerCase() === 'before & after change sheet';
+                    const headerKickerText = isSingleShotMode && isDefaultBeforeAfterLabel
+                      ? 'Task Report'
+                      : rawHeaderLabel || 'Before & After Change Sheet';
                     const beforeLabelText = sheetDesign.beforeLabel.trim() || 'BEFORE CHANGE';
                     const afterLabelText = sheetDesign.afterLabel.trim() || 'AFTER CHANGE';
 
+                    const gridTrackClass =
+                      pageFrameCount === 1
+                        ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
+                        : orientation === 'portrait'
+                          ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)]'
+                          : 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]';
+
                     return (
                       <div
-                        className={`mx-auto bg-white text-slate-900 rounded-lg border border-slate-300 shadow-md flex flex-col justify-between ${
-                          isCompactSheet ? 'p-4 sm:p-5 gap-3' : 'p-6 sm:p-8 gap-5'
-                        } ${orientation === 'portrait' ? 'max-w-[780px]' : 'max-w-[1120px]'}`}
+                        className="mx-auto rounded-lg border border-slate-300 shadow-md overflow-hidden bg-white"
+                        style={{
+                          width: `${scaledSheetWidthPx}px`,
+                          height: `${scaledSheetHeightPx}px`,
+                        }}
                       >
-                        {/* Print Header */}
-                        {showHeader && (
-                          <div
-                            className={`flex flex-col sm:flex-row sm:items-start justify-between gap-4 ${
-                              sheetDesign.showHeaderDivider
-                                ? isCompactSheet
-                                  ? 'pb-2.5 border-b-2'
-                                  : 'pb-4 border-b-2'
-                                : 'pb-1'
-                            }`}
-                            style={
-                              sheetDesign.showHeaderDivider
-                                ? { borderBottomColor: activeTheme.headerRuleColor }
-                                : undefined
-                            }
-                          >
-                            <div className="min-w-0">
-                              {sheetDesign.showKicker && (
-                                <div
-                                  className="text-[11px] font-bold uppercase tracking-[0.12em]"
-                                  style={{ color: activeTheme.kickerColor }}
-                                >
-                                  {headerKickerText}
-                                  {sheetDesign.showItemCounter && totalPages > 1
-                                    ? ` · Item ${idx + 1} of ${totalPages}`
-                                    : ''}
-                                </div>
-                              )}
-                              {sheetDesign.showTaskTitle && (
-                                <h3
-                                  className={`${sheetDesign.showKicker ? 'mt-1' : ''} ${
-                                    isCompactSheet ? 'text-lg' : 'text-xl'
-                                  } font-bold text-slate-950 leading-snug break-words`}
-                                >
-                                  {sheetTask.title}
-                                </h3>
-                              )}
-                              {(sheetDesign.showClientName ||
-                                sheetDesign.showProjectName ||
-                                sheetDesign.showTimeSpent) && (
-                                <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-slate-600">
-                                  {sheetDesign.showClientName && (
-                                    <span>
-                                      <strong className="text-slate-900 font-semibold">
-                                        Client:
-                                      </strong>{' '}
-                                      {activeClientName}
-                                    </span>
-                                  )}
-                                  {sheetDesign.showProjectName && (
-                                    <span>
-                                      <strong className="text-slate-900 font-semibold">
-                                        Project:
-                                      </strong>{' '}
-                                      {activeProject.name}
-                                    </span>
-                                  )}
-                                  {sheetDesign.showTimeSpent && (
-                                    <span className="tabular-nums">
-                                      <strong className="text-slate-900 font-semibold">
-                                        Time Spent:
-                                      </strong>{' '}
-                                      {resolvedTimeSpent || '—'}
-                                    </span>
-                                  )}
+                        <div
+                          className={`bg-white text-slate-900 flex flex-col overflow-hidden origin-top-left ${
+                            isCompactSheet ? 'px-[20px] py-[16px]' : 'px-[30px] py-[24px]'
+                          }`}
+                          style={{
+                            width: `${a4SheetWidthPx}px`,
+                            height: `${a4SheetHeightPx}px`,
+                            transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                          }}
+                        >
+                          {/* Print Header */}
+                          {showHeader && (
+                            <div
+                              className={`flex items-start justify-between gap-[16px] shrink-0 ${
+                                sheetDesign.showHeaderDivider
+                                  ? isCompactSheet
+                                    ? 'pb-[6px] border-b-2'
+                                    : 'pb-[8px] border-b-2'
+                                  : isCompactSheet
+                                    ? 'pb-[3px]'
+                                    : 'pb-[4px]'
+                              }`}
+                              style={
+                                sheetDesign.showHeaderDivider
+                                  ? { borderBottomColor: activeTheme.headerRuleColor }
+                                  : undefined
+                              }
+                            >
+                              <div className="min-w-0 flex-1">
+                                {sheetDesign.showKicker && (
+                                  <div
+                                    className="text-[10px] font-bold uppercase tracking-[0.12em] mb-[2px]"
+                                    style={{ color: activeTheme.kickerColor }}
+                                  >
+                                    {headerKickerText}
+                                    {sheetDesign.showItemCounter && totalPages > 1
+                                      ? ` · Item ${idx + 1} of ${totalPages}`
+                                      : ''}
+                                  </div>
+                                )}
+                                {sheetDesign.showTaskTitle && (
+                                  <h3
+                                    className={`${
+                                      isCompactSheet ? 'text-[16px]' : 'text-[19px]'
+                                    } font-bold text-slate-950 leading-[1.25] break-words`}
+                                  >
+                                    {sheetTask.title}
+                                  </h3>
+                                )}
+                                {(sheetDesign.showClientName ||
+                                  sheetDesign.showProjectName ||
+                                  sheetDesign.showTimeSpent) && (
+                                  <div
+                                    className={`${
+                                      isCompactSheet ? 'mt-[3px]' : 'mt-[4px]'
+                                    } flex flex-wrap items-center gap-x-[14px] gap-y-[4px] text-[12px] text-slate-600`}
+                                  >
+                                    {sheetDesign.showClientName && (
+                                      <span>
+                                        <strong className="text-slate-900 font-semibold">
+                                          Client:
+                                        </strong>{' '}
+                                        {activeClientName}
+                                      </span>
+                                    )}
+                                    {sheetDesign.showProjectName && (
+                                      <span>
+                                        <strong className="text-slate-900 font-semibold">
+                                          Project:
+                                        </strong>{' '}
+                                        {activeProject.name}
+                                      </span>
+                                    )}
+                                    {sheetDesign.showTimeSpent && (
+                                      <span className="tabular-nums">
+                                        <strong className="text-slate-900 font-semibold">
+                                          Time Spent:
+                                        </strong>{' '}
+                                        {resolvedTimeSpent || '—'}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                              {sheetDesign.showExportDate && (
+                                <div className="text-right shrink-0">
+                                  <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                                    Export Date
+                                  </div>
+                                  <div className="mt-[2px] text-[13px] font-semibold text-slate-900 tabular-nums">
+                                    {exportDateLabel}
+                                  </div>
                                 </div>
                               )}
                             </div>
-                            {sheetDesign.showExportDate && (
-                              <div className="sm:text-right shrink-0">
-                                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500">
-                                  Export Date
+                          )}
+
+                          {/* Comparison Grid (or Full-Sheet Single Screenshot) */}
+                          <div
+                            className={`flex-[1_1_0%] min-h-0 grid items-stretch ${
+                              isCompactSheet ? 'mt-[7px] gap-[8px]' : 'mt-[10px] gap-[12px]'
+                            } ${gridTrackClass}`}
+                          >
+                            {/* BEFORE CHANGE Frame (or Single Full-Sheet Screenshot) */}
+                            {renderBeforeFrame && (
+                              <div
+                                className={`min-w-0 min-h-0 h-full overflow-hidden bg-white flex flex-col ${
+                                  sheetDesign.showFrameBorders
+                                    ? 'rounded-[7px] border border-slate-300'
+                                    : 'rounded-[4px]'
+                                }`}
+                              >
+                                {showBeforeFrameHeader && (
+                                  <div
+                                    className={`flex items-center justify-between gap-[10px] border-b border-slate-200 shrink-0 ${
+                                      sheetDesign.showFrameBorders
+                                        ? isCompactSheet
+                                          ? 'px-[10px] py-[4px] bg-slate-50'
+                                          : 'px-[12px] py-[6px] bg-slate-50'
+                                        : isCompactSheet
+                                          ? 'px-0 py-[4px] bg-transparent'
+                                          : 'px-0 py-[6px] bg-transparent'
+                                    }`}
+                                  >
+                                    {!isSingleShotMode && sheetDesign.showFrameLabels ? (
+                                      <span
+                                        className="px-[8px] py-[2px] rounded-[4px] text-[10.5px] font-bold tracking-[0.08em] uppercase"
+                                        style={{
+                                          backgroundColor: activeTheme.beforeBadgeBg,
+                                          color: activeTheme.beforeBadgeText,
+                                        }}
+                                      >
+                                        {beforeLabelText}
+                                      </span>
+                                    ) : (
+                                      <span />
+                                    )}
+                                    {sheetDesign.showTimestamps && (
+                                      <span className="text-[11px] tabular-nums text-slate-600">
+                                        {sheetTask.beforeCapturedAt
+                                          ? formatCaptureTimestamp(sheetTask.beforeCapturedAt)
+                                          : 'Timestamp not recorded'}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                <div
+                                  className={`flex-[1_1_0%] min-w-0 min-h-0 w-full flex items-center justify-center overflow-hidden ${
+                                    sheetDesign.showFrameBorders ? 'bg-slate-50' : 'bg-white'
+                                  } ${isCompactSheet ? 'p-[4px]' : 'p-[6px]'}`}
+                                >
+                                  {loadingImages && sheetTask.beforeImagePath && !beforeDataUrl ? (
+                                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                      <span>Loading capture...</span>
+                                    </div>
+                                  ) : beforeDataUrl ? (
+                                    <img
+                                      src={beforeDataUrl}
+                                      alt={
+                                        isSingleShotMode
+                                          ? sheetTask.title
+                                          : `${beforeLabelText} — ${sheetTask.title}`
+                                      }
+                                      referrerPolicy="no-referrer"
+                                      className={`w-full h-full block rounded-[3px] ${
+                                        sheetDesign.imageFit === 'cover'
+                                          ? 'object-cover object-center'
+                                          : 'object-contain object-center'
+                                      }`}
+                                    />
+                                  ) : (
+                                    <div className="text-center space-y-2 py-6">
+                                      <ImageOff className="w-6 h-6 mx-auto text-slate-400" />
+                                      <p className="text-[12.5px] text-slate-500">
+                                        No Before Change capture attached yet
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCaptureTarget({ task: sheetTask, slot: 'before' })
+                                        }
+                                        className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                                      >
+                                        <Camera className="w-3 h-3" />
+                                        <span>Capture Before</span>
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
-                                <div className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums">
-                                  {exportDateLabel}
+                                {showBeforeCaption && (
+                                  <div
+                                    className={`border-t border-slate-200 bg-white text-[12px] leading-[1.4] text-slate-900 shrink-0 ${
+                                      isCompactSheet
+                                        ? 'px-[10px] py-[5px] min-h-[28px]'
+                                        : 'px-[12px] py-[8px] min-h-[36px]'
+                                    }`}
+                                  >
+                                    {beforeCaptionTrimmed ? (
+                                      beforeCaptionTrimmed
+                                    ) : (
+                                      <span className="text-slate-400 italic">
+                                        No caption provided.
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* AFTER CHANGE Frame (or Single Full-Sheet Screenshot) */}
+                            {renderAfterFrame && (
+                              <div
+                                className={`min-w-0 min-h-0 h-full overflow-hidden bg-white flex flex-col ${
+                                  sheetDesign.showFrameBorders
+                                    ? 'rounded-[7px] border border-slate-300'
+                                    : 'rounded-[4px]'
+                                }`}
+                              >
+                                {showAfterFrameHeader && (
+                                  <div
+                                    className={`flex items-center justify-between gap-[10px] border-b border-slate-200 shrink-0 ${
+                                      sheetDesign.showFrameBorders
+                                        ? isCompactSheet
+                                          ? 'px-[10px] py-[4px] bg-slate-50'
+                                          : 'px-[12px] py-[6px] bg-slate-50'
+                                        : isCompactSheet
+                                          ? 'px-0 py-[4px] bg-transparent'
+                                          : 'px-0 py-[6px] bg-transparent'
+                                    }`}
+                                  >
+                                    {!isSingleShotMode && sheetDesign.showFrameLabels ? (
+                                      <span
+                                        className="px-[8px] py-[2px] rounded-[4px] text-[10.5px] font-bold tracking-[0.08em] uppercase"
+                                        style={{
+                                          backgroundColor: activeTheme.afterBadgeBg,
+                                          color: activeTheme.afterBadgeText,
+                                        }}
+                                      >
+                                        {afterLabelText}
+                                      </span>
+                                    ) : (
+                                      <span />
+                                    )}
+                                    {sheetDesign.showTimestamps && (
+                                      <span className="text-[11px] tabular-nums text-slate-600">
+                                        {sheetTask.afterCapturedAt
+                                          ? formatCaptureTimestamp(sheetTask.afterCapturedAt)
+                                          : 'Timestamp not recorded'}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                <div
+                                  className={`flex-[1_1_0%] min-w-0 min-h-0 w-full flex items-center justify-center overflow-hidden ${
+                                    sheetDesign.showFrameBorders ? 'bg-slate-50' : 'bg-white'
+                                  } ${isCompactSheet ? 'p-[4px]' : 'p-[6px]'}`}
+                                >
+                                  {loadingImages && sheetTask.afterImagePath && !afterDataUrl ? (
+                                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                      <span>Loading capture...</span>
+                                    </div>
+                                  ) : afterDataUrl ? (
+                                    <img
+                                      src={afterDataUrl}
+                                      alt={
+                                        isSingleShotMode
+                                          ? sheetTask.title
+                                          : `${afterLabelText} — ${sheetTask.title}`
+                                      }
+                                      referrerPolicy="no-referrer"
+                                      className={`w-full h-full block rounded-[3px] ${
+                                        sheetDesign.imageFit === 'cover'
+                                          ? 'object-cover object-center'
+                                          : 'object-contain object-center'
+                                      }`}
+                                    />
+                                  ) : (
+                                    <div className="text-center space-y-2 py-6">
+                                      <ImageOff className="w-6 h-6 mx-auto text-slate-400" />
+                                      <p className="text-[12.5px] text-slate-500">
+                                        No After Change capture attached yet
+                                      </p>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCaptureTarget({ task: sheetTask, slot: 'after' })
+                                        }
+                                        className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                                      >
+                                        <Camera className="w-3 h-3" />
+                                        <span>Capture After</span>
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
+                                {showAfterCaption && (
+                                  <div
+                                    className={`border-t border-slate-200 bg-white text-[12px] leading-[1.4] text-slate-900 shrink-0 ${
+                                      isCompactSheet
+                                        ? 'px-[10px] py-[5px] min-h-[28px]'
+                                        : 'px-[12px] py-[8px] min-h-[36px]'
+                                    }`}
+                                  >
+                                    {afterCaptionTrimmed ? (
+                                      afterCaptionTrimmed
+                                    ) : (
+                                      <span className="text-slate-400 italic">
+                                        No caption provided.
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
-                        )}
 
-                        {/* Comparison Grid */}
-                        <div
-                          className={`grid ${isCompactSheet ? 'gap-3' : 'gap-5'} ${
-                            visibleFrameCount === 1 || orientation === 'portrait'
-                              ? 'grid-cols-1'
-                              : 'grid-cols-1 md:grid-cols-2'
-                          }`}
-                        >
-                          {/* BEFORE CHANGE Frame */}
-                          {sheetDesign.showBeforeFrame && (
+                          {/* Optional Revision Notes */}
+                          {sheetDesign.showNotes && customNotes.trim() && (
                             <div
-                              className={`overflow-hidden bg-white flex flex-col ${
-                                sheetDesign.showFrameBorders
-                                  ? 'rounded-lg border border-slate-300'
-                                  : 'rounded-sm'
+                              className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
+                                isCompactSheet
+                                  ? 'mt-[7px] px-[10px] py-[6px]'
+                                  : 'mt-[10px] px-[12px] py-[8px]'
                               }`}
                             >
-                              {showFrameHeader && (
-                                <div
-                                  className={`flex items-center justify-between gap-2 border-b border-slate-200 ${
-                                    sheetDesign.showFrameBorders
-                                      ? isCompactSheet
-                                        ? 'px-3 py-1.5 bg-slate-50'
-                                        : 'px-3.5 py-2.5 bg-slate-50'
-                                      : 'px-0 py-1.5 bg-transparent'
-                                  }`}
-                                >
-                                  {sheetDesign.showFrameLabels ? (
-                                    <span
-                                      className="px-2 py-0.5 rounded text-[11px] font-bold tracking-wider uppercase"
-                                      style={{
-                                        backgroundColor: activeTheme.beforeBadgeBg,
-                                        color: activeTheme.beforeBadgeText,
-                                      }}
-                                    >
-                                      {beforeLabelText}
-                                    </span>
-                                  ) : (
-                                    <span />
-                                  )}
-                                  {sheetDesign.showTimestamps && (
-                                    <span className="text-[11.5px] font-mono tabular-nums text-slate-600">
-                                      {sheetTask.beforeCapturedAt
-                                        ? formatCaptureTimestamp(sheetTask.beforeCapturedAt)
-                                        : 'Not captured'}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              <div
-                                className={`flex items-center justify-center flex-1 overflow-hidden ${
-                                  sheetDesign.showFrameBorders ? 'bg-slate-100' : 'bg-white'
-                                } ${
-                                  isCompactSheet
-                                    ? 'p-1.5 min-h-[240px] sm:min-h-[300px]'
-                                    : 'p-3 min-h-[240px] sm:min-h-[300px]'
-                                }`}
-                              >
-                                {loadingImages && sheetTask.beforeImagePath && !beforeDataUrl ? (
-                                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                    <span>Loading capture...</span>
-                                  </div>
-                                ) : beforeDataUrl ? (
-                                  <img
-                                    src={beforeDataUrl}
-                                    alt={`${beforeLabelText} — ${sheetTask.title}`}
-                                    referrerPolicy="no-referrer"
-                                    className={
-                                      sheetDesign.imageFit === 'cover'
-                                        ? 'w-full h-[320px] sm:h-[360px] object-cover rounded-xs'
-                                        : `max-w-full max-h-[360px] object-contain rounded-xs ${
-                                            sheetDesign.showFrameBorders ? 'shadow-xs' : ''
-                                          }`
-                                    }
-                                  />
-                                ) : (
-                                  <div className="text-center space-y-2 py-6">
-                                    <ImageOff className="w-6 h-6 mx-auto text-slate-400" />
-                                    <p className="text-[12.5px] text-slate-500">
-                                      No Before Change capture attached yet
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setCaptureTarget({ task: sheetTask, slot: 'before' })
-                                      }
-                                      className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
-                                    >
-                                      <Camera className="w-3 h-3" />
-                                      <span>Capture Before</span>
-                                    </button>
-                                  </div>
-                                )}
+                              <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
+                                Revision Notes
                               </div>
-                              {showBeforeCaption && (
-                                <div
-                                  className={`border-t border-slate-200 bg-white text-[13px] text-slate-900 ${
-                                    isCompactSheet
-                                      ? 'px-3 py-1.5 min-h-[34px]'
-                                      : 'px-3.5 py-2.5 min-h-[44px]'
-                                  }`}
-                                >
-                                  {beforeCaptionTrimmed ? (
-                                    beforeCaptionTrimmed
-                                  ) : (
-                                    <span className="text-slate-400 italic">
-                                      No caption provided.
-                                    </span>
-                                  )}
-                                </div>
-                              )}
+                              <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap leading-[1.45]">
+                                {customNotes.trim()}
+                              </p>
                             </div>
                           )}
 
-                          {/* AFTER CHANGE Frame */}
-                          {sheetDesign.showAfterFrame && (
+                          {/* Print Footer */}
+                          {showFooterRow && (
                             <div
-                              className={`overflow-hidden bg-white flex flex-col ${
-                                sheetDesign.showFrameBorders
-                                  ? 'rounded-lg border border-slate-300'
-                                  : 'rounded-sm'
-                              }`}
+                              className={`${
+                                isCompactSheet ? 'mt-[7px] pt-[5px]' : 'mt-[10px] pt-[7px]'
+                              } border-t border-slate-300 flex items-center justify-between gap-2 text-[11.5px] text-slate-600 shrink-0`}
                             >
-                              {showFrameHeader && (
-                                <div
-                                  className={`flex items-center justify-between gap-2 border-b border-slate-200 ${
-                                    sheetDesign.showFrameBorders
-                                      ? isCompactSheet
-                                        ? 'px-3 py-1.5 bg-slate-50'
-                                        : 'px-3.5 py-2.5 bg-slate-50'
-                                      : 'px-0 py-1.5 bg-transparent'
-                                  }`}
-                                >
-                                  {sheetDesign.showFrameLabels ? (
-                                    <span
-                                      className="px-2 py-0.5 rounded text-[11px] font-bold tracking-wider uppercase"
-                                      style={{
-                                        backgroundColor: activeTheme.afterBadgeBg,
-                                        color: activeTheme.afterBadgeText,
-                                      }}
-                                    >
-                                      {afterLabelText}
-                                    </span>
-                                  ) : (
-                                    <span />
-                                  )}
-                                  {sheetDesign.showTimestamps && (
-                                    <span className="text-[11.5px] font-mono tabular-nums text-slate-600">
-                                      {sheetTask.afterCapturedAt
-                                        ? formatCaptureTimestamp(sheetTask.afterCapturedAt)
-                                        : 'Not captured'}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-                              <div
-                                className={`flex items-center justify-center flex-1 overflow-hidden ${
-                                  sheetDesign.showFrameBorders ? 'bg-slate-100' : 'bg-white'
-                                } ${
-                                  isCompactSheet
-                                    ? 'p-1.5 min-h-[240px] sm:min-h-[300px]'
-                                    : 'p-3 min-h-[240px] sm:min-h-[300px]'
-                                }`}
-                              >
-                                {loadingImages && sheetTask.afterImagePath && !afterDataUrl ? (
-                                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                    <span>Loading capture...</span>
-                                  </div>
-                                ) : afterDataUrl ? (
-                                  <img
-                                    src={afterDataUrl}
-                                    alt={`${afterLabelText} — ${sheetTask.title}`}
-                                    referrerPolicy="no-referrer"
-                                    className={
-                                      sheetDesign.imageFit === 'cover'
-                                        ? 'w-full h-[320px] sm:h-[360px] object-cover rounded-xs'
-                                        : `max-w-full max-h-[360px] object-contain rounded-xs ${
-                                            sheetDesign.showFrameBorders ? 'shadow-xs' : ''
-                                          }`
-                                    }
-                                  />
-                                ) : (
-                                  <div className="text-center space-y-2 py-6">
-                                    <ImageOff className="w-6 h-6 mx-auto text-slate-400" />
-                                    <p className="text-[12.5px] text-slate-500">
-                                      No After Change capture attached yet
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setCaptureTarget({ task: sheetTask, slot: 'after' })
-                                      }
-                                      className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
-                                    >
-                                      <Camera className="w-3 h-3" />
-                                      <span>Capture After</span>
-                                    </button>
-                                  </div>
+                              <div>
+                                {sheetDesign.showPreparedBy && (
+                                  <>
+                                    Prepared by{' '}
+                                    <strong className="text-slate-900 font-semibold">
+                                      {preparedBy.trim() || 'Riyadh'}
+                                    </strong>
+                                  </>
                                 )}
                               </div>
-                              {showAfterCaption && (
-                                <div
-                                  className={`border-t border-slate-200 bg-white text-[13px] text-slate-900 ${
-                                    isCompactSheet
-                                      ? 'px-3 py-1.5 min-h-[34px]'
-                                      : 'px-3.5 py-2.5 min-h-[44px]'
-                                  }`}
-                                >
-                                  {afterCaptionTrimmed ? (
-                                    afterCaptionTrimmed
-                                  ) : (
-                                    <span className="text-slate-400 italic">
-                                      No caption provided.
-                                    </span>
-                                  )}
-                                </div>
-                              )}
+                              <div className="tabular-nums">{footerRightParts.join(' · ')}</div>
                             </div>
                           )}
                         </div>
-
-                        {/* Optional Revision Notes */}
-                        {sheetDesign.showNotes && customNotes.trim() && (
-                          <div
-                            className={`rounded-md border border-slate-200 bg-slate-50 ${
-                              isCompactSheet ? 'px-3 py-2' : 'px-3.5 py-2.5'
-                            }`}
-                          >
-                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                              Revision Notes
-                            </div>
-                            <p className="text-[12.5px] text-slate-800 whitespace-pre-wrap leading-relaxed">
-                              {customNotes.trim()}
-                            </p>
-                          </div>
-                        )}
-
-                        {/* Print Footer */}
-                        {showFooterRow && (
-                          <div
-                            className={`${
-                              isCompactSheet ? 'pt-2' : 'pt-3'
-                            } border-t border-slate-300 flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-600`}
-                          >
-                            <div>
-                              {sheetDesign.showPreparedBy && (
-                                <>
-                                  Prepared by{' '}
-                                  <strong className="text-slate-900 font-semibold">
-                                    {preparedBy.trim() || 'Riyadh'}
-                                  </strong>
-                                </>
-                              )}
-                            </div>
-                            <div className="tabular-nums">{footerRightParts.join(' · ')}</div>
-                          </div>
-                        )}
                       </div>
                     );
                   })()}
