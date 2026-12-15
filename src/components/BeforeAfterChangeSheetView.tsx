@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Clock,
   FileDown,
+  FileText,
   Filter,
   FolderOpen,
   GripVertical,
@@ -786,6 +787,21 @@ export function BeforeAfterChangeSheetView({
   const scaledSheetWidthPx = Math.round(a4SheetWidthPx * previewScale);
   const scaledSheetHeightPx = Math.round(a4SheetHeightPx * previewScale);
 
+  const tasksPerSheet = sheetDesign.tasksPerSheet === 2 ? 2 : 1;
+  const taskPages = useMemo(() => {
+    const pages: Array<Array<{ task: Task; globalIdx: number }>> = [];
+    for (let i = 0; i < selectedTasks.length; i += tasksPerSheet) {
+      pages.push(
+        selectedTasks.slice(i, i + tasksPerSheet).map((task, offset) => ({
+          task,
+          globalIdx: i + offset,
+        }))
+      );
+    }
+    return pages;
+  }, [selectedTasks, tasksPerSheet]);
+  const totalPreviewPages = taskPages.length + (sheetDesign.showCoverSheet ? 1 : 0);
+
   const handleExportPdf = async () => {
     if (selectedTasks.length === 0 || !activeProject) return;
     setExporting(true);
@@ -802,12 +818,17 @@ export function BeforeAfterChangeSheetView({
         .slice(0, 72);
       const dateStr = new Date().toISOString().slice(0, 10);
 
+      const totalTimeUsedStr =
+        selectedFinalSecondsTotal > 0 ? formatTaskLoggedTime(selectedFinalSecondsTotal) : '';
+
       const items = selectedTasks.map((t) => {
         const pair = imageMap[t.id];
         return {
           taskTitle: t.title,
           taskNotes: (t.notes || '').trim(),
           timeSpent: getResolvedTimeSpent(t.id),
+          completedAt: t.completedAt ? formatCaptureTimestamp(t.completedAt) : '',
+          status: t.status,
           beforeImagePath: t.beforeImagePath,
           beforeCaption: t.beforeCaption,
           beforeCapturedAt: formatCaptureTimestamp(t.beforeCapturedAt),
@@ -819,12 +840,18 @@ export function BeforeAfterChangeSheetView({
         };
       });
 
+      const exportedPageCount =
+        Math.ceil(selectedTasks.length / tasksPerSheet) + (sheetDesign.showCoverSheet ? 1 : 0);
+
       const res = await exportBeforeAfterChangeSheetPdf({
         projectName: activeProject.name,
         clientName: activeClientName,
         taskTitle: primaryTask.title,
         taskNotes: (primaryTask.notes || '').trim(),
         timeSpent: getResolvedTimeSpent(primaryTask.id),
+        totalTimeUsed: totalTimeUsedStr,
+        completedAt: primaryTask.completedAt ? formatCaptureTimestamp(primaryTask.completedAt) : '',
+        status: primaryTask.status,
         exportDate: exportDateLabel,
         orientation,
         preparedBy: preparedBy.trim() || 'Riyadh',
@@ -856,8 +883,8 @@ export function BeforeAfterChangeSheetView({
       setExportResult({
         type: 'ok',
         message: res.usedBrowserPrint
-          ? `Opened print preview for ${selectedTasks.length} ${selectedTasks.length === 1 ? 'task' : 'tasks'} — choose "Save as PDF" to export.`
-          : `Change Sheet PDF exported (${selectedTasks.length} ${selectedTasks.length === 1 ? 'page' : 'pages'}).`,
+          ? `Opened print preview (${exportedPageCount} ${exportedPageCount === 1 ? 'page' : 'pages'}) — choose "Save as PDF" to export.`
+          : `Change Sheet PDF exported (${exportedPageCount} ${exportedPageCount === 1 ? 'page' : 'pages'}).`,
         savedPath: res.savedPath,
       });
     } catch (err) {
@@ -1584,7 +1611,9 @@ export function BeforeAfterChangeSheetView({
               <>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
-                  {selectedTasks.length} {selectedTasks.length === 1 ? 'page' : 'pages'}
+                  {totalPreviewPages}{' '}
+                  {totalPreviewPages === 1 ? 'page' : 'pages'}
+                  {sheetDesign.showCoverSheet ? ' (incl. cover)' : ''}
                 </span>
               </>
             )}
@@ -1610,6 +1639,49 @@ export function BeforeAfterChangeSheetView({
                   : `Tracked total: ${formatTaskLoggedTime(selectedTrackedSecondsTotal)}`}
               </span>
             )}
+            <div
+              role="group"
+              aria-label="To-Dos per A4 sheet"
+              className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
+            >
+              {([1, 2] as const).map((count) => {
+                const active = tasksPerSheet === count;
+                return (
+                  <button
+                    key={count}
+                    type="button"
+                    onClick={() =>
+                      handleUpdateSheetDesign({
+                        ...sheetDesign,
+                        tasksPerSheet: count,
+                      })
+                    }
+                    className={`h-6 px-2 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {count} / sheet
+                  </button>
+                );
+              })}
+            </div>
+            <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={sheetDesign.showCoverSheet}
+                onChange={(e) =>
+                  handleUpdateSheetDesign({
+                    ...sheetDesign,
+                    showCoverSheet: e.target.checked,
+                  })
+                }
+                className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500"
+              />
+              <FileText className="w-3.5 h-3.5 text-slate-400" />
+              <span>Include Cover Sheet</span>
+            </label>
             <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -1654,571 +1726,1144 @@ export function BeforeAfterChangeSheetView({
             ref={previewStageRef}
             className="rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/80 dark:bg-[#0B0E15] p-3 sm:p-6 overflow-hidden space-y-6"
           >
-            {selectedTasks.map((sheetTask, idx) => {
-              const pair = imageMap[sheetTask.id];
-              const beforeDataUrl = pair?.before ?? null;
-              const afterDataUrl = pair?.after ?? null;
-              const totalPages = selectedTasks.length;
-              const autoTimeLabel = getAutoTimeLabel(sheetTask.id);
-              const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
-              const resolvedTimeSpent = getResolvedTimeSpent(sheetTask.id);
-              const taskAlloc = timeAllocationByTask.map.get(sheetTask.id);
+            {/* Optional Cover Sheet (Page 1 Summary) */}
+            {sheetDesign.showCoverSheet && (() => {
+              const totalPagesAll = taskPages.length + 1;
+              const completedCount = selectedTasks.filter(
+                (t) => t.status === 'done' || Boolean(t.completedAt)
+              ).length;
+              const totalTimeUsedLabel =
+                selectedFinalSecondsTotal > 0
+                  ? formatTaskLoggedTime(selectedFinalSecondsTotal)
+                  : '—';
+              const maxCoverRows = orientation === 'portrait' ? 24 : 14;
+              const visibleCoverTasks = selectedTasks.slice(0, maxCoverRows);
+              const hiddenCoverCount = Math.max(0, selectedTasks.length - visibleCoverTasks.length);
+              const denseCoverTable =
+                visibleCoverTasks.length > (orientation === 'portrait' ? 14 : 8);
+              const coverTitleText =
+                sheetDesign.coverTitle.trim() || 'Before & After Change Summary';
+              const coverSubtitleText = sheetDesign.coverSubtitle.trim();
+              const coverNotesText = customNotes.trim();
+              const coverFooterRightParts: string[] = [];
+              if (sheetDesign.showFooterProjectDate) {
+                coverFooterRightParts.push(activeProject.name);
+                coverFooterRightParts.push(exportDateLabel);
+              }
+              if (sheetDesign.showPageNumbers && totalPagesAll > 1) {
+                coverFooterRightParts.push(`Page 1 of ${totalPagesAll}`);
+              }
+              const showCoverFooterRow =
+                sheetDesign.showFooter &&
+                (sheetDesign.showPreparedBy || coverFooterRightParts.length > 0);
+              const totalColSpan = 3 + (sheetDesign.showCoverCompletionTime ? 1 : 0);
 
               return (
-                <div key={sheetTask.id} className="space-y-2">
-                  {/* Per-sheet quick capture & time bar */}
+                <div className="space-y-2">
                   <div
                     className="mx-auto flex flex-wrap items-center justify-between gap-2"
                     style={{ maxWidth: `${scaledSheetWidthPx}px` }}
                   >
                     <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      Page {idx + 1} of {totalPages} · {sheetTask.title}
+                      Page 1 of {totalPagesAll} · Cover Sheet ({activeProject.name})
                     </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {sheetDesign.showTimeSpent && (
-                        <div className="flex items-center gap-1.5">
-                          <div className="relative flex items-center">
-                            <Clock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
-                            <input
-                              type="text"
-                              maxLength={60}
-                              value={customTimeValue}
-                              onChange={(e) =>
-                                handleUpdateTaskCustomTime(sheetTask.id, e.target.value)
-                              }
-                              aria-label={`Time spent for ${sheetTask.title}`}
-                              title={
-                                autoTimeLabel
-                                  ? `Base tracked: ${autoTimeLabel}. Type to override base time on this sheet.`
-                                  : 'Enter base time spent to complete this task (e.g., 1h 30m)'
-                              }
-                              placeholder={
-                                autoTimeLabel ? `Auto: ${autoTimeLabel}` : 'Time (e.g. 1h 30m)'
-                              }
-                              className={`h-7 pl-6 ${
-                                customTimeValue ? 'pr-6' : 'pr-2'
-                              } w-36 sm:w-40 text-[12px] font-mono tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500`}
-                            />
-                            {customTimeValue && (
-                              <button
-                                type="button"
-                                onClick={() => handleUpdateTaskCustomTime(sheetTask.id, '')}
-                                title={
-                                  autoTimeLabel
-                                    ? `Reset to tracked time (${autoTimeLabel})`
-                                    : 'Clear custom time'
-                                }
-                                aria-label="Reset custom time"
-                                className="absolute right-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            )}
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomizeSheetPanel(true)}
+                      className="text-[12px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      Customize Cover Fields
+                    </button>
+                  </div>
+
+                  <div
+                    className="mx-auto rounded-lg border border-slate-300 shadow-md overflow-hidden bg-white"
+                    style={{
+                      width: `${scaledSheetWidthPx}px`,
+                      height: `${scaledSheetHeightPx}px`,
+                    }}
+                  >
+                    <div
+                      className={`bg-white text-slate-900 flex flex-col overflow-hidden origin-top-left ${
+                        isCompactSheet ? 'px-[20px] py-[16px]' : 'px-[30px] py-[24px]'
+                      }`}
+                      style={{
+                        width: `${a4SheetWidthPx}px`,
+                        height: `${a4SheetHeightPx}px`,
+                        transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                      }}
+                    >
+                      {/* Cover Header */}
+                      <div
+                        className={`flex items-start justify-between gap-[16px] border-b-[2.5px] shrink-0 ${
+                          isCompactSheet ? 'pb-[10px]' : 'pb-[14px]'
+                        }`}
+                        style={{ borderBottomColor: activeTheme.headerRuleColor }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="text-[10px] font-bold uppercase tracking-[0.12em] mb-[2px]"
+                            style={{ color: activeTheme.kickerColor }}
+                          >
+                            Cover Sheet · Project Delivery Summary
                           </div>
-                          {taskAlloc && taskAlloc.extraMinutes > 0 && (
-                            <span
-                              title={`+${taskAlloc.extraMinutes}m added from ${additionalMinutes}m additional time (${taskAlloc.ratioPct}% share)`}
-                              className="text-[11.5px] font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap"
-                            >
-                              +{formatTaskLoggedTime(taskAlloc.extraMinutes * 60)} ({taskAlloc.ratioPct}%)
-                            </span>
+                          <h3
+                            className={`${
+                              isCompactSheet ? 'text-[21px]' : 'text-[25px]'
+                            } font-bold text-slate-950 leading-[1.2] tracking-[-0.01em] break-words`}
+                          >
+                            {coverTitleText}
+                          </h3>
+                          {coverSubtitleText && (
+                            <p className="mt-[4px] text-[12.5px] text-slate-600">
+                              {coverSubtitleText}
+                            </p>
                           )}
                         </div>
+                        {sheetDesign.showExportDate && (
+                          <div className="text-right shrink-0">
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                              Export Date
+                            </div>
+                            <div className="mt-[2px] text-[13px] font-semibold text-slate-900 tabular-nums">
+                              {exportDateLabel}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Cover KPI Summary Cards */}
+                      <div
+                        className={`grid shrink-0 ${
+                          isCompactSheet ? 'mt-[12px] gap-[8px]' : 'mt-[16px] gap-[12px]'
+                        }`}
+                        style={{
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                        }}
+                      >
+                        {sheetDesign.showCoverProjectName && (
+                          <div
+                            className={`rounded-[7px] border border-slate-200 bg-slate-50 min-w-0 ${
+                              isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                              Project
+                            </div>
+                            <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 truncate">
+                              {activeProject.name}
+                            </div>
+                          </div>
+                        )}
+                        {sheetDesign.showCoverClientName && (
+                          <div
+                            className={`rounded-[7px] border border-slate-200 bg-slate-50 min-w-0 ${
+                              isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                              Client
+                            </div>
+                            <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 truncate">
+                              {activeClientName}
+                            </div>
+                          </div>
+                        )}
+                        <div
+                          className={`rounded-[7px] border border-slate-200 bg-slate-50 min-w-0 ${
+                            isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                            To-Dos Included
+                          </div>
+                          <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 tabular-nums truncate">
+                            {selectedTasks.length}{' '}
+                            {selectedTasks.length === 1 ? 'task' : 'tasks'}{' '}
+                            <span className="text-[11.5px] font-medium text-slate-500">
+                              ({completedCount} done)
+                            </span>
+                          </div>
+                        </div>
+                        {sheetDesign.showCoverTotalTime && (
+                          <div
+                            className={`rounded-[7px] border border-slate-300 bg-slate-100 min-w-0 ${
+                              isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
+                              Total Time Used
+                            </div>
+                            <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 tabular-nums truncate">
+                              {totalTimeUsedLabel}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Cover Task List Table */}
+                      {sheetDesign.showCoverTaskList ? (
+                        <div
+                          className={`flex-[1_1_0%] min-h-0 flex flex-col overflow-hidden ${
+                            isCompactSheet ? 'mt-[12px]' : 'mt-[16px]'
+                          }`}
+                        >
+                          <div className="text-[10.5px] font-bold uppercase tracking-[0.09em] text-slate-600 mb-[6px] shrink-0">
+                            Included To-Do Summary
+                          </div>
+                          <div className="rounded-[6px] border border-slate-300 overflow-hidden">
+                            <table className="w-full border-collapse text-left">
+                              <thead>
+                                <tr className="bg-slate-100 border-b border-slate-300">
+                                  <th
+                                    className={`w-[36px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 ${
+                                      denseCoverTable
+                                        ? 'px-[8px] py-[5px]'
+                                        : isCompactSheet
+                                          ? 'px-[9px] py-[6px]'
+                                          : 'px-[11px] py-[8px]'
+                                    }`}
+                                  >
+                                    #
+                                  </th>
+                                  <th
+                                    className={`text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 ${
+                                      denseCoverTable
+                                        ? 'px-[8px] py-[5px]'
+                                        : isCompactSheet
+                                          ? 'px-[9px] py-[6px]'
+                                          : 'px-[11px] py-[8px]'
+                                    }`}
+                                  >
+                                    To-Do Name
+                                  </th>
+                                  <th
+                                    className={`w-[98px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 whitespace-nowrap ${
+                                      denseCoverTable
+                                        ? 'px-[8px] py-[5px]'
+                                        : isCompactSheet
+                                          ? 'px-[9px] py-[6px]'
+                                          : 'px-[11px] py-[8px]'
+                                    }`}
+                                  >
+                                    Status
+                                  </th>
+                                  {sheetDesign.showCoverCompletionTime && (
+                                    <th
+                                      className={`w-[170px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 whitespace-nowrap ${
+                                        denseCoverTable
+                                          ? 'px-[8px] py-[5px]'
+                                          : isCompactSheet
+                                            ? 'px-[9px] py-[6px]'
+                                            : 'px-[11px] py-[8px]'
+                                      }`}
+                                    >
+                                      Completion Time
+                                    </th>
+                                  )}
+                                  {sheetDesign.showCoverTimePerTask && (
+                                    <th
+                                      className={`w-[105px] text-right text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 whitespace-nowrap ${
+                                        denseCoverTable
+                                          ? 'px-[8px] py-[5px]'
+                                          : isCompactSheet
+                                            ? 'px-[9px] py-[6px]'
+                                            : 'px-[11px] py-[8px]'
+                                      }`}
+                                    >
+                                      Time Used
+                                    </th>
+                                  )}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {visibleCoverTasks.map((t, rowIdx) => {
+                                  const statusLabel =
+                                    t.status === 'done'
+                                      ? 'Done'
+                                      : t.status === 'in_progress'
+                                        ? 'In Progress'
+                                        : 'To Do';
+                                  const statusBadgeClass =
+                                    t.status === 'done'
+                                      ? 'bg-[#dcfce7] text-[#166534]'
+                                      : t.status === 'in_progress'
+                                        ? 'bg-[#fef3c7] text-[#92400e]'
+                                        : 'bg-slate-200 text-slate-700';
+                                  const cellPad = denseCoverTable
+                                    ? 'px-[8px] py-[4.5px] text-[11.5px]'
+                                    : isCompactSheet
+                                      ? 'px-[9px] py-[6px] text-[12px]'
+                                      : 'px-[11px] py-[8px] text-[12px]';
+                                  const taskTimeStr = getResolvedTimeSpent(t.id) || '—';
+                                  const taskCompletedStr = t.completedAt
+                                    ? formatCaptureTimestamp(t.completedAt)
+                                    : '—';
+                                  return (
+                                    <tr
+                                      key={t.id}
+                                      className={`border-b border-slate-200 ${
+                                        rowIdx % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'
+                                      }`}
+                                    >
+                                      <td className={`${cellPad} text-slate-500 tabular-nums`}>
+                                        {rowIdx + 1}
+                                      </td>
+                                      <td className={`${cellPad} font-medium text-slate-900`}>
+                                        {t.title}
+                                      </td>
+                                      <td className={`${cellPad} whitespace-nowrap`}>
+                                        <span
+                                          className={`inline-block text-[10px] font-bold uppercase tracking-[0.04em] px-[7px] py-[2px] rounded-[4px] ${statusBadgeClass}`}
+                                        >
+                                          {statusLabel}
+                                        </span>
+                                      </td>
+                                      {sheetDesign.showCoverCompletionTime && (
+                                        <td
+                                          className={`${cellPad} text-slate-600 tabular-nums whitespace-nowrap`}
+                                        >
+                                          {taskCompletedStr}
+                                        </td>
+                                      )}
+                                      {sheetDesign.showCoverTimePerTask && (
+                                        <td
+                                          className={`${cellPad} text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap`}
+                                        >
+                                          {taskTimeStr}
+                                        </td>
+                                      )}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                              {sheetDesign.showCoverTotalTime &&
+                                sheetDesign.showCoverTimePerTask && (
+                                  <tfoot>
+                                    <tr className="bg-slate-100 border-t-[1.5px] border-slate-300 font-bold text-slate-900 text-[12px]">
+                                      <td
+                                        colSpan={totalColSpan}
+                                        className={
+                                          isCompactSheet
+                                            ? 'px-[9px] py-[6px]'
+                                            : 'px-[11px] py-[8px]'
+                                        }
+                                      >
+                                        Total Time Used ({selectedTasks.length}{' '}
+                                        {selectedTasks.length === 1 ? 'task' : 'tasks'})
+                                      </td>
+                                      <td
+                                        className={`text-right tabular-nums whitespace-nowrap ${
+                                          isCompactSheet
+                                            ? 'px-[9px] py-[6px]'
+                                            : 'px-[11px] py-[8px]'
+                                        }`}
+                                      >
+                                        {totalTimeUsedLabel}
+                                      </td>
+                                    </tr>
+                                  </tfoot>
+                                )}
+                            </table>
+                          </div>
+                          {hiddenCoverCount > 0 && (
+                            <p className="mt-[6px] text-[11px] text-slate-500 italic shrink-0">
+                              + {hiddenCoverCount} additional{' '}
+                              {hiddenCoverCount === 1 ? 'task' : 'tasks'} detailed on the following
+                              pages.
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex-[1_1_0%]" />
                       )}
-                      <button
-                        type="button"
-                        onClick={() => setCaptureTarget({ task: sheetTask, slot: 'before' })}
-                        className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
-                      >
-                        {sheetTask.beforeImagePath ? (
-                          <RefreshCw className="w-3 h-3 text-amber-500" />
-                        ) : (
-                          <Camera className="w-3 h-3 text-amber-500" />
-                        )}
-                        <span>{sheetTask.beforeImagePath ? 'Recapture Before' : 'Capture Before'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCaptureTarget({ task: sheetTask, slot: 'after' })}
-                        className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
-                      >
-                        {sheetTask.afterImagePath ? (
-                          <RefreshCw className="w-3 h-3 text-emerald-500" />
-                        ) : (
-                          <Camera className="w-3 h-3 text-emerald-500" />
-                        )}
-                        <span>{sheetTask.afterImagePath ? 'Recapture After' : 'Capture After'}</span>
-                      </button>
+
+                      {/* Cover Delivery Notes */}
+                      {sheetDesign.showCoverNotes && coverNotesText && (
+                        <div
+                          className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
+                            isCompactSheet
+                              ? 'mt-[7px] px-[10px] py-[6px]'
+                              : 'mt-[10px] px-[12px] py-[8px]'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
+                            Delivery &amp; Revision Notes
+                          </div>
+                          <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.45]">
+                            {coverNotesText}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Cover Footer */}
+                      {showCoverFooterRow && (
+                        <div
+                          className={`${
+                            isCompactSheet ? 'mt-[7px] pt-[5px]' : 'mt-[10px] pt-[7px]'
+                          } border-t border-slate-300 flex items-center justify-between gap-2 text-[11.5px] text-slate-600 shrink-0`}
+                        >
+                          <div>
+                            {sheetDesign.showPreparedBy && (
+                              <>
+                                Prepared by{' '}
+                                <strong className="text-slate-900 font-semibold">
+                                  {preparedBy.trim() || 'Riyadh'}
+                                </strong>
+                              </>
+                            )}
+                          </div>
+                          <div className="tabular-nums">{coverFooterRightParts.join(' · ')}</div>
+                        </div>
+                      )}
                     </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {taskPages.map((pageEntries, pageIdx) => {
+              const taskCount = selectedTasks.length;
+              const totalPages = totalPreviewPages;
+              const pageNumber = pageIdx + 1 + (sheetDesign.showCoverSheet ? 1 : 0);
+              const isDualPage = pageEntries.length > 1;
+
+              const footerRightParts: string[] = [];
+              if (sheetDesign.showFooterProjectDate) {
+                footerRightParts.push(activeProject.name);
+                footerRightParts.push(exportDateLabel);
+              }
+              if (sheetDesign.showPageNumbers && totalPages > 1) {
+                footerRightParts.push(`Page ${pageNumber} of ${totalPages}`);
+              }
+              const showFooterRow =
+                sheetDesign.showFooter &&
+                (sheetDesign.showPreparedBy || footerRightParts.length > 0);
+              const sheetCustomNoteTrimmed = customNotes.trim();
+              const pageKey = pageEntries.map((entry) => entry.task.id).join('__');
+
+              return (
+                <div key={pageKey} className="space-y-2">
+                  {/* Per-sheet quick capture & time bar(s) */}
+                  <div
+                    className="mx-auto space-y-1.5"
+                    style={{ maxWidth: `${scaledSheetWidthPx}px` }}
+                  >
+                    {pageEntries.map(({ task: sheetTask, globalIdx }, slotIdx) => {
+                      const autoTimeLabel = getAutoTimeLabel(sheetTask.id);
+                      const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
+                      const taskAlloc = timeAllocationByTask.map.get(sheetTask.id);
+
+                      return (
+                        <div
+                          key={sheetTask.id}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {slotIdx === 0 ? `Page ${pageNumber} of ${totalPages} · ` : ''}
+                            {isDualPage ? `Item ${globalIdx + 1}: ` : ''}
+                            {sheetTask.title}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {sheetDesign.showTimeSpent && (
+                              <div className="flex items-center gap-1.5">
+                                <div className="relative flex items-center">
+                                  <Clock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    value={customTimeValue}
+                                    onChange={(e) =>
+                                      handleUpdateTaskCustomTime(sheetTask.id, e.target.value)
+                                    }
+                                    aria-label={`Time spent for ${sheetTask.title}`}
+                                    title={
+                                      autoTimeLabel
+                                        ? `Base tracked: ${autoTimeLabel}. Type to override base time on this sheet.`
+                                        : 'Enter base time spent to complete this task (e.g., 1h 30m)'
+                                    }
+                                    placeholder={
+                                      autoTimeLabel
+                                        ? `Auto: ${autoTimeLabel}`
+                                        : 'Time (e.g. 1h 30m)'
+                                    }
+                                    className={`h-7 pl-6 ${
+                                      customTimeValue ? 'pr-6' : 'pr-2'
+                                    } w-36 sm:w-40 text-[12px] font-mono tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500`}
+                                  />
+                                  {customTimeValue && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdateTaskCustomTime(sheetTask.id, '')}
+                                      title={
+                                        autoTimeLabel
+                                          ? `Reset to tracked time (${autoTimeLabel})`
+                                          : 'Clear custom time'
+                                      }
+                                      aria-label="Reset custom time"
+                                      className="absolute right-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                                {taskAlloc && taskAlloc.extraMinutes > 0 && (
+                                  <span
+                                    title={`+${taskAlloc.extraMinutes}m added from ${additionalMinutes}m additional time (${taskAlloc.ratioPct}% share)`}
+                                    className="text-[11.5px] font-mono tabular-nums text-blue-600 dark:text-blue-400 whitespace-nowrap"
+                                  >
+                                    +{formatTaskLoggedTime(taskAlloc.extraMinutes * 60)} (
+                                    {taskAlloc.ratioPct}%)
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setCaptureTarget({ task: sheetTask, slot: 'before' })}
+                              className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                            >
+                              {sheetTask.beforeImagePath ? (
+                                <RefreshCw className="w-3 h-3 text-amber-500" />
+                              ) : (
+                                <Camera className="w-3 h-3 text-amber-500" />
+                              )}
+                              <span>
+                                {sheetTask.beforeImagePath ? 'Recapture Before' : 'Capture Before'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCaptureTarget({ task: sheetTask, slot: 'after' })}
+                              className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                            >
+                              {sheetTask.afterImagePath ? (
+                                <RefreshCw className="w-3 h-3 text-emerald-500" />
+                              ) : (
+                                <Camera className="w-3 h-3 text-emerald-500" />
+                              )}
+                              <span>
+                                {sheetTask.afterImagePath ? 'Recapture After' : 'Capture After'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
 
                   {/* True 1:1 A4 Sheet Container (scaled to fit viewport, identical to exported PDF) */}
-                  {(() => {
-                    const hasBeforeCapture = Boolean(sheetTask.beforeImagePath || beforeDataUrl);
-                    const hasAfterCapture = Boolean(sheetTask.afterImagePath || afterDataUrl);
-                    const isSingleShotMode =
-                      (hasBeforeCapture && !hasAfterCapture && sheetDesign.showBeforeFrame) ||
-                      (!hasBeforeCapture && hasAfterCapture && sheetDesign.showAfterFrame);
-                    const renderBeforeFrame = isSingleShotMode
-                      ? hasBeforeCapture
-                      : sheetDesign.showBeforeFrame;
-                    const renderAfterFrame = isSingleShotMode
-                      ? hasAfterCapture
-                      : sheetDesign.showAfterFrame;
-                    const pageFrameCount = (renderBeforeFrame ? 1 : 0) + (renderAfterFrame ? 1 : 0);
-
-                    const showLeftHeader =
-                      sheetDesign.showKicker ||
-                      sheetDesign.showTaskTitle ||
-                      sheetDesign.showClientName ||
-                      sheetDesign.showProjectName ||
-                      sheetDesign.showTimeSpent;
-                    const showHeader = showLeftHeader || sheetDesign.showExportDate;
-                    const showBeforeFrameHeader = isSingleShotMode
-                      ? sheetDesign.showTimestamps && Boolean(sheetTask.beforeCapturedAt)
-                      : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
-                    const showAfterFrameHeader = isSingleShotMode
-                      ? sheetDesign.showTimestamps && Boolean(sheetTask.afterCapturedAt)
-                      : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
-
-                    const beforeCaptionTrimmed = (sheetTask.beforeCaption || '').trim();
-                    const afterCaptionTrimmed = (sheetTask.afterCaption || '').trim();
-                    const showBeforeCaption =
-                      sheetDesign.showCaptions &&
-                      (!sheetDesign.hideEmptyCaptions || beforeCaptionTrimmed.length > 0);
-                    const showAfterCaption =
-                      sheetDesign.showCaptions &&
-                      (!sheetDesign.hideEmptyCaptions || afterCaptionTrimmed.length > 0);
-
-                    const footerRightParts: string[] = [];
-                    if (sheetDesign.showFooterProjectDate) {
-                      footerRightParts.push(activeProject.name);
-                      footerRightParts.push(exportDateLabel);
-                    }
-                    if (sheetDesign.showPageNumbers && totalPages > 1) {
-                      footerRightParts.push(`Page ${idx + 1} of ${totalPages}`);
-                    }
-                    const showFooterRow =
-                      sheetDesign.showFooter &&
-                      (sheetDesign.showPreparedBy || footerRightParts.length > 0);
-
-                    const rawHeaderLabel = sheetDesign.sheetHeaderLabel.trim();
-                    const isDefaultBeforeAfterLabel =
-                      !rawHeaderLabel ||
-                      rawHeaderLabel.toLowerCase() === 'before & after change sheet';
-                    const headerKickerText = isSingleShotMode && isDefaultBeforeAfterLabel
-                      ? 'Task Report'
-                      : rawHeaderLabel || 'Before & After Change Sheet';
-                    const beforeLabelText = sheetDesign.beforeLabel.trim() || 'BEFORE CHANGE';
-                    const afterLabelText = sheetDesign.afterLabel.trim() || 'AFTER CHANGE';
-
-                    const gridTrackClass =
-                      pageFrameCount === 1
-                        ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
-                        : orientation === 'portrait'
-                          ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)]'
-                          : 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]';
-
-                    return (
+                  <div
+                    className="mx-auto rounded-lg border border-slate-300 shadow-md overflow-hidden bg-white"
+                    style={{
+                      width: `${scaledSheetWidthPx}px`,
+                      height: `${scaledSheetHeightPx}px`,
+                    }}
+                  >
+                    <div
+                      className={`bg-white text-slate-900 flex flex-col overflow-hidden origin-top-left ${
+                        isDualPage
+                          ? isCompactSheet
+                            ? 'px-[18px] py-[12px]'
+                            : 'px-[22px] py-[16px]'
+                          : isCompactSheet
+                            ? 'px-[20px] py-[16px]'
+                            : 'px-[30px] py-[24px]'
+                      }`}
+                      style={{
+                        width: `${a4SheetWidthPx}px`,
+                        height: `${a4SheetHeightPx}px`,
+                        transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                      }}
+                    >
                       <div
-                        className="mx-auto rounded-lg border border-slate-300 shadow-md overflow-hidden bg-white"
-                        style={{
-                          width: `${scaledSheetWidthPx}px`,
-                          height: `${scaledSheetHeightPx}px`,
-                        }}
+                        className={`flex-[1_1_0%] min-h-0 flex flex-col overflow-hidden ${
+                          isDualPage ? (isCompactSheet ? 'gap-[8px]' : 'gap-[10px]') : ''
+                        }`}
                       >
-                        <div
-                          className={`bg-white text-slate-900 flex flex-col overflow-hidden origin-top-left ${
-                            isCompactSheet ? 'px-[20px] py-[16px]' : 'px-[30px] py-[24px]'
-                          }`}
-                          style={{
-                            width: `${a4SheetWidthPx}px`,
-                            height: `${a4SheetHeightPx}px`,
-                            transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
-                          }}
-                        >
-                          {/* Print Header */}
-                          {showHeader && (
+                        {pageEntries.map(({ task: sheetTask, globalIdx }, slotIdx) => {
+                          const pair = imageMap[sheetTask.id];
+                          const beforeDataUrl = pair?.before ?? null;
+                          const afterDataUrl = pair?.after ?? null;
+                          const resolvedTimeSpent = getResolvedTimeSpent(sheetTask.id);
+
+                          const hasBeforeCapture = Boolean(
+                            sheetTask.beforeImagePath || beforeDataUrl
+                          );
+                          const hasAfterCapture = Boolean(
+                            sheetTask.afterImagePath || afterDataUrl
+                          );
+                          const isSingleShotMode =
+                            (hasBeforeCapture && !hasAfterCapture && sheetDesign.showBeforeFrame) ||
+                            (!hasBeforeCapture && hasAfterCapture && sheetDesign.showAfterFrame);
+                          const renderBeforeFrame = isSingleShotMode
+                            ? hasBeforeCapture
+                            : sheetDesign.showBeforeFrame;
+                          const renderAfterFrame = isSingleShotMode
+                            ? hasAfterCapture
+                            : sheetDesign.showAfterFrame;
+                          const pageFrameCount =
+                            (renderBeforeFrame ? 1 : 0) + (renderAfterFrame ? 1 : 0);
+
+                          const showLeftHeader =
+                            sheetDesign.showKicker ||
+                            sheetDesign.showTaskTitle ||
+                            sheetDesign.showClientName ||
+                            sheetDesign.showProjectName ||
+                            sheetDesign.showTimeSpent;
+                          const showExportDateForSlot =
+                            sheetDesign.showExportDate && (!isDualPage || slotIdx === 0);
+                          const showHeader = showLeftHeader || showExportDateForSlot;
+                          const showBeforeFrameHeader = isSingleShotMode
+                            ? sheetDesign.showTimestamps && Boolean(sheetTask.beforeCapturedAt)
+                            : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
+                          const showAfterFrameHeader = isSingleShotMode
+                            ? sheetDesign.showTimestamps && Boolean(sheetTask.afterCapturedAt)
+                            : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
+
+                          const beforeCaptionTrimmed = (sheetTask.beforeCaption || '').trim();
+                          const afterCaptionTrimmed = (sheetTask.afterCaption || '').trim();
+                          const showBeforeCaption =
+                            sheetDesign.showCaptions &&
+                            (!sheetDesign.hideEmptyCaptions || beforeCaptionTrimmed.length > 0);
+                          const showAfterCaption =
+                            sheetDesign.showCaptions &&
+                            (!sheetDesign.hideEmptyCaptions || afterCaptionTrimmed.length > 0);
+
+                          const rawHeaderLabel = sheetDesign.sheetHeaderLabel.trim();
+                          const isDefaultBeforeAfterLabel =
+                            !rawHeaderLabel ||
+                            rawHeaderLabel.toLowerCase() === 'before & after change sheet';
+                          const headerKickerText =
+                            isSingleShotMode && isDefaultBeforeAfterLabel
+                              ? 'Task Report'
+                              : rawHeaderLabel || 'Before & After Change Sheet';
+                          const beforeLabelText =
+                            sheetDesign.beforeLabel.trim() || 'BEFORE CHANGE';
+                          const afterLabelText = sheetDesign.afterLabel.trim() || 'AFTER CHANGE';
+
+                          const gridTrackClass =
+                            pageFrameCount === 1
+                              ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
+                              : isDualPage
+                                ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]'
+                                : orientation === 'portrait'
+                                  ? 'grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_minmax(0,1fr)]'
+                                  : 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]';
+
+                          const taskNoteTrimmed = (sheetTask.notes || '').trim();
+                          const slotCustomNoteTrimmed = isDualPage ? '' : sheetCustomNoteTrimmed;
+                          const showBothNotes = Boolean(
+                            taskNoteTrimmed &&
+                              slotCustomNoteTrimmed &&
+                              taskNoteTrimmed !== slotCustomNoteTrimmed
+                          );
+
+                          return (
                             <div
-                              className={`flex items-start justify-between gap-[16px] shrink-0 ${
-                                sheetDesign.showHeaderDivider
+                              key={sheetTask.id}
+                              className={`flex-[1_1_0%] min-h-0 flex flex-col overflow-hidden ${
+                                isDualPage && slotIdx > 0
                                   ? isCompactSheet
-                                    ? 'pb-[6px] border-b-2'
-                                    : 'pb-[8px] border-b-2'
-                                  : isCompactSheet
-                                    ? 'pb-[3px]'
-                                    : 'pb-[4px]'
+                                    ? 'pt-[8px] border-t-[1.5px] border-dashed border-slate-300'
+                                    : 'pt-[10px] border-t-[1.5px] border-dashed border-slate-300'
+                                  : ''
                               }`}
-                              style={
-                                sheetDesign.showHeaderDivider
-                                  ? { borderBottomColor: activeTheme.headerRuleColor }
-                                  : undefined
-                              }
                             >
-                              <div className="min-w-0 flex-1">
-                                {sheetDesign.showKicker && (
-                                  <div
-                                    className="text-[10px] font-bold uppercase tracking-[0.12em] mb-[2px]"
-                                    style={{ color: activeTheme.kickerColor }}
-                                  >
-                                    {headerKickerText}
-                                    {sheetDesign.showItemCounter && totalPages > 1
-                                      ? ` · Item ${idx + 1} of ${totalPages}`
-                                      : ''}
-                                  </div>
-                                )}
-                                {sheetDesign.showTaskTitle && (
-                                  <h3
-                                    className={`${
-                                      isCompactSheet ? 'text-[16px]' : 'text-[19px]'
-                                    } font-bold text-slate-950 leading-[1.25] break-words`}
-                                  >
-                                    {sheetTask.title}
-                                  </h3>
-                                )}
-                                {(sheetDesign.showClientName ||
-                                  sheetDesign.showProjectName ||
-                                  sheetDesign.showTimeSpent) && (
-                                  <div
-                                    className={`${
-                                      isCompactSheet ? 'mt-[3px]' : 'mt-[4px]'
-                                    } flex flex-wrap items-center gap-x-[14px] gap-y-[4px] text-[12px] text-slate-600`}
-                                  >
-                                    {sheetDesign.showClientName && (
-                                      <span>
-                                        <strong className="text-slate-900 font-semibold">
-                                          Client:
-                                        </strong>{' '}
-                                        {activeClientName}
-                                      </span>
+                              {/* Print Header */}
+                              {showHeader && (
+                                <div
+                                  className={`flex items-start justify-between gap-[16px] shrink-0 ${
+                                    sheetDesign.showHeaderDivider
+                                      ? isDualPage
+                                        ? 'pb-[4px] border-b-[1.5px]'
+                                        : isCompactSheet
+                                          ? 'pb-[6px] border-b-2'
+                                          : 'pb-[8px] border-b-2'
+                                      : isCompactSheet || isDualPage
+                                        ? 'pb-[3px]'
+                                        : 'pb-[4px]'
+                                  }`}
+                                  style={
+                                    sheetDesign.showHeaderDivider
+                                      ? { borderBottomColor: activeTheme.headerRuleColor }
+                                      : undefined
+                                  }
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    {sheetDesign.showKicker && (
+                                      <div
+                                        className={`font-bold uppercase tracking-[0.12em] ${
+                                          isDualPage
+                                            ? 'text-[9px] mb-[1px]'
+                                            : 'text-[10px] mb-[2px]'
+                                        }`}
+                                        style={{ color: activeTheme.kickerColor }}
+                                      >
+                                        {headerKickerText}
+                                        {sheetDesign.showItemCounter && taskCount > 1
+                                          ? ` · Item ${globalIdx + 1} of ${taskCount}`
+                                          : ''}
+                                      </div>
                                     )}
-                                    {sheetDesign.showProjectName && (
-                                      <span>
-                                        <strong className="text-slate-900 font-semibold">
-                                          Project:
-                                        </strong>{' '}
-                                        {activeProject.name}
-                                      </span>
+                                    {sheetDesign.showTaskTitle && (
+                                      <h3
+                                        className={`${
+                                          isDualPage
+                                            ? 'text-[14.5px] leading-[1.2]'
+                                            : isCompactSheet
+                                              ? 'text-[16px] leading-[1.25]'
+                                              : 'text-[19px] leading-[1.25]'
+                                        } font-bold text-slate-950 break-words`}
+                                      >
+                                        {sheetTask.title}
+                                      </h3>
                                     )}
-                                    {sheetDesign.showTimeSpent && (
-                                      <span className="tabular-nums">
-                                        <strong className="text-slate-900 font-semibold">
-                                          Time Spent:
-                                        </strong>{' '}
-                                        {resolvedTimeSpent || '—'}
-                                      </span>
+                                    {(sheetDesign.showClientName ||
+                                      sheetDesign.showProjectName ||
+                                      sheetDesign.showTimeSpent) && (
+                                      <div
+                                        className={`${
+                                          isDualPage
+                                            ? 'mt-[2px] gap-x-[12px] gap-y-[2px] text-[11px]'
+                                            : `${
+                                                isCompactSheet ? 'mt-[3px]' : 'mt-[4px]'
+                                              } gap-x-[14px] gap-y-[4px] text-[12px]`
+                                        } flex flex-wrap items-center text-slate-600`}
+                                      >
+                                        {sheetDesign.showClientName && (
+                                          <span>
+                                            <strong className="text-slate-900 font-semibold">
+                                              Client:
+                                            </strong>{' '}
+                                            {activeClientName}
+                                          </span>
+                                        )}
+                                        {sheetDesign.showProjectName && (
+                                          <span>
+                                            <strong className="text-slate-900 font-semibold">
+                                              Project:
+                                            </strong>{' '}
+                                            {activeProject.name}
+                                          </span>
+                                        )}
+                                        {sheetDesign.showTimeSpent && (
+                                          <span className="tabular-nums">
+                                            <strong className="text-slate-900 font-semibold">
+                                              Time Spent:
+                                            </strong>{' '}
+                                            {resolvedTimeSpent || '—'}
+                                          </span>
+                                        )}
+                                      </div>
                                     )}
                                   </div>
-                                )}
-                              </div>
-                              {sheetDesign.showExportDate && (
-                                <div className="text-right shrink-0">
-                                  <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                                    Export Date
-                                  </div>
-                                  <div className="mt-[2px] text-[13px] font-semibold text-slate-900 tabular-nums">
-                                    {exportDateLabel}
-                                  </div>
+                                  {showExportDateForSlot && (
+                                    <div className="text-right shrink-0">
+                                      <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                                        Export Date
+                                      </div>
+                                      <div className="mt-[2px] text-[13px] font-semibold text-slate-900 tabular-nums">
+                                        {exportDateLabel}
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               )}
+
+                              {/* Comparison Grid (or Full-Sheet Single Screenshot) */}
+                              <div
+                                className={`flex-[1_1_0%] min-h-0 grid items-stretch ${
+                                  isDualPage
+                                    ? 'mt-[6px] gap-[8px]'
+                                    : isCompactSheet
+                                      ? 'mt-[7px] gap-[8px]'
+                                      : 'mt-[10px] gap-[12px]'
+                                } ${gridTrackClass}`}
+                              >
+                                {/* BEFORE CHANGE Frame (or Single Full-Sheet Screenshot) */}
+                                {renderBeforeFrame && (
+                                  <div
+                                    className={`min-w-0 min-h-0 h-full overflow-hidden bg-white flex flex-col ${
+                                      sheetDesign.showFrameBorders
+                                        ? 'rounded-[7px] border border-slate-300'
+                                        : 'rounded-[4px]'
+                                    }`}
+                                  >
+                                    {showBeforeFrameHeader && (
+                                      <div
+                                        className={`flex items-center justify-between gap-[10px] border-b border-slate-200 shrink-0 ${
+                                          sheetDesign.showFrameBorders
+                                            ? isDualPage
+                                              ? 'px-[8px] py-[3px] bg-slate-50'
+                                              : isCompactSheet
+                                                ? 'px-[10px] py-[4px] bg-slate-50'
+                                                : 'px-[12px] py-[6px] bg-slate-50'
+                                            : isDualPage
+                                              ? 'px-0 py-[3px] bg-transparent'
+                                              : isCompactSheet
+                                                ? 'px-0 py-[4px] bg-transparent'
+                                                : 'px-0 py-[6px] bg-transparent'
+                                        }`}
+                                      >
+                                        {!isSingleShotMode && sheetDesign.showFrameLabels ? (
+                                          <span
+                                            className={`rounded-[4px] font-bold tracking-[0.08em] uppercase ${
+                                              isDualPage
+                                                ? 'px-[6px] py-[1.5px] text-[9.5px]'
+                                                : 'px-[8px] py-[2px] text-[10.5px]'
+                                            }`}
+                                            style={{
+                                              backgroundColor: activeTheme.beforeBadgeBg,
+                                              color: activeTheme.beforeBadgeText,
+                                            }}
+                                          >
+                                            {beforeLabelText}
+                                          </span>
+                                        ) : (
+                                          <span />
+                                        )}
+                                        {sheetDesign.showTimestamps && (
+                                          <span
+                                            className={`tabular-nums text-slate-600 ${
+                                              isDualPage ? 'text-[10px]' : 'text-[11px]'
+                                            }`}
+                                          >
+                                            {sheetTask.beforeCapturedAt
+                                              ? formatCaptureTimestamp(sheetTask.beforeCapturedAt)
+                                              : 'Timestamp not recorded'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    <div
+                                      className={`flex-[1_1_0%] min-w-0 min-h-0 w-full flex items-center justify-center overflow-hidden ${
+                                        sheetDesign.showFrameBorders ? 'bg-slate-50' : 'bg-white'
+                                      } ${
+                                        isDualPage
+                                          ? 'p-[3px]'
+                                          : isCompactSheet
+                                            ? 'p-[4px]'
+                                            : 'p-[6px]'
+                                      }`}
+                                    >
+                                      {loadingImages &&
+                                      sheetTask.beforeImagePath &&
+                                      !beforeDataUrl ? (
+                                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                                          <Loader2 className="w-4 h-4 animate-spin" />
+                                          <span>Loading capture...</span>
+                                        </div>
+                                      ) : beforeDataUrl ? (
+                                        <img
+                                          src={beforeDataUrl}
+                                          alt={
+                                            isSingleShotMode
+                                              ? sheetTask.title
+                                              : `${beforeLabelText} — ${sheetTask.title}`
+                                          }
+                                          referrerPolicy="no-referrer"
+                                          className={`w-full h-full block rounded-[3px] ${
+                                            sheetDesign.imageFit === 'cover'
+                                              ? 'object-cover object-center'
+                                              : 'object-contain object-center'
+                                          }`}
+                                        />
+                                      ) : (
+                                        <div
+                                          className={`text-center ${
+                                            isDualPage ? 'space-y-1.5 py-3' : 'space-y-2 py-6'
+                                          }`}
+                                        >
+                                          <ImageOff className="w-5 h-5 mx-auto text-slate-400" />
+                                          <p
+                                            className={`${
+                                              isDualPage ? 'text-[11.5px]' : 'text-[12.5px]'
+                                            } text-slate-500`}
+                                          >
+                                            No Before Change capture attached yet
+                                          </p>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setCaptureTarget({ task: sheetTask, slot: 'before' })
+                                            }
+                                            className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                                          >
+                                            <Camera className="w-3 h-3" />
+                                            <span>Capture Before</span>
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                    {showBeforeCaption && (
+                                      <div
+                                        className={`border-t border-slate-200 bg-white leading-[1.4] text-slate-900 shrink-0 ${
+                                          isDualPage
+                                            ? 'px-[8px] py-[4px] text-[11px] min-h-[24px]'
+                                            : isCompactSheet
+                                              ? 'px-[10px] py-[5px] text-[12px] min-h-[28px]'
+                                              : 'px-[12px] py-[8px] text-[12px] min-h-[36px]'
+                                        }`}
+                                      >
+                                        {beforeCaptionTrimmed ? (
+                                          beforeCaptionTrimmed
+                                        ) : (
+                                          <span className="text-slate-400 italic">
+                                            No caption provided.
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+
+                                {/* AFTER CHANGE Frame (or Single Full-Sheet Screenshot) */}
+                                {renderAfterFrame && (
+                                  <div
+                                    className={`min-w-0 min-h-0 h-full overflow-hidden bg-white flex flex-col ${
+                                      sheetDesign.showFrameBorders
+                                        ? 'rounded-[7px] border border-slate-300'
+                                        : 'rounded-[4px]'
+                                    }`}
+                                  >
+                                    {showAfterFrameHeader && (
+                                      <div
+                                        className={`flex items-center justify-between gap-[10px] border-b border-slate-200 shrink-0 ${
+                                          sheetDesign.showFrameBorders
+                                            ? isDualPage
+                                              ? 'px-[8px] py-[3px] bg-slate-50'
+                                              : isCompactSheet
+                                                ? 'px-[10px] py-[4px] bg-slate-50'
+                                                : 'px-[12px] py-[6px] bg-slate-50'
+                                            : isDualPage
+                                              ? 'px-0 py-[3px] bg-transparent'
+                                              : isCompactSheet
+                                                ? 'px-0 py-[4px] bg-transparent'
+                                                : 'px-0 py-[6px] bg-transparent'
+                                        }`}
+                                      >
+                                        {!isSingleShotMode && sheetDesign.showFrameLabels ? (
+                                          <span
+                                            className={`rounded-[4px] font-bold tracking-[0.08em] uppercase ${
+                                              isDualPage
+                                                ? 'px-[6px] py-[1.5px] text-[9.5px]'
+                                                : 'px-[8px] py-[2px] text-[10.5px]'
+                                            }`}
+                                            style={{
+                                              backgroundColor: activeTheme.afterBadgeBg,
+                                              color: activeTheme.afterBadgeText,
+                                            }}
+                                          >
+                                            {afterLabelText}
+                                          </span>
+                                        ) : (
+                                          <span />
+                                        )}
+                                        {sheetDesign.showTimestamps && (
+                                          <span
+                                            className={`tabular-nums text-slate-600 ${
+                                              isDualPage ? 'text-[10px]' : 'text-[11px]'
+                                            }`}
+                                          >
+                                            {sheetTask.afterCapturedAt
+                                              ? formatCaptureTimestamp(sheetTask.afterCapturedAt)
+                                              : 'Timestamp not recorded'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                    <div
+                                      className={`flex-[1_1_0%] min-w-0 min-h-0 w-full flex items-center justify-center overflow-hidden ${
+                                        sheetDesign.showFrameBorders ? 'bg-slate-50' : 'bg-white'
+                                      } ${
+                                        isDualPage
+                                          ? 'p-[3px]'
+                                          : isCompactSheet
+                                            ? 'p-[4px]'
+                                            : 'p-[6px]'
+                                      }`}
+                                    >
+                                      {loadingImages &&
+                                      sheetTask.afterImagePath &&
+                                      !afterDataUrl ? (
+                                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                                          <Loader2 className="w-4 h-4 animate-spin" />
+                                          <span>Loading capture...</span>
+                                        </div>
+                                      ) : afterDataUrl ? (
+                                        <img
+                                          src={afterDataUrl}
+                                          alt={
+                                            isSingleShotMode
+                                              ? sheetTask.title
+                                              : `${afterLabelText} — ${sheetTask.title}`
+                                          }
+                                          referrerPolicy="no-referrer"
+                                          className={`w-full h-full block rounded-[3px] ${
+                                            sheetDesign.imageFit === 'cover'
+                                              ? 'object-cover object-center'
+                                              : 'object-contain object-center'
+                                          }`}
+                                        />
+                                      ) : (
+                                        <div
+                                          className={`text-center ${
+                                            isDualPage ? 'space-y-1.5 py-3' : 'space-y-2 py-6'
+                                          }`}
+                                        >
+                                          <ImageOff className="w-5 h-5 mx-auto text-slate-400" />
+                                          <p
+                                            className={`${
+                                              isDualPage ? 'text-[11.5px]' : 'text-[12.5px]'
+                                            } text-slate-500`}
+                                          >
+                                            No After Change capture attached yet
+                                          </p>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setCaptureTarget({ task: sheetTask, slot: 'after' })
+                                            }
+                                            className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
+                                          >
+                                            <Camera className="w-3 h-3" />
+                                            <span>Capture After</span>
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                    {showAfterCaption && (
+                                      <div
+                                        className={`border-t border-slate-200 bg-white leading-[1.4] text-slate-900 shrink-0 ${
+                                          isDualPage
+                                            ? 'px-[8px] py-[4px] text-[11px] min-h-[24px]'
+                                            : isCompactSheet
+                                              ? 'px-[10px] py-[5px] text-[12px] min-h-[28px]'
+                                              : 'px-[12px] py-[8px] text-[12px] min-h-[36px]'
+                                        }`}
+                                      >
+                                        {afterCaptionTrimmed ? (
+                                          afterCaptionTrimmed
+                                        ) : (
+                                          <span className="text-slate-400 italic">
+                                            No caption provided.
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Task Footer Notes & Optional Revision Notes */}
+                              {sheetDesign.showNotes &&
+                                (taskNoteTrimmed || slotCustomNoteTrimmed) && (
+                                  <div
+                                    className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
+                                      isDualPage
+                                        ? 'mt-[5px] px-[8px] py-[4px]'
+                                        : isCompactSheet
+                                          ? 'mt-[7px] px-[10px] py-[6px]'
+                                          : 'mt-[10px] px-[12px] py-[8px]'
+                                    }`}
+                                  >
+                                    {taskNoteTrimmed && (
+                                      <div>
+                                        <div
+                                          className={`font-bold uppercase tracking-[0.08em] text-slate-600 ${
+                                            isDualPage
+                                              ? 'text-[9.5px] mb-[1.5px]'
+                                              : 'text-[10px] mb-[3px]'
+                                          }`}
+                                        >
+                                          Task Notes
+                                        </div>
+                                        <p
+                                          className={`text-slate-800 whitespace-pre-wrap break-words ${
+                                            isDualPage
+                                              ? 'text-[10.5px] leading-[1.35]'
+                                              : 'text-[11.5px] leading-[1.45]'
+                                          }`}
+                                        >
+                                          {taskNoteTrimmed}
+                                        </p>
+                                      </div>
+                                    )}
+                                    {slotCustomNoteTrimmed &&
+                                      (!taskNoteTrimmed || showBothNotes) && (
+                                        <div
+                                          className={
+                                            showBothNotes
+                                              ? 'mt-[5px] pt-[5px] border-t border-slate-200'
+                                              : ''
+                                          }
+                                        >
+                                          <div
+                                            className={`font-bold uppercase tracking-[0.08em] text-slate-600 ${
+                                              isDualPage
+                                                ? 'text-[9.5px] mb-[1.5px]'
+                                                : 'text-[10px] mb-[3px]'
+                                            }`}
+                                          >
+                                            Revision Notes
+                                          </div>
+                                          <p
+                                            className={`text-slate-800 whitespace-pre-wrap break-words ${
+                                              isDualPage
+                                                ? 'text-[10.5px] leading-[1.35]'
+                                                : 'text-[11.5px] leading-[1.45]'
+                                            }`}
+                                          >
+                                            {slotCustomNoteTrimmed}
+                                          </p>
+                                        </div>
+                                      )}
+                                  </div>
+                                )}
                             </div>
-                          )}
+                          );
+                        })}
+                      </div>
 
-                          {/* Comparison Grid (or Full-Sheet Single Screenshot) */}
-                          <div
-                            className={`flex-[1_1_0%] min-h-0 grid items-stretch ${
-                              isCompactSheet ? 'mt-[7px] gap-[8px]' : 'mt-[10px] gap-[12px]'
-                            } ${gridTrackClass}`}
-                          >
-                            {/* BEFORE CHANGE Frame (or Single Full-Sheet Screenshot) */}
-                            {renderBeforeFrame && (
-                              <div
-                                className={`min-w-0 min-h-0 h-full overflow-hidden bg-white flex flex-col ${
-                                  sheetDesign.showFrameBorders
-                                    ? 'rounded-[7px] border border-slate-300'
-                                    : 'rounded-[4px]'
-                                }`}
-                              >
-                                {showBeforeFrameHeader && (
-                                  <div
-                                    className={`flex items-center justify-between gap-[10px] border-b border-slate-200 shrink-0 ${
-                                      sheetDesign.showFrameBorders
-                                        ? isCompactSheet
-                                          ? 'px-[10px] py-[4px] bg-slate-50'
-                                          : 'px-[12px] py-[6px] bg-slate-50'
-                                        : isCompactSheet
-                                          ? 'px-0 py-[4px] bg-transparent'
-                                          : 'px-0 py-[6px] bg-transparent'
-                                    }`}
-                                  >
-                                    {!isSingleShotMode && sheetDesign.showFrameLabels ? (
-                                      <span
-                                        className="px-[8px] py-[2px] rounded-[4px] text-[10.5px] font-bold tracking-[0.08em] uppercase"
-                                        style={{
-                                          backgroundColor: activeTheme.beforeBadgeBg,
-                                          color: activeTheme.beforeBadgeText,
-                                        }}
-                                      >
-                                        {beforeLabelText}
-                                      </span>
-                                    ) : (
-                                      <span />
-                                    )}
-                                    {sheetDesign.showTimestamps && (
-                                      <span className="text-[11px] tabular-nums text-slate-600">
-                                        {sheetTask.beforeCapturedAt
-                                          ? formatCaptureTimestamp(sheetTask.beforeCapturedAt)
-                                          : 'Timestamp not recorded'}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                                <div
-                                  className={`flex-[1_1_0%] min-w-0 min-h-0 w-full flex items-center justify-center overflow-hidden ${
-                                    sheetDesign.showFrameBorders ? 'bg-slate-50' : 'bg-white'
-                                  } ${isCompactSheet ? 'p-[4px]' : 'p-[6px]'}`}
-                                >
-                                  {loadingImages && sheetTask.beforeImagePath && !beforeDataUrl ? (
-                                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                                      <Loader2 className="w-4 h-4 animate-spin" />
-                                      <span>Loading capture...</span>
-                                    </div>
-                                  ) : beforeDataUrl ? (
-                                    <img
-                                      src={beforeDataUrl}
-                                      alt={
-                                        isSingleShotMode
-                                          ? sheetTask.title
-                                          : `${beforeLabelText} — ${sheetTask.title}`
-                                      }
-                                      referrerPolicy="no-referrer"
-                                      className={`w-full h-full block rounded-[3px] ${
-                                        sheetDesign.imageFit === 'cover'
-                                          ? 'object-cover object-center'
-                                          : 'object-contain object-center'
-                                      }`}
-                                    />
-                                  ) : (
-                                    <div className="text-center space-y-2 py-6">
-                                      <ImageOff className="w-6 h-6 mx-auto text-slate-400" />
-                                      <p className="text-[12.5px] text-slate-500">
-                                        No Before Change capture attached yet
-                                      </p>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCaptureTarget({ task: sheetTask, slot: 'before' })
-                                        }
-                                        className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
-                                      >
-                                        <Camera className="w-3 h-3" />
-                                        <span>Capture Before</span>
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                                {showBeforeCaption && (
-                                  <div
-                                    className={`border-t border-slate-200 bg-white text-[12px] leading-[1.4] text-slate-900 shrink-0 ${
-                                      isCompactSheet
-                                        ? 'px-[10px] py-[5px] min-h-[28px]'
-                                        : 'px-[12px] py-[8px] min-h-[36px]'
-                                    }`}
-                                  >
-                                    {beforeCaptionTrimmed ? (
-                                      beforeCaptionTrimmed
-                                    ) : (
-                                      <span className="text-slate-400 italic">
-                                        No caption provided.
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            )}
+                      {/* Sheet-Level Revision Notes for Dual-Task Sheet */}
+                      {isDualPage && sheetDesign.showNotes && sheetCustomNoteTrimmed && (
+                        <div className="mt-[5px] px-[8px] py-[4px] rounded-[6px] border border-slate-200 bg-slate-50 shrink-0">
+                          <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[1.5px]">
+                            Revision Notes
+                          </div>
+                          <p className="text-[10.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.35]">
+                            {sheetCustomNoteTrimmed}
+                          </p>
+                        </div>
+                      )}
 
-                            {/* AFTER CHANGE Frame (or Single Full-Sheet Screenshot) */}
-                            {renderAfterFrame && (
-                              <div
-                                className={`min-w-0 min-h-0 h-full overflow-hidden bg-white flex flex-col ${
-                                  sheetDesign.showFrameBorders
-                                    ? 'rounded-[7px] border border-slate-300'
-                                    : 'rounded-[4px]'
-                                }`}
-                              >
-                                {showAfterFrameHeader && (
-                                  <div
-                                    className={`flex items-center justify-between gap-[10px] border-b border-slate-200 shrink-0 ${
-                                      sheetDesign.showFrameBorders
-                                        ? isCompactSheet
-                                          ? 'px-[10px] py-[4px] bg-slate-50'
-                                          : 'px-[12px] py-[6px] bg-slate-50'
-                                        : isCompactSheet
-                                          ? 'px-0 py-[4px] bg-transparent'
-                                          : 'px-0 py-[6px] bg-transparent'
-                                    }`}
-                                  >
-                                    {!isSingleShotMode && sheetDesign.showFrameLabels ? (
-                                      <span
-                                        className="px-[8px] py-[2px] rounded-[4px] text-[10.5px] font-bold tracking-[0.08em] uppercase"
-                                        style={{
-                                          backgroundColor: activeTheme.afterBadgeBg,
-                                          color: activeTheme.afterBadgeText,
-                                        }}
-                                      >
-                                        {afterLabelText}
-                                      </span>
-                                    ) : (
-                                      <span />
-                                    )}
-                                    {sheetDesign.showTimestamps && (
-                                      <span className="text-[11px] tabular-nums text-slate-600">
-                                        {sheetTask.afterCapturedAt
-                                          ? formatCaptureTimestamp(sheetTask.afterCapturedAt)
-                                          : 'Timestamp not recorded'}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                                <div
-                                  className={`flex-[1_1_0%] min-w-0 min-h-0 w-full flex items-center justify-center overflow-hidden ${
-                                    sheetDesign.showFrameBorders ? 'bg-slate-50' : 'bg-white'
-                                  } ${isCompactSheet ? 'p-[4px]' : 'p-[6px]'}`}
-                                >
-                                  {loadingImages && sheetTask.afterImagePath && !afterDataUrl ? (
-                                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                                      <Loader2 className="w-4 h-4 animate-spin" />
-                                      <span>Loading capture...</span>
-                                    </div>
-                                  ) : afterDataUrl ? (
-                                    <img
-                                      src={afterDataUrl}
-                                      alt={
-                                        isSingleShotMode
-                                          ? sheetTask.title
-                                          : `${afterLabelText} — ${sheetTask.title}`
-                                      }
-                                      referrerPolicy="no-referrer"
-                                      className={`w-full h-full block rounded-[3px] ${
-                                        sheetDesign.imageFit === 'cover'
-                                          ? 'object-cover object-center'
-                                          : 'object-contain object-center'
-                                      }`}
-                                    />
-                                  ) : (
-                                    <div className="text-center space-y-2 py-6">
-                                      <ImageOff className="w-6 h-6 mx-auto text-slate-400" />
-                                      <p className="text-[12.5px] text-slate-500">
-                                        No After Change capture attached yet
-                                      </p>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCaptureTarget({ task: sheetTask, slot: 'after' })
-                                        }
-                                        className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700"
-                                      >
-                                        <Camera className="w-3 h-3" />
-                                        <span>Capture After</span>
-                                      </button>
-                                    </div>
-                                  )}
-                                </div>
-                                {showAfterCaption && (
-                                  <div
-                                    className={`border-t border-slate-200 bg-white text-[12px] leading-[1.4] text-slate-900 shrink-0 ${
-                                      isCompactSheet
-                                        ? 'px-[10px] py-[5px] min-h-[28px]'
-                                        : 'px-[12px] py-[8px] min-h-[36px]'
-                                    }`}
-                                  >
-                                    {afterCaptionTrimmed ? (
-                                      afterCaptionTrimmed
-                                    ) : (
-                                      <span className="text-slate-400 italic">
-                                        No caption provided.
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
+                      {/* Print Footer */}
+                      {showFooterRow && (
+                        <div
+                          className={`${
+                            isDualPage
+                              ? 'mt-[6px] pt-[4px] text-[11px]'
+                              : isCompactSheet
+                                ? 'mt-[7px] pt-[5px] text-[11.5px]'
+                                : 'mt-[10px] pt-[7px] text-[11.5px]'
+                          } border-t border-slate-300 flex items-center justify-between gap-2 text-slate-600 shrink-0`}
+                        >
+                          <div>
+                            {sheetDesign.showPreparedBy && (
+                              <>
+                                Prepared by{' '}
+                                <strong className="text-slate-900 font-semibold">
+                                  {preparedBy.trim() || 'Riyadh'}
+                                </strong>
+                              </>
                             )}
                           </div>
-
-                          {/* Task Footer Notes & Optional Revision Notes */}
-                          {(() => {
-                            const taskNoteTrimmed = (sheetTask.notes || '').trim();
-                            const customNoteTrimmed = customNotes.trim();
-                            const showBothNotes = Boolean(
-                              taskNoteTrimmed &&
-                                customNoteTrimmed &&
-                                taskNoteTrimmed !== customNoteTrimmed
-                            );
-                            if (!sheetDesign.showNotes || (!taskNoteTrimmed && !customNoteTrimmed)) {
-                              return null;
-                            }
-                            return (
-                              <div
-                                className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
-                                  isCompactSheet
-                                    ? 'mt-[7px] px-[10px] py-[6px]'
-                                    : 'mt-[10px] px-[12px] py-[8px]'
-                                }`}
-                              >
-                                {taskNoteTrimmed && (
-                                  <div>
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
-                                      Task Notes
-                                    </div>
-                                    <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.45]">
-                                      {taskNoteTrimmed}
-                                    </p>
-                                  </div>
-                                )}
-                                {customNoteTrimmed && (!taskNoteTrimmed || showBothNotes) && (
-                                  <div
-                                    className={
-                                      showBothNotes
-                                        ? 'mt-[5px] pt-[5px] border-t border-slate-200'
-                                        : ''
-                                    }
-                                  >
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
-                                      Revision Notes
-                                    </div>
-                                    <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.45]">
-                                      {customNoteTrimmed}
-                                    </p>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-
-                          {/* Print Footer */}
-                          {showFooterRow && (
-                            <div
-                              className={`${
-                                isCompactSheet ? 'mt-[7px] pt-[5px]' : 'mt-[10px] pt-[7px]'
-                              } border-t border-slate-300 flex items-center justify-between gap-2 text-[11.5px] text-slate-600 shrink-0`}
-                            >
-                              <div>
-                                {sheetDesign.showPreparedBy && (
-                                  <>
-                                    Prepared by{' '}
-                                    <strong className="text-slate-900 font-semibold">
-                                      {preparedBy.trim() || 'Riyadh'}
-                                    </strong>
-                                  </>
-                                )}
-                              </div>
-                              <div className="tabular-nums">{footerRightParts.join(' · ')}</div>
-                            </div>
-                          )}
+                          <div className="tabular-nums">{footerRightParts.join(' · ')}</div>
                         </div>
-                      </div>
-                    );
-                  })()}
+                      )}
+                    </div>
+                  </div>
                 </div>
               );
             })}

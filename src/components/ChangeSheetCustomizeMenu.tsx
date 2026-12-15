@@ -45,6 +45,17 @@ export function countHiddenSheetElements(design: ChangeSheetDesignConfig): numbe
 export function isSheetDesignCustomized(design: ChangeSheetDesignConfig): boolean {
   return (
     countHiddenSheetElements(design) > 0 ||
+    design.tasksPerSheet !== DEFAULT_CHANGE_SHEET_DESIGN.tasksPerSheet ||
+    design.showCoverSheet !== DEFAULT_CHANGE_SHEET_DESIGN.showCoverSheet ||
+    design.coverTitle !== DEFAULT_CHANGE_SHEET_DESIGN.coverTitle ||
+    design.coverSubtitle !== DEFAULT_CHANGE_SHEET_DESIGN.coverSubtitle ||
+    !design.showCoverClientName ||
+    !design.showCoverProjectName ||
+    !design.showCoverTaskList ||
+    !design.showCoverCompletionTime ||
+    !design.showCoverTimePerTask ||
+    !design.showCoverTotalTime ||
+    !design.showCoverNotes ||
     design.hideEmptyCaptions ||
     design.accentTheme !== DEFAULT_CHANGE_SHEET_DESIGN.accentTheme ||
     design.imageFit !== DEFAULT_CHANGE_SHEET_DESIGN.imageFit ||
@@ -66,6 +77,8 @@ const PRESETS: Array<{
     apply: (current) => ({
       ...DEFAULT_CHANGE_SHEET_DESIGN,
       accentTheme: current.accentTheme,
+      coverTitle: current.coverTitle,
+      coverSubtitle: current.coverSubtitle,
       sheetHeaderLabel: current.sheetHeaderLabel,
       beforeLabel: current.beforeLabel,
       afterLabel: current.afterLabel,
@@ -104,6 +117,7 @@ const PRESETS: Array<{
     label: 'Images Only',
     apply: (current) => ({
       ...current,
+      showCoverSheet: false,
       showKicker: false,
       showItemCounter: false,
       showTaskTitle: true,
@@ -224,6 +238,78 @@ export function ChangeSheetCustomizePanel({
             <X className="w-4 h-4" />
           </button>
         </div>
+      </div>
+
+      {/* Cover Sheet Options Strip */}
+      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <span className="text-[12px] font-semibold text-slate-900 dark:text-slate-100">
+              Cover Sheet (Page 1 Summary)
+            </span>
+            {renderToggle('showCoverSheet', 'Include Cover Sheet')}
+          </div>
+          {!design.showCoverSheet && (
+            <span className="text-[11.5px] text-slate-400 dark:text-slate-500">
+              Disabled — export starts directly with task sheets
+            </span>
+          )}
+        </div>
+
+        {design.showCoverSheet && (
+          <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="sheet-cover-title"
+                  className="block text-[11.5px] text-slate-500 dark:text-slate-400 mb-1"
+                >
+                  Cover Sheet Title
+                </label>
+                <input
+                  id="sheet-cover-title"
+                  type="text"
+                  maxLength={90}
+                  value={design.coverTitle}
+                  onChange={(e) => update({ coverTitle: e.target.value })}
+                  placeholder="Before & After Change Summary"
+                  className="w-full h-8 px-2.5 text-xs bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="sheet-cover-subtitle"
+                  className="block text-[11.5px] text-slate-500 dark:text-slate-400 mb-1"
+                >
+                  Cover Subtitle
+                </label>
+                <input
+                  id="sheet-cover-subtitle"
+                  type="text"
+                  maxLength={120}
+                  value={design.coverSubtitle}
+                  onChange={(e) => update({ coverSubtitle: e.target.value })}
+                  placeholder="Project Task Delivery & Visual Verification Report"
+                  className="w-full h-8 px-2.5 text-xs bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-x-3 gap-y-1">
+              {renderToggle('showCoverClientName', 'Client Name')}
+              {renderToggle('showCoverProjectName', 'Project Name')}
+              {renderToggle('showCoverTaskList', 'To-Do List Table')}
+              {renderToggle('showCoverCompletionTime', 'Completion Time', {
+                disabled: !design.showCoverTaskList,
+              })}
+              {renderToggle('showCoverTimePerTask', 'Time per Task', {
+                disabled: !design.showCoverTaskList,
+              })}
+              {renderToggle('showCoverTotalTime', 'Total Time Used')}
+              {renderToggle('showCoverNotes', 'Sheet Notes')}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 4-Column Responsive Design Grid */}
@@ -430,6 +516,39 @@ export function ChangeSheetCustomizePanel({
                 }`}
               >
                 Fill Frame
+              </button>
+            </div>
+          </div>
+
+          {/* Tasks per A4 Sheet */}
+          <div className="space-y-1.5">
+            <span className="block text-[11.5px] text-slate-500 dark:text-slate-400">
+              To-Dos per A4 Sheet
+            </span>
+            <div className="grid grid-cols-2 p-0.5 rounded-md bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                aria-pressed={design.tasksPerSheet === 1}
+                onClick={() => update({ tasksPerSheet: 1 })}
+                className={`h-7 text-[11.5px] font-medium rounded-[4px] transition-colors ${
+                  design.tasksPerSheet === 1
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                1 per Sheet
+              </button>
+              <button
+                type="button"
+                aria-pressed={design.tasksPerSheet === 2}
+                onClick={() => update({ tasksPerSheet: 2 })}
+                className={`h-7 text-[11.5px] font-medium rounded-[4px] transition-colors ${
+                  design.tasksPerSheet === 2
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                2 per Sheet
               </button>
             </div>
           </div>

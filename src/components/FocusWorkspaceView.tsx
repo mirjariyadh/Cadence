@@ -17,6 +17,7 @@ import {
   MousePointer2,
   MousePointerClick,
   Pause,
+  Pencil,
   PictureInPicture2,
   Play,
   Plus,
@@ -34,6 +35,7 @@ import {
   formatDecimalHours,
   formatHoursMinutes,
   formatMinutesAsDuration,
+  formatShortDate,
   formatTimeRange,
   formatTimerClock,
   getDeadlineMeta,
@@ -116,6 +118,7 @@ export function FocusWorkspaceView({
 
   const todayKey = toDateKey(new Date());
   const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
+  const [activityTab, setActivityTab] = useState<'today' | 'recent'>('today');
 
   // Task composer state (presets + custom hours + billable toggle)
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -350,6 +353,14 @@ export function FocusWorkspaceView({
     return map;
   }, [timeEntries, activeTimer, elapsedSeconds]);
 
+  const taskTitleMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tasks) {
+      map.set(t.id, t.title);
+    }
+    return map;
+  }, [tasks]);
+
   // Today's recorded sessions scoped to selected project (or filtered All scope, excluding archived)
   const todayEntries = useMemo(
     () =>
@@ -361,6 +372,17 @@ export function FocusWorkspaceView({
       ),
     [timeEntries, todayKey, scopedProjectIds]
   );
+
+  // Recent recorded sessions (across all dates, up to 25) so manual logs on earlier dates can also be edited on Focus Watch
+  const recentEntries = useMemo(
+    () =>
+      timeEntries
+        .filter((e) => !e.archived && (!scopedProjectIds || scopedProjectIds.has(e.projectId)))
+        .slice(0, 25),
+    [timeEntries, scopedProjectIds]
+  );
+
+  const visibleActivityEntries = activityTab === 'today' ? todayEntries : recentEntries;
 
   const todayTotalSeconds = useMemo(() => {
     const saved = todayEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
@@ -750,45 +772,63 @@ export function FocusWorkspaceView({
         )}
       </div>
 
-      {/* Today's Activity Section */}
+      {/* Activity & Manual Time Logs Section */}
       <div className="flex-1 p-6 flex flex-col min-h-0">
-        <div className="flex items-center justify-between gap-2 mb-4">
-          <div className="flex items-baseline gap-2 min-w-0">
-            <h3 className="text-[12.5px] font-semibold tracking-wide uppercase text-slate-500 dark:text-slate-400">
-              Today&apos;s Activity
-            </h3>
-            {todayTotalSeconds > 0 && (
-              <span className="font-mono tabular-nums text-[12.5px] text-slate-400 dark:text-slate-400">
-                {formatHoursMinutes(todayTotalSeconds)}
-              </span>
-            )}
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/60 dark:bg-white/[0.05]">
+            <button
+              type="button"
+              onClick={() => setActivityTab('today')}
+              className={`px-2 py-0.5 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                activityTab === 'today'
+                  ? 'bg-white dark:bg-white/[0.11] text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
+              }`}
+            >
+              Today{todayTotalSeconds > 0 ? ` · ${formatHoursMinutes(todayTotalSeconds)}` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivityTab('recent')}
+              className={`px-2 py-0.5 text-[12px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                activityTab === 'recent'
+                  ? 'bg-white dark:bg-white/[0.11] text-slate-900 dark:text-slate-100 shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100'
+              }`}
+            >
+              Recent{recentEntries.length > 0 ? ` (${recentEntries.length})` : ''}
+            </button>
           </div>
 
           <button
             type="button"
             onClick={() => onOpenManualEntry(null)}
-            className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 text-[13px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Log manually</span>
+            <span>Log</span>
           </button>
         </div>
 
-        {todayEntries.length === 0 ? (
+        {visibleActivityEntries.length === 0 ? (
           <div className="py-8 text-center">
             <p className="text-[12.5px] text-slate-400 dark:text-slate-400 leading-[1.55]">
-              No sessions recorded today yet.
+              {activityTab === 'today'
+                ? 'No sessions recorded today yet.'
+                : 'No time logs recorded yet.'}
             </p>
           </div>
         ) : (
           <ul className="space-y-1 overflow-y-auto -mx-2 px-2">
-            {todayEntries.map((entry) => {
+            {visibleActivityEntries.map((entry) => {
               const proj = projectMap.get(entry.projectId);
+              const linkedTaskTitle = entry.taskId ? taskTitleMap.get(entry.taskId) : null;
+              const showDatePrefix = activityTab === 'recent' || entry.dateKey !== todayKey;
               return (
                 <li
                   key={entry.id}
                   onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
-                  title="Click to inspect, edit, archive, or delete"
+                  title="Click to inspect, or click the pencil icon to edit logged time"
                   className="group py-2.5 px-2 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -800,19 +840,39 @@ export function FocusWorkspaceView({
                       />
                       <div className="min-w-0">
                         <p className="text-sm text-slate-800 dark:text-[#F1F5F9] truncate">
-                          {entry.description || proj?.name || 'Work session'}
+                          {entry.description || linkedTaskTitle || proj?.name || 'Work session'}
                         </p>
-                        <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] font-mono tabular-nums truncate">
+                        <p className="mt-0.5 text-[12px] text-slate-500 dark:text-[#94A3B8] font-mono tabular-nums truncate">
+                          {showDatePrefix ? `${formatShortDate(entry.dateKey)} · ` : ''}
                           {proj ? `${proj.name} · ` : ''}
                           {formatTimeRange(entry.startTime, entry.endTime)}
                         </p>
+                        {linkedTaskTitle &&
+                          entry.description &&
+                          entry.description.trim() !== linkedTaskTitle.trim() && (
+                            <p className="mt-0.5 text-[11.5px] text-slate-400 dark:text-slate-500 truncate">
+                              Task: {linkedTaskTitle}
+                            </p>
+                          )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                    <div className="flex items-center gap-1 shrink-0 pt-0.5">
                       <span className="text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-[#CBD5E1]">
                         {formatHoursMinutes(entry.durationSeconds)}
                       </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenManualEntry(entry);
+                        }}
+                        aria-label={`Edit time log ${entry.description || proj?.name || ''}`}
+                        title="Edit logged time"
+                        className="p-1 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/15 transition-colors"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
                 </li>

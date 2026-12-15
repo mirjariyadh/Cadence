@@ -206,6 +206,15 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const [taskLogNote, setTaskLogNote] = useState('');
   const [taskLogFeedback, setTaskLogFeedback] = useState('');
   const [addingTaskLog, setAddingTaskLog] = useState(false);
+  // Inline editing an existing logged entry on this task
+  const [editingTaskEntryId, setEditingTaskEntryId] = useState<string | null>(null);
+  const [editTaskEntryHours, setEditTaskEntryHours] = useState('0');
+  const [editTaskEntryMinutes, setEditTaskEntryMinutes] = useState('0');
+  const [editTaskEntryDateKey, setEditTaskEntryDateKey] = useState('');
+  const [editTaskEntryStartClock, setEditTaskEntryStartClock] = useState('09:00');
+  const [editTaskEntryWorkType, setEditTaskEntryWorkType] = useState<WorkType>('deep_work');
+  const [editTaskEntryNote, setEditTaskEntryNote] = useState('');
+  const [savingTaskEntryEdit, setSavingTaskEntryEdit] = useState(false);
 
   // TimeEntry
   const [entryProjectId, setEntryProjectId] = useState('');
@@ -268,6 +277,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       setTaskLogWorkType('deep_work');
       setTaskLogNote('');
       setTaskLogFeedback('');
+      setEditingTaskEntryId(null);
     } else if (resolvedEntry) {
       setEntryProjectId(resolvedEntry.projectId);
       setEntryTaskId(resolvedEntry.taskId || '');
@@ -616,6 +626,91 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       setErrorMsg(err instanceof Error ? err.message : 'Unable to add manual time log.');
     } finally {
       setAddingTaskLog(false);
+    }
+  };
+
+  const handleStartEditTaskEntry = (entryId: string) => {
+    const target = taskEntries.find((e) => e.id === entryId);
+    if (!target) return;
+    setErrorMsg('');
+    setTaskLogFeedback('');
+    const totalMins = Math.max(1, Math.round(target.durationSeconds / 60));
+    setEditingTaskEntryId(target.id);
+    setEditTaskEntryHours(String(Math.floor(totalMins / 60)));
+    setEditTaskEntryMinutes(String(totalMins % 60));
+    setEditTaskEntryDateKey(target.dateKey);
+    setEditTaskEntryStartClock(toLocalTimeInput(target.startTime));
+    setEditTaskEntryWorkType(target.workType);
+    setEditTaskEntryNote(target.description || '');
+  };
+
+  const handleSaveTaskEntryEdit = async () => {
+    if (!resolvedTask || !editingTaskEntryId) return;
+    const target = taskEntries.find((e) => e.id === editingTaskEntryId);
+    if (!target) {
+      setEditingTaskEntryId(null);
+      return;
+    }
+    setErrorMsg('');
+    const hrs = Math.max(0, Math.floor(Number(editTaskEntryHours) || 0));
+    const mins = Math.max(0, Math.floor(Number(editTaskEntryMinutes) || 0));
+    const totalSeconds = hrs * 3600 + mins * 60;
+    if (totalSeconds < 60) {
+      setErrorMsg('Logged duration must be at least 1 minute.');
+      return;
+    }
+    if (totalSeconds > FIELD_LIMITS.MAX_DURATION_SECONDS) {
+      setErrorMsg('Logged duration cannot exceed 24 hours per entry.');
+      return;
+    }
+
+    const safeDateKey = editTaskEntryDateKey || target.dateKey || toDateKey(new Date());
+    const [y, m, d] = safeDateKey.split('-').map(Number);
+    const [hh, mm] = (editTaskEntryStartClock || '09:00').split(':').map(Number);
+    const startDt = new Date(
+      y,
+      (m || 1) - 1,
+      d || 1,
+      Number.isFinite(hh) ? hh : 9,
+      Number.isFinite(mm) ? mm : 0,
+      0,
+      0
+    );
+    const safeStart = Number.isNaN(startDt.getTime()) ? new Date(target.startTime) : startDt;
+    const safeEnd = new Date(safeStart.getTime() + totalSeconds * 1000);
+
+    setSavingTaskEntryEdit(true);
+    try {
+      await updateEntry(target.id, {
+        projectId: taskProjectId || target.projectId,
+        taskId: resolvedTask.id,
+        description: editTaskEntryNote.trim() || taskTitle.trim() || resolvedTask.title,
+        workType: editTaskEntryWorkType,
+        billable: target.billable,
+        dateKey: safeDateKey,
+        startTime: safeStart.toISOString(),
+        endTime: safeEnd.toISOString(),
+        durationSeconds: totalSeconds,
+      });
+      setEditingTaskEntryId(null);
+      setTaskLogFeedback(
+        `Updated log to ${formatHoursMinutes(totalSeconds)} (${formatShortDate(safeDateKey)}).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update time log.');
+    } finally {
+      setSavingTaskEntryEdit(false);
+    }
+  };
+
+  const handleDeleteTaskEntry = async (entryId: string) => {
+    setErrorMsg('');
+    try {
+      await deleteEntry(entryId);
+      if (editingTaskEntryId === entryId) setEditingTaskEntryId(null);
+      setTaskLogFeedback('Deleted time log.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to delete time log.');
     }
   };
 
@@ -1492,6 +1587,156 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
 
                 {taskLogFeedback && (
                   <p className="text-[12.5px] text-emerald-400">{taskLogFeedback}</p>
+                )}
+
+                {taskEntries.length > 0 && (
+                  <div className="pt-3 border-t border-slate-800 space-y-2">
+                    <div className="text-[12px] font-medium text-slate-400">
+                      Logged Time Entries ({taskEntries.length})
+                    </div>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                      {taskEntries.map((entry) => {
+                        const isEditingThisEntry = editingTaskEntryId === entry.id;
+                        if (isEditingThisEntry) {
+                          return (
+                            <div
+                              key={entry.id}
+                              className="rounded-lg border border-blue-500/50 bg-slate-900 p-2.5 space-y-2"
+                            >
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={0}
+                                    max={24}
+                                    value={editTaskEntryHours}
+                                    onChange={(e) => setEditTaskEntryHours(e.target.value)}
+                                    aria-label="Edit log hours"
+                                    className="w-full rounded border border-slate-700 bg-slate-950 pl-2.5 pr-8 py-1.5 text-[12.5px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                  />
+                                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                                    hrs
+                                  </span>
+                                </div>
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    min={0}
+                                    max={59}
+                                    value={editTaskEntryMinutes}
+                                    onChange={(e) => setEditTaskEntryMinutes(e.target.value)}
+                                    aria-label="Edit log minutes"
+                                    className="w-full rounded border border-slate-700 bg-slate-950 pl-2.5 pr-8 py-1.5 text-[12.5px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                  />
+                                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                                    min
+                                  </span>
+                                </div>
+                                <input
+                                  type="date"
+                                  value={editTaskEntryDateKey}
+                                  onChange={(e) => setEditTaskEntryDateKey(e.target.value)}
+                                  aria-label="Edit log date"
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-[12px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none"
+                                />
+                                <input
+                                  type="time"
+                                  value={editTaskEntryStartClock}
+                                  onChange={(e) => setEditTaskEntryStartClock(e.target.value)}
+                                  aria-label="Edit log start time"
+                                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-[12px] font-mono tabular-nums text-slate-100 focus:border-blue-500 focus:outline-none"
+                                />
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  value={editTaskEntryWorkType}
+                                  onChange={(e) =>
+                                    setEditTaskEntryWorkType(e.target.value as WorkType)
+                                  }
+                                  aria-label="Edit log work category"
+                                  className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-[12px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                                >
+                                  {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
+                                    <option key={key} value={key}>
+                                      {WORK_TYPE_META[key].shortLabel}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  type="text"
+                                  maxLength={FIELD_LIMITS.ENTRY_DESCRIPTION_MAX}
+                                  value={editTaskEntryNote}
+                                  onChange={(e) => setEditTaskEntryNote(e.target.value)}
+                                  placeholder="Session note"
+                                  aria-label="Edit log description"
+                                  className="flex-1 min-w-[120px] rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[12px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={savingTaskEntryEdit}
+                                  onClick={() => void handleSaveTaskEntryEdit()}
+                                  className="px-2.5 py-1.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-[12px] font-medium text-white transition-colors"
+                                >
+                                  {savingTaskEntryEdit ? 'Saving...' : 'Save'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingTaskEntryEdit}
+                                  onClick={() => setEditingTaskEntryId(null)}
+                                  className="px-2 py-1.5 rounded border border-slate-700 text-[12px] text-slate-300 hover:bg-slate-800 transition-colors"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={entry.id}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-slate-900/70 px-3 py-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-[12.5px] text-slate-200 truncate">
+                                {entry.description || 'Logged working session'}
+                              </div>
+                              <div className="text-[11.5px] font-mono tabular-nums text-slate-400 truncate">
+                                {formatShortDate(entry.dateKey)} ·{' '}
+                                {formatTimeRange(entry.startTime, entry.endTime)} ·{' '}
+                                {WORK_TYPE_META[entry.workType].shortLabel}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="text-[12.5px] font-mono tabular-nums font-medium text-slate-100">
+                                {formatHoursMinutes(entry.durationSeconds)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditTaskEntry(entry.id)}
+                                title="Edit this time log"
+                                aria-label="Edit time log"
+                                className="p-1 rounded text-slate-400 hover:text-blue-400 hover:bg-slate-800 transition-colors"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteTaskEntry(entry.id)}
+                                title="Delete this time log"
+                                aria-label="Delete time log"
+                                className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
             </div>

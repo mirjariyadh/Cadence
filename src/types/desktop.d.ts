@@ -434,6 +434,8 @@ export interface CadenceChangeSheetTaskItem {
   taskTitle: string;
   taskNotes?: string;
   timeSpent?: string;
+  completedAt?: string;
+  status?: string;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;
@@ -445,8 +447,20 @@ export interface CadenceChangeSheetTaskItem {
 export type CadenceChangeSheetAccentTheme = 'blue' | 'monochrome' | 'emerald' | 'amber';
 export type CadenceChangeSheetImageFit = 'contain' | 'cover';
 export type CadenceChangeSheetDensity = 'standard' | 'compact';
+export type CadenceChangeSheetTasksPerSheet = 1 | 2;
 
 export interface CadenceChangeSheetDesignConfig {
+  tasksPerSheet: CadenceChangeSheetTasksPerSheet;
+  showCoverSheet: boolean;
+  coverTitle: string;
+  coverSubtitle: string;
+  showCoverClientName: boolean;
+  showCoverProjectName: boolean;
+  showCoverTaskList: boolean;
+  showCoverCompletionTime: boolean;
+  showCoverTimePerTask: boolean;
+  showCoverTotalTime: boolean;
+  showCoverNotes: boolean;
   showKicker: boolean;
   sheetHeaderLabel: string;
   showItemCounter: boolean;
@@ -481,6 +495,9 @@ export interface CadenceExportChangeSheetPdfPayload {
   taskTitle: string;
   taskNotes?: string;
   timeSpent?: string;
+  totalTimeUsed?: string;
+  completedAt?: string;
+  status?: string;
   exportDate: string;
   orientation?: 'landscape' | 'portrait';
   preparedBy?: string;
