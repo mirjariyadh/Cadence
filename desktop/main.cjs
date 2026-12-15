@@ -3441,6 +3441,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         : [
             {
               taskTitle: fallbackTaskTitle,
+              taskNotes: payload?.taskNotes,
               timeSpent: payload?.timeSpent,
               beforeImagePath: payload?.beforeImagePath,
               beforeCaption: payload?.beforeCaption,
@@ -3465,6 +3466,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       }
       resolvedItems.push({
         taskTitle: String(raw?.taskTitle || 'To-Do Item').trim() || 'To-Do Item',
+        taskNotes: String(raw?.taskNotes || '').trim().slice(0, 1200),
         timeSpent: String(raw?.timeSpent || '').trim().slice(0, 60),
         beforeDataUrl,
         beforeCaption: String(raw?.beforeCaption || '').trim(),
@@ -3659,6 +3661,22 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         }
         const showFooterRow =
           design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
+        const taskNoteText = item.taskNotes || '';
+        const showBothNotes = Boolean(
+          taskNoteText && customNotes && taskNoteText !== customNotes
+        );
+        const notesBoxHtml =
+          design.showNotes && (taskNoteText || customNotes)
+            ? `<div class="notes-box">${
+                taskNoteText
+                  ? `<div><div class="notes-title">Task Notes</div><div class="notes-body">${escapePdfHtml(taskNoteText)}</div></div>`
+                  : ''
+              }${
+                customNotes && (!taskNoteText || showBothNotes)
+                  ? `<div${showBothNotes ? ' class="notes-divider"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapePdfHtml(customNotes)}</div></div>`
+                  : ''
+              }</div>`
+            : '';
 
         return `
   <div class="sheet">
@@ -3725,11 +3743,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       }
     </div>
 
-    ${
-      design.showNotes && customNotes
-        ? `<div class="notes-box"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapePdfHtml(customNotes)}</div></div>`
-        : ''
-    }
+    ${notesBoxHtml}
 
     ${
       showFooterRow
@@ -3941,6 +3955,11 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     background: #f8fafc;
     flex-shrink: 0;
   }
+  .notes-divider {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px solid #e2e8f0;
+  }
   .notes-title {
     font-size: 10px;
     font-weight: 700;
@@ -3954,6 +3973,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     color: #1e293b;
     line-height: 1.45;
     white-space: pre-wrap;
+    overflow-wrap: break-word;
   }
   .footer {
     margin-top: ${isCompact ? '7px' : '10px'};

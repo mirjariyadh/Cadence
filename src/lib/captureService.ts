@@ -480,6 +480,7 @@ export function saveChangeSheetDesignConfig(config: ChangeSheetDesignConfig): vo
 
 export interface ChangeSheetTaskPrintItem {
   taskTitle: string;
+  taskNotes?: string;
   timeSpent?: string;
   beforeImagePath?: string;
   beforeCaption?: string;
@@ -516,6 +517,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       : [
           {
             taskTitle: payload.taskTitle,
+            taskNotes: payload.taskNotes,
             timeSpent: payload.timeSpent,
             beforeImagePath: payload.beforeImagePath,
             beforeCaption: payload.beforeCaption,
@@ -533,6 +535,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       projectName: payload.projectName,
       clientName: payload.clientName,
       taskTitle: payload.taskTitle,
+      taskNotes: payload.taskNotes,
       timeSpent: payload.timeSpent,
       exportDate: payload.exportDate,
       orientation: payload.orientation,
@@ -549,6 +552,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       design,
       items: normalizedItems.map((item) => ({
         taskTitle: item.taskTitle,
+        taskNotes: item.taskNotes,
         timeSpent: item.timeSpent,
         beforeImagePath: item.beforeImagePath,
         beforeCaption: item.beforeCaption,
@@ -672,6 +676,23 @@ export async function exportBeforeAfterChangeSheetPdf(
       }
       const showFooterRow =
         design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
+      const taskNoteText = (item.taskNotes || '').trim();
+      const customNoteText = (payload.customNotes || '').trim();
+      const showBothNotes = Boolean(
+        taskNoteText && customNoteText && taskNoteText !== customNoteText
+      );
+      const notesBoxHtml =
+        design.showNotes && (taskNoteText || customNoteText)
+          ? `<div class="notes-box">${
+              taskNoteText
+                ? `<div><div class="notes-title">Task Notes</div><div class="notes-body">${escapeHtmlSafe(taskNoteText)}</div></div>`
+                : ''
+            }${
+              customNoteText && (!taskNoteText || showBothNotes)
+                ? `<div${showBothNotes ? ' class="notes-divider"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(customNoteText)}</div></div>`
+                : ''
+            }</div>`
+          : '';
 
       return `
   <div class="sheet">
@@ -736,11 +757,7 @@ export async function exportBeforeAfterChangeSheetPdf(
           : ''
       }
     </div>
-    ${
-      design.showNotes && payload.customNotes?.trim()
-        ? `<div class="notes-box"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(payload.customNotes.trim())}</div></div>`
-        : ''
-    }
+    ${notesBoxHtml}
     ${
       showFooterRow
         ? `<div class="footer">
@@ -793,8 +810,9 @@ export async function exportBeforeAfterChangeSheetPdf(
   .frame-caption { padding: ${isCompact ? '5px 10px' : '8px 12px'}; font-size: 12px; line-height: 1.4; color: #0f172a; border-top: 1px solid #e2e8f0; background: #ffffff; min-height: ${isCompact ? '28px' : '36px'}; flex-shrink: 0; }
   .caption-muted { color: #94a3b8; font-style: italic; }
   .notes-box { margin-top: ${isCompact ? '7px' : '10px'}; padding: ${isCompact ? '6px 10px' : '8px 12px'}; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; flex-shrink: 0; }
+  .notes-divider { margin-top: 5px; padding-top: 5px; border-top: 1px solid #e2e8f0; }
   .notes-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569; margin-bottom: 3px; }
-  .notes-body { font-size: 11.5px; color: #1e293b; line-height: 1.45; white-space: pre-wrap; }
+  .notes-body { font-size: 11.5px; color: #1e293b; line-height: 1.45; white-space: pre-wrap; overflow-wrap: break-word; }
   .footer { margin-top: ${isCompact ? '7px' : '10px'}; padding-top: ${isCompact ? '5px' : '7px'}; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: #475569; flex-shrink: 0; }
   .footer strong { color: #0f172a; font-weight: 600; }
 </style>

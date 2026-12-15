@@ -348,7 +348,7 @@ export function ChangeSheetCustomizePanel({
             Notes &amp; Footer
           </div>
           <div className="space-y-1">
-            {renderToggle('showNotes', 'Revision Notes Box')}
+            {renderToggle('showNotes', 'Task & Revision Notes')}
             {renderToggle('showFooter', 'Footer Bar')}
             {renderToggle('showPreparedBy', 'Prepared By Name', {
               disabled: !design.showFooter,

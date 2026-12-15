@@ -806,6 +806,7 @@ export function BeforeAfterChangeSheetView({
         const pair = imageMap[t.id];
         return {
           taskTitle: t.title,
+          taskNotes: (t.notes || '').trim(),
           timeSpent: getResolvedTimeSpent(t.id),
           beforeImagePath: t.beforeImagePath,
           beforeCaption: t.beforeCaption,
@@ -822,6 +823,7 @@ export function BeforeAfterChangeSheetView({
         projectName: activeProject.name,
         clientName: activeClientName,
         taskTitle: primaryTask.title,
+        taskNotes: (primaryTask.notes || '').trim(),
         timeSpent: getResolvedTimeSpent(primaryTask.id),
         exportDate: exportDateLabel,
         orientation,
@@ -2143,23 +2145,55 @@ export function BeforeAfterChangeSheetView({
                             )}
                           </div>
 
-                          {/* Optional Revision Notes */}
-                          {sheetDesign.showNotes && customNotes.trim() && (
-                            <div
-                              className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
-                                isCompactSheet
-                                  ? 'mt-[7px] px-[10px] py-[6px]'
-                                  : 'mt-[10px] px-[12px] py-[8px]'
-                              }`}
-                            >
-                              <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
-                                Revision Notes
+                          {/* Task Footer Notes & Optional Revision Notes */}
+                          {(() => {
+                            const taskNoteTrimmed = (sheetTask.notes || '').trim();
+                            const customNoteTrimmed = customNotes.trim();
+                            const showBothNotes = Boolean(
+                              taskNoteTrimmed &&
+                                customNoteTrimmed &&
+                                taskNoteTrimmed !== customNoteTrimmed
+                            );
+                            if (!sheetDesign.showNotes || (!taskNoteTrimmed && !customNoteTrimmed)) {
+                              return null;
+                            }
+                            return (
+                              <div
+                                className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
+                                  isCompactSheet
+                                    ? 'mt-[7px] px-[10px] py-[6px]'
+                                    : 'mt-[10px] px-[12px] py-[8px]'
+                                }`}
+                              >
+                                {taskNoteTrimmed && (
+                                  <div>
+                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
+                                      Task Notes
+                                    </div>
+                                    <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.45]">
+                                      {taskNoteTrimmed}
+                                    </p>
+                                  </div>
+                                )}
+                                {customNoteTrimmed && (!taskNoteTrimmed || showBothNotes) && (
+                                  <div
+                                    className={
+                                      showBothNotes
+                                        ? 'mt-[5px] pt-[5px] border-t border-slate-200'
+                                        : ''
+                                    }
+                                  >
+                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
+                                      Revision Notes
+                                    </div>
+                                    <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.45]">
+                                      {customNoteTrimmed}
+                                    </p>
+                                  </div>
+                                )}
                               </div>
-                              <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap leading-[1.45]">
-                                {customNotes.trim()}
-                              </p>
-                            </div>
-                          )}
+                            );
+                          })()}
 
                           {/* Print Footer */}
                           {showFooterRow && (

@@ -432,6 +432,7 @@ export interface CadenceReadCaptureResult {
 
 export interface CadenceChangeSheetTaskItem {
   taskTitle: string;
+  taskNotes?: string;
   timeSpent?: string;
   beforeImagePath?: string;
   beforeCaption?: string;
@@ -478,6 +479,7 @@ export interface CadenceExportChangeSheetPdfPayload {
   projectName: string;
   clientName: string;
   taskTitle: string;
+  taskNotes?: string;
   timeSpent?: string;
   exportDate: string;
   orientation?: 'landscape' | 'portrait';
