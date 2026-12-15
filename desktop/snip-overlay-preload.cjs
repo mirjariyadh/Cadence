@@ -6,6 +6,9 @@ contextBridge.exposeInMainWorld('cadenceSnipOverlay', {
     ipcRenderer.on('cadence:snip-init', listener);
     return () => ipcRenderer.removeListener('cadence:snip-init', listener);
   },
+  notifyReady(displayId) {
+    ipcRenderer.send('cadence:snip-ready', displayId);
+  },
   completeSelection(payload) {
     ipcRenderer.send('cadence:snip-complete', payload);
   },

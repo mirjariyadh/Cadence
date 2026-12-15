@@ -64,9 +64,20 @@ export function ScreenCaptureModal({
   const browserOriginRef = useRef<{ x: number; y: number } | null>(null);
   const browserImgRef = useRef<HTMLImageElement | null>(null);
   const activeRunIdRef = useRef(0);
+  const snipInFlightRef = useRef(false);
+  const launchedKeyRef = useRef<string | null>(null);
   const captionInputRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const taskRef = useRef(task);
+
+  onCloseRef.current = onClose;
+  taskRef.current = task;
+
+  const taskId = task?.id ?? null;
 
   const launchDirectRegionSnip = useCallback(async () => {
+    if (snipInFlightRef.current) return;
+    snipInFlightRef.current = true;
     const runId = ++activeRunIdRef.current;
     setStage('snipping');
     setCroppedCapture(null);
@@ -81,7 +92,7 @@ export function ScreenCaptureModal({
         if (activeRunIdRef.current !== runId) return;
 
         if (res.canceled) {
-          onClose();
+          onCloseRef.current();
           return;
         }
         if (!res.ok || !res.dataUrl) {
@@ -100,6 +111,10 @@ export function ScreenCaptureModal({
         if (activeRunIdRef.current !== runId) return;
         setErrorMsg(err instanceof Error ? err.message : 'Screen region capture failed.');
         setStage('error');
+      } finally {
+        if (activeRunIdRef.current === runId) {
+          snipInFlightRef.current = false;
+        }
       }
       return;
     }
@@ -109,7 +124,7 @@ export function ScreenCaptureModal({
       const res = await captureBrowserScreenFrame();
       if (activeRunIdRef.current !== runId) return;
       if (!res.ok || !res.dataUrl) {
-        onClose();
+        onCloseRef.current();
         return;
       }
       setBrowserSnapshot({
@@ -121,15 +136,30 @@ export function ScreenCaptureModal({
       if (activeRunIdRef.current !== runId) return;
       setErrorMsg(err instanceof Error ? err.message : 'Screen capture was canceled.');
       setStage('error');
+    } finally {
+      if (activeRunIdRef.current === runId) {
+        snipInFlightRef.current = false;
+      }
     }
-  }, [desktopSnipSupported, onClose]);
+  }, [desktopSnipSupported]);
 
   useEffect(() => {
-    if (!open || !task) return;
+    if (!open || !taskId) {
+      launchedKeyRef.current = null;
+      return;
+    }
+    const sessionKey = `${taskId}:${slot}`;
+    if (launchedKeyRef.current === sessionKey) {
+      return;
+    }
+    launchedKeyRef.current = sessionKey;
+    const currentTask = taskRef.current;
     setSaving(false);
-    setCaption(slot === 'before' ? task.beforeCaption || '' : task.afterCaption || '');
+    setCaption(
+      slot === 'before' ? currentTask?.beforeCaption || '' : currentTask?.afterCaption || ''
+    );
     void launchDirectRegionSnip();
-  }, [open, task, slot, launchDirectRegionSnip]);
+  }, [open, taskId, slot, launchDirectRegionSnip]);
 
   // Auto-focus Caption input when Caption & Confirm popup opens
   useEffect(() => {
@@ -147,12 +177,12 @@ export function ScreenCaptureModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !saving) {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving, onClose]);
+  }, [open, saving]);
 
   const handleBrowserMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button === 2) {

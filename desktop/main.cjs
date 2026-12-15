@@ -2778,12 +2778,14 @@ const SNIP_OVERLAY_HTML = path.join(__dirname, 'snip-overlay.html');
 const SNIP_OVERLAY_PRELOAD = path.join(__dirname, 'snip-overlay-preload.cjs');
 
 let activeSnipSession = null;
+let snipLaunchInProgress = false;
 
 function finalizeActiveSnipSession(result) {
   const sessionRef = activeSnipSession;
   if (!sessionRef || sessionRef.settled) return;
   sessionRef.settled = true;
   activeSnipSession = null;
+  snipLaunchInProgress = false;
 
   try {
     globalShortcut.unregister('Escape');
@@ -2888,10 +2890,12 @@ ipcMain.on('cadence:snip-complete', (_event, sel) => {
 });
 
 ipcMain.handle('cadence:start-region-snip', async () => {
-  if (activeSnipSession) {
-    finalizeActiveSnipSession({ ok: false, canceled: true });
+  // Never tear down or overlap an active region snipping session on duplicate triggers
+  if (activeSnipSession || snipLaunchInProgress) {
+    return { ok: false, canceled: true };
   }
 
+  snipLaunchInProgress = true;
   let hidMainWindow = false;
   let hidMiniWindow = false;
 
@@ -2964,13 +2968,20 @@ ipcMain.handle('cadence:start-region-snip', async () => {
       if (!src) continue;
       usedSourceIds.add(src.id);
       const sz = src.thumbnail.getSize();
+      // Encode overlay backdrop as high-quality JPEG for instant decode (final crop still outputs lossless PNG from nativeImg)
+      const backdropBuf =
+        typeof src.thumbnail.toJPEG === 'function'
+          ? src.thumbnail.toJPEG(94)
+          : src.thumbnail.toPNG();
+      const backdropMime =
+        typeof src.thumbnail.toJPEG === 'function' ? 'image/jpeg' : 'image/png';
       matchedPairs.push({
         key: idStr,
         display: d,
         nativeImg: src.thumbnail,
         imgW: sz.width,
         imgH: sz.height,
-        dataUrl: `data:image/png;base64,${src.thumbnail.toPNG().toString('base64')}`,
+        dataUrl: `data:${backdropMime};base64,${backdropBuf.toString('base64')}`,
       });
     }
 
@@ -2999,6 +3010,7 @@ ipcMain.handle('cadence:start-region-snip', async () => {
         resolve,
       };
       activeSnipSession = sessionRef;
+      snipLaunchInProgress = false;
 
       try {
         globalShortcut.register('Escape', () => {
@@ -3053,18 +3065,32 @@ ipcMain.handle('cadence:start-region-snip', async () => {
         });
 
         return new Promise((readyResolve) => {
+          let done = false;
+          const finishReady = () => {
+            if (done) return;
+            done = true;
+            ipcMain.removeListener('cadence:snip-ready', onPaintReady);
+            clearTimeout(fallbackTimer);
+            readyResolve();
+          };
+
+          const onPaintReady = (evt, readyDisplayId) => {
+            if (
+              (evt?.sender && !win.isDestroyed() && evt.sender.id === win.webContents.id) ||
+              String(readyDisplayId || '') === pair.key
+            ) {
+              finishReady();
+            }
+          };
+
+          const fallbackTimer = setTimeout(finishReady, 800);
+          ipcMain.on('cadence:snip-ready', onPaintReady);
+
           win.webContents.once('did-finish-load', () => {
             if (sessionRef.settled || win.isDestroyed()) {
-              readyResolve();
+              finishReady();
               return;
             }
-            win.webContents.send('cadence:snip-init', {
-              displayId: pair.key,
-              dataUrl: pair.dataUrl,
-              imageWidth: pair.imgW,
-              imageHeight: pair.imgH,
-              scaleFactor: pair.display.scaleFactor || 1,
-            });
             try {
               win.setBounds(bounds);
               win.setAlwaysOnTop(true, 'screen-saver');
@@ -3074,36 +3100,43 @@ ipcMain.handle('cadence:start-region-snip', async () => {
             } catch {
               // Ignore OS-specific window placement quirks
             }
-            readyResolve();
+            win.webContents.send('cadence:snip-init', {
+              displayId: pair.key,
+              dataUrl: pair.dataUrl,
+              imageWidth: pair.imgW,
+              imageHeight: pair.imgH,
+              scaleFactor: pair.display.scaleFactor || 1,
+            });
           });
 
           win.loadFile(SNIP_OVERLAY_HTML).catch(() => {
-            readyResolve();
+            finishReady();
           });
         });
       });
 
       Promise.all(loadPromises).then(() => {
         if (sessionRef.settled) return;
-        setTimeout(() => {
-          if (sessionRef.settled) return;
-          let focusTarget = overlayWindows[0] || null;
-          matchedPairs.forEach((pair, idx) => {
-            const win = overlayWindows[idx];
-            if (!win || win.isDestroyed()) return;
-            if (pair.key === cursorDisplayId) {
-              focusTarget = win;
-            }
-            win.showInactive();
-          });
-          if (focusTarget && !focusTarget.isDestroyed()) {
-            focusTarget.show();
-            focusTarget.focus();
+        let focusTarget = overlayWindows[0] || null;
+        matchedPairs.forEach((pair, idx) => {
+          const win = overlayWindows[idx];
+          if (!win || win.isDestroyed()) return;
+          if (pair.key === cursorDisplayId) {
+            focusTarget = win;
           }
-        }, 35);
+        });
+        overlayWindows.forEach((win) => {
+          if (!win || win.isDestroyed() || win === focusTarget) return;
+          win.showInactive();
+        });
+        if (focusTarget && !focusTarget.isDestroyed()) {
+          focusTarget.show();
+          focusTarget.focus();
+        }
       });
     });
   } catch (err) {
+    snipLaunchInProgress = false;
     if (hidMiniWindow && miniWindow && !miniWindow.isDestroyed()) {
       try {
         miniWindow.showInactive();

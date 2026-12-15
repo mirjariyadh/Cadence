@@ -290,11 +290,30 @@
           imageWidth = Number(payload.imageWidth) || 0;
           imageHeight = Number(payload.imageHeight) || 0;
           scaleFactor = Math.max(1, Number(payload.scaleFactor) || 1);
+
+          const signalPainted = function () {
+            imgEl.classList.add('ready');
+            requestAnimationFrame(function () {
+              requestAnimationFrame(function () {
+                if (api && typeof api.notifyReady === 'function') {
+                  api.notifyReady(displayId);
+                }
+              });
+            });
+          };
+
           if (payload.dataUrl) {
             imgEl.onload = function () {
-              imgEl.classList.add('ready');
+              if (typeof imgEl.decode === 'function') {
+                imgEl.decode().then(signalPainted).catch(signalPainted);
+              } else {
+                signalPainted();
+              }
             };
+            imgEl.onerror = signalPainted;
             imgEl.src = payload.dataUrl;
+          } else {
+            signalPainted();
           }
         });
       }
