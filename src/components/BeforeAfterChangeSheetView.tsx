@@ -872,7 +872,7 @@ export function BeforeAfterChangeSheetView({
     <div className="space-y-6">
       {/* Selector & Export Controls Card */}
       <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-4">
           <div className="min-w-0">
             <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
               Before &amp; After Change Sheet
@@ -882,99 +882,101 @@ export function BeforeAfterChangeSheetView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div
-              role="group"
-              aria-label="PDF page orientation"
-              className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-            >
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                role="group"
+                aria-label="PDF page orientation"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+              >
+                <button
+                  type="button"
+                  onClick={() => setOrientation('landscape')}
+                  aria-pressed={orientation === 'landscape'}
+                  className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                    orientation === 'landscape'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  A4 Landscape
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrientation('portrait')}
+                  aria-pressed={orientation === 'portrait'}
+                  className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                    orientation === 'portrait'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  A4 Portrait
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setOrientation('landscape')}
-                aria-pressed={orientation === 'landscape'}
-                className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  orientation === 'landscape'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                onClick={() => {
+                  setShowCustomFilterPanel((v) => {
+                    const next = !v;
+                    if (next) setShowCustomizeSheetPanel(false);
+                    return next;
+                  });
+                }}
+                aria-expanded={showCustomFilterPanel}
+                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  showCustomFilterPanel ||
+                  activeCustomFilterCount > 0 ||
+                  (projectTasks.length > 0 && selectedTasks.length !== projectTasks.length)
+                    ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
                 }`}
               >
-                A4 Landscape
+                <Filter className="w-3.5 h-3.5 shrink-0" />
+                <span>Custom Filter</span>
+                {projectTasks.length > 0 && (
+                  <span className="text-[11.5px] font-mono tabular-nums opacity-80">
+                    · {selectedTasks.length}/{projectTasks.length}
+                  </span>
+                )}
+                {showCustomFilterPanel ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                )}
               </button>
+
               <button
                 type="button"
-                onClick={() => setOrientation('portrait')}
-                aria-pressed={orientation === 'portrait'}
-                className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                  orientation === 'portrait'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                onClick={() => {
+                  setShowCustomizeSheetPanel((v) => {
+                    const next = !v;
+                    if (next) setShowCustomFilterPanel(false);
+                    return next;
+                  });
+                }}
+                aria-expanded={showCustomizeSheetPanel}
+                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  showCustomizeSheetPanel || isSheetCustomized
+                    ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
                 }`}
               >
-                A4 Portrait
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Customize Sheet</span>
+                {hiddenElementsCount > 0 && (
+                  <span className="text-[11.5px] font-mono tabular-nums opacity-80">
+                    · {hiddenElementsCount} hidden
+                  </span>
+                )}
+                {showCustomizeSheetPanel ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                )}
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowCustomFilterPanel((v) => {
-                  const next = !v;
-                  if (next) setShowCustomizeSheetPanel(false);
-                  return next;
-                });
-              }}
-              aria-expanded={showCustomFilterPanel}
-              className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                showCustomFilterPanel ||
-                activeCustomFilterCount > 0 ||
-                (projectTasks.length > 0 && selectedTasks.length !== projectTasks.length)
-                  ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
-                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-              }`}
-            >
-              <Filter className="w-3.5 h-3.5 shrink-0" />
-              <span>Custom Filter</span>
-              {projectTasks.length > 0 && (
-                <span className="text-[11.5px] font-mono tabular-nums opacity-80">
-                  · {selectedTasks.length}/{projectTasks.length}
-                </span>
-              )}
-              {showCustomFilterPanel ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowCustomizeSheetPanel((v) => {
-                  const next = !v;
-                  if (next) setShowCustomFilterPanel(false);
-                  return next;
-                });
-              }}
-              aria-expanded={showCustomizeSheetPanel}
-              className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                showCustomizeSheetPanel || isSheetCustomized
-                  ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
-                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
-              }`}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span>Customize Sheet</span>
-              {hiddenElementsCount > 0 && (
-                <span className="text-[11.5px] font-mono tabular-nums opacity-80">
-                  · {hiddenElementsCount} hidden
-                </span>
-              )}
-              {showCustomizeSheetPanel ? (
-                <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-              )}
-            </button>
 
             <button
               type="button"
