@@ -306,6 +306,33 @@ export function FocusWorkspaceView({
     }
   };
 
+  // Single-pass breakdown per parent task: each log/live timer counts ONCE as either direct parent OR sub-task (never duplicated)
+  const taskTimeBreakdownMap = useMemo(() => {
+    const map = new Map<
+      string,
+      { directSeconds: number; subTaskSeconds: number; totalSeconds: number }
+    >();
+    const addSeconds = (taskId: string, seconds: number, isSub: boolean) => {
+      if (!taskId || seconds <= 0) return;
+      const cur = map.get(taskId) ?? { directSeconds: 0, subTaskSeconds: 0, totalSeconds: 0 };
+      if (isSub) {
+        cur.subTaskSeconds += seconds;
+      } else {
+        cur.directSeconds += seconds;
+      }
+      cur.totalSeconds = cur.directSeconds + cur.subTaskSeconds;
+      map.set(taskId, cur);
+    };
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId) continue;
+      addSeconds(entry.taskId, entry.durationSeconds, Boolean(entry.subTaskId));
+    }
+    if (activeTimer?.taskId && elapsedSeconds > 0) {
+      addSeconds(activeTimer.taskId, elapsedSeconds, Boolean(activeTimer.subTaskId));
+    }
+    return map;
+  }, [timeEntries, activeTimer, elapsedSeconds]);
+
   const subTaskRecordedMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const entry of timeEntries) {
@@ -357,6 +384,7 @@ export function FocusWorkspaceView({
       0
     );
     const isExpanded = Boolean(expandedSubTaskIds[task.id]);
+    const subTrackedSecs = taskTimeBreakdownMap.get(task.id)?.subTaskSeconds ?? 0;
     const hasRunningSub =
       activeTimer?.taskId === task.id &&
       Boolean(activeTimer.subTaskId) &&
@@ -415,6 +443,11 @@ export function FocusWorkspaceView({
             <span className="font-mono tabular-nums text-[10.5px] px-1 py-0.2 rounded bg-slate-200/80 dark:bg-cadence-card text-slate-700 dark:text-cadence-muted">
               {doneCount}/{totalCount}
             </span>
+            {subTrackedSecs > 0 && (
+              <span className="font-mono tabular-nums text-[10.5px] text-slate-600 dark:text-cadence-text/80">
+                · {formatHoursMinutes(subTrackedSecs)}
+              </span>
+            )}
             {shotCount > 0 && (
               <span className="font-mono tabular-nums text-[10.5px] text-sky-600 dark:text-cadence-cyan">
                 · {shotCount} {shotCount === 1 ? 'shot' : 'shots'}
@@ -965,21 +998,14 @@ export function FocusWorkspaceView({
     };
   }, [selectedProject, selectedProjectTotalSeconds]);
 
-  // Total recorded seconds per task (lifetime + active timer, excluding archived logs)
+  // Total recorded seconds per task (direct parent + sub-tasks, never double-counted)
   const taskRecordedMap = useMemo(() => {
     const map = new Map<string, number>();
-    for (const entry of timeEntries) {
-      if (entry.archived || !entry.taskId) continue;
-      map.set(entry.taskId, (map.get(entry.taskId) || 0) + entry.durationSeconds);
-    }
-    if (activeTimer?.taskId) {
-      map.set(
-        activeTimer.taskId,
-        (map.get(activeTimer.taskId) || 0) + elapsedSeconds
-      );
+    for (const [taskId, breakdown] of taskTimeBreakdownMap.entries()) {
+      map.set(taskId, breakdown.totalSeconds);
     }
     return map;
-  }, [timeEntries, activeTimer, elapsedSeconds]);
+  }, [taskTimeBreakdownMap]);
 
   // Tasks for the selected project or filtered All Projects (active projects only in All mode)
   const projectTasks = useMemo(() => {
@@ -2526,7 +2552,20 @@ export function FocusWorkspaceView({
                         activeTimer?.taskId === task.id &&
                         !activeTimer.subTaskId &&
                         activeTimer.isPaused;
-                      const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                      const isAnySubRunningThis =
+                        activeTimer?.taskId === task.id &&
+                        Boolean(activeTimer.subTaskId) &&
+                        !activeTimer.isPaused;
+                      const taskBreakdown = taskTimeBreakdownMap.get(task.id);
+                      const recordedSecs = taskBreakdown?.totalSeconds || 0;
+                      const recordedBreakdownTooltip =
+                        taskBreakdown && taskBreakdown.subTaskSeconds > 0
+                          ? `Total: ${formatHoursMinutes(taskBreakdown.totalSeconds)} (Main task: ${
+                              taskBreakdown.directSeconds > 0
+                                ? formatHoursMinutes(taskBreakdown.directSeconds)
+                                : '0m'
+                            } + Sub-tasks: ${formatHoursMinutes(taskBreakdown.subTaskSeconds)})`
+                          : undefined;
                       const isTaskBillable = task.billable !== false;
                       const canDragThis =
                         allowGroupDrag || (currentTaskSort === 'manual' && openTasks.length > 1);
@@ -2746,12 +2785,15 @@ export function FocusWorkspaceView({
                             </select>
 
                             {/* Tracked / Estimate Duration */}
-                            <span className="font-mono tabular-nums text-[12px] text-slate-400 dark:text-cadence-muted shrink-0 min-w-[44px] text-right">
+                            <span
+                              title={recordedBreakdownTooltip}
+                              className="font-mono tabular-nums text-[12px] text-slate-400 dark:text-cadence-muted shrink-0 min-w-[44px] text-right"
+                            >
                               {recordedSecs > 0 ? (
                                 <>
                                   <span
                                     className={
-                                      isRunningThis
+                                      isRunningThis || isAnySubRunningThis
                                         ? 'text-sky-600 dark:text-cadence-cyan font-semibold'
                                         : 'text-slate-700 dark:text-cadence-text font-medium'
                                     }
@@ -3099,7 +3141,16 @@ export function FocusWorkspaceView({
                                 completedPage * FOCUS_FOLDER_PAGE_SIZE
                               )
                               .map((task) => {
-                                const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                                const taskBreakdown = taskTimeBreakdownMap.get(task.id);
+                                const recordedSecs = taskBreakdown?.totalSeconds || 0;
+                                const completedBreakdownTooltip =
+                                  taskBreakdown && taskBreakdown.subTaskSeconds > 0
+                                    ? `Total: ${formatHoursMinutes(taskBreakdown.totalSeconds)} (Main task: ${
+                                        taskBreakdown.directSeconds > 0
+                                          ? formatHoursMinutes(taskBreakdown.directSeconds)
+                                          : '0m'
+                                      } + Sub-tasks: ${formatHoursMinutes(taskBreakdown.subTaskSeconds)})`
+                                    : undefined;
                                 const completedDateLabel = task.completedAt
                                   ? formatShortDate(task.completedAt.slice(0, 10))
                                   : null;
@@ -3137,7 +3188,9 @@ export function FocusWorkspaceView({
                                           <span>{completedDateLabel}</span>
                                         )}
                                         {recordedSecs > 0 && (
-                                          <span>{formatHoursMinutes(recordedSecs)}</span>
+                                          <span title={completedBreakdownTooltip}>
+                                            {formatHoursMinutes(recordedSecs)}
+                                          </span>
                                         )}
                                       </div>
                                     </div>

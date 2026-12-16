@@ -74,9 +74,17 @@ export function FloatingTimerOverlay({
   const activeTask = activeTimer?.taskId
     ? tasks.find((t) => t.id === activeTimer.taskId)
     : undefined;
+  const activeSubTask =
+    activeTask && activeTimer?.subTaskId
+      ? (activeTask.subTasks ?? []).find((s) => s.id === activeTimer.subTaskId)
+      : undefined;
 
   const projectName = activeProject?.name || 'Active Project';
-  const taskTitle = activeTask?.title || activeTimer?.description || 'Focused session';
+  const taskTitle = activeTask
+    ? activeSubTask
+      ? `${activeTask.title} › ${activeSubTask.title}`
+      : activeTask.title
+    : activeTimer?.description || 'Focused session';
   const projectColor = activeProject?.color || '#2563EB';
   const isRecording = Boolean(activeTimer && !activeTimer.isPaused);
 

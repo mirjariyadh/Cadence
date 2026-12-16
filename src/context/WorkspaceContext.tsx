@@ -1749,6 +1749,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             ...prev.activeTimer,
             projectId: meta.projectId || '',
             taskId: meta.taskId || '',
+            subTaskId:
+              meta.taskId && meta.taskId === prev.activeTimer.taskId
+                ? prev.activeTimer.subTaskId
+                : undefined,
             description: cleanText(meta.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
             workType: meta.workType,
             billable: Boolean(meta.billable),

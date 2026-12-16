@@ -2341,9 +2341,19 @@ export function BeforeAfterChangeSheetView({
                     style={{ maxWidth: `${scaledSheetWidthPx}px` }}
                   >
                     {pageEntries.map(({ task: sheetTask, globalIdx }, slotIdx) => {
-                      const autoTimeLabel = getAutoTimeLabel(sheetTask.id);
-                      const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
+                      const rawAutoSeconds = loggedSecondsByTask.get(sheetTask.id) ?? 0;
                       const taskAlloc = timeAllocationByTask.map.get(sheetTask.id);
+                      const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
+                      const effectiveAutoSeconds =
+                        !customTimeValue.trim() && taskAlloc
+                          ? taskAlloc.baseSeconds
+                          : rawAutoSeconds;
+                      const autoTimeLabel = formatTaskLoggedTime(effectiveAutoSeconds);
+                      const hasDedupedSubTime =
+                        !sheetTask.isSubTask &&
+                        !customTimeValue.trim() &&
+                        Boolean(taskAlloc) &&
+                        rawAutoSeconds > effectiveAutoSeconds;
 
                       return (
                         <div
@@ -2369,9 +2379,11 @@ export function BeforeAfterChangeSheetView({
                                     }
                                     aria-label={`Time spent for ${sheetTask.title}`}
                                     title={
-                                      autoTimeLabel
-                                        ? `Base tracked: ${autoTimeLabel}. Type to override base time on this sheet.`
-                                        : 'Enter base time spent to complete this task (e.g., 1h 30m)'
+                                      hasDedupedSubTime
+                                        ? `Main task direct time: ${autoTimeLabel || '0m'} (total with sub-tasks: ${formatTaskLoggedTime(rawAutoSeconds)}; selected sub-task hours are listed separately so nothing is double-counted). Type to override.`
+                                        : autoTimeLabel
+                                          ? `Base tracked: ${autoTimeLabel}. Type to override base time on this sheet.`
+                                          : 'Enter base time spent to complete this task (e.g., 1h 30m)'
                                     }
                                     placeholder={
                                       autoTimeLabel

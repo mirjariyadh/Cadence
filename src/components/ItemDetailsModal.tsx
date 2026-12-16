@@ -692,7 +692,22 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       : resolvedTask
         ? timeEntries.filter((e) => !e.archived && e.taskId === resolvedTask.id)
         : [];
-  const taskLoggedSeconds = taskEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
+  const parentDirectSeconds = resolvedTask
+    ? taskEntries
+        .filter((e) => !e.subTaskId)
+        .reduce((sum, e) => sum + e.durationSeconds, 0)
+    : 0;
+  const parentSubTaskSeconds = resolvedTask
+    ? taskEntries
+        .filter((e) => Boolean(e.subTaskId))
+        .reduce((sum, e) => sum + e.durationSeconds, 0)
+    : 0;
+  const taskLoggedSeconds = resolvedTask
+    ? parentDirectSeconds + parentSubTaskSeconds
+    : taskEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
+  const subTaskTitleMap = resolvedTask
+    ? new Map((resolvedTask.subTasks ?? []).map((s) => [s.id, s.title]))
+    : null;
 
   const handleAddTaskManualLog = async () => {
     if (!activeTaskForMeta) return;
@@ -1447,6 +1462,11 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                       {formatHoursMinutes(taskLoggedSeconds)}
                       {displayEstMin > 0 ? ` / ${formatHoursMinutes(displayEstMin * 60)}` : ''}
                     </div>
+                    {!isSub && parentSubTaskSeconds > 0 && (
+                      <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-400">
+                        Main: {parentDirectSeconds > 0 ? formatHoursMinutes(parentDirectSeconds) : '0m'} · Sub: {formatHoursMinutes(parentSubTaskSeconds)}
+                      </div>
+                    )}
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
                     <div className="text-[12.5px] text-slate-400">Billing & Due</div>
@@ -1621,8 +1641,13 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   </div>
                   <span className="text-[12.5px] font-mono tabular-nums text-slate-400">
                     Logged: {formatHoursMinutes(taskLoggedSeconds)}
+                    {resolvedTask && parentSubTaskSeconds > 0
+                      ? ` (Main: ${
+                          parentDirectSeconds > 0 ? formatHoursMinutes(parentDirectSeconds) : '0m'
+                        } + Sub: ${formatHoursMinutes(parentSubTaskSeconds)})`
+                      : ''}
                     {taskEntries.length > 0
-                      ? ` (${taskEntries.length} ${taskEntries.length === 1 ? 'log' : 'logs'})`
+                      ? ` · ${taskEntries.length} ${taskEntries.length === 1 ? 'log' : 'logs'}`
                       : ''}
                   </span>
                 </div>
@@ -1869,14 +1894,29 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                           );
                         }
 
+                        const entrySubTitle =
+                          resolvedTask && entry.subTaskId
+                            ? subTaskTitleMap?.get(entry.subTaskId) || 'Sub-task'
+                            : null;
+
                         return (
                           <div
                             key={entry.id}
                             className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-slate-900/70 px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <div className="text-[12.5px] text-slate-200 truncate">
-                                {entry.description || 'Logged working session'}
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="text-[12.5px] text-slate-200 truncate">
+                                  {entry.description || 'Logged working session'}
+                                </span>
+                                {entrySubTitle && (
+                                  <span
+                                    title={`Tracked on sub-task: ${entrySubTitle}`}
+                                    className="px-1.5 py-0.2 rounded text-[10px] font-mono border border-sky-500/35 bg-sky-500/10 text-sky-300 shrink-0 max-w-[140px] truncate"
+                                  >
+                                    Sub: {entrySubTitle}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11.5px] font-mono tabular-nums text-slate-400 truncate">
                                 {formatShortDate(entry.dateKey)} ·{' '}
