@@ -1132,6 +1132,7 @@ export function buildWeeklyReport(
     const statusMap: Record<TaskStatus, string> = {
       todo: 'To Do',
       in_progress: 'In Progress',
+      review: 'In Review',
       done: 'Done',
     };
     activeFilterSummary.push(`To-do Status: ${statusMap[taskStatusFilter]}`);

@@ -1368,6 +1368,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   >
                     <option value="todo">To Do</option>
                     <option value="in_progress">In Progress</option>
+                    <option value="review">In Review</option>
                     <option value="done">Done</option>
                   </select>
                 </div>

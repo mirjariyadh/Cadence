@@ -66,6 +66,7 @@ interface ProjectsTasksViewProps {
 const STATUS_LABELS: Record<TaskStatus, string> = {
   todo: 'To Do',
   in_progress: 'In Progress',
+  review: 'In Review',
   done: 'Done',
 };
 
@@ -1493,7 +1494,7 @@ export function ProjectsTasksView({
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
             <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg max-w-full">
-              {(['all', 'todo', 'in_progress', 'done'] as const).map((st) => (
+              {(['all', 'todo', 'in_progress', 'review', 'done'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -2330,6 +2331,7 @@ export function ProjectsTasksView({
                   >
                     <option value="todo">To Do</option>
                     <option value="in_progress">In Progress</option>
+                    <option value="review">In Review</option>
                     <option value="done">Done</option>
                   </select>
                 </div>

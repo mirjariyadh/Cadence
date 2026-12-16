@@ -1204,6 +1204,7 @@ export function BeforeAfterChangeSheetView({
                   <option value="all">All Statuses</option>
                   <option value="done">Completed</option>
                   <option value="in_progress">In Progress</option>
+                  <option value="review">In Review</option>
                   <option value="todo">To-Do</option>
                 </select>
               </div>
@@ -2067,13 +2068,17 @@ export function BeforeAfterChangeSheetView({
                                       ? 'Done'
                                       : t.status === 'in_progress'
                                         ? 'In Progress'
-                                        : 'To Do';
+                                        : t.status === 'review'
+                                          ? 'In Review'
+                                          : 'To Do';
                                   const statusBadgeClass =
                                     t.status === 'done'
                                       ? 'bg-[#dcfce7] text-[#166534]'
                                       : t.status === 'in_progress'
-                                        ? 'bg-[#fef3c7] text-[#92400e]'
-                                        : 'bg-slate-200 text-slate-700';
+                                        ? 'bg-[#dbeafe] text-[#1e40af]'
+                                        : t.status === 'review'
+                                          ? 'bg-[#fef3c7] text-[#92400e]'
+                                          : 'bg-slate-200 text-slate-700';
                                   const cellPad = denseCoverTable
                                     ? 'px-[8px] py-[4.5px] text-[11.5px]'
                                     : isCompactSheet

@@ -14,6 +14,8 @@ import {
   GripVertical,
   Info,
   Keyboard,
+  Layers,
+  List,
   Mail,
   MousePointer2,
   MousePointerClick,
@@ -66,6 +68,7 @@ import {
   type CheckInDraftRequest,
   type InspectableEntity,
   type Task,
+  type TaskStatus,
   type TimeEntry,
   type TimerMode,
 } from '../types/models';
@@ -73,6 +76,62 @@ import { PaginationBar } from './PaginationBar';
 import { TaskCaptureControls } from './TaskCaptureControls';
 
 const FOCUS_FOLDER_PAGE_SIZE = 20;
+const FOCUS_TASK_GROUP_MODE_KEY = 'cadence:focus-task-group-mode';
+
+type ActiveTaskGroupStatus = Exclude<TaskStatus, 'done'>;
+
+const FOCUS_TASK_GROUPS: ReadonlyArray<{
+  status: ActiveTaskGroupStatus;
+  label: string;
+  dotClass: string;
+  headerBgClass: string;
+  selectClass: string;
+  emptyHint: string;
+}> = [
+  {
+    status: 'in_progress',
+    label: 'In Progress',
+    dotClass: 'bg-blue-500',
+    headerBgClass: 'bg-blue-50/60 dark:bg-blue-500/[0.06] border-blue-200/70 dark:border-blue-500/20',
+    selectClass:
+      'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25 hover:border-blue-500/45',
+    emptyHint: 'Drop a task here or start its timer to mark it In Progress.',
+  },
+  {
+    status: 'review',
+    label: 'In Review',
+    dotClass: 'bg-amber-500',
+    headerBgClass: 'bg-amber-50/60 dark:bg-amber-500/[0.06] border-amber-200/70 dark:border-amber-500/20',
+    selectClass:
+      'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25 hover:border-amber-500/45',
+    emptyHint: 'Drop tasks waiting on review or feedback here.',
+  },
+  {
+    status: 'todo',
+    label: 'To Do',
+    dotClass: 'bg-slate-400 dark:bg-slate-500',
+    headerBgClass: 'bg-slate-100/70 dark:bg-white/[0.03] border-slate-200/80 dark:border-white/[0.08]',
+    selectClass:
+      'bg-slate-100 dark:bg-white/[0.05] text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/[0.1] hover:border-slate-300 dark:hover:border-white/20',
+    emptyHint: 'Tasks queued to start next.',
+  },
+];
+
+const GROUP_STYLE_MAP: Record<ActiveTaskGroupStatus, (typeof FOCUS_TASK_GROUPS)[number]> = {
+  in_progress: FOCUS_TASK_GROUPS[0],
+  review: FOCUS_TASK_GROUPS[1],
+  todo: FOCUS_TASK_GROUPS[2],
+};
+
+function loadFocusTaskGroupMode(): 'grouped' | 'flat' {
+  try {
+    const raw = window.localStorage.getItem(FOCUS_TASK_GROUP_MODE_KEY);
+    if (raw === 'flat' || raw === 'grouped') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'grouped';
+}
 
 interface FocusWorkspaceViewProps {
   selectedProjectId: string | 'all';
@@ -133,9 +192,10 @@ export function FocusWorkspaceView({
   const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
   const [activityTab, setActivityTab] = useState<'today' | 'recent'>('today');
 
-  // Task composer state (presets + custom hours + billable toggle)
+  // Task composer state (presets + custom hours + status category + billable toggle)
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskHours, setNewTaskHours] = useState('1');
+  const [newTaskStatus, setNewTaskStatus] = useState<ActiveTaskGroupStatus>('todo');
   const [newTaskBillable, setNewTaskBillable] = useState(true);
 
   const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
@@ -158,12 +218,37 @@ export function FocusWorkspaceView({
   const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
   const [completedPage, setCompletedPage] = useState(1);
   const [archivedPage, setArchivedPage] = useState(1);
+  const [taskCategoryFilter, setTaskCategoryFilter] = useState<'all' | ActiveTaskGroupStatus>('all');
+  const [taskGroupMode, setTaskGroupMode] = useState<'grouped' | 'flat'>(() =>
+    loadFocusTaskGroupMode()
+  );
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<ActiveTaskGroupStatus, boolean>>({
+    in_progress: false,
+    review: false,
+    todo: false,
+  });
+  const [dragOverGroupStatus, setDragOverGroupStatus] = useState<ActiveTaskGroupStatus | null>(
+    null
+  );
   const [currentTaskSort, setCurrentTaskSort] = useState<CurrentTaskSort>(() =>
     loadCurrentTaskSort()
   );
   const [completedTaskSort, setCompletedTaskSort] = useState<CompletedTaskSort>(() =>
     loadCompletedTaskSort()
   );
+
+  const handleTaskGroupModeChange = (mode: 'grouped' | 'flat') => {
+    setTaskGroupMode(mode);
+    try {
+      window.localStorage.setItem(FOCUS_TASK_GROUP_MODE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleGroupCollapsed = (status: ActiveTaskGroupStatus) => {
+    setCollapsedGroups((prev) => ({ ...prev, [status]: !prev[status] }));
+  };
 
   const handleCurrentTaskSortChange = (next: CurrentTaskSort) => {
     setCurrentTaskSort(next);
@@ -382,6 +467,39 @@ export function FocusWorkspaceView({
     [projectTasks]
   );
 
+  const tasksByGroup = useMemo(() => {
+    const grouped: Record<ActiveTaskGroupStatus, Task[]> = {
+      in_progress: [],
+      review: [],
+      todo: [],
+    };
+    for (const task of openTasks) {
+      if (task.status === 'in_progress') {
+        grouped.in_progress.push(task);
+      } else if (task.status === 'review') {
+        grouped.review.push(task);
+      } else {
+        grouped.todo.push(task);
+      }
+    }
+    return grouped;
+  }, [openTasks]);
+
+  const filteredOpenTasks = useMemo(
+    () => (taskCategoryFilter === 'all' ? openTasks : tasksByGroup[taskCategoryFilter]),
+    [openTasks, taskCategoryFilter, tasksByGroup]
+  );
+
+  const progressSummary = useMemo(() => {
+    const inProgress = tasksByGroup.in_progress.length;
+    const review = tasksByGroup.review.length;
+    const todo = tasksByGroup.todo.length;
+    const done = completedTasks.length;
+    const total = inProgress + review + todo + done;
+    const donePct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { inProgress, review, todo, done, total, donePct };
+  }, [tasksByGroup, completedTasks.length]);
+
   const taskTitleMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const t of tasks) {
@@ -475,7 +593,7 @@ export function FocusWorkspaceView({
       title,
       notes: '',
       priority: 'medium',
-      status: 'todo',
+      status: newTaskStatus,
       estimatedMinutes,
       billable: newTaskBillable,
       dueDate: todayKey,
@@ -501,7 +619,17 @@ export function FocusWorkspaceView({
     const sourceId = draggedTaskId;
     setDraggedTaskId(null);
     setTaskDropTarget(null);
+    setDragOverGroupStatus(null);
     if (!sourceId || sourceId === targetTaskId) return;
+    const sourceTask = openTasks.find((t) => t.id === sourceId);
+    const targetTask = openTasks.find((t) => t.id === targetTaskId);
+    if (!sourceTask || !targetTask) return;
+
+    if (sourceTask.status !== targetTask.status) {
+      await setTaskStatus(sourceId, targetTask.status);
+    }
+
+    if (currentTaskSort !== 'manual') return;
     const ids = openTasks.map((t) => t.id);
     const fromIdx = ids.indexOf(sourceId);
     if (fromIdx === -1 || !ids.includes(targetTaskId)) return;
@@ -512,6 +640,17 @@ export function FocusWorkspaceView({
     nextIds.splice(insertAt, 0, sourceId);
     if (nextIds.every((id, idx) => id === ids[idx])) return;
     await reorderTasks(nextIds);
+  };
+
+  const handleDropOnGroup = async (targetStatus: ActiveTaskGroupStatus) => {
+    const sourceId = draggedTaskId;
+    setDraggedTaskId(null);
+    setTaskDropTarget(null);
+    setDragOverGroupStatus(null);
+    if (!sourceId) return;
+    const sourceTask = openTasks.find((t) => t.id === sourceId);
+    if (!sourceTask || sourceTask.status === targetStatus) return;
+    await setTaskStatus(sourceId, targetStatus);
   };
 
   const handleToggleTaskTimer = async (task: Task) => {
@@ -1505,6 +1644,24 @@ export function FocusWorkspaceView({
                   </div>
                 </div>
 
+                <select
+                  aria-label="New task category"
+                  title="Initial task group category"
+                  value={newTaskStatus}
+                  onChange={(e) => setNewTaskStatus(e.target.value as ActiveTaskGroupStatus)}
+                  className={`h-8 px-2 text-[12.5px] font-medium rounded-lg border transition-colors focus:outline-none shrink-0 ${GROUP_STYLE_MAP[newTaskStatus].selectClass}`}
+                >
+                  <option value="todo" className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100">
+                    To Do
+                  </option>
+                  <option value="in_progress" className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100">
+                    In Progress
+                  </option>
+                  <option value="review" className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100">
+                    In Review
+                  </option>
+                </select>
+
                 <label
                   className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[12.5px] font-medium cursor-pointer select-none transition-colors shrink-0 ${
                     newTaskBillable
@@ -1562,248 +1719,534 @@ export function FocusWorkspaceView({
                 </div>
               ) : (
                 <>
-                  {/* Open Tasks */}
-                  {openTasks.length > 0 && (
-                    <div>
-                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8]">
-                          Current Tasks ({openTasks.length})
+                  {/* Work Progress Overview Bar */}
+                  {progressSummary.total > 0 && (
+                    <div className="mb-4 rounded-xl border border-slate-200/80 dark:border-white/[0.07] bg-slate-50/60 dark:bg-white/[0.02] px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                        <span className="font-medium text-slate-700 dark:text-slate-200 font-mono tabular-nums">
+                          Progress · {progressSummary.done}/{progressSummary.total} Done ({progressSummary.donePct}%)
                         </span>
-                        <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-[#94A3B8]">
-                          <ArrowUpDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span className="sr-only">Sort current tasks</span>
-                          <select
-                            aria-label="Sort current tasks"
-                            value={currentTaskSort}
-                            onChange={(e) =>
-                              handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
-                            }
-                            className="h-7 px-2 text-[12px] font-medium bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-blue-500"
-                          >
-                            {CURRENT_TASK_SORT_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-blue-500" aria-hidden="true" />
+                            <span>In Progress {progressSummary.inProgress}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
+                            <span>In Review {progressSummary.review}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-slate-400 dark:bg-slate-500" aria-hidden="true" />
+                            <span>To Do {progressSummary.todo}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                            <span>Done {progressSummary.done}</span>
+                          </span>
+                        </div>
                       </div>
-                      <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
-                        {openTasks.map((task) => {
-                          const isRunningThis =
-                            activeTimer?.taskId === task.id && !activeTimer.isPaused;
-                          const isPausedThis =
-                            activeTimer?.taskId === task.id && activeTimer.isPaused;
-                          const recordedSecs = taskRecordedMap.get(task.id) || 0;
-                          const isTaskBillable = task.billable !== false;
-                          const canDragTasks = currentTaskSort === 'manual' && openTasks.length > 1;
-                          const isDraggingThis = draggedTaskId === task.id;
-                          const dropPos =
-                            taskDropTarget?.id === task.id ? taskDropTarget.position : null;
-
-                        return (
-                          <li
-                            key={task.id}
-                            draggable={canDragTasks}
-                            onDragStart={(e) => {
-                              if (!canDragTasks) return;
-                              setDraggedTaskId(task.id);
-                              setTaskDropTarget(null);
-                              e.dataTransfer.effectAllowed = 'move';
-                              e.dataTransfer.setData('text/plain', task.id);
-                            }}
-                            onDragOver={(e) => {
-                              if (!canDragTasks || !draggedTaskId || draggedTaskId === task.id) {
-                                return;
-                              }
-                              e.preventDefault();
-                              e.dataTransfer.dropEffect = 'move';
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const position: 'before' | 'after' =
-                                e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                              setTaskDropTarget((prev) =>
-                                prev?.id === task.id && prev.position === position
-                                  ? prev
-                                  : { id: task.id, position }
-                              );
-                            }}
-                            onDragLeave={(e) => {
-                              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                                setTaskDropTarget((prev) => (prev?.id === task.id ? null : prev));
-                              }
-                            }}
-                            onDrop={(e) => {
-                              if (!canDragTasks || !draggedTaskId) return;
-                              e.preventDefault();
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              const position: 'before' | 'after' =
-                                e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                              markTaskDragFinished();
-                              void handleDropTask(task.id, position);
-                            }}
-                            onDragEnd={() => {
-                              setDraggedTaskId(null);
-                              setTaskDropTarget(null);
-                              markTaskDragFinished();
-                            }}
-                            onClick={() => {
-                              if (justDraggedTaskRef.current) return;
-                              onInspectItem?.({ kind: 'task', id: task.id });
-                            }}
-                            title={
-                              canDragTasks
-                                ? 'Click to inspect · Drag to reorder priority'
-                                : 'Click to inspect, edit, archive, or delete task'
-                            }
-                            className={`relative group flex items-center gap-2.5 py-3 px-2 -mx-2 rounded-lg transition-colors ${
-                              canDragTasks
-                                ? 'cursor-grab active:cursor-grabbing'
-                                : 'cursor-pointer'
-                            } ${isDraggingThis ? 'opacity-40' : ''} ${
-                              isRunningThis
-                                ? 'bg-blue-50/60 dark:bg-blue-500/[0.07]'
-                                : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
-                            }`}
-                          >
-                            {dropPos === 'before' && (
-                              <div
-                                className="pointer-events-none absolute -top-px left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
-                                aria-hidden="true"
-                              />
-                            )}
-                            {dropPos === 'after' && (
-                              <div
-                                className="pointer-events-none absolute -bottom-px left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
-                                aria-hidden="true"
-                              />
-                            )}
-
-                            {/* Drag Handle */}
-                            {canDragTasks && (
-                              <GripVertical
-                                className="w-4 h-4 -mr-1 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
-                                aria-hidden="true"
-                              />
-                            )}
-
-                            {/* Checkbox */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void setTaskStatus(task.id, 'done');
-                              }}
-                              aria-label={`Mark "${task.title}" complete`}
-                              className="text-slate-300 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
-                            >
-                              <Circle className="w-[18px] h-[18px]" />
-                            </button>
-
-                            {/* Task Title, Project Context & Before/After Capture Controls */}
-                            <div className="flex-1 min-w-0 text-left py-0.5">
-                              <span
-                                className={`block text-sm truncate transition-colors ${
-                                  isRunningThis
-                                    ? 'text-blue-700 dark:text-blue-300 font-medium'
-                                    : 'text-slate-800 dark:text-[#F1F5F9] group-hover:text-slate-950 dark:group-hover:text-white'
-                                }`}
-                              >
-                                {task.title}
-                              </span>
-                              {isAllScope && (() => {
-                                const proj = projectMap.get(task.projectId);
-                                if (!proj) return null;
-                                return (
-                                  <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12.5px] text-slate-400 dark:text-[#94A3B8]">
-                                    <span
-                                      className="w-1.5 h-1.5 rounded-full shrink-0"
-                                      style={{ backgroundColor: proj.color }}
-                                      aria-hidden="true"
-                                    />
-                                    <span className="truncate">
-                                      {proj.client ? `${proj.client} · ` : ''}
-                                      {proj.name}
-                                    </span>
-                                  </span>
-                                );
-                              })()}
-                              <TaskCaptureControls
-                                task={task}
-                                isActive={isRunningThis || isPausedThis}
-                              />
-                            </div>
-
-                            {/* Quiet Billable Indicator (read-only; edit inside Details modal) */}
-                            {!isTaskBillable && (
-                              <span className="text-[12.5px] text-slate-400 dark:text-[#94A3B8] shrink-0">
-                                Non-billable
-                              </span>
-                            )}
-
-                            {/* Quiet tracked / estimate figure */}
-                            <span className="font-mono tabular-nums text-[12.5px] text-slate-400 dark:text-[#94A3B8] shrink-0">
-                              {recordedSecs > 0 ? (
-                                <>
-                                  <span
-                                    className={
-                                      isRunningThis
-                                        ? 'text-blue-600 dark:text-blue-400 font-medium'
-                                        : 'text-slate-600 dark:text-[#CBD5E1]'
-                                    }
-                                  >
-                                    {formatHoursMinutes(recordedSecs)}
-                                  </span>
-                                  {task.estimatedMinutes > 0 && (
-                                    <span>
-                                      {' '}
-                                      / {formatMinutesAsDuration(task.estimatedMinutes)}
-                                    </span>
-                                  )}
-                                </>
-                              ) : task.estimatedMinutes > 0 ? (
-                                formatMinutesAsDuration(task.estimatedMinutes)
-                              ) : null}
-                            </span>
-
-                            {/* Single Play / Pause trigger */}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleToggleTaskTimer(task);
-                              }}
-                              aria-label={
-                                isRunningThis
-                                  ? `Pause "${task.title}"`
-                                  : `Start tracking "${task.title}"`
-                              }
-                              title={
-                                isRunningThis
-                                  ? 'Pause timer'
-                                  : isPausedThis
-                                  ? 'Resume timer'
-                                  : 'Start tracking'
-                              }
-                              className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors shrink-0 ${
-                                isRunningThis
-                                  ? 'bg-blue-600 text-white'
-                                  : isPausedThis
-                                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                                  : 'text-slate-400 dark:text-[#94A3B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10'
-                              }`}
-                            >
-                              {isRunningThis ? (
-                                <Pause className="w-3.5 h-3.5" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5 fill-current" />
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                      </ul>
+                      <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-white/[0.07] overflow-hidden flex">
+                        {progressSummary.done > 0 && (
+                          <div
+                            className="h-full bg-emerald-500 transition-all"
+                            style={{ width: `${(progressSummary.done / progressSummary.total) * 100}%` }}
+                          />
+                        )}
+                        {progressSummary.inProgress > 0 && (
+                          <div
+                            className="h-full bg-blue-500 transition-all"
+                            style={{ width: `${(progressSummary.inProgress / progressSummary.total) * 100}%` }}
+                          />
+                        )}
+                        {progressSummary.review > 0 && (
+                          <div
+                            className="h-full bg-amber-500 transition-all"
+                            style={{ width: `${(progressSummary.review / progressSummary.total) * 100}%` }}
+                          />
+                        )}
+                      </div>
                     </div>
                   )}
+
+                  {/* Open Tasks with Group Categories */}
+                  {openTasks.length > 0 && (() => {
+                    const renderOpenTaskRow = (task: Task, allowGroupDrag: boolean) => {
+                      const isRunningThis =
+                        activeTimer?.taskId === task.id && !activeTimer.isPaused;
+                      const isPausedThis =
+                        activeTimer?.taskId === task.id && activeTimer.isPaused;
+                      const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                      const isTaskBillable = task.billable !== false;
+                      const canDragThis =
+                        allowGroupDrag || (currentTaskSort === 'manual' && openTasks.length > 1);
+                      const isDraggingThis = draggedTaskId === task.id;
+                      const dropPos =
+                        taskDropTarget?.id === task.id ? taskDropTarget.position : null;
+                      const activeStatus: ActiveTaskGroupStatus =
+                        task.status === 'in_progress'
+                          ? 'in_progress'
+                          : task.status === 'review'
+                            ? 'review'
+                            : 'todo';
+                      const statusMeta = GROUP_STYLE_MAP[activeStatus];
+
+                      return (
+                        <li
+                          key={task.id}
+                          draggable={canDragThis}
+                          onDragStart={(e) => {
+                            if (!canDragThis) return;
+                            setDraggedTaskId(task.id);
+                            setTaskDropTarget(null);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', task.id);
+                          }}
+                          onDragOver={(e) => {
+                            if (!canDragThis || !draggedTaskId || draggedTaskId === task.id) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const position: 'before' | 'after' =
+                              e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                            setTaskDropTarget((prev) =>
+                              prev?.id === task.id && prev.position === position
+                                ? prev
+                                : { id: task.id, position }
+                            );
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              setTaskDropTarget((prev) => (prev?.id === task.id ? null : prev));
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!canDragThis || !draggedTaskId) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const position: 'before' | 'after' =
+                              e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                            markTaskDragFinished();
+                            void handleDropTask(task.id, position);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedTaskId(null);
+                            setTaskDropTarget(null);
+                            setDragOverGroupStatus(null);
+                            markTaskDragFinished();
+                          }}
+                          onClick={() => {
+                            if (justDraggedTaskRef.current) return;
+                            onInspectItem?.({ kind: 'task', id: task.id });
+                          }}
+                          title={
+                            canDragThis
+                              ? 'Click to inspect · Drag to reorder or move category'
+                              : 'Click to inspect, edit, archive, or delete task'
+                          }
+                          className={`relative group flex items-center gap-2.5 py-2.5 px-2 rounded-lg transition-colors ${
+                            canDragThis
+                              ? 'cursor-grab active:cursor-grabbing'
+                              : 'cursor-pointer'
+                          } ${isDraggingThis ? 'opacity-40' : ''} ${
+                            isRunningThis
+                              ? 'bg-blue-50/60 dark:bg-blue-500/[0.07]'
+                              : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          {dropPos === 'before' && (
+                            <div
+                              className="pointer-events-none absolute -top-px left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {dropPos === 'after' && (
+                            <div
+                              className="pointer-events-none absolute -bottom-px left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
+                              aria-hidden="true"
+                            />
+                          )}
+
+                          {/* Drag Handle */}
+                          {canDragThis && (
+                            <GripVertical
+                              className="w-4 h-4 -mr-1 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                              aria-hidden="true"
+                            />
+                          )}
+
+                          {/* Checkbox */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void setTaskStatus(task.id, 'done');
+                            }}
+                            aria-label={`Mark "${task.title}" complete`}
+                            title="Mark complete"
+                            className="text-slate-300 dark:text-[#94A3B8] hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors shrink-0"
+                          >
+                            <Circle className="w-[18px] h-[18px]" />
+                          </button>
+
+                          {/* Task Title, Project Context & Before/After Capture Controls */}
+                          <div className="flex-1 min-w-0 text-left py-0.5">
+                            <span
+                              className={`block text-sm truncate transition-colors ${
+                                isRunningThis
+                                  ? 'text-blue-700 dark:text-blue-300 font-medium'
+                                  : 'text-slate-800 dark:text-[#F1F5F9] group-hover:text-slate-950 dark:group-hover:text-white'
+                              }`}
+                            >
+                              {task.title}
+                            </span>
+                            {isAllScope && (() => {
+                              const proj = projectMap.get(task.projectId);
+                              if (!proj) return null;
+                              return (
+                                <span className="mt-0.5 inline-flex items-center gap-1.5 text-[12.5px] text-slate-400 dark:text-[#94A3B8]">
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: proj.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">
+                                    {proj.client ? `${proj.client} · ` : ''}
+                                    {proj.name}
+                                  </span>
+                                </span>
+                              );
+                            })()}
+                            <TaskCaptureControls
+                              task={task}
+                              isActive={isRunningThis || isPausedThis}
+                            />
+                          </div>
+
+                          {/* Quiet Billable Indicator */}
+                          {!isTaskBillable && (
+                            <span className="hidden sm:inline text-[12px] text-slate-400 dark:text-[#94A3B8] shrink-0">
+                              Non-billable
+                            </span>
+                          )}
+
+                          {/* Inline Quick Group Category Switcher */}
+                          <select
+                            aria-label={`Category for "${task.title}"`}
+                            title="Change progress category"
+                            value={task.status}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              void setTaskStatus(task.id, e.target.value as TaskStatus);
+                            }}
+                            className={`h-6 px-1.5 text-[11.5px] font-medium rounded-md border transition-colors focus:outline-none cursor-pointer shrink-0 ${statusMeta.selectClass}`}
+                          >
+                            <option
+                              value="todo"
+                              className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100"
+                            >
+                              To Do
+                            </option>
+                            <option
+                              value="in_progress"
+                              className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100"
+                            >
+                              In Progress
+                            </option>
+                            <option
+                              value="review"
+                              className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100"
+                            >
+                              In Review
+                            </option>
+                            <option
+                              value="done"
+                              className="bg-white dark:bg-[#0D1016] text-slate-900 dark:text-slate-100"
+                            >
+                              Done
+                            </option>
+                          </select>
+
+                          {/* Quiet tracked / estimate figure */}
+                          <span className="font-mono tabular-nums text-[12.5px] text-slate-400 dark:text-[#94A3B8] shrink-0">
+                            {recordedSecs > 0 ? (
+                              <>
+                                <span
+                                  className={
+                                    isRunningThis
+                                      ? 'text-blue-600 dark:text-blue-400 font-medium'
+                                      : 'text-slate-600 dark:text-[#CBD5E1]'
+                                  }
+                                >
+                                  {formatHoursMinutes(recordedSecs)}
+                                </span>
+                                {task.estimatedMinutes > 0 && (
+                                  <span>
+                                    {' '}
+                                    / {formatMinutesAsDuration(task.estimatedMinutes)}
+                                  </span>
+                                )}
+                              </>
+                            ) : task.estimatedMinutes > 0 ? (
+                              formatMinutesAsDuration(task.estimatedMinutes)
+                            ) : null}
+                          </span>
+
+                          {/* Single Play / Pause trigger */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleTaskTimer(task);
+                            }}
+                            aria-label={
+                              isRunningThis
+                                ? `Pause "${task.title}"`
+                                : `Start tracking "${task.title}"`
+                            }
+                            title={
+                              isRunningThis
+                                ? 'Pause timer'
+                                : isPausedThis
+                                ? 'Resume timer'
+                                : 'Start tracking'
+                            }
+                            className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors shrink-0 ${
+                              isRunningThis
+                                ? 'bg-blue-600 text-white'
+                                : isPausedThis
+                                ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                                : 'text-slate-400 dark:text-[#94A3B8] hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10'
+                            }`}
+                          >
+                            {isRunningThis ? (
+                              <Pause className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                            )}
+                          </button>
+                        </li>
+                      );
+                    };
+
+                    const showGroupedSections =
+                      taskGroupMode === 'grouped' && taskCategoryFilter === 'all';
+                    const visibleGroups = FOCUS_TASK_GROUPS.filter(
+                      (g) => tasksByGroup[g.status].length > 0 || Boolean(draggedTaskId)
+                    );
+
+                    return (
+                      <div>
+                        {/* Category Filter Tabs + Grouped/List Toggle + Sort */}
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                          <div
+                            role="tablist"
+                            aria-label="Filter current tasks by category"
+                            className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100/90 dark:bg-white/[0.04] border border-slate-200/70 dark:border-white/[0.07]"
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={taskCategoryFilter === 'all'}
+                              onClick={() => setTaskCategoryFilter('all')}
+                              className={`h-6 px-2.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap ${
+                                taskCategoryFilter === 'all'
+                                  ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              All ({openTasks.length})
+                            </button>
+                            {FOCUS_TASK_GROUPS.map((g) => {
+                              const count = tasksByGroup[g.status].length;
+                              const active = taskCategoryFilter === g.status;
+                              return (
+                                <button
+                                  key={g.status}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={active}
+                                  onClick={() => setTaskCategoryFilter(g.status)}
+                                  className={`h-6 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap ${
+                                    active
+                                      ? 'bg-white dark:bg-white/[0.12] text-slate-900 dark:text-white shadow-2xs'
+                                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>
+                                    {g.label} ({count})
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {taskCategoryFilter === 'all' && (
+                              <div
+                                role="group"
+                                aria-label="Task list layout"
+                                className="inline-flex items-center p-0.5 rounded-md border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#12151D]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleTaskGroupModeChange('grouped')}
+                                  title="Group by category"
+                                  className={`h-6 px-2 inline-flex items-center gap-1 rounded text-[11.5px] font-medium transition-colors ${
+                                    taskGroupMode === 'grouped'
+                                      ? 'bg-slate-900 text-white dark:bg-white/[0.15] dark:text-white'
+                                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                  }`}
+                                >
+                                  <Layers className="w-3 h-3" />
+                                  <span>Grouped</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleTaskGroupModeChange('flat')}
+                                  title="Flat list"
+                                  className={`h-6 px-2 inline-flex items-center gap-1 rounded text-[11.5px] font-medium transition-colors ${
+                                    taskGroupMode === 'flat'
+                                      ? 'bg-slate-900 text-white dark:bg-white/[0.15] dark:text-white'
+                                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                  }`}
+                                >
+                                  <List className="w-3 h-3" />
+                                  <span>List</span>
+                                </button>
+                              </div>
+                            )}
+
+                            <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-[#94A3B8]">
+                              <ArrowUpDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span className="sr-only">Sort current tasks</span>
+                              <select
+                                aria-label="Sort current tasks"
+                                value={currentTaskSort}
+                                onChange={(e) =>
+                                  handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
+                                }
+                                className="h-7 px-2 text-[12px] font-medium bg-white dark:bg-[#12151D] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-blue-500"
+                              >
+                                {CURRENT_TASK_SORT_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
+                        </div>
+
+                        {showGroupedSections ? (
+                          <div className="space-y-3">
+                            {visibleGroups.map((group) => {
+                              const groupTasks = tasksByGroup[group.status];
+                              const isCollapsed = collapsedGroups[group.status];
+                              const isDropTarget =
+                                Boolean(draggedTaskId) && dragOverGroupStatus === group.status;
+
+                              return (
+                                <div
+                                  key={group.status}
+                                  onDragOver={(e) => {
+                                    if (!draggedTaskId) return;
+                                    e.preventDefault();
+                                    e.dataTransfer.dropEffect = 'move';
+                                    if (dragOverGroupStatus !== group.status) {
+                                      setDragOverGroupStatus(group.status);
+                                    }
+                                  }}
+                                  onDragLeave={(e) => {
+                                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                      setDragOverGroupStatus((prev) =>
+                                        prev === group.status ? null : prev
+                                      );
+                                    }
+                                  }}
+                                  onDrop={(e) => {
+                                    if (!draggedTaskId) return;
+                                    e.preventDefault();
+                                    markTaskDragFinished();
+                                    void handleDropOnGroup(group.status);
+                                  }}
+                                  className={`rounded-xl border transition-colors overflow-hidden ${
+                                    isDropTarget
+                                      ? 'border-blue-500 ring-1 ring-blue-500/40 bg-blue-50/30 dark:bg-blue-500/[0.06]'
+                                      : 'border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#0D1017]/60'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleGroupCollapsed(group.status)}
+                                    aria-expanded={!isCollapsed}
+                                    className={`w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left border-b transition-colors ${
+                                      isCollapsed
+                                        ? 'border-transparent'
+                                        : 'border-slate-200/70 dark:border-white/[0.06]'
+                                    } ${group.headerBgClass}`}
+                                  >
+                                    <span className="flex items-center gap-2 min-w-0">
+                                      <span
+                                        className={`w-2 h-2 rounded-full shrink-0 ${group.dotClass}`}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">
+                                        {group.label}
+                                      </span>
+                                      <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
+                                        {groupTasks.length}
+                                      </span>
+                                    </span>
+                                    <span className="text-slate-400 dark:text-slate-500">
+                                      {isCollapsed ? (
+                                        <ChevronRight className="w-4 h-4" />
+                                      ) : (
+                                        <ChevronDown className="w-4 h-4" />
+                                      )}
+                                    </span>
+                                  </button>
+
+                                  {!isCollapsed && (
+                                    groupTasks.length === 0 ? (
+                                      <div className="px-3.5 py-3 text-[12px] text-slate-400 dark:text-slate-500 italic">
+                                        {group.emptyHint}
+                                      </div>
+                                    ) : (
+                                      <ul className="px-1.5 py-1 divide-y divide-slate-100 dark:divide-white/[0.05]">
+                                        {groupTasks.map((task) => renderOpenTaskRow(task, true))}
+                                      </ul>
+                                    )
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : filteredOpenTasks.length === 0 ? (
+                          <div className="py-8 text-center rounded-xl border border-dashed border-slate-200 dark:border-white/[0.08]">
+                            <p className="text-[13px] text-slate-500 dark:text-[#94A3B8]">
+                              No tasks in{' '}
+                              {taskCategoryFilter === 'all'
+                                ? 'this view'
+                                : GROUP_STYLE_MAP[taskCategoryFilter].label}{' '}
+                              yet.
+                            </p>
+                          </div>
+                        ) : (
+                          <ul className="divide-y divide-slate-100 dark:divide-white/[0.05]">
+                            {filteredOpenTasks.map((task) => renderOpenTaskRow(task, false))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* Completed Tasks Folder (collapsed by default, opens on click) */}
                   {completedTasks.length > 0 && (

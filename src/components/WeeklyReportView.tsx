@@ -58,6 +58,7 @@ const REPORT_SNAPSHOTS_PAGE_SIZE = 10;
 const TASK_STATUS_LABEL: Record<TaskStatus | 'unassigned', string> = {
   todo: 'To Do',
   in_progress: 'In Progress',
+  review: 'In Review',
   done: 'Done',
   unassigned: 'General',
 };
@@ -716,6 +717,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       <option value="all">All Statuses</option>
                       <option value="todo">To Do</option>
                       <option value="in_progress">In Progress</option>
+                      <option value="review">In Review</option>
                       <option value="done">Done</option>
                     </select>
                   </div>
@@ -1289,7 +1291,9 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                                     ? 'text-emerald-600 dark:text-emerald-400 font-medium'
                                     : row.status === 'in_progress'
                                       ? 'text-blue-600 dark:text-blue-400 font-medium'
-                                      : 'text-slate-500 dark:text-slate-400'
+                                      : row.status === 'review'
+                                        ? 'text-amber-600 dark:text-amber-400 font-medium'
+                                        : 'text-slate-500 dark:text-slate-400'
                                 }
                               >
                                 {TASK_STATUS_LABEL[row.status]}

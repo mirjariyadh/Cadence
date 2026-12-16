@@ -1,6 +1,6 @@
 export type WorkType = 'deep_work' | 'meetings' | 'planning' | 'admin';
 export type TaskPriority = 'low' | 'medium' | 'high';
-export type TaskStatus = 'todo' | 'in_progress' | 'done';
+export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done';
 export type ProjectStatus = 'active' | 'archived';
 export type BillingType = 'hourly' | 'fixed';
 export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';

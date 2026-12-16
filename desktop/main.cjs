@@ -3693,13 +3693,17 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
               ? 'Done'
               : item.status === 'in_progress'
                 ? 'In Progress'
-                : 'To Do';
+                : item.status === 'review'
+                  ? 'In Review'
+                  : 'To Do';
           const statusClass =
             item.status === 'done'
               ? 'status-done'
               : item.status === 'in_progress'
                 ? 'status-progress'
-                : 'status-todo';
+                : item.status === 'review'
+                  ? 'status-review'
+                  : 'status-todo';
           return `<tr>
           <td class="col-num">${rowIdx + 1}</td>
           <td class="col-title">${escapePdfHtml(item.taskTitle)}</td>
@@ -4362,7 +4366,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     border-radius: 4px;
   }
   .status-done { background: #dcfce7; color: #166534; }
-  .status-progress { background: #fef3c7; color: #92400e; }
+  .status-progress { background: #dbeafe; color: #1e40af; }
+  .status-review { background: #fef3c7; color: #92400e; }
   .status-todo { background: #e2e8f0; color: #334155; }
   .cover-table tfoot td {
     background: #f1f5f9;

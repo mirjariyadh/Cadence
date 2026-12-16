@@ -106,8 +106,9 @@ const PRIORITY_RANK: Record<TaskPriority, number> = {
 
 const STATUS_RANK: Record<TaskStatus, number> = {
   in_progress: 0,
-  todo: 1,
-  done: 2,
+  review: 1,
+  todo: 2,
+  done: 3,
 };
 
 function compareManualFallback(a: Task, b: Task): number {
