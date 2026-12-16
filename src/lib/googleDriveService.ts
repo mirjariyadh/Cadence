@@ -1,18 +1,13 @@
-import { getApps, initializeApp } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebase';
 
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
 export const BACKUP_FILENAME = 'cadence-workspace-backup.json';
-
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 // Strict in-memory OAuth access token cache (never stored in localStorage/sessionStorage)
 let isSigningIn = false;

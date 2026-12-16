@@ -2,7 +2,7 @@
   "entities": {
     "UserSettings": {
       "title": "UserSettings",
-      "description": "Personal workspace targets and preferences for an authenticated user.",
+      "description": "Personal workspace targets and synced preferences for an authenticated user.",
       "type": "object",
       "properties": {
         "userId": {
@@ -33,6 +33,52 @@
           "type": "number",
           "description": "Default hourly rate in USD for billable calculations."
         },
+        "notificationSoundEnabled": {
+          "type": "boolean",
+          "description": "Whether focus reminder sound is enabled."
+        },
+        "notificationSoundPreset": {
+          "type": "string",
+          "enum": ["chime", "bell", "pulse", "soft", "none"],
+          "description": "Reminder sound preset."
+        },
+        "notificationVolume": {
+          "type": "number",
+          "description": "Reminder sound volume (0 to 100)."
+        },
+        "reminderIntervalMinutes": {
+          "type": "number",
+          "description": "Periodic reminder interval in minutes (0 to 480)."
+        },
+        "autoPauseIdleEnabled": {
+          "type": "boolean",
+          "description": "Auto-pause timer when system is idle."
+        },
+        "autoDisplayTrackingEnabled": {
+          "type": "boolean",
+          "description": "Enable active window project auto-tracking."
+        },
+        "autoMeetingMinutesEnabled": {
+          "type": "boolean",
+          "description": "Auto-start meeting minutes on detected calls."
+        },
+        "workweekDays": {
+          "type": "array",
+          "description": "Active workweek weekday indices (0..6, max 7 items)."
+        },
+        "autoTrackIdleThresholdSeconds": {
+          "type": "number",
+          "description": "Idle threshold in seconds (15 to 3600)."
+        },
+        "autoTrackSwitchBufferSeconds": {
+          "type": "number",
+          "description": "Window switch confirmation buffer in seconds (5 to 600)."
+        },
+        "aiInsightsLanguage": {
+          "type": "string",
+          "enum": ["bilingual_bn_en", "english", "bengali"],
+          "description": "Preferred AI Insights output language."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -54,6 +100,58 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "A client organization grouping projects and weekly hour caps.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Client name."
+        },
+        "timeZone": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional IANA timezone string."
+        },
+        "weeklyHourCap": {
+          "type": "number",
+          "description": "Optional weekly hour cap across client projects (0 to 168)."
+        },
+        "contextNote": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional client background note."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the client is archived."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Manual sort order index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
     },
     "Project": {
       "title": "Project",
@@ -77,24 +175,80 @@
           "maxLength": 80,
           "description": "Client or internal department name."
         },
+        "clientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional parent client document ID."
+        },
         "color": {
           "type": "string",
           "maxLength": 7,
           "pattern": "^#[0-9A-Fa-f]{6}$",
           "description": "Hex color swatch for charts and indicators."
         },
+        "billingType": {
+          "type": "string",
+          "enum": ["hourly", "fixed"],
+          "description": "Project billing model."
+        },
         "hourlyRate": {
           "type": "number",
           "description": "Billable hourly rate in USD."
+        },
+        "fixedAmount": {
+          "type": "number",
+          "description": "Fixed project contract amount in USD."
         },
         "budgetHours": {
           "type": "number",
           "description": "Planned hour budget for the project."
         },
+        "weeklyHourCap": {
+          "type": "number",
+          "description": "Optional weekly hour cap (0 to 168)."
+        },
+        "matchKeywords": {
+          "type": "array",
+          "description": "Optional window-title keywords for auto-tracking (max 30 items)."
+        },
+        "isSystemMisc": {
+          "type": "boolean",
+          "description": "Whether this is the system Misc fallback project."
+        },
+        "lastActivityAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of latest logged activity."
+        },
+        "deadline": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^$|^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Optional project deadline YYYY-MM-DD."
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high"],
+          "description": "Project priority level."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the project is marked completed."
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp when project was completed."
+        },
         "status": {
           "type": "string",
           "enum": ["active", "archived"],
           "description": "Project lifecycle status."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Manual sort order index."
         },
         "createdAt": {
           "type": "string",
@@ -112,7 +266,9 @@
         "name",
         "client",
         "color",
+        "billingType",
         "hourlyRate",
+        "fixedAmount",
         "budgetHours",
         "status",
         "createdAt",
@@ -121,7 +277,7 @@
     },
     "Task": {
       "title": "Task",
-      "description": "A work task associated with a project.",
+      "description": "A work task associated with a project, including optional bounded sub-tasks and Before/After capture metadata.",
       "type": "object",
       "properties": {
         "userId": {
@@ -154,12 +310,16 @@
         },
         "status": {
           "type": "string",
-          "enum": ["todo", "in_progress", "done"],
+          "enum": ["todo", "in_progress", "review", "done"],
           "description": "Workflow stage."
         },
         "estimatedMinutes": {
           "type": "number",
           "description": "Estimated effort in minutes."
+        },
+        "billable": {
+          "type": "boolean",
+          "description": "Whether this task is billable."
         },
         "dueDate": {
           "type": "string",
@@ -171,6 +331,48 @@
           "type": "string",
           "maxLength": 40,
           "description": "ISO timestamp when task was completed, or empty string."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether the task is archived."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Manual sort order index."
+        },
+        "beforeImagePath": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Relative/local file path of Before capture image."
+        },
+        "beforeCaption": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Caption for Before capture."
+        },
+        "beforeCapturedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp for Before capture."
+        },
+        "afterImagePath": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Relative/local file path of After capture image."
+        },
+        "afterCaption": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Caption for After capture."
+        },
+        "afterCapturedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp for After capture."
+        },
+        "subTasks": {
+          "type": "array",
+          "description": "Bounded list of sub-tasks (max 50 items)."
         },
         "createdAt": {
           "type": "string",
@@ -199,7 +401,7 @@
     },
     "TimeEntry": {
       "title": "TimeEntry",
-      "description": "A recorded working hours session linked to a project and optional task.",
+      "description": "A recorded working hours session linked to a project and optional task/sub-task.",
       "type": "object",
       "properties": {
         "userId": {
@@ -218,7 +420,13 @@
           "type": "string",
           "maxLength": 128,
           "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
-          "description": "Optional task document ID."
+          "description": "Optional parent task document ID."
+        },
+        "subTaskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional sub-task ID within the parent task."
         },
         "description": {
           "type": "string",
@@ -253,6 +461,15 @@
         "durationSeconds": {
           "type": "number",
           "description": "Duration in seconds (1 to 86400)."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether this entry is archived."
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional originating device identifier."
         },
         "createdAt": {
           "type": "string",
@@ -303,6 +520,12 @@
           "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
           "description": "Selected task ID or empty string."
         },
+        "subTaskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional selected sub-task ID or empty string."
+        },
         "description": {
           "type": "string",
           "maxLength": 240,
@@ -325,6 +548,14 @@
         "isPaused": {
           "type": "boolean",
           "description": "Whether the live timer is currently paused."
+        },
+        "autoPausedIdle": {
+          "type": "boolean",
+          "description": "Whether paused automatically by idle detection."
+        },
+        "autoTracked": {
+          "type": "boolean",
+          "description": "Whether started by active-window auto-tracking."
         },
         "startedAtMs": {
           "type": "number",
@@ -442,7 +673,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserSettings" },
-      "description": "Personal targets and workweek preferences keyed by auth UID."
+      "description": "Personal targets and synced workweek preferences keyed by auth UID."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "User-owned client records."
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/Project" },
@@ -450,11 +685,11 @@
     },
     "/tasks/{taskId}": {
       "schema": { "$ref": "#/entities/Task" },
-      "description": "Project work tasks owned by the user."
+      "description": "Project work tasks (with bounded subTasks and capture metadata) owned by the user."
     },
     "/timeEntries/{entryId}": {
       "schema": { "$ref": "#/entities/TimeEntry" },
-      "description": "Logged working hour sessions owned by the user."
+      "description": "Logged working hour sessions (including optional subTaskId) owned by the user."
     },
     "/activeTimers/{userId}": {
       "schema": { "$ref": "#/entities/ActiveTimer" },

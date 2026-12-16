@@ -41,6 +41,11 @@ service cloud.firestore {
       return val is string && val.size() == 7 && val.matches('^#[0-9A-Fa-f]{6}$');
     }
 
+    function ownsClient(clientId) {
+      return exists(/databases/$(database)/documents/clients/$(clientId))
+        && get(/databases/$(database)/documents/clients/$(clientId)).data.userId == request.auth.uid;
+    }
+
     function ownsProject(projectId) {
       return exists(/databases/$(database)/documents/projects/$(projectId))
         && get(/databases/$(database)/documents/projects/$(projectId)).data.userId == request.auth.uid;
@@ -59,7 +64,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'displayName', 'weeklyTargetHours', 'dailyTargetHours',
-          'workweekStart', 'defaultHourlyRate', 'createdAt', 'updatedAt'
+          'workweekStart', 'defaultHourlyRate',
+          'notificationSoundEnabled', 'notificationSoundPreset', 'notificationVolume',
+          'reminderIntervalMinutes', 'autoPauseIdleEnabled', 'autoDisplayTrackingEnabled',
+          'autoMeetingMinutesEnabled', 'workweekDays', 'autoTrackIdleThresholdSeconds',
+          'autoTrackSwitchBufferSeconds', 'aiInsightsLanguage',
+          'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
         && data.userId == userId
@@ -68,26 +78,77 @@ service cloud.firestore {
         && data.dailyTargetHours is number && data.dailyTargetHours >= 1 && data.dailyTargetHours <= 24
         && data.workweekStart in ['monday', 'sunday']
         && data.defaultHourlyRate is number && data.defaultHourlyRate >= 0 && data.defaultHourlyRate <= 10000
+        && (!('notificationSoundEnabled' in data) || data.notificationSoundEnabled is bool)
+        && (!('notificationSoundPreset' in data) || data.notificationSoundPreset in ['chime', 'bell', 'pulse', 'soft', 'none'])
+        && (!('notificationVolume' in data) || (data.notificationVolume is number && data.notificationVolume >= 0 && data.notificationVolume <= 100))
+        && (!('reminderIntervalMinutes' in data) || (data.reminderIntervalMinutes is number && data.reminderIntervalMinutes >= 0 && data.reminderIntervalMinutes <= 480))
+        && (!('autoPauseIdleEnabled' in data) || data.autoPauseIdleEnabled is bool)
+        && (!('autoDisplayTrackingEnabled' in data) || data.autoDisplayTrackingEnabled is bool)
+        && (!('autoMeetingMinutesEnabled' in data) || data.autoMeetingMinutesEnabled is bool)
+        && (!('workweekDays' in data) || (
+          data.workweekDays is list
+          && data.workweekDays.size() <= 7
+          && (data.workweekDays.size() == 0 || (data.workweekDays[0] is int && data.workweekDays[0] >= 0 && data.workweekDays[0] <= 6))
+        ))
+        && (!('autoTrackIdleThresholdSeconds' in data) || (data.autoTrackIdleThresholdSeconds is number && data.autoTrackIdleThresholdSeconds >= 15 && data.autoTrackIdleThresholdSeconds <= 3600))
+        && (!('autoTrackSwitchBufferSeconds' in data) || (data.autoTrackSwitchBufferSeconds is number && data.autoTrackSwitchBufferSeconds >= 5 && data.autoTrackSwitchBufferSeconds <= 600))
+        && (!('aiInsightsLanguage' in data) || data.aiInsightsLanguage in ['bilingual_bn_en', 'english', 'bengali'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll(['userId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'name', 'timeZone', 'weeklyHourCap', 'contextNote',
+          'archived', 'sortOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('timeZone' in data) || (data.timeZone is string && data.timeZone.size() <= 80))
+        && (!('weeklyHourCap' in data) || (data.weeklyHourCap is number && data.weeklyHourCap >= 0 && data.weeklyHourCap <= 168))
+        && (!('contextNote' in data) || (data.contextNote is string && data.contextNote.size() <= 1000))
+        && (!('archived' in data) || data.archived is bool)
+        && (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidProject(data) {
       return data.keys().hasAll([
-          'userId', 'name', 'client', 'color', 'hourlyRate', 'budgetHours',
-          'status', 'createdAt', 'updatedAt'
+          'userId', 'name', 'client', 'color', 'billingType', 'hourlyRate',
+          'fixedAmount', 'budgetHours', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'userId', 'name', 'client', 'color', 'hourlyRate', 'budgetHours',
-          'status', 'createdAt', 'updatedAt'
+          'userId', 'name', 'client', 'clientId', 'color', 'billingType',
+          'hourlyRate', 'fixedAmount', 'budgetHours', 'weeklyHourCap',
+          'matchKeywords', 'isSystemMisc', 'lastActivityAt', 'deadline',
+          'priority', 'completed', 'completedAt', 'status', 'sortOrder',
+          'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
         && data.client is string && data.client.size() <= 80
+        && (!('clientId' in data) || isOptionalId(data.clientId))
         && isValidHexColor(data.color)
+        && data.billingType in ['hourly', 'fixed']
         && data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 10000
+        && data.fixedAmount is number && data.fixedAmount >= 0 && data.fixedAmount <= 10000000
         && data.budgetHours is number && data.budgetHours >= 0 && data.budgetHours <= 10000
+        && (!('weeklyHourCap' in data) || (data.weeklyHourCap is number && data.weeklyHourCap >= 0 && data.weeklyHourCap <= 168))
+        && (!('matchKeywords' in data) || (
+          data.matchKeywords is list
+          && data.matchKeywords.size() <= 30
+          && (data.matchKeywords.size() == 0 || (data.matchKeywords[0] is string && data.matchKeywords[0].size() <= 80))
+        ))
+        && (!('isSystemMisc' in data) || data.isSystemMisc is bool)
+        && (!('lastActivityAt' in data) || (data.lastActivityAt is string && data.lastActivityAt.size() <= 40))
+        && (!('deadline' in data) || isOptionalDateKey(data.deadline))
+        && (!('priority' in data) || data.priority in ['low', 'medium', 'high'])
+        && (!('completed' in data) || data.completed is bool)
+        && (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 40))
         && data.status in ['active', 'archived']
+        && (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -99,17 +160,38 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'userId', 'projectId', 'title', 'notes', 'priority', 'status',
-          'estimatedMinutes', 'dueDate', 'completedAt', 'createdAt', 'updatedAt'
+          'estimatedMinutes', 'billable', 'dueDate', 'completedAt', 'archived',
+          'sortOrder', 'beforeImagePath', 'beforeCaption', 'beforeCapturedAt',
+          'afterImagePath', 'afterCaption', 'afterCapturedAt', 'subTasks',
+          'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
         && isValidId(data.projectId)
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.notes is string && data.notes.size() <= 1000
         && data.priority in ['low', 'medium', 'high']
-        && data.status in ['todo', 'in_progress', 'done']
+        && data.status in ['todo', 'in_progress', 'review', 'done']
         && data.estimatedMinutes is number && data.estimatedMinutes >= 0 && data.estimatedMinutes <= 100000
+        && (!('billable' in data) || data.billable is bool)
         && isOptionalDateKey(data.dueDate)
         && data.completedAt is string && data.completedAt.size() <= 40
+        && (!('archived' in data) || data.archived is bool)
+        && (!('sortOrder' in data) || (data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 100000))
+        && (!('beforeImagePath' in data) || (data.beforeImagePath is string && data.beforeImagePath.size() <= 400))
+        && (!('beforeCaption' in data) || (data.beforeCaption is string && data.beforeCaption.size() <= 300))
+        && (!('beforeCapturedAt' in data) || (data.beforeCapturedAt is string && data.beforeCapturedAt.size() <= 40))
+        && (!('afterImagePath' in data) || (data.afterImagePath is string && data.afterImagePath.size() <= 400))
+        && (!('afterCaption' in data) || (data.afterCaption is string && data.afterCaption.size() <= 300))
+        && (!('afterCapturedAt' in data) || (data.afterCapturedAt is string && data.afterCapturedAt.size() <= 40))
+        && (!('subTasks' in data) || (
+          data.subTasks is list
+          && data.subTasks.size() <= 50
+          && (data.subTasks.size() == 0 || (
+            data.subTasks[0] is map
+            && 'id' in data.subTasks[0] && isValidId(data.subTasks[0].id)
+            && 'title' in data.subTasks[0] && data.subTasks[0].title is string && data.subTasks[0].title.size() >= 1 && data.subTasks[0].title.size() <= 160
+          ))
+        ))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -120,12 +202,14 @@ service cloud.firestore {
           'dateKey', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'userId', 'projectId', 'taskId', 'description', 'workType', 'billable',
-          'dateKey', 'startTime', 'endTime', 'durationSeconds', 'createdAt', 'updatedAt'
+          'userId', 'projectId', 'taskId', 'subTaskId', 'description', 'workType',
+          'billable', 'dateKey', 'startTime', 'endTime', 'durationSeconds',
+          'archived', 'deviceId', 'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
         && isValidId(data.projectId)
         && isOptionalId(data.taskId)
+        && (!('subTaskId' in data) || isOptionalId(data.subTaskId))
         && data.description is string && data.description.size() <= 240
         && data.workType in ['deep_work', 'meetings', 'planning', 'admin']
         && data.billable is bool
@@ -133,6 +217,8 @@ service cloud.firestore {
         && data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 40
         && data.endTime is string && data.endTime.size() >= 1 && data.endTime.size() <= 40
         && data.durationSeconds is number && data.durationSeconds >= 1 && data.durationSeconds <= 86400
+        && (!('archived' in data) || data.archived is bool)
+        && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -143,18 +229,22 @@ service cloud.firestore {
           'mode', 'isPaused', 'startedAtMs', 'accumulatedSeconds', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'userId', 'projectId', 'taskId', 'description', 'workType', 'billable',
-          'mode', 'isPaused', 'startedAtMs', 'accumulatedSeconds', 'createdAt', 'updatedAt'
+          'userId', 'projectId', 'taskId', 'subTaskId', 'description', 'workType',
+          'billable', 'mode', 'isPaused', 'autoPausedIdle', 'autoTracked',
+          'startedAtMs', 'accumulatedSeconds', 'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
         && data.userId == userId
         && isOptionalId(data.projectId)
         && isOptionalId(data.taskId)
+        && (!('subTaskId' in data) || isOptionalId(data.subTaskId))
         && data.description is string && data.description.size() <= 240
         && data.workType in ['deep_work', 'meetings', 'planning', 'admin']
         && data.billable is bool
         && data.mode in ['stopwatch', 'focus_25', 'focus_50']
         && data.isPaused is bool
+        && (!('autoPausedIdle' in data) || data.autoPausedIdle is bool)
+        && (!('autoTracked' in data) || data.autoTracked is bool)
         && data.startedAtMs is number && data.startedAtMs >= 0
         && data.accumulatedSeconds is number && data.accumulatedSeconds >= 0 && data.accumulatedSeconds <= 86400
         && data.createdAt is timestamp
@@ -205,14 +295,48 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'weeklyTargetHours', 'dailyTargetHours',
-          'workweekStart', 'defaultHourlyRate', 'updatedAt'
-        ]);
+        && (
+          // Action: Update synced workspace settings
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'weeklyTargetHours', 'dailyTargetHours',
+            'workweekStart', 'defaultHourlyRate',
+            'notificationSoundEnabled', 'notificationSoundPreset', 'notificationVolume',
+            'reminderIntervalMinutes', 'autoPauseIdleEnabled', 'autoDisplayTrackingEnabled',
+            'autoMeetingMinutesEnabled', 'workweekDays', 'autoTrackIdleThresholdSeconds',
+            'autoTrackSwitchBufferSeconds', 'aiInsightsLanguage', 'updatedAt'
+          ])
+        );
       allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
     }
 
-    // 2. Projects
+    // 2. Clients
+    match /clients/{clientId} {
+      allow get: if isSignedIn() && isValidId(clientId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(clientId)
+        && isValidClient(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(clientId)
+        && existing().userId == request.auth.uid
+        && isValidClient(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update client details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'timeZone', 'weeklyHourCap', 'contextNote', 'archived', 'sortOrder', 'updatedAt'
+          ]) ||
+          // Action: Archive or restore client
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(clientId) && existing().userId == request.auth.uid;
+    }
+
+    // 3. Projects
     match /projects/{projectId} {
       allow get: if isSignedIn() && isValidId(projectId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
@@ -220,7 +344,8 @@ service cloud.firestore {
         && isValidId(projectId)
         && isValidProject(incoming())
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (!('clientId' in incoming()) || incoming().clientId == '' || ownsClient(incoming().clientId));
       allow update: if isSignedIn()
         && isValidId(projectId)
         && existing().userId == request.auth.uid
@@ -229,17 +354,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Edit project metadata
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'client', 'color', 'hourlyRate', 'budgetHours', 'updatedAt'
-          ]) ||
+          // Action: Edit project metadata & scheduling
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'client', 'clientId', 'color', 'billingType', 'hourlyRate',
+              'fixedAmount', 'budgetHours', 'weeklyHourCap', 'matchKeywords',
+              'isSystemMisc', 'lastActivityAt', 'deadline', 'priority',
+              'completed', 'completedAt', 'status', 'sortOrder', 'updatedAt'
+            ])
+            && (!('clientId' in incoming()) || incoming().clientId == '' || (('clientId' in existing()) && incoming().clientId == existing().clientId) || ownsClient(incoming().clientId))
+          ) ||
           // Action: Archive or restore project
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          // Action: Toggle project completion
+          incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'updatedAt'])
         );
       allow delete: if isSignedIn() && isValidId(projectId) && existing().userId == request.auth.uid;
     }
 
-    // 3. Tasks
+    // 4. Tasks
     match /tasks/{taskId} {
       allow get: if isSignedIn() && isValidId(taskId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
@@ -262,11 +395,19 @@ service cloud.firestore {
             incoming().projectId == existing().projectId
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
           ) ||
-          // Action: Edit task details
+          // Action: Archive or restore task
+          (
+            incoming().projectId == existing().projectId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt'])
+          ) ||
+          // Action: Edit task details, sub-tasks, or capture metadata
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'projectId', 'title', 'notes', 'priority', 'status',
-              'estimatedMinutes', 'dueDate', 'completedAt', 'updatedAt'
+              'estimatedMinutes', 'billable', 'dueDate', 'completedAt',
+              'archived', 'sortOrder', 'beforeImagePath', 'beforeCaption',
+              'beforeCapturedAt', 'afterImagePath', 'afterCaption',
+              'afterCapturedAt', 'subTasks', 'updatedAt'
             ])
             && (incoming().projectId == existing().projectId || ownsProject(incoming().projectId))
           )
@@ -274,7 +415,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(taskId) && existing().userId == request.auth.uid;
     }
 
-    // 4. Time Entries
+    // 5. Time Entries
     match /timeEntries/{entryId} {
       allow get: if isSignedIn() && isValidId(entryId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
@@ -292,16 +433,24 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'projectId', 'taskId', 'description', 'workType', 'billable',
-          'dateKey', 'startTime', 'endTime', 'durationSeconds', 'updatedAt'
-        ])
-        && (incoming().projectId == existing().projectId || ownsProject(incoming().projectId))
-        && (incoming().taskId == '' || incoming().taskId == existing().taskId || ownsTask(incoming().taskId));
+        && (
+          // Action: Edit time entry metadata or duration
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'projectId', 'taskId', 'subTaskId', 'description', 'workType',
+              'billable', 'dateKey', 'startTime', 'endTime', 'durationSeconds',
+              'archived', 'deviceId', 'updatedAt'
+            ])
+            && (incoming().projectId == existing().projectId || ownsProject(incoming().projectId))
+            && (incoming().taskId == '' || incoming().taskId == existing().taskId || ownsTask(incoming().taskId))
+          ) ||
+          // Action: Archive or restore time entry
+          incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt'])
+        );
       allow delete: if isSignedIn() && isValidId(entryId) && existing().userId == request.auth.uid;
     }
 
-    // 5. Active Timers (single live timer per user, no list)
+    // 6. Active Timers (single live timer per user, no list)
     match /activeTimers/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
       allow list: if false;
@@ -323,12 +472,14 @@ service cloud.firestore {
         && (
           // Action: Pause or resume timer
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'isPaused', 'startedAtMs', 'accumulatedSeconds', 'updatedAt'
+            'isPaused', 'autoPausedIdle', 'startedAtMs', 'accumulatedSeconds', 'updatedAt'
           ]) ||
-          // Action: Update live timer metadata
+          // Action: Switch or update live timer session
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'projectId', 'taskId', 'description', 'workType', 'billable', 'mode', 'updatedAt'
+              'projectId', 'taskId', 'subTaskId', 'description', 'workType',
+              'billable', 'mode', 'isPaused', 'autoPausedIdle', 'autoTracked',
+              'startedAtMs', 'accumulatedSeconds', 'updatedAt'
             ])
             && (incoming().projectId == '' || incoming().projectId == existing().projectId || ownsProject(incoming().projectId))
             && (incoming().taskId == '' || incoming().taskId == existing().taskId || ownsTask(incoming().taskId))
@@ -337,7 +488,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
     }
 
-    // 6. Weekly Reports (terminal finalized snapshots: immutable after creation)
+    // 7. Weekly Reports (terminal finalized snapshots: immutable after creation)
     match /weeklyReports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;

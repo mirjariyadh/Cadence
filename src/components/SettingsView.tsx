@@ -90,6 +90,7 @@ import {
   saveStoredGeminiTranscribeModel,
   type GeminiModelInfo,
 } from '../lib/geminiEmailService';
+import { firebaseProjectId, firestoreDatabaseId } from '../lib/firebase';
 import {
   BACKUP_FILENAME,
   connectGoogleDrive,
@@ -415,7 +416,21 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
     loadHistoricalModularData,
     syncAllModularFilesToDisk,
     migratedLegacyFileName,
+    firebaseUser,
+    firebaseAuthReady,
+    firestoreSyncStatus,
+    firestoreLastSyncedAt,
+    firestoreSyncError,
+    signInFirestore,
+    signOutFirestore,
+    syncFirestoreNow,
   } = useWorkspace();
+
+  const [firestoreBusy, setFirestoreBusy] = useState(false);
+  const [firestoreNotice, setFirestoreNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategoryId>(initialCategory);
 
@@ -2626,6 +2641,174 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                       }`}
                     >
                       {archiveNotice.text}
+                    </p>
+                  )}
+                </section>
+
+                {/* Firebase Firestore Cloud Database Sync */}
+                <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Database className="w-4 h-4 text-sky-600 dark:text-cadence-cyan shrink-0" />
+                      <h3 className="text-[14px] font-semibold text-slate-900 dark:text-cadence-text">
+                        Firebase Firestore Cloud Sync
+                      </h3>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[10.5px] ${
+                        firebaseUser
+                          ? firestoreSyncStatus === 'error'
+                            ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                            : firestoreSyncStatus === 'syncing'
+                              ? 'border-sky-500/40 dark:border-cadence-cyan/40 bg-sky-500/10 text-sky-700 dark:text-cadence-cyan'
+                              : 'border-emerald-500/40 dark:border-cadence-success/40 bg-emerald-500/10 text-emerald-700 dark:text-cadence-success'
+                          : 'border-slate-300 dark:border-cadence-border bg-slate-100 dark:bg-cadence-bg text-slate-500 dark:text-cadence-muted'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          firebaseUser
+                            ? firestoreSyncStatus === 'error'
+                              ? 'bg-rose-500'
+                              : firestoreSyncStatus === 'syncing'
+                                ? 'bg-sky-500 dark:bg-cadence-cyan animate-pulse'
+                                : 'bg-emerald-500 dark:bg-cadence-success'
+                            : 'bg-slate-400 dark:bg-cadence-muted'
+                        }`}
+                      />
+                      <span>
+                        {!firebaseAuthReady
+                          ? 'Checking...'
+                          : !firebaseUser
+                            ? 'Signed Out'
+                            : firestoreSyncStatus === 'syncing'
+                              ? 'Syncing...'
+                              : firestoreSyncStatus === 'error'
+                                ? 'Sync Error'
+                                : 'Synced'}
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200/80 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px] font-mono tabular-nums text-slate-600 dark:text-cadence-muted">
+                    <span>Project: {firebaseProjectId}</span>
+                    <span>Database: {firestoreDatabaseId}</span>
+                  </div>
+
+                  {!firebaseUser ? (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                      <p className="text-[12.5px] text-slate-600 dark:text-cadence-muted">
+                        Sign in with Google to automatically sync clients, projects, tasks, sub-tasks, time logs, and your live timer across devices via Firestore.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={firestoreBusy || !firebaseAuthReady}
+                        onClick={async () => {
+                          setFirestoreBusy(true);
+                          setFirestoreNotice(null);
+                          try {
+                            await signInFirestore();
+                            setFirestoreNotice({
+                              type: 'ok',
+                              text: 'Signed in with Google — syncing workspace with Firestore.',
+                            });
+                          } catch (err) {
+                            setFirestoreNotice({
+                              type: 'err',
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to sign in with Google.',
+                            });
+                          } finally {
+                            setFirestoreBusy(false);
+                          }
+                        }}
+                        className="h-9 px-3.5 rounded-lg bg-cadence-action hover:bg-blue-600 disabled:opacity-50 text-white text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors whitespace-nowrap"
+                      >
+                        <Cloud className="w-3.5 h-3.5" />
+                        <span>{firestoreBusy ? 'Signing in...' : 'Sign in with Google'}</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium text-slate-900 dark:text-cadence-text truncate">
+                            {firebaseUser.displayName || firebaseUser.email}
+                          </div>
+                          <div className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted truncate">
+                            {firebaseUser.email}
+                            {firestoreLastSyncedAt
+                              ? ` · Last synced ${new Date(firestoreLastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                              : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={firestoreBusy || firestoreSyncStatus === 'syncing'}
+                            onClick={async () => {
+                              setFirestoreBusy(true);
+                              setFirestoreNotice(null);
+                              try {
+                                const res = await syncFirestoreNow();
+                                setFirestoreNotice({
+                                  type: res.ok ? 'ok' : 'err',
+                                  text: res.message,
+                                });
+                              } finally {
+                                setFirestoreBusy(false);
+                              }
+                            }}
+                            className="h-8 px-3 rounded-lg border border-sky-500/45 dark:border-cadence-cyan/45 bg-sky-500/10 dark:bg-cadence-cyan/12 hover:bg-sky-500/20 dark:hover:bg-cadence-cyan/20 disabled:opacity-50 text-[12px] font-medium text-sky-700 dark:text-cadence-cyan inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${
+                                firestoreBusy || firestoreSyncStatus === 'syncing'
+                                  ? 'animate-spin'
+                                  : ''
+                              }`}
+                            />
+                            <span>Sync Now</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={firestoreBusy}
+                            onClick={async () => {
+                              setFirestoreBusy(true);
+                              setFirestoreNotice(null);
+                              try {
+                                await signOutFirestore();
+                                setFirestoreNotice({
+                                  type: 'ok',
+                                  text: 'Signed out of Firestore cloud sync. Local workspace data remains intact.',
+                                });
+                              } finally {
+                                setFirestoreBusy(false);
+                              }
+                            }}
+                            className="h-8 px-3 rounded-lg border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg disabled:opacity-50 text-[12px] font-medium text-slate-700 dark:text-cadence-text inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Sign Out</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {(firestoreSyncError || firestoreNotice) && (
+                    <p
+                      className={`text-[12px] break-words ${
+                        firestoreSyncError || firestoreNotice?.type === 'err'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-cadence-success'
+                      }`}
+                    >
+                      {firestoreSyncError || firestoreNotice?.text}
                     </p>
                   )}
                 </section>
