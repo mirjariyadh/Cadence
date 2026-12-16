@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  CornerDownRight,
   FileDown,
   FileText,
   Filter,
@@ -39,13 +40,19 @@ import {
   saveChangeSheetDesignConfig,
   type ChangeSheetDesignConfig,
 } from '../lib/captureService';
-import type { CaptureSlot, Task, TaskPriority, TaskStatus } from '../types/models';
+import type { CaptureSlot, Task, TaskPriority, TaskStatus, TaskSubItem } from '../types/models';
 import {
   ChangeSheetCustomizePanel,
   countHiddenSheetElements,
   isSheetDesignCustomized,
 } from './ChangeSheetCustomizeMenu';
 import { ScreenCaptureModal } from './ScreenCaptureModal';
+
+type ReportableSheetTask = Task & {
+  isSubTask?: boolean;
+  parentTask?: Task;
+  subTaskItem?: TaskSubItem;
+};
 
 type CustomCaptureFilter = 'all' | 'any' | 'both' | 'single' | 'none';
 type CustomLoggedTimeFilter = 'all' | 'with_time' | 'without_time';
@@ -339,7 +346,11 @@ export function BeforeAfterChangeSheetView({
     message: string;
     savedPath?: string;
   } | null>(null);
-  const [captureTarget, setCaptureTarget] = useState<{ task: Task; slot: CaptureSlot } | null>(null);
+  const [captureTarget, setCaptureTarget] = useState<{
+    task: Task;
+    subTask?: TaskSubItem | null;
+    slot: CaptureSlot;
+  } | null>(null);
 
   // Sync when sidebar project selection changes explicitly
   useEffect(() => {
@@ -373,7 +384,12 @@ export function BeforeAfterChangeSheetView({
     }
     if (!clientProjects.some((p) => p.id === selectedProjId)) {
       const withCaptures = clientProjects.find((p) =>
-        tasks.some((t) => t.projectId === p.id && (t.beforeImagePath || t.afterImagePath))
+        tasks.some(
+          (t) =>
+            t.projectId === p.id &&
+            (Boolean(t.beforeImagePath || t.afterImagePath) ||
+              Boolean(t.subTasks?.some((s) => s.beforeImagePath || s.afterImagePath)))
+        )
       );
       setSelectedProjId((withCaptures || clientProjects[0]).id);
     }
@@ -392,7 +408,8 @@ export function BeforeAfterChangeSheetView({
   }, [loggedSecondsByTask, customTimeByTask]);
 
   // Filtered To-Dos for chosen Project — applies selected Sort option (default: Manual Order with captured-first fallback)
-  const projectTasks = useMemo(() => {
+  // Expands each parent task's sub-tasks immediately beneath it so users can report any combination of tasks & sub-tasks.
+  const projectTasks = useMemo<ReportableSheetTask[]>(() => {
     if (!selectedProjId) return [];
     const customOrder = taskOrderByProject[selectedProjId] || [];
     const orderIndexMap = new Map(customOrder.map((id, idx) => [id, idx]));
@@ -409,7 +426,37 @@ export function BeforeAfterChangeSheetView({
     };
 
     const scoped = tasks.filter((t) => t.projectId === selectedProjId);
-    return sortChangeSheetTasks(scoped, taskSort, sortableSecondsByTask, manualCompare);
+    const sortedParents = sortChangeSheetTasks(scoped, taskSort, sortableSecondsByTask, manualCompare);
+
+    const expanded: ReportableSheetTask[] = [];
+    for (const parent of sortedParents) {
+      expanded.push(parent);
+      if (parent.subTasks && parent.subTasks.length > 0) {
+        for (const sub of parent.subTasks) {
+          expanded.push({
+            ...parent,
+            id: `${parent.id}::sub::${sub.id}`,
+            title: `${parent.title} › ${sub.title}`,
+            notes: '',
+            status: sub.completed ? 'done' : parent.status,
+            completedAt: sub.completedAt || '',
+            beforeImagePath: sub.beforeImagePath,
+            beforeCaption: sub.beforeCaption,
+            beforeCapturedAt: sub.beforeCapturedAt,
+            afterImagePath: sub.afterImagePath,
+            afterCaption: sub.afterCaption,
+            afterCapturedAt: sub.afterCapturedAt,
+            subTasks: undefined,
+            createdAt: sub.createdAt || parent.createdAt,
+            updatedAt: sub.updatedAt || parent.updatedAt,
+            isSubTask: true,
+            parentTask: parent,
+            subTaskItem: sub,
+          });
+        }
+      }
+    }
+    return expanded;
   }, [tasks, selectedProjId, taskOrderByProject, taskSort, sortableSecondsByTask]);
 
   const handleReorderProjectTask = (
@@ -418,7 +465,7 @@ export function BeforeAfterChangeSheetView({
     position: 'above' | 'below'
   ) => {
     if (!selectedProjId || !sourceId || !targetId || sourceId === targetId) return;
-    const currentOrder = projectTasks.map((t) => t.id);
+    const currentOrder = projectTasks.filter((t) => !t.isSubTask).map((t) => t.id);
     const fromIdx = currentOrder.indexOf(sourceId);
     const toIdx = currentOrder.indexOf(targetId);
     if (fromIdx === -1 || toIdx === -1) return;
@@ -566,17 +613,21 @@ export function BeforeAfterChangeSheetView({
     [visibleProjectTasks]
   );
 
-  // Whenever a project is selected, select ALL tasks in that project by default and reset filters
+  // Whenever a project is selected, select all parent tasks + captured sub-tasks by default and reset filters
   useEffect(() => {
     if (selectedProjId !== lastProjectRef.current) {
       lastProjectRef.current = selectedProjId;
       lastClickedIdxRef.current = null;
       setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
-      setSelectedTaskIds(projectTasks.map((t) => t.id));
+      setSelectedTaskIds(
+        projectTasks
+          .filter((t) => !t.isSubTask || Boolean(t.beforeImagePath || t.afterImagePath))
+          .map((t) => t.id)
+      );
       return;
     }
 
-    // Prune deleted task IDs without resetting user's manual selections
+    // Prune deleted task/sub-task IDs without resetting user's manual selections
     const validIds = new Set(projectTasks.map((t) => t.id));
     setSelectedTaskIds((prev) => {
       const filtered = prev.filter((id) => validIds.has(id));
@@ -819,7 +870,7 @@ export function BeforeAfterChangeSheetView({
 
   const tasksPerSheet = sheetDesign.tasksPerSheet === 2 ? 2 : 1;
   const taskPages = useMemo(() => {
-    const pages: Array<Array<{ task: Task; globalIdx: number }>> = [];
+    const pages: Array<Array<{ task: ReportableSheetTask; globalIdx: number }>> = [];
     for (let i = 0; i < selectedTasks.length; i += tasksPerSheet) {
       pages.push(
         selectedTasks.slice(i, i + tasksPerSheet).map((task, offset) => ({
@@ -1407,7 +1458,7 @@ export function BeforeAfterChangeSheetView({
                           : 'border-b-2 border-b-blue-500'
                         : '';
 
-                    const canDragReorder = taskSort === 'manual';
+                    const canDragReorder = taskSort === 'manual' && !t.isSubTask;
 
                     return (
                       <div
@@ -1454,12 +1505,16 @@ export function BeforeAfterChangeSheetView({
                           e.preventDefault();
                           handleToggleTaskCheckbox(t.id, idx, e.shiftKey);
                         }}
-                        className={`flex items-center justify-between gap-2.5 px-3 py-2 text-[13px] cursor-pointer select-none transition-colors ${dropIndicatorClass} ${
+                        className={`flex items-center justify-between gap-2.5 ${
+                          t.isSubTask ? 'pl-7 pr-3 py-1.5 text-[12.5px]' : 'px-3 py-2 text-[13px]'
+                        } cursor-pointer select-none transition-colors ${dropIndicatorClass} ${
                           isDragging
                             ? 'opacity-45 bg-blue-50 dark:bg-blue-950/40'
                             : checked
                               ? 'bg-blue-50/70 dark:bg-blue-950/30 text-slate-900 dark:text-slate-100'
-                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
+                              : t.isSubTask
+                                ? 'bg-slate-50/60 dark:bg-slate-950/40 text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
+                                : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -1471,6 +1526,12 @@ export function BeforeAfterChangeSheetView({
                             >
                               <GripVertical className="w-3.5 h-3.5" />
                             </span>
+                          )}
+                          {t.isSubTask && (
+                            <CornerDownRight
+                              className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0"
+                              aria-hidden="true"
+                            />
                           )}
                           <input
                             type="checkbox"
@@ -1485,7 +1546,14 @@ export function BeforeAfterChangeSheetView({
                             }}
                             className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500 shrink-0 pointer-events-none"
                           />
-                          <span className="truncate font-medium">{t.title}</span>
+                          {t.isSubTask && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider border border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300 shrink-0">
+                              Sub-task
+                            </span>
+                          )}
+                          <span className="truncate font-medium">
+                            {t.isSubTask && t.subTaskItem ? t.subTaskItem.title : t.title}
+                          </span>
                         </div>
                         <div className="flex items-center gap-2.5 shrink-0">
                           {getResolvedTimeSpent(t.id) && (
@@ -2312,7 +2380,13 @@ export function BeforeAfterChangeSheetView({
                             )}
                             <button
                               type="button"
-                              onClick={() => setCaptureTarget({ task: sheetTask, slot: 'before' })}
+                              onClick={() =>
+                                setCaptureTarget({
+                                  task: sheetTask.parentTask ?? sheetTask,
+                                  subTask: sheetTask.subTaskItem ?? null,
+                                  slot: 'before',
+                                })
+                              }
                               className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
                             >
                               {sheetTask.beforeImagePath ? (
@@ -2326,7 +2400,13 @@ export function BeforeAfterChangeSheetView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setCaptureTarget({ task: sheetTask, slot: 'after' })}
+                              onClick={() =>
+                                setCaptureTarget({
+                                  task: sheetTask.parentTask ?? sheetTask,
+                                  subTask: sheetTask.subTaskItem ?? null,
+                                  slot: 'after',
+                                })
+                              }
                               className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
                             >
                               {sheetTask.afterImagePath ? (
@@ -2967,6 +3047,7 @@ export function BeforeAfterChangeSheetView({
         <ScreenCaptureModal
           open
           task={captureTarget.task}
+          subTask={captureTarget.subTask}
           slot={captureTarget.slot}
           onClose={() => setCaptureTarget(null)}
           onSaved={() => setReloadNonce((n) => n + 1)}

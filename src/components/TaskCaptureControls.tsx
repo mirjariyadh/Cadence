@@ -20,7 +20,7 @@ import {
   formatCaptureTimestamp,
   loadTaskCaptureDataUrl,
 } from '../lib/captureService';
-import { FIELD_LIMITS, type CaptureSlot, type Task } from '../types/models';
+import { FIELD_LIMITS, type CaptureSlot, type Task, type TaskSubItem } from '../types/models';
 import { ScreenCaptureModal } from './ScreenCaptureModal';
 
 const LIGHTBOX_MIN_ZOOM = 0.5;
@@ -72,6 +72,7 @@ function useCaptureThumbnail(imagePath?: string, backupDir?: string): {
 
 interface CaptureLightboxProps {
   task: Task;
+  titleOverride?: string;
   slot: CaptureSlot;
   imagePath: string;
   caption?: string;
@@ -91,6 +92,7 @@ interface LightboxTransform {
 
 function CaptureLightbox({
   task,
+  titleOverride,
   slot,
   imagePath,
   caption,
@@ -307,7 +309,7 @@ function CaptureLightbox({
               </span>
               <span className="text-slate-600" aria-hidden="true">·</span>
               <span className="text-[14px] font-semibold text-slate-100 truncate max-w-[420px]">
-                {task.title}
+                {titleOverride || task.title}
               </span>
             </div>
             <div className="mt-0.5 text-[11.5px] text-slate-400 font-mono tabular-nums truncate max-w-[520px]">
@@ -498,20 +500,26 @@ function CaptureLightbox({
 
 interface TaskCaptureControlsProps {
   task: Task;
+  subTask?: TaskSubItem;
   isActive?: boolean;
   variant?: 'inline' | 'modal';
+  compact?: boolean;
 }
 
 export function TaskCaptureControls({
   task,
+  subTask,
   isActive = false,
   variant = 'inline',
+  compact = false,
 }: TaskCaptureControlsProps) {
-  const { settings, updateTaskCapture } = useWorkspace();
+  const { settings, updateTaskCapture, updateSubTaskCapture } = useWorkspace();
   const backupDir = settings?.jsonBackupPath || '';
+  const target = subTask ?? task;
+  const displayTitle = subTask ? `${task.title} › ${subTask.title}` : task.title;
 
-  const beforeThumb = useCaptureThumbnail(task.beforeImagePath, backupDir);
-  const afterThumb = useCaptureThumbnail(task.afterImagePath, backupDir);
+  const beforeThumb = useCaptureThumbnail(target.beforeImagePath, backupDir);
+  const afterThumb = useCaptureThumbnail(target.afterImagePath, backupDir);
 
   const [captureModalSlot, setCaptureModalSlot] = useState<CaptureSlot | null>(null);
   const [lightboxSlot, setLightboxSlot] = useState<CaptureSlot | null>(null);
@@ -519,27 +527,35 @@ export function TaskCaptureControls({
   const [inlineCaptionVal, setInlineCaptionVal] = useState('');
 
   const handleSaveCaption = async (slot: CaptureSlot, nextCaption: string) => {
-    if (slot === 'before') {
-      await updateTaskCapture(task.id, { beforeCaption: nextCaption || null });
+    const patch =
+      slot === 'before'
+        ? { beforeCaption: nextCaption || null }
+        : { afterCaption: nextCaption || null };
+    if (subTask) {
+      await updateSubTaskCapture(task.id, subTask.id, patch);
     } else {
-      await updateTaskCapture(task.id, { afterCaption: nextCaption || null });
+      await updateTaskCapture(task.id, patch);
     }
   };
 
   const handleRemoveCapture = async (slot: CaptureSlot) => {
-    const pathToDelete = slot === 'before' ? task.beforeImagePath : task.afterImagePath;
-    if (slot === 'before') {
-      await updateTaskCapture(task.id, {
-        beforeImagePath: null,
-        beforeCaption: null,
-        beforeCapturedAt: null,
-      });
+    const pathToDelete = slot === 'before' ? target.beforeImagePath : target.afterImagePath;
+    const patch =
+      slot === 'before'
+        ? {
+            beforeImagePath: null,
+            beforeCaption: null,
+            beforeCapturedAt: null,
+          }
+        : {
+            afterImagePath: null,
+            afterCaption: null,
+            afterCapturedAt: null,
+          };
+    if (subTask) {
+      await updateSubTaskCapture(task.id, subTask.id, patch);
     } else {
-      await updateTaskCapture(task.id, {
-        afterImagePath: null,
-        afterCaption: null,
-        afterCapturedAt: null,
-      });
+      await updateTaskCapture(task.id, patch);
     }
     if (pathToDelete) {
       void deleteTaskCaptureFile(pathToDelete, backupDir);
@@ -552,8 +568,8 @@ export function TaskCaptureControls({
     setCaptureModalSlot(slot);
   };
 
-  const hasBefore = Boolean(task.beforeImagePath);
-  const hasAfter = Boolean(task.afterImagePath);
+  const hasBefore = Boolean(target.beforeImagePath);
+  const hasAfter = Boolean(target.afterImagePath);
 
   if (variant === 'modal') {
     const renderSlotCard = (
@@ -727,17 +743,17 @@ export function TaskCaptureControls({
           {renderSlotCard(
             'before',
             'Before Change',
-            task.beforeImagePath,
-            task.beforeCaption,
-            task.beforeCapturedAt,
+            target.beforeImagePath,
+            target.beforeCaption,
+            target.beforeCapturedAt,
             beforeThumb
           )}
           {renderSlotCard(
             'after',
             'After Change',
-            task.afterImagePath,
-            task.afterCaption,
-            task.afterCapturedAt,
+            target.afterImagePath,
+            target.afterCaption,
+            target.afterCapturedAt,
             afterThumb
           )}
         </div>
@@ -746,6 +762,7 @@ export function TaskCaptureControls({
           <ScreenCaptureModal
             open
             task={task}
+            subTask={subTask}
             slot={captureModalSlot}
             onClose={() => setCaptureModalSlot(null)}
           />
@@ -754,13 +771,14 @@ export function TaskCaptureControls({
         {lightboxSlot && (
           <CaptureLightbox
             task={task}
+            titleOverride={displayTitle}
             slot={lightboxSlot}
             imagePath={
-              (lightboxSlot === 'before' ? task.beforeImagePath : task.afterImagePath) || ''
+              (lightboxSlot === 'before' ? target.beforeImagePath : target.afterImagePath) || ''
             }
-            caption={lightboxSlot === 'before' ? task.beforeCaption : task.afterCaption}
+            caption={lightboxSlot === 'before' ? target.beforeCaption : target.afterCaption}
             capturedAt={
-              lightboxSlot === 'before' ? task.beforeCapturedAt : task.afterCapturedAt
+              lightboxSlot === 'before' ? target.beforeCapturedAt : target.afterCapturedAt
             }
             dataUrl={lightboxSlot === 'before' ? beforeThumb.dataUrl : afterThumb.dataUrl}
             onClose={() => setLightboxSlot(null)}
@@ -773,10 +791,10 @@ export function TaskCaptureControls({
     );
   }
 
-  // Inline compact variant inside To-Do list items
+  // Inline compact variant inside To-Do list items (and sub-tasks)
   return (
     <div
-      className="mt-2 flex flex-wrap items-center gap-2"
+      className={`${compact ? 'mt-1.5 gap-1.5' : 'mt-2 gap-2'} flex flex-wrap items-center`}
       onClick={(e) => e.stopPropagation()}
     >
       {/* Compact Capture Before & Capture After Action Buttons */}
@@ -784,7 +802,7 @@ export function TaskCaptureControls({
         type="button"
         onClick={(e) => openCaptureModal('before', e)}
         title={hasBefore ? 'Recapture Before screenshot' : 'Capture Before screenshot'}
-        className={`h-6.5 px-2 inline-flex items-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+        className={`${compact ? 'h-6 px-1.5 text-[11px]' : 'h-6.5 px-2 text-[11.5px]'} inline-flex items-center gap-1 rounded-md border font-medium transition-colors whitespace-nowrap ${
           isActive
             ? 'border-amber-500/45 dark:border-cadence-warning/50 bg-amber-500/12 dark:bg-cadence-warning/12 text-amber-700 dark:text-cadence-warning hover:bg-amber-500/20'
             : hasBefore
@@ -793,14 +811,14 @@ export function TaskCaptureControls({
         }`}
       >
         <Camera className="w-3 h-3 shrink-0" />
-        <span>Capture Before</span>
+        <span>{compact ? 'Before' : 'Capture Before'}</span>
       </button>
 
       <button
         type="button"
         onClick={(e) => openCaptureModal('after', e)}
         title={hasAfter ? 'Recapture After screenshot' : 'Capture After screenshot'}
-        className={`h-6.5 px-2 inline-flex items-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+        className={`${compact ? 'h-6 px-1.5 text-[11px]' : 'h-6.5 px-2 text-[11.5px]'} inline-flex items-center gap-1 rounded-md border font-medium transition-colors whitespace-nowrap ${
           isActive
             ? 'border-emerald-500/45 dark:border-cadence-success/50 bg-emerald-500/12 dark:bg-cadence-success/12 text-emerald-700 dark:text-cadence-success hover:bg-emerald-500/20'
             : hasAfter
@@ -809,7 +827,7 @@ export function TaskCaptureControls({
         }`}
       >
         <Camera className="w-3 h-3 shrink-0" />
-        <span>Capture After</span>
+        <span>{compact ? 'After' : 'Capture After'}</span>
       </button>
 
       {/* Clickable Preview Thumbnails (Before & After) */}
@@ -819,17 +837,17 @@ export function TaskCaptureControls({
             type="button"
             onClick={() => setLightboxSlot('before')}
             title={
-              task.beforeCaption
-                ? `Before: ${task.beforeCaption} (click to view full, edit caption, recapture, or remove)`
+              target.beforeCaption
+                ? `Before: ${target.beforeCaption} (click to view full, edit caption, recapture, or remove)`
                 : 'View Before capture'
             }
             className="inline-flex items-center gap-1.5 group focus-visible:outline-none"
           >
-            <span className="w-11 h-7 rounded-xs overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center shrink-0">
+            <span className={`${compact ? 'w-9 h-6' : 'w-11 h-7'} rounded-xs overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center shrink-0`}>
               {beforeThumb.dataUrl ? (
                 <img
                   src={beforeThumb.dataUrl}
-                  alt={`Before thumbnail for ${task.title}`}
+                  alt={`Before thumbnail for ${displayTitle}`}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                 />
@@ -837,7 +855,7 @@ export function TaskCaptureControls({
                 <ImageOff className="w-3 h-3 text-slate-500" />
               )}
             </span>
-            <span className="text-[11.5px] font-medium text-amber-700 dark:text-cadence-warning whitespace-nowrap">
+            <span className="text-[11px] font-medium text-amber-700 dark:text-cadence-warning whitespace-nowrap">
               Before
             </span>
           </button>
@@ -859,17 +877,17 @@ export function TaskCaptureControls({
             type="button"
             onClick={() => setLightboxSlot('after')}
             title={
-              task.afterCaption
-                ? `After: ${task.afterCaption} (click to view full, edit caption, recapture, or remove)`
+              target.afterCaption
+                ? `After: ${target.afterCaption} (click to view full, edit caption, recapture, or remove)`
                 : 'View After capture'
             }
             className="inline-flex items-center gap-1.5 group focus-visible:outline-none"
           >
-            <span className="w-11 h-7 rounded-xs overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center shrink-0">
+            <span className={`${compact ? 'w-9 h-6' : 'w-11 h-7'} rounded-xs overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center shrink-0`}>
               {afterThumb.dataUrl ? (
                 <img
                   src={afterThumb.dataUrl}
-                  alt={`After thumbnail for ${task.title}`}
+                  alt={`After thumbnail for ${displayTitle}`}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                 />
@@ -877,7 +895,7 @@ export function TaskCaptureControls({
                 <ImageOff className="w-3 h-3 text-slate-500" />
               )}
             </span>
-            <span className="text-[11.5px] font-medium text-emerald-700 dark:text-cadence-success whitespace-nowrap">
+            <span className="text-[11px] font-medium text-emerald-700 dark:text-cadence-success whitespace-nowrap">
               After
             </span>
           </button>
@@ -897,6 +915,7 @@ export function TaskCaptureControls({
         <ScreenCaptureModal
           open
           task={task}
+          subTask={subTask}
           slot={captureModalSlot}
           onClose={() => setCaptureModalSlot(null)}
         />
@@ -905,13 +924,14 @@ export function TaskCaptureControls({
       {lightboxSlot && (
         <CaptureLightbox
           task={task}
+          titleOverride={displayTitle}
           slot={lightboxSlot}
           imagePath={
-            (lightboxSlot === 'before' ? task.beforeImagePath : task.afterImagePath) || ''
+            (lightboxSlot === 'before' ? target.beforeImagePath : target.afterImagePath) || ''
           }
-          caption={lightboxSlot === 'before' ? task.beforeCaption : task.afterCaption}
+          caption={lightboxSlot === 'before' ? target.beforeCaption : target.afterCaption}
           capturedAt={
-            lightboxSlot === 'before' ? task.beforeCapturedAt : task.afterCapturedAt
+            lightboxSlot === 'before' ? target.beforeCapturedAt : target.afterCapturedAt
           }
           dataUrl={lightboxSlot === 'before' ? beforeThumb.dataUrl : afterThumb.dataUrl}
           onClose={() => setLightboxSlot(null)}

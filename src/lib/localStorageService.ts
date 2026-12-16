@@ -12,6 +12,7 @@ import {
   type Task,
   type TaskPriority,
   type TaskStatus,
+  type TaskSubItem,
   type TimeEntry,
   type TimerMode,
   type UserSettings,
@@ -576,6 +577,49 @@ export function normalizeWorkspaceData(
         typeof t.afterCapturedAt === 'string' && t.afterCapturedAt.trim()
           ? t.afterCapturedAt.trim().slice(0, 64)
           : undefined;
+      const rawSubTasks = Array.isArray(t.subTasks) ? t.subTasks : [];
+      const cleanedSubTasks: TaskSubItem[] = rawSubTasks
+        .filter((s): s is TaskSubItem => Boolean(s && typeof s.id === 'string' && s.id.trim() && typeof s.title === 'string' && s.title.trim()))
+        .map((s) => {
+          const subBeforePath = cleanCapturePath(s.beforeImagePath);
+          const subAfterPath = cleanCapturePath(s.afterImagePath);
+          const subBeforeCaption =
+            typeof s.beforeCaption === 'string' && s.beforeCaption.trim()
+              ? cleanText(s.beforeCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+              : undefined;
+          const subAfterCaption =
+            typeof s.afterCaption === 'string' && s.afterCaption.trim()
+              ? cleanText(s.afterCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+              : undefined;
+          const subBeforeAt =
+            typeof s.beforeCapturedAt === 'string' && s.beforeCapturedAt.trim()
+              ? s.beforeCapturedAt.trim().slice(0, 64)
+              : undefined;
+          const subAfterAt =
+            typeof s.afterCapturedAt === 'string' && s.afterCapturedAt.trim()
+              ? s.afterCapturedAt.trim().slice(0, 64)
+              : undefined;
+          return {
+            id: s.id.trim().slice(0, 120),
+            title: cleanText(s.title, FIELD_LIMITS.TASK_TITLE_MAX),
+            ...(s.completed ? { completed: true } : {}),
+            ...(typeof s.completedAt === 'string' && s.completedAt.trim()
+              ? { completedAt: s.completedAt.trim().slice(0, 64) }
+              : {}),
+            beforeImagePath: subBeforePath,
+            beforeCaption: subBeforePath ? subBeforeCaption : undefined,
+            beforeCapturedAt: subBeforePath ? subBeforeAt : undefined,
+            afterImagePath: subAfterPath,
+            afterCaption: subAfterPath ? subAfterCaption : undefined,
+            afterCapturedAt: subAfterPath ? subAfterAt : undefined,
+            ...(typeof s.createdAt === 'string' && s.createdAt.trim()
+              ? { createdAt: s.createdAt.trim().slice(0, 64) }
+              : {}),
+            ...(typeof s.updatedAt === 'string' && s.updatedAt.trim()
+              ? { updatedAt: s.updatedAt.trim().slice(0, 64) }
+              : {}),
+          };
+        });
       return {
         ...t,
         billable: t.billable !== false,
@@ -589,6 +633,7 @@ export function normalizeWorkspaceData(
         afterImagePath,
         afterCaption: afterImagePath ? afterCaption : undefined,
         afterCapturedAt: afterImagePath ? afterCapturedAt : undefined,
+        ...(cleanedSubTasks.length > 0 ? { subTasks: cleanedSubTasks } : { subTasks: undefined }),
       };
     });
 

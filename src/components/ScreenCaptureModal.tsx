@@ -10,11 +10,12 @@ import {
   saveTaskCaptureImage,
   startDesktopRegionSnip,
 } from '../lib/captureService';
-import { FIELD_LIMITS, type CaptureSlot, type Task } from '../types/models';
+import { FIELD_LIMITS, type CaptureSlot, type Task, type TaskSubItem } from '../types/models';
 
 interface ScreenCaptureModalProps {
   open: boolean;
   task: Task | null;
+  subTask?: TaskSubItem | null;
   slot: CaptureSlot;
   onClose: () => void;
   onSaved?: (relativePath: string) => void;
@@ -42,11 +43,12 @@ interface PixelSelectionBox {
 export function ScreenCaptureModal({
   open,
   task,
+  subTask = null,
   slot,
   onClose,
   onSaved,
 }: ScreenCaptureModalProps) {
-  const { settings, updateTaskCapture } = useWorkspace();
+  const { settings, updateTaskCapture, updateSubTaskCapture } = useWorkspace();
   const desktopSnipSupported = isDesktopRegionSnipSupported();
 
   // Stage: 'snipping' (native Electron overlay or browser fullscreen snip), 'confirm' (Caption & Confirm popup), 'error'
@@ -71,11 +73,14 @@ export function ScreenCaptureModal({
   const captionInputRef = useRef<HTMLInputElement | null>(null);
   const onCloseRef = useRef(onClose);
   const taskRef = useRef(task);
+  const subTaskRef = useRef(subTask);
 
   onCloseRef.current = onClose;
   taskRef.current = task;
+  subTaskRef.current = subTask;
 
   const taskId = task?.id ?? null;
+  const subTaskId = subTask?.id ?? null;
 
   const launchDirectRegionSnip = useCallback(async () => {
     if (snipInFlightRef.current) return;
@@ -150,18 +155,18 @@ export function ScreenCaptureModal({
       launchedKeyRef.current = null;
       return;
     }
-    const sessionKey = `${taskId}:${slot}`;
+    const sessionKey = `${taskId}:${subTaskId ?? ''}:${slot}`;
     if (launchedKeyRef.current === sessionKey) {
       return;
     }
     launchedKeyRef.current = sessionKey;
-    const currentTask = taskRef.current;
+    const currentTarget = subTaskRef.current ?? taskRef.current;
     setSaving(false);
     setCaption(
-      slot === 'before' ? currentTask?.beforeCaption || '' : currentTask?.afterCaption || ''
+      slot === 'before' ? currentTarget?.beforeCaption || '' : currentTarget?.afterCaption || ''
     );
     void launchDirectRegionSnip();
-  }, [open, taskId, slot, launchDirectRegionSnip]);
+  }, [open, taskId, subTaskId, slot, launchDirectRegionSnip]);
 
   // Auto-focus Caption input when Caption & Confirm popup opens
   useEffect(() => {
@@ -274,7 +279,7 @@ export function ScreenCaptureModal({
     try {
       const backupDir = settings?.jsonBackupPath || '';
       const saved = await saveTaskCaptureImage({
-        taskId: task.id,
+        taskId: subTask ? `${task.id}_${subTask.id}` : task.id,
         slot,
         dataUrl: croppedCapture.dataUrl,
         backupDir,
@@ -285,22 +290,28 @@ export function ScreenCaptureModal({
         return;
       }
 
-      const previousPath = slot === 'before' ? task.beforeImagePath : task.afterImagePath;
+      const targetObj = subTask ?? task;
+      const previousPath = slot === 'before' ? targetObj.beforeImagePath : targetObj.afterImagePath;
       const nowIso = new Date().toISOString();
       const trimmedCaption = caption.trim();
 
-      if (slot === 'before') {
-        await updateTaskCapture(task.id, {
-          beforeImagePath: saved.relativePath,
-          beforeCaption: trimmedCaption || null,
-          beforeCapturedAt: nowIso,
-        });
+      const patch =
+        slot === 'before'
+          ? {
+              beforeImagePath: saved.relativePath,
+              beforeCaption: trimmedCaption || null,
+              beforeCapturedAt: nowIso,
+            }
+          : {
+              afterImagePath: saved.relativePath,
+              afterCaption: trimmedCaption || null,
+              afterCapturedAt: nowIso,
+            };
+
+      if (subTask) {
+        await updateSubTaskCapture(task.id, subTask.id, patch);
       } else {
-        await updateTaskCapture(task.id, {
-          afterImagePath: saved.relativePath,
-          afterCaption: trimmedCaption || null,
-          afterCapturedAt: nowIso,
-        });
+        await updateTaskCapture(task.id, patch);
       }
 
       if (previousPath && previousPath !== saved.relativePath) {
@@ -544,7 +555,9 @@ export function ScreenCaptureModal({
                   </>
                 )}
               </div>
-              <p className="text-[12px] text-slate-400 truncate">{task.title}</p>
+              <p className="text-[12px] text-slate-400 truncate">
+                {subTask ? `${task.title} › ${subTask.title}` : task.title}
+              </p>
             </div>
           </div>
 

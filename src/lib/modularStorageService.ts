@@ -1374,6 +1374,12 @@ export async function getModularStorageBreakdown(
   for (const t of store.tasks) {
     if (t.beforeImagePath) capturePaths.add(t.beforeImagePath);
     if (t.afterImagePath) capturePaths.add(t.afterImagePath);
+    if (Array.isArray(t.subTasks)) {
+      for (const sub of t.subTasks) {
+        if (sub.beforeImagePath) capturePaths.add(sub.beforeImagePath);
+        if (sub.afterImagePath) capturePaths.add(sub.afterImagePath);
+      }
+    }
   }
 
   return {

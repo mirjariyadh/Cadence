@@ -362,10 +362,18 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
     [report.projectAllocations]
   );
 
-  const tasksWithCapturesCount = useMemo(
-    () => tasks.filter((t) => Boolean(t.beforeImagePath || t.afterImagePath)).length,
-    [tasks]
-  );
+  const tasksWithCapturesCount = useMemo(() => {
+    let count = 0;
+    for (const t of tasks) {
+      if (t.beforeImagePath || t.afterImagePath) count += 1;
+      if (t.subTasks && t.subTasks.length > 0) {
+        for (const sub of t.subTasks) {
+          if (sub.beforeImagePath || sub.afterImagePath) count += 1;
+        }
+      }
+    }
+    return count;
+  }, [tasks]);
 
   return (
     <div className="space-y-6 print-full">

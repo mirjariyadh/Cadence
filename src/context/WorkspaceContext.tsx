@@ -102,6 +102,7 @@ import {
   type Task,
   type TaskPriority,
   type TaskStatus,
+  type TaskSubItem,
   type TimeEntry,
   type UserSettings,
   type WeeklyReportSnapshot,
@@ -195,6 +196,22 @@ interface WorkspaceContextValue {
   updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
   updateTaskCapture: (
     taskId: string,
+    patch: {
+      beforeImagePath?: string | null;
+      beforeCaption?: string | null;
+      beforeCapturedAt?: string | null;
+      afterImagePath?: string | null;
+      afterCaption?: string | null;
+      afterCapturedAt?: string | null;
+    }
+  ) => Promise<void>;
+  addSubTask: (taskId: string, title: string) => Promise<string>;
+  updateSubTaskTitle: (taskId: string, subTaskId: string, title: string) => Promise<void>;
+  toggleSubTaskCompleted: (taskId: string, subTaskId: string, completed: boolean) => Promise<void>;
+  deleteSubTask: (taskId: string, subTaskId: string) => Promise<void>;
+  updateSubTaskCapture: (
+    taskId: string,
+    subTaskId: string,
     patch: {
       beforeImagePath?: string | null;
       beforeCaption?: string | null;
@@ -2497,6 +2514,159 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const addSubTask = useCallback(async (taskId: string, title: string) => {
+    const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
+    if (!cleaned) return '';
+    const subId = createValidId('sub');
+    const nowIso = new Date().toISOString();
+    const newSub: TaskSubItem = {
+      id: subId,
+      title: cleaned,
+      completed: false,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              subTasks: [...(t.subTasks ?? []), newSub],
+              updatedAt: nowIso,
+            }
+          : t
+      ),
+    }));
+    return subId;
+  }, []);
+
+  const updateSubTaskTitle = useCallback(
+    async (taskId: string, subTaskId: string, title: string) => {
+      const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
+      if (!cleaned) return;
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId || !t.subTasks?.length) return t;
+          return {
+            ...t,
+            subTasks: t.subTasks.map((s) =>
+              s.id === subTaskId ? { ...s, title: cleaned, updatedAt: nowIso } : s
+            ),
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const toggleSubTaskCompleted = useCallback(
+    async (taskId: string, subTaskId: string, completed: boolean) => {
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId || !t.subTasks?.length) return t;
+          return {
+            ...t,
+            subTasks: t.subTasks.map((s) =>
+              s.id === subTaskId
+                ? {
+                    ...s,
+                    completed,
+                    completedAt: completed ? nowIso : undefined,
+                    updatedAt: nowIso,
+                  }
+                : s
+            ),
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const deleteSubTask = useCallback(async (taskId: string, subTaskId: string) => {
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId || !t.subTasks?.length) return t;
+        const remaining = t.subTasks.filter((s) => s.id !== subTaskId);
+        return {
+          ...t,
+          subTasks: remaining.length > 0 ? remaining : undefined,
+          updatedAt: nowIso,
+        };
+      }),
+    }));
+  }, []);
+
+  const updateSubTaskCapture = useCallback(
+    async (
+      taskId: string,
+      subTaskId: string,
+      patch: {
+        beforeImagePath?: string | null;
+        beforeCaption?: string | null;
+        beforeCapturedAt?: string | null;
+        afterImagePath?: string | null;
+        afterCaption?: string | null;
+        afterCapturedAt?: string | null;
+      }
+    ) => {
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId || !t.subTasks?.length) return t;
+          return {
+            ...t,
+            subTasks: t.subTasks.map((s) => {
+              if (s.id !== subTaskId) return s;
+              const next: TaskSubItem = { ...s, updatedAt: nowIso };
+              if ('beforeImagePath' in patch) {
+                const p = patch.beforeImagePath ? patch.beforeImagePath.trim() : '';
+                next.beforeImagePath = p && !/^data:/i.test(p) ? p : undefined;
+              }
+              if ('beforeCaption' in patch) {
+                const c = patch.beforeCaption
+                  ? cleanText(patch.beforeCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+                  : '';
+                next.beforeCaption = c || undefined;
+              }
+              if ('beforeCapturedAt' in patch) {
+                const ts = patch.beforeCapturedAt ? patch.beforeCapturedAt.trim() : '';
+                next.beforeCapturedAt = ts || undefined;
+              }
+              if ('afterImagePath' in patch) {
+                const p = patch.afterImagePath ? patch.afterImagePath.trim() : '';
+                next.afterImagePath = p && !/^data:/i.test(p) ? p : undefined;
+              }
+              if ('afterCaption' in patch) {
+                const c = patch.afterCaption
+                  ? cleanText(patch.afterCaption, FIELD_LIMITS.CAPTURE_CAPTION_MAX)
+                  : '';
+                next.afterCaption = c || undefined;
+              }
+              if ('afterCapturedAt' in patch) {
+                const ts = patch.afterCapturedAt ? patch.afterCapturedAt.trim() : '';
+                next.afterCapturedAt = ts || undefined;
+              }
+              return next;
+            }),
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    []
+  );
+
   const setTaskStatus = useCallback(async (taskId: string, status: TaskStatus) => {
     const nowIso = new Date().toISOString();
     setStore((prev) => ({
@@ -4014,6 +4184,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskTitle,
       updateTaskDueDate,
       updateTaskCapture,
+      addSubTask,
+      updateSubTaskTitle,
+      toggleSubTaskCompleted,
+      deleteSubTask,
+      updateSubTaskCapture,
       setTaskStatus,
       toggleTaskArchived,
       reorderTasks,
@@ -4080,6 +4255,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskTitle,
       updateTaskDueDate,
       updateTaskCapture,
+      addSubTask,
+      updateSubTaskTitle,
+      toggleSubTaskCompleted,
+      deleteSubTask,
+      updateSubTaskCapture,
       setTaskStatus,
       toggleTaskArchived,
       reorderTasks,

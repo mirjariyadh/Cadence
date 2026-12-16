@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CornerDownRight,
   Folder,
   FolderOpen,
   GripVertical,
@@ -28,8 +29,11 @@ import {
   Square,
   Tag,
   Timer,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { deleteTaskCaptureFile } from '../lib/captureService';
 import { getWeekBounds, projectMatchesClient } from '../lib/analytics';
 import {
   formatCompactCount,
@@ -190,6 +194,10 @@ export function FocusWorkspaceView({
     createTask,
     setTaskStatus,
     reorderTasks,
+    addSubTask,
+    updateSubTaskTitle,
+    toggleSubTaskCompleted,
+    deleteSubTask,
     loadSampleWorkspace,
   } = useWorkspace();
 
@@ -241,6 +249,307 @@ export function FocusWorkspaceView({
   const [completedTaskSort, setCompletedTaskSort] = useState<CompletedTaskSort>(() =>
     loadCompletedTaskSort()
   );
+
+  // Inline sub-tasks state (expand drawer per task, quick-add drafts, inline rename)
+  const [expandedSubTaskIds, setExpandedSubTaskIds] = useState<Record<string, boolean>>({});
+  const [subTaskDraftByTask, setSubTaskDraftByTask] = useState<Record<string, string>>({});
+  const [editingSubTask, setEditingSubTask] = useState<{
+    taskId: string;
+    subTaskId: string;
+    title: string;
+  } | null>(null);
+  const subTaskInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const toggleSubTaskDrawer = (taskId: string, focusInputWhenOpening = false) => {
+    setExpandedSubTaskIds((prev) => {
+      const nextOpen = !prev[taskId];
+      if (nextOpen && focusInputWhenOpening) {
+        window.setTimeout(() => {
+          subTaskInputRefs.current[taskId]?.focus();
+        }, 30);
+      }
+      return { ...prev, [taskId]: nextOpen };
+    });
+  };
+
+  const handleAddSubTaskForTask = async (taskId: string) => {
+    const draft = (subTaskDraftByTask[taskId] || '').trim();
+    if (!draft) return;
+    await addSubTask(taskId, draft);
+    setSubTaskDraftByTask((prev) => ({ ...prev, [taskId]: '' }));
+    window.setTimeout(() => {
+      subTaskInputRefs.current[taskId]?.focus();
+    }, 20);
+  };
+
+  const handleCommitSubTaskRename = async () => {
+    if (!editingSubTask) return;
+    const trimmed = editingSubTask.title.trim();
+    if (trimmed) {
+      await updateSubTaskTitle(editingSubTask.taskId, editingSubTask.subTaskId, trimmed);
+    }
+    setEditingSubTask(null);
+  };
+
+  const handleDeleteSubTaskItem = async (
+    task: Task,
+    sub: NonNullable<Task['subTasks']>[number]
+  ) => {
+    const backupDir = settings?.jsonBackupPath || '';
+    await deleteSubTask(task.id, sub.id);
+    if (sub.beforeImagePath) {
+      void deleteTaskCaptureFile(sub.beforeImagePath, backupDir);
+    }
+    if (sub.afterImagePath) {
+      void deleteTaskCaptureFile(sub.afterImagePath, backupDir);
+    }
+  };
+
+  const renderSubTaskTriggerButton = (task: Task) => {
+    const subList = task.subTasks ?? [];
+    const totalCount = subList.length;
+    const doneCount = subList.filter((s) => s.completed).length;
+    const shotCount = subList.reduce(
+      (sum, s) => sum + (s.beforeImagePath ? 1 : 0) + (s.afterImagePath ? 1 : 0),
+      0
+    );
+    const isExpanded = Boolean(expandedSubTaskIds[task.id]);
+
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          toggleSubTaskDrawer(task.id, totalCount === 0);
+        }}
+        title={
+          totalCount > 0
+            ? isExpanded
+              ? 'Collapse sub-tasks'
+              : 'Expand sub-tasks & Before/After captures'
+            : 'Add a sub-task for Before/After screenshot reporting'
+        }
+        className={`mt-2 h-6.5 px-2 inline-flex items-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+          isExpanded
+            ? 'border-sky-500/45 dark:border-cadence-cyan/50 bg-sky-500/10 dark:bg-cadence-cyan/12 text-sky-700 dark:text-cadence-cyan'
+            : totalCount > 0
+              ? 'border-slate-300/90 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel text-slate-700 dark:text-cadence-text hover:border-sky-500/45 dark:hover:border-cadence-cyan/45 hover:text-sky-700 dark:hover:text-cadence-cyan'
+              : 'border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted hover:border-sky-500/45 dark:hover:border-cadence-cyan/45 hover:text-sky-700 dark:hover:text-cadence-cyan'
+        }`}
+      >
+        {totalCount > 0 ? (
+          <>
+            {isExpanded ? (
+              <ChevronDown className="w-3 h-3 shrink-0" />
+            ) : (
+              <ChevronRight className="w-3 h-3 shrink-0" />
+            )}
+            <span>Sub-tasks</span>
+            <span className="font-mono tabular-nums text-[10.5px] px-1 py-0.2 rounded bg-slate-200/80 dark:bg-cadence-card text-slate-700 dark:text-cadence-muted">
+              {doneCount}/{totalCount}
+            </span>
+            {shotCount > 0 && (
+              <span className="font-mono tabular-nums text-[10.5px] text-sky-600 dark:text-cadence-cyan">
+                · {shotCount} {shotCount === 1 ? 'shot' : 'shots'}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <Plus className="w-3 h-3 shrink-0" />
+            <span>Sub-task</span>
+          </>
+        )}
+      </button>
+    );
+  };
+
+  const renderSubTaskDrawer = (task: Task, isActiveTask = false) => {
+    if (!expandedSubTaskIds[task.id]) return null;
+    const subList = task.subTasks ?? [];
+    const draft = subTaskDraftByTask[task.id] || '';
+
+    return (
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        className="mt-2.5 pt-2.5 border-t border-slate-200/80 dark:border-cadence-border/80 space-y-2 cursor-default"
+      >
+        {subList.length > 0 && (
+          <div className="space-y-1.5">
+            {subList.map((sub) => {
+              const isEditingThis =
+                editingSubTask?.taskId === task.id && editingSubTask?.subTaskId === sub.id;
+
+              return (
+                <div
+                  key={sub.id}
+                  className="rounded-md border border-slate-200/85 dark:border-cadence-border/85 bg-slate-50/85 dark:bg-cadence-panel/90 px-2.5 py-2"
+                >
+                  <div className="flex items-start gap-2">
+                    <CornerDownRight
+                      className="w-3.5 h-3.5 mt-0.5 text-slate-400 dark:text-cadence-muted/60 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void toggleSubTaskCompleted(task.id, sub.id, !sub.completed)}
+                      aria-label={
+                        sub.completed
+                          ? `Mark sub-task "${sub.title}" open`
+                          : `Mark sub-task "${sub.title}" complete`
+                      }
+                      title={sub.completed ? 'Mark open' : 'Mark complete'}
+                      className={`mt-0.5 transition-colors shrink-0 ${
+                        sub.completed
+                          ? 'text-emerald-600 dark:text-cadence-success hover:text-slate-500 dark:hover:text-cadence-muted'
+                          : 'text-slate-300 dark:text-cadence-muted/70 hover:text-emerald-600 dark:hover:text-cadence-success'
+                      }`}
+                    >
+                      {sub.completed ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        <Circle className="w-4 h-4" />
+                      )}
+                    </button>
+
+                    <div className="flex-1 min-w-0">
+                      {isEditingThis ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleCommitSubTaskRename();
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingSubTask.title}
+                            maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
+                            onChange={(e) =>
+                              setEditingSubTask({ ...editingSubTask, title: e.target.value })
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                setEditingSubTask(null);
+                              }
+                            }}
+                            className="flex-1 h-7 px-2 text-[12.5px] rounded border border-sky-500 dark:border-cadence-cyan bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-text focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            className="h-7 px-2 rounded bg-cadence-action hover:bg-blue-600 text-white text-[11.5px] font-medium inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Save</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingSubTask(null)}
+                            className="h-7 px-1.5 rounded border border-slate-200 dark:border-cadence-border text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text"
+                            aria-label="Cancel rename"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            onDoubleClick={() =>
+                              setEditingSubTask({
+                                taskId: task.id,
+                                subTaskId: sub.id,
+                                title: sub.title,
+                              })
+                            }
+                            title="Double-click to rename sub-task"
+                            className={`text-[13px] leading-snug break-words ${
+                              sub.completed
+                                ? 'text-slate-700 dark:text-cadence-text/90 font-medium'
+                                : 'text-slate-800 dark:text-cadence-text font-medium'
+                            }`}
+                          >
+                            {sub.title}
+                          </span>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingSubTask({
+                                  taskId: task.id,
+                                  subTaskId: sub.id,
+                                  title: sub.title,
+                                })
+                              }
+                              aria-label={`Rename sub-task "${sub.title}"`}
+                              title="Rename sub-task"
+                              className="p-1 rounded text-slate-400 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text hover:bg-slate-200/60 dark:hover:bg-cadence-card transition-colors"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteSubTaskItem(task, sub)}
+                              aria-label={`Delete sub-task "${sub.title}"`}
+                              title="Delete sub-task"
+                              className="p-1 rounded text-slate-400 dark:text-cadence-muted hover:text-red-500 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <TaskCaptureControls
+                        task={task}
+                        subTask={sub}
+                        isActive={isActiveTask}
+                        compact
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Inline quick-add sub-task input */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleAddSubTaskForTask(task.id);
+          }}
+          className="flex items-center gap-2"
+        >
+          <input
+            ref={(el) => {
+              subTaskInputRefs.current[task.id] = el;
+            }}
+            type="text"
+            value={draft}
+            maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
+            onChange={(e) =>
+              setSubTaskDraftByTask((prev) => ({ ...prev, [task.id]: e.target.value }))
+            }
+            placeholder="Add sub-task for Before/After screenshot..."
+            className="flex-1 h-8 px-2.5 text-[12.5px] rounded-md border border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-bg text-slate-800 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/65 focus:outline-none focus:border-sky-500 dark:focus:border-cadence-cyan"
+          />
+          <button
+            type="submit"
+            disabled={!draft.trim()}
+            className="h-8 px-3 inline-flex items-center gap-1 rounded-md bg-cadence-action hover:bg-blue-600 disabled:opacity-45 disabled:pointer-events-none text-white text-[12px] font-medium transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add</span>
+          </button>
+        </form>
+      </div>
+    );
+  };
 
   const handleTaskGroupModeChange = (mode: 'grouped' | 'flat') => {
     setTaskGroupMode(mode);
@@ -2057,7 +2366,7 @@ export function FocusWorkspaceView({
                               ? 'Click to inspect · Drag to reorder or move category'
                               : 'Click to inspect, edit, archive, or delete task'
                           }
-                          className={`relative group flex items-center gap-2.5 px-3 py-2.5 rounded-lg border transition-all bg-white dark:bg-cadence-card ${
+                          className={`relative group flex flex-col px-3 py-2.5 rounded-lg border transition-all bg-white dark:bg-cadence-card ${
                             canDragThis
                               ? 'cursor-grab active:cursor-grabbing'
                               : 'cursor-pointer'
@@ -2082,6 +2391,7 @@ export function FocusWorkspaceView({
                             />
                           )}
 
+                          <div className="flex items-center gap-2.5">
                           {/* Drag Handle */}
                           {canDragThis && (
                             <GripVertical
@@ -2155,10 +2465,13 @@ export function FocusWorkspaceView({
                               </span>
                             )}
 
-                            <TaskCaptureControls
-                              task={task}
-                              isActive={isRunningThis || isPausedThis}
-                            />
+                            <div className="flex flex-wrap items-center gap-x-2">
+                              <TaskCaptureControls
+                                task={task}
+                                isActive={isRunningThis || isPausedThis}
+                              />
+                              {renderSubTaskTriggerButton(task)}
+                            </div>
                           </div>
 
                           {/* Right Cluster: Status Pill/Select + Tracked Duration + Play/Pause */}
@@ -2261,6 +2574,9 @@ export function FocusWorkspaceView({
                               )}
                             </button>
                           </div>
+                          </div>
+
+                          {renderSubTaskDrawer(task, isRunningThis || isPausedThis)}
                         </li>
                       );
                     };
@@ -2560,34 +2876,40 @@ export function FocusWorkspaceView({
                                     key={task.id}
                                     onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
                                     title="Click to inspect, edit, archive, or delete task"
-                                    className="group flex items-center gap-2.5 py-2.5 px-3 rounded-lg bg-white dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
+                                    className="group flex flex-col py-2.5 px-3 rounded-lg bg-white dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
                                   >
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void setTaskStatus(task.id, 'todo');
-                                      }}
-                                      aria-label={`Reopen "${task.title}"`}
-                                      title="Move back to open tasks"
-                                      className="text-emerald-600 dark:text-cadence-success hover:text-slate-500 dark:hover:text-cadence-muted transition-colors shrink-0"
-                                    >
-                                      <CheckCircle2 className="w-[18px] h-[18px]" />
-                                    </button>
-                                    <div className="flex-1 min-w-0">
-                                      <span className="block text-sm text-slate-700 dark:text-cadence-text truncate">
-                                        {task.title}
-                                      </span>
-                                      <TaskCaptureControls task={task} />
+                                    <div className="flex items-center gap-2.5">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void setTaskStatus(task.id, 'todo');
+                                        }}
+                                        aria-label={`Reopen "${task.title}"`}
+                                        title="Move back to open tasks"
+                                        className="text-emerald-600 dark:text-cadence-success hover:text-slate-500 dark:hover:text-cadence-muted transition-colors shrink-0"
+                                      >
+                                        <CheckCircle2 className="w-[18px] h-[18px]" />
+                                      </button>
+                                      <div className="flex-1 min-w-0">
+                                        <span className="block text-sm text-slate-700 dark:text-cadence-text truncate">
+                                          {task.title}
+                                        </span>
+                                        <div className="flex flex-wrap items-center gap-x-2">
+                                          <TaskCaptureControls task={task} />
+                                          {renderSubTaskTriggerButton(task)}
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted">
+                                        {completedDateLabel && completedDateLabel !== '—' && (
+                                          <span>{completedDateLabel}</span>
+                                        )}
+                                        {recordedSecs > 0 && (
+                                          <span>{formatHoursMinutes(recordedSecs)}</span>
+                                        )}
+                                      </div>
                                     </div>
-                                    <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted">
-                                      {completedDateLabel && completedDateLabel !== '—' && (
-                                        <span>{completedDateLabel}</span>
-                                      )}
-                                      {recordedSecs > 0 && (
-                                        <span>{formatHoursMinutes(recordedSecs)}</span>
-                                      )}
-                                    </div>
+                                    {renderSubTaskDrawer(task, false)}
                                   </li>
                                 );
                               })}

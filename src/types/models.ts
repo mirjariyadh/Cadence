@@ -157,6 +157,21 @@ export interface Project {
   updatedAt?: string;
 }
 
+export interface TaskSubItem {
+  id: string;
+  title: string;
+  completed?: boolean;
+  completedAt?: string;
+  beforeImagePath?: string;
+  beforeCaption?: string;
+  beforeCapturedAt?: string;
+  afterImagePath?: string;
+  afterCaption?: string;
+  afterCapturedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Task {
   id: string;
   userId: string;
@@ -177,6 +192,7 @@ export interface Task {
   afterImagePath?: string;
   afterCaption?: string;
   afterCapturedAt?: string;
+  subTasks?: TaskSubItem[];
   createdAt?: string;
   updatedAt?: string;
 }
