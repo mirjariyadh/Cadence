@@ -308,6 +308,10 @@ export function BeforeAfterChangeSheetView({
     for (const entry of timeEntries) {
       if (entry.archived || !entry.taskId) continue;
       map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
+      if (entry.subTaskId) {
+        const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
+        map.set(subKey, (map.get(subKey) ?? 0) + entry.durationSeconds);
+      }
     }
     return map;
   }, [timeEntries]);
@@ -322,6 +326,15 @@ export function BeforeAfterChangeSheetView({
         map.set(entry.taskId, set);
       }
       set.add(entry.dateKey);
+      if (entry.subTaskId) {
+        const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
+        let subSet = map.get(subKey);
+        if (!subSet) {
+          subSet = new Set<string>();
+          map.set(subKey, subSet);
+        }
+        subSet.add(entry.dateKey);
+      }
     }
     return map;
   }, [timeEntries]);
@@ -656,6 +669,19 @@ export function BeforeAfterChangeSheetView({
       }
     >();
 
+    const selectedSubSecondsByParent = new Map<string, number>();
+    for (const task of selectedTasks) {
+      if (task.isSubTask && task.parentTask) {
+        const subSecs = loggedSecondsByTask.get(task.id) ?? 0;
+        if (subSecs > 0) {
+          selectedSubSecondsByParent.set(
+            task.parentTask.id,
+            (selectedSubSecondsByParent.get(task.parentTask.id) ?? 0) + subSecs
+          );
+        }
+      }
+    }
+
     const eligible: Array<{ taskId: string; baseSeconds: number }> = [];
 
     for (const task of selectedTasks) {
@@ -674,9 +700,13 @@ export function BeforeAfterChangeSheetView({
           });
         }
       } else {
+        const rawSeconds = loggedSecondsByTask.get(task.id) ?? 0;
+        const dedupedSeconds = !task.isSubTask
+          ? Math.max(0, rawSeconds - (selectedSubSecondsByParent.get(task.id) ?? 0))
+          : rawSeconds;
         eligible.push({
           taskId: task.id,
-          baseSeconds: loggedSecondsByTask.get(task.id) ?? 0,
+          baseSeconds: dedupedSeconds,
         });
       }
     }

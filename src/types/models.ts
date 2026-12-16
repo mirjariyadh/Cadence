@@ -218,6 +218,7 @@ export interface TimeEntry {
   userId: string;
   projectId: string;
   taskId: string; // '' when unassigned
+  subTaskId?: string;
   description: string;
   workType: WorkType;
   billable: boolean;
@@ -237,6 +238,7 @@ export interface ActiveTimer {
   userId: string;
   projectId: string;
   taskId: string;
+  subTaskId?: string;
   description: string;
   workType: WorkType;
   billable: boolean;

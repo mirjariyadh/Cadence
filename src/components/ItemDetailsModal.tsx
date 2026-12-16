@@ -524,6 +524,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
           await createManualEntry({
             projectId: resolvedSubTaskParent.projectId,
             taskId: resolvedSubTaskParent.id,
+            subTaskId: resolvedSubTask.id,
             description:
               taskLogNote.trim() || `${resolvedSubTaskParent.title} › ${taskTitle.trim()}`,
             workType: taskLogWorkType,
@@ -546,6 +547,8 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
         await updateEntry(resolvedEntry.id, {
           projectId: entryProjectId || resolvedEntry.projectId,
           taskId: entryTaskId,
+          subTaskId:
+            entryTaskId === resolvedEntry.taskId ? resolvedEntry.subTaskId : undefined,
           description: entryDesc.trim() || 'Focused work session',
           workType: entryWorkType,
           billable: entryBillable,
@@ -678,9 +681,17 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const taskProject = activeTaskForMeta
     ? projects.find((p) => p.id === activeTaskForMeta.projectId) || null
     : null;
-  const taskEntries = activeTaskForMeta
-    ? timeEntries.filter((e) => !e.archived && e.taskId === activeTaskForMeta.id)
-    : [];
+  const taskEntries =
+    resolvedSubTask && resolvedSubTaskParent
+      ? timeEntries.filter(
+          (e) =>
+            !e.archived &&
+            e.taskId === resolvedSubTaskParent.id &&
+            e.subTaskId === resolvedSubTask.id
+        )
+      : resolvedTask
+        ? timeEntries.filter((e) => !e.archived && e.taskId === resolvedTask.id)
+        : [];
   const taskLoggedSeconds = taskEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
 
   const handleAddTaskManualLog = async () => {
@@ -722,6 +733,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       await createManualEntry({
         projectId: taskProjectId || activeTaskForMeta.projectId,
         taskId: activeTaskForMeta.id,
+        subTaskId: resolvedSubTask?.id,
         description: taskLogNote.trim() || defaultDesc,
         workType: taskLogWorkType,
         billable: taskBillable,
@@ -798,6 +810,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       await updateEntry(target.id, {
         projectId: taskProjectId || target.projectId,
         taskId: activeTaskForMeta.id,
+        subTaskId: resolvedSubTask ? resolvedSubTask.id : target.subTaskId,
         description: editTaskEntryNote.trim() || taskTitle.trim() || activeTaskForMeta.title,
         workType: editTaskEntryWorkType,
         billable: target.billable,

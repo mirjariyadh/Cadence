@@ -1559,6 +1559,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               userId: LOCAL_USER_ID,
               projectId: targetProjectId,
               taskId: prev.activeTimer.taskId || '',
+              ...(prev.activeTimer.subTaskId ? { subTaskId: prev.activeTimer.subTaskId } : {}),
               description: prev.activeTimer.description || 'Focused work session',
               workType: prev.activeTimer.workType,
               billable: prev.activeTimer.billable,
@@ -1591,6 +1592,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         userId: LOCAL_USER_ID,
         projectId: input.projectId || '',
         taskId: input.taskId || '',
+        ...(input.subTaskId ? { subTaskId: input.subTaskId } : {}),
         description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
         workType: input.workType,
         billable: Boolean(input.billable),
@@ -1605,11 +1607,36 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       };
 
       const nextTasks = input.taskId
-        ? prev.tasks.map((t) =>
-            t.id === input.taskId && t.status === 'todo'
-              ? { ...t, status: 'in_progress' as TaskStatus, updatedAt: nowIso }
-              : t
-          )
+        ? prev.tasks.map((t) => {
+            if (t.id !== input.taskId) return t;
+            let changed = false;
+            let nextStatus = t.status;
+            if (t.status === 'todo') {
+              nextStatus = 'in_progress';
+              changed = true;
+            }
+            let nextSubTasks = t.subTasks;
+            if (input.subTaskId && t.subTasks?.length) {
+              nextSubTasks = t.subTasks.map((s) => {
+                if (s.id !== input.subTaskId) return s;
+                const currentSubStatus: TaskStatus =
+                  s.status ?? (s.completed ? 'done' : 'todo');
+                if (currentSubStatus === 'todo') {
+                  changed = true;
+                  return {
+                    ...s,
+                    status: 'in_progress' as TaskStatus,
+                    completed: false,
+                    updatedAt: nowIso,
+                  };
+                }
+                return s;
+              });
+            }
+            return changed
+              ? { ...t, status: nextStatus, subTasks: nextSubTasks, updatedAt: nowIso }
+              : t;
+          })
         : prev.tasks;
 
       const nextProjects = input.projectId
@@ -1796,6 +1823,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         userId: LOCAL_USER_ID,
         projectId: resolvedProjectId,
         taskId: prev.activeTimer.taskId || '',
+        ...(prev.activeTimer.subTaskId ? { subTaskId: prev.activeTimer.subTaskId } : {}),
         description: prev.activeTimer.description || 'Focused work session',
         workType: prev.activeTimer.workType,
         billable: prev.activeTimer.billable,
@@ -2841,6 +2869,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       userId: LOCAL_USER_ID,
       projectId: input.projectId,
       taskId: input.taskId || '',
+      ...(input.subTaskId ? { subTaskId: input.subTaskId } : {}),
       description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
       workType: input.workType,
       billable: Boolean(input.billable),
@@ -2890,6 +2919,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 ...e,
                 projectId: input.projectId,
                 taskId: input.taskId || '',
+                subTaskId:
+                  input.subTaskId !== undefined
+                    ? input.subTaskId || undefined
+                    : input.taskId === e.taskId
+                      ? e.subTaskId
+                      : undefined,
                 description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
                 workType: input.workType,
                 billable: Boolean(input.billable),

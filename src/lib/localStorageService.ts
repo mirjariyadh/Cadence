@@ -57,6 +57,7 @@ export interface TaskInput {
 export interface TimeEntryInput {
   projectId: string;
   taskId: string;
+  subTaskId?: string;
   description: string;
   workType: WorkType;
   billable: boolean;
@@ -69,6 +70,7 @@ export interface TimeEntryInput {
 export interface StartTimerInput {
   projectId: string;
   taskId: string;
+  subTaskId?: string;
   description: string;
   workType: WorkType;
   billable: boolean;
@@ -680,8 +682,13 @@ export function normalizeWorkspaceData(
     .filter((e): e is TimeEntry => Boolean(e && e.id && e.projectId))
     .map((e) => {
       const activity = cleanActivityMetrics(e.activity);
+      const subTaskId =
+        typeof e.subTaskId === 'string' && e.subTaskId.trim()
+          ? e.subTaskId.trim().slice(0, 120)
+          : undefined;
       return {
         ...e,
+        ...(subTaskId ? { subTaskId } : { subTaskId: undefined }),
         ...(e.archived ? { archived: true } : { archived: undefined }),
         activity: activity ?? undefined,
       };
@@ -691,6 +698,10 @@ export function normalizeWorkspaceData(
     parsed.activeTimer && typeof parsed.activeTimer === 'object'
       ? {
           ...parsed.activeTimer,
+          ...(typeof parsed.activeTimer.subTaskId === 'string' &&
+          parsed.activeTimer.subTaskId.trim()
+            ? { subTaskId: parsed.activeTimer.subTaskId.trim().slice(0, 120) }
+            : { subTaskId: undefined }),
           autoPausedIdle: Boolean(parsed.activeTimer.autoPausedIdle),
           autoTracked: Boolean(parsed.activeTimer.autoTracked),
           activity:

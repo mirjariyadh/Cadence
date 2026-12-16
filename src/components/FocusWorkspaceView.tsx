@@ -306,6 +306,48 @@ export function FocusWorkspaceView({
     }
   };
 
+  const subTaskRecordedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId || !entry.subTaskId) continue;
+      const key = `${entry.taskId}::${entry.subTaskId}`;
+      map.set(key, (map.get(key) || 0) + entry.durationSeconds);
+    }
+    if (activeTimer?.taskId && activeTimer.subTaskId) {
+      const key = `${activeTimer.taskId}::${activeTimer.subTaskId}`;
+      map.set(key, (map.get(key) || 0) + elapsedSeconds);
+    }
+    return map;
+  }, [timeEntries, activeTimer, elapsedSeconds]);
+
+  const handleToggleSubTaskTimer = async (
+    task: Task,
+    sub: NonNullable<Task['subTasks']>[number]
+  ) => {
+    if (
+      activeTimer &&
+      activeTimer.taskId === task.id &&
+      activeTimer.subTaskId === sub.id
+    ) {
+      if (activeTimer.isPaused) {
+        await resumeTimer();
+      } else {
+        await pauseTimer();
+      }
+      return;
+    }
+
+    await startTimer({
+      projectId: task.projectId,
+      taskId: task.id,
+      subTaskId: sub.id,
+      description: `${task.title} › ${sub.title}`,
+      workType: 'deep_work',
+      billable: (sub.billable ?? task.billable) !== false,
+      mode: draftMode,
+    });
+  };
+
   const renderSubTaskTriggerButton = (task: Task) => {
     const subList = task.subTasks ?? [];
     const totalCount = subList.length;
@@ -315,6 +357,14 @@ export function FocusWorkspaceView({
       0
     );
     const isExpanded = Boolean(expandedSubTaskIds[task.id]);
+    const hasRunningSub =
+      activeTimer?.taskId === task.id &&
+      Boolean(activeTimer.subTaskId) &&
+      !activeTimer.isPaused;
+    const hasPausedSub =
+      activeTimer?.taskId === task.id &&
+      Boolean(activeTimer.subTaskId) &&
+      activeTimer.isPaused;
 
     return (
       <button
@@ -331,11 +381,15 @@ export function FocusWorkspaceView({
             : 'Add a sub-task for Before/After screenshot reporting'
         }
         className={`mt-2 h-6.5 px-2 inline-flex items-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-          isExpanded
-            ? 'border-sky-500/45 dark:border-cadence-cyan/50 bg-sky-500/10 dark:bg-cadence-cyan/12 text-sky-700 dark:text-cadence-cyan'
-            : totalCount > 0
-              ? 'border-slate-300/90 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel text-slate-700 dark:text-cadence-text hover:border-sky-500/45 dark:hover:border-cadence-cyan/45 hover:text-sky-700 dark:hover:text-cadence-cyan'
-              : 'border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted hover:border-sky-500/45 dark:hover:border-cadence-cyan/45 hover:text-sky-700 dark:hover:text-cadence-cyan'
+          hasRunningSub
+            ? 'border-sky-500/55 dark:border-cadence-cyan/60 bg-sky-500/12 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan'
+            : hasPausedSub
+              ? 'border-amber-500/50 dark:border-cadence-warning/55 bg-amber-500/10 dark:bg-cadence-warning/12 text-amber-700 dark:text-cadence-warning'
+              : isExpanded
+                ? 'border-sky-500/45 dark:border-cadence-cyan/50 bg-sky-500/10 dark:bg-cadence-cyan/12 text-sky-700 dark:text-cadence-cyan'
+                : totalCount > 0
+                  ? 'border-slate-300/90 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel text-slate-700 dark:text-cadence-text hover:border-sky-500/45 dark:hover:border-cadence-cyan/45 hover:text-sky-700 dark:hover:text-cadence-cyan'
+                  : 'border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted hover:border-sky-500/45 dark:hover:border-cadence-cyan/45 hover:text-sky-700 dark:hover:text-cadence-cyan'
         }`}
       >
         {totalCount > 0 ? (
@@ -344,6 +398,18 @@ export function FocusWorkspaceView({
               <ChevronDown className="w-3 h-3 shrink-0" />
             ) : (
               <ChevronRight className="w-3 h-3 shrink-0" />
+            )}
+            {hasRunningSub && (
+              <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cadence-cyan opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-sky-500 dark:bg-cadence-cyan" />
+              </span>
+            )}
+            {hasPausedSub && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-cadence-warning shrink-0"
+                aria-hidden="true"
+              />
             )}
             <span>Sub-tasks</span>
             <span className="font-mono tabular-nums text-[10.5px] px-1 py-0.2 rounded bg-slate-200/80 dark:bg-cadence-card text-slate-700 dark:text-cadence-muted">
@@ -383,6 +449,16 @@ export function FocusWorkspaceView({
                 editingSubTask?.taskId === task.id && editingSubTask?.subTaskId === sub.id;
               const subStatus: TaskStatus = sub.status ?? (sub.completed ? 'done' : 'todo');
               const isSubDone = subStatus === 'done';
+              const isSubRunning =
+                activeTimer?.taskId === task.id &&
+                activeTimer.subTaskId === sub.id &&
+                !activeTimer.isPaused;
+              const isSubPaused =
+                activeTimer?.taskId === task.id &&
+                activeTimer.subTaskId === sub.id &&
+                activeTimer.isPaused;
+              const subRecordedSecs = subTaskRecordedMap.get(`${task.id}::${sub.id}`) || 0;
+              const subEstimatedMin = sub.estimatedMinutes ?? 0;
               const subStatusSelectClass =
                 subStatus === 'done'
                   ? 'bg-emerald-500/10 dark:bg-cadence-success/12 text-emerald-700 dark:text-cadence-success border-emerald-500/35 dark:border-cadence-success/40 hover:border-emerald-500/55 dark:hover:border-cadence-success/60'
@@ -397,7 +473,13 @@ export function FocusWorkspaceView({
                     onInspectItem?.({ kind: 'subTask', id: sub.id, taskId: task.id });
                   }}
                   title="Click to inspect, edit, archive, or delete sub-task"
-                  className="rounded-md border border-slate-200/85 dark:border-cadence-border/85 bg-slate-50/85 dark:bg-cadence-panel/90 hover:border-slate-300 dark:hover:border-cadence-cyan/40 px-2.5 py-2 cursor-pointer transition-colors"
+                  className={`rounded-md border px-2.5 py-2 cursor-pointer transition-colors ${
+                    isSubRunning
+                      ? 'border-sky-300/90 dark:border-cadence-cyan/45 border-l-[3px] border-l-sky-500 dark:border-l-cadence-cyan bg-sky-50/45 dark:bg-[#131F2C] shadow-[inset_4px_0_12px_-6px_rgba(66,213,245,0.5)]'
+                      : isSubPaused
+                        ? 'border-amber-300/90 dark:border-cadence-warning/45 border-l-[3px] border-l-amber-500 dark:border-l-cadence-warning bg-amber-50/35 dark:bg-[#191B20]'
+                        : 'border-slate-200/85 dark:border-cadence-border/85 bg-slate-50/85 dark:bg-cadence-panel/90 hover:border-slate-300 dark:hover:border-cadence-cyan/40'
+                  }`}
                 >
                   <div className="flex items-start gap-2">
                     <CornerDownRight
@@ -473,16 +555,29 @@ export function FocusWorkspaceView({
                         </form>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                             <span
                               className={`text-[13px] leading-snug break-words ${
-                                isSubDone
-                                  ? 'text-slate-700 dark:text-cadence-text/90 font-medium'
-                                  : 'text-slate-800 dark:text-cadence-text font-medium'
+                                isSubRunning
+                                  ? 'text-sky-700 dark:text-cadence-cyan font-semibold'
+                                  : isSubDone
+                                    ? 'text-slate-700 dark:text-cadence-text/90 font-medium'
+                                    : 'text-slate-800 dark:text-cadence-text font-medium'
                               }`}
                             >
                               {sub.title}
                             </span>
+                            {isSubRunning && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/12 dark:bg-cadence-cyan/15 border border-sky-500/30 dark:border-cadence-cyan/40 text-[10px] font-mono uppercase tracking-wider text-sky-700 dark:text-cadence-cyan shrink-0">
+                                <span className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-cadence-cyan animate-pulse" />
+                                Tracking
+                              </span>
+                            )}
+                            {isSubPaused && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 dark:bg-cadence-warning/15 border border-amber-500/30 dark:border-cadence-warning/40 text-[10px] font-mono uppercase tracking-wider text-amber-700 dark:text-cadence-warning shrink-0">
+                                Paused
+                              </span>
+                            )}
                             {sub.archived && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider border border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-cadence-warning shrink-0">
                                 Archived
@@ -535,6 +630,67 @@ export function FocusWorkspaceView({
                               </option>
                             </select>
 
+                            {/* Sub-task Tracked / Estimate Duration */}
+                            <span className="font-mono tabular-nums text-[11.5px] text-slate-400 dark:text-cadence-muted shrink-0 min-w-[36px] text-right">
+                              {subRecordedSecs > 0 ? (
+                                <>
+                                  <span
+                                    className={
+                                      isSubRunning
+                                        ? 'text-sky-600 dark:text-cadence-cyan font-semibold'
+                                        : 'text-slate-700 dark:text-cadence-text font-medium'
+                                    }
+                                  >
+                                    {formatHoursMinutes(subRecordedSecs)}
+                                  </span>
+                                  {subEstimatedMin > 0 && (
+                                    <span className="hidden sm:inline">
+                                      {' '}
+                                      / {formatMinutesAsDuration(subEstimatedMin)}
+                                    </span>
+                                  )}
+                                </>
+                              ) : subEstimatedMin > 0 ? (
+                                formatMinutesAsDuration(subEstimatedMin)
+                              ) : (
+                                <span className="text-slate-300 dark:text-cadence-border">0m</span>
+                              )}
+                            </span>
+
+                            {/* Sub-task Play / Pause trigger */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleToggleSubTaskTimer(task, sub);
+                              }}
+                              aria-label={
+                                isSubRunning
+                                  ? `Pause sub-task "${sub.title}"`
+                                  : `Start tracking sub-task "${sub.title}"`
+                              }
+                              title={
+                                isSubRunning
+                                  ? 'Pause timer'
+                                  : isSubPaused
+                                    ? 'Resume timer'
+                                    : 'Start tracking sub-task'
+                              }
+                              className={`w-7 h-7 inline-flex items-center justify-center rounded-md border transition-colors shrink-0 ${
+                                isSubRunning
+                                  ? 'bg-sky-500/15 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-500/40 dark:border-cadence-cyan/50 hover:bg-sky-500/25 dark:hover:bg-cadence-cyan/25'
+                                  : isSubPaused
+                                    ? 'bg-amber-500/15 dark:bg-cadence-warning/15 text-amber-700 dark:text-cadence-warning border-amber-500/35 dark:border-cadence-warning/45 hover:bg-amber-500/25'
+                                    : 'bg-white dark:bg-cadence-card text-slate-500 dark:text-cadence-muted border-slate-200/80 dark:border-cadence-border hover:text-white hover:bg-cadence-action hover:border-cadence-action'
+                              }`}
+                            >
+                              {isSubRunning ? (
+                                <Pause className="w-3 h-3" />
+                              ) : (
+                                <Play className="w-3 h-3 fill-current" />
+                              )}
+                            </button>
+
                             <button
                               type="button"
                               onClick={(e) => {
@@ -570,7 +726,7 @@ export function FocusWorkspaceView({
                       <TaskCaptureControls
                         task={task}
                         subTask={sub}
-                        isActive={isActiveTask}
+                        isActive={isSubRunning || isSubPaused || isActiveTask}
                         compact
                       />
                     </div>
@@ -975,6 +1131,10 @@ export function FocusWorkspaceView({
   const activeTask = activeTimer?.taskId
     ? tasks.find((t) => t.id === activeTimer.taskId) || null
     : null;
+  const activeSubTask =
+    activeTask && activeTimer?.subTaskId
+      ? (activeTask.subTasks ?? []).find((s) => s.id === activeTimer.subTaskId) || null
+      : null;
 
   const displayedClock = useMemo(() => {
     if (currentMode === 'focus_25') {
@@ -1082,7 +1242,7 @@ export function FocusWorkspaceView({
   };
 
   const handleToggleTaskTimer = async (task: Task) => {
-    if (activeTimer && activeTimer.taskId === task.id) {
+    if (activeTimer && activeTimer.taskId === task.id && !activeTimer.subTaskId) {
       if (activeTimer.isPaused) {
         await resumeTimer();
       } else {
@@ -1340,7 +1500,11 @@ export function FocusWorkspaceView({
               {activeTimer ? (
                 <>
                   <span className="text-slate-800 dark:text-cadence-text font-medium">
-                    {activeTask?.title || activeTimer.description || 'Focus session'}
+                    {activeTask
+                      ? activeSubTask
+                        ? `${activeTask.title} › ${activeSubTask.title}`
+                        : activeTask.title
+                      : activeTimer.description || 'Focus session'}
                   </span>
                   {activeProject && (
                     <span className="text-slate-400 dark:text-cadence-muted">
@@ -2355,9 +2519,13 @@ export function FocusWorkspaceView({
                   {openTasks.length > 0 && (() => {
                     const renderOpenTaskRow = (task: Task, allowGroupDrag: boolean) => {
                       const isRunningThis =
-                        activeTimer?.taskId === task.id && !activeTimer.isPaused;
+                        activeTimer?.taskId === task.id &&
+                        !activeTimer.subTaskId &&
+                        !activeTimer.isPaused;
                       const isPausedThis =
-                        activeTimer?.taskId === task.id && activeTimer.isPaused;
+                        activeTimer?.taskId === task.id &&
+                        !activeTimer.subTaskId &&
+                        activeTimer.isPaused;
                       const recordedSecs = taskRecordedMap.get(task.id) || 0;
                       const isTaskBillable = task.billable !== false;
                       const canDragThis =
