@@ -1,19 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3,
   Bell,
-  Clock,
-  FolderKanban,
   Globe,
-  LayoutDashboard,
-  Mail,
   Menu,
-  Mic,
   Monitor,
   MonitorOff,
-  Sparkles,
-  Wallet,
-  Watch,
+  RefreshCw,
   X,
   Zap,
 } from 'lucide-react';
@@ -21,7 +13,7 @@ import type { CreateEntityModalState } from './components/CreateClientProjectMod
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { Sidebar } from './components/Sidebar';
+import { PRIMARY_NAV_ITEMS, Sidebar, TOOL_NAV_ITEMS } from './components/Sidebar';
 import { AgentInboxProvider, useAgentInbox } from './context/AgentInboxContext';
 
 // Lazy-loaded workspace tabs (loaded on demand when the user navigates to them)
@@ -95,6 +87,7 @@ import {
 import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
+import { resolveBackupFileName } from './lib/localStorageService';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
 import {
   AGENT_PLATFORM_MAP,
@@ -108,21 +101,17 @@ import type {
   WorkspaceTab,
 } from './types/models';
 
-const TOP_WORKSPACE_TABS: Array<{
-  id: WorkspaceTab;
-  label: string;
-  icon: typeof Watch;
-}> = [
-  { id: 'focus', label: 'Focus Watch', icon: Watch },
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'timer', label: 'Time Logs', icon: Clock },
-  { id: 'projects', label: 'Manage Projects', icon: FolderKanban },
-  { id: 'reports', label: 'Reports', icon: BarChart3 },
-  { id: 'insights', label: 'AI Insights', icon: Sparkles },
-  { id: 'email', label: 'Email Reply', icon: Mail },
-  { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
-  { id: 'finance', label: 'Finance', icon: Wallet },
-];
+const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string; label: string }> = {
+  focus: { index: '01', label: 'Focus' },
+  overview: { index: '02', label: 'Overview' },
+  projects: { index: '03', label: 'Projects & Tasks' },
+  timer: { index: '04', label: 'Time Logs' },
+  reports: { index: '05', label: 'Reports' },
+  insights: { label: 'AI Insights' },
+  email: { group: 'Tools', label: 'Email Reply' },
+  meetings: { group: 'Tools', label: 'Meeting Minutes' },
+  finance: { group: 'Tools', label: 'Finance' },
+};
 
 function WorkspaceShell() {
   const {
@@ -136,9 +125,11 @@ function WorkspaceShell() {
     lastAutoSelectedProject,
     deviceId,
     livePowerTelemetry,
+    syncingJson,
     dismissReminder,
     startTimer,
     toggleAutoDisplayTracking,
+    syncJsonBackup,
     loadHistoricalModularData,
   } = useWorkspace();
 
@@ -178,12 +169,39 @@ function WorkspaceShell() {
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
+  const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
 
   // Tick every 30s so client local time in top header stays live
   useEffect(() => {
     const id = window.setInterval(() => setClockTick(Date.now()), 30000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!syncFeedback) return;
+    const timeout = window.setTimeout(() => setSyncFeedback(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [syncFeedback]);
+
+  const syncTooltip = useMemo(() => {
+    const fileName = resolveBackupFileName(settings.jsonBackupFileName);
+    const dir = (settings.jsonBackupPath || '').trim().replace(/[\\/]+$/, '');
+    return dir
+      ? `Sync CadenceData backup (${dir}/${fileName})`
+      : `Sync JSON backup (${fileName}) — Click to configure or sync`;
+  }, [settings.jsonBackupPath, settings.jsonBackupFileName]);
+
+  const handleQuickSync = async () => {
+    setSyncFeedback(null);
+    const res = await syncJsonBackup({ silent: false, promptFolderIfMissing: true });
+    if (res.mode === 'canceled' && !res.message) return;
+    setSyncFeedback({
+      type: res.ok ? 'ok' : 'err',
+      text: res.message || (res.ok ? 'Synced' : 'Sync failed'),
+    });
+  };
 
   // Keep background MeetingRecorderContext aware of the sidebar's active project selection
   useEffect(() => {
@@ -274,9 +292,9 @@ function WorkspaceShell() {
   const autoStatusMeta = useMemo(() => {
     if (autoTrackerStatus.mode === 'idle_paused' || activeTimer?.autoPausedIdle) {
       return {
-        dotClass: 'bg-amber-400',
+        dotClass: 'bg-amber-400 dark:bg-cadence-warning',
         badgeClass:
-          'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+          'border-amber-500/40 dark:border-cadence-warning/45 bg-amber-500/10 text-amber-700 dark:text-cadence-warning',
         label: 'Auto-Paused · Idle',
         tooltip:
           'System idle for 60s+. Timer paused automatically (idle minute subtracted) and will resume on mouse or keyboard activity.',
@@ -284,9 +302,9 @@ function WorkspaceShell() {
     }
     if (!autoDisplayEnabled || autoTrackerStatus.mode === 'off') {
       return {
-        dotClass: 'bg-slate-400 dark:bg-slate-500',
+        dotClass: 'bg-slate-400 dark:bg-cadence-muted/60',
         badgeClass:
-          'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141720] text-slate-600 dark:text-[#94A3B8]',
+          'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-600 dark:text-cadence-muted',
         label: 'Auto-Track: Off',
         tooltip: 'Full-display auto-tracking is off. Click the monitor toggle to enable.',
       };
@@ -306,10 +324,10 @@ function WorkspaceShell() {
         ? `Detected window: "${autoTrackerStatus.matchedWindowTitle}"`
         : '30-second switch buffer active';
       return {
-        dotClass: 'bg-amber-400 animate-pulse',
+        dotClass: 'bg-amber-400 dark:bg-cadence-warning animate-pulse',
         badgeClass:
-          'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-        label: `Switching to ${autoTrackerStatus.pendingProjectName} in ${autoTrackerStatus.pendingSwitchRemainingSec}s...`,
+          'border-amber-500/45 dark:border-cadence-warning/50 bg-amber-500/10 text-amber-700 dark:text-cadence-warning',
+        label: `Switching → ${autoTrackerStatus.pendingProjectName} (${autoTrackerStatus.pendingSwitchRemainingSec}s)`,
         tooltip: `${currentDesc}${windowHint}`,
       };
     }
@@ -324,10 +342,10 @@ function WorkspaceShell() {
           }`
         : 'Tracking active matched project on display';
       return {
-        dotClass: 'bg-emerald-500 animate-pulse',
+        dotClass: 'bg-emerald-500 dark:bg-cadence-success animate-pulse',
         badgeClass:
-          'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-        label: `Auto-Tracking: ${target}`,
+          'border-emerald-500/35 dark:border-cadence-success/40 bg-emerald-500/10 text-emerald-700 dark:text-cadence-success',
+        label: `Auto: ${target}`,
         tooltip: matchHint,
       };
     }
@@ -336,9 +354,10 @@ function WorkspaceShell() {
         ? `Misc › ${autoTrackerStatus.taskTitle}`
         : 'Misc';
       return {
-        dotClass: 'bg-sky-500 animate-pulse',
-        badgeClass: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300',
-        label: `Auto-Tracking: ${miscTarget}`,
+        dotClass: 'bg-sky-500 dark:bg-cadence-cyan animate-pulse',
+        badgeClass:
+          'border-sky-500/35 dark:border-cadence-cyan/40 bg-sky-500/10 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan',
+        label: `Auto: ${miscTarget}`,
         tooltip: autoTrackerStatus.taskTitle
           ? `No active project matched. Logging "${autoTrackerStatus.taskTitle}" under Misc (auto-completed & archived weekly).`
           : 'No active project or keyword detected on screen. Logging active PC time under Misc.',
@@ -346,18 +365,19 @@ function WorkspaceShell() {
     }
     if (autoTrackerStatus.mode === 'manual') {
       return {
-        dotClass: 'bg-blue-500',
-        badgeClass: 'border-blue-500/35 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+        dotClass: 'bg-blue-500 dark:bg-cadence-cyan',
+        badgeClass:
+          'border-blue-500/35 dark:border-cadence-cyan/40 bg-blue-500/10 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan',
         label: 'Manual Timer',
         tooltip:
           'Manual Focus Watch timer is paused. Resume or stop it for auto-display tracking.',
       };
     }
     return {
-      dotClass: 'bg-blue-400',
+      dotClass: 'bg-sky-500 dark:bg-cadence-cyan',
       badgeClass:
-        'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#141720] text-slate-600 dark:text-[#CBD5E1]',
-      label: 'Auto-Track: Watching',
+        'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-600 dark:text-cadence-text',
+      label: 'Auto-Track: Ready',
       tooltip:
         'Scanning visible display windows every 4 seconds (foreground priority, 30s switch buffer, 1m idle guard).',
     };
@@ -421,13 +441,25 @@ function WorkspaceShell() {
     setActiveTab(tabId);
   };
 
+  const currentViewMeta = VIEW_BREADCRUMB_MAP[activeTab];
+  const isToolViewActive =
+    !hubOpen && (activeTab === 'email' || activeTab === 'meetings' || activeTab === 'finance');
+  const hasBackupPath = Boolean((settings.jsonBackupPath || '').trim());
+
+  // Unused export reference guard (keeps PRIMARY_NAV_ITEMS tree-shake clean if needed)
+  void PRIMARY_NAV_ITEMS;
+
   return (
     <div
       className={`${
         hubOpen ? 'h-screen overflow-hidden' : 'min-h-screen overflow-x-clip'
-      } flex bg-white text-slate-900 dark:bg-[#0B0D12] dark:text-[#F1F5F9] transition-colors`}
+      } flex bg-slate-50 text-slate-900 dark:bg-cadence-bg dark:text-cadence-text transition-colors`}
     >
       <Sidebar
+        activeTab={activeTab}
+        hubOpen={hubOpen}
+        isMeetingListening={isMeetingListening}
+        onSelectTab={handleSelectWorkspaceTab}
         selectedProjectId={selectedProjectId}
         selectedClientId={selectedClientId}
         onSelectClient={setSelectedClientId}
@@ -441,286 +473,358 @@ function WorkspaceShell() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        {/* Top Workspace Navigation Tabs (full-width on mobile; single-line-first on desktop, wrapping onto a second line only if space runs out) + Right-Pinned Timer & Status */}
-        <header className="sticky top-0 z-30 min-h-[52px] py-2 px-3 sm:px-6 lg:px-8 border-b border-slate-200/80 dark:border-white/[0.07] bg-white/95 dark:bg-[#0B0D12]/95 backdrop-blur-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-3 shrink-0 no-print">
-          {/* Mobile Top Bar (Hamburger + Utility Controls) / Desktop Right Context Indicator */}
-          <div className="flex items-center justify-between gap-2 w-full lg:w-auto lg:order-2 shrink-0">
+        {/* Streamlined Top Telemetry Bar */}
+        <header className="sticky top-0 z-30 min-h-[52px] px-3 sm:px-5 lg:px-6 border-b border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
+          {/* Left Context: Mobile Menu + Current View / Project Breadcrumb + Client Local Time */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 -ml-1 text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-md shrink-0"
+              className="lg:hidden p-1.5 -ml-1 text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Right Context Indicator: Always-Pinned Live Timer + Inbox Hub + Auto-Display Tracking Status */}
-            <div className="flex flex-col items-end justify-center gap-1 min-w-0 shrink-0 text-[12.5px]">
-              {/* Row 1: Inbox Hub + Meeting Indicator + Auto-Display Tracking */}
-              <div className="flex items-center flex-wrap justify-end gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
-                  aria-pressed={hubOpen}
-                  title={
-                    hubOpen
-                      ? 'Close Inbox Browser Hub and return to workspace'
-                      : unreadAlertCount > 0
-                        ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
-                        : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
-                  }
-                  className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium transition-all whitespace-nowrap shrink-0 ${
-                    hubOpen
-                      ? 'border-blue-500/50 bg-blue-600 text-white hover:bg-blue-700'
-                      : unreadAlertCount > 0
-                        ? 'border-blue-500/70 bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200 hover:bg-blue-600/20 dark:hover:bg-blue-500/30 ring-2 ring-blue-500/35 shadow-[0_0_16px_rgba(59,130,246,0.5)]'
-                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
-                  }`}
-                >
-                  {unreadAlertCount > 0 && !hubOpen && (
-                    <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-85" />
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.95)]" />
-                    </span>
-                  )}
-                  <Globe
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      hubOpen
-                        ? 'text-white'
-                        : unreadAlertCount > 0
-                          ? 'text-blue-600 dark:text-blue-300'
-                          : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  />
-                  <span>Inbox Hub</span>
-                  {unreadAlertCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[11px] font-mono font-semibold tabular-nums bg-blue-600 text-white shadow-[0_0_10px_rgba(59,130,246,0.85)] animate-pulse">
-                      {unreadAlertCount}
-                    </span>
-                  )}
-                </button>
-                {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectWorkspaceTab('meetings')}
-                    title={
-                      isMeetingListening
-                        ? `${
-                            (autoStartedMeeting || detectedMeeting)?.platformLabel || 'Meeting Minutes'
-                          } live transcription active — click to open Meeting Minutes`
-                        : 'Generating Meeting Minutes...'
-                    }
-                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 text-[12.5px] font-medium text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {isMeetingListening
-                        ? `${
-                            (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
-                              ? 'Teams'
-                              : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
-                                ? 'Zoom'
-                                : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
-                                  ? 'Meet'
-                                  : 'Meeting'
-                          } · ${formatTimerClock(meetingElapsedSeconds)}`
-                        : 'Summarizing...'}
-                    </span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectWorkspaceTab('focus')}
-                  title={autoStatusMeta.tooltip}
-                  className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] font-medium tabular-nums max-w-[190px] sm:max-w-[240px] xl:max-w-[300px] transition-colors ${autoStatusMeta.badgeClass}`}
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{autoStatusMeta.label}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void toggleAutoDisplayTracking()}
-                  aria-pressed={autoDisplayEnabled}
-                  title={
-                    autoDisplayEnabled
-                      ? 'Auto-Display Tracking is ON (30s switch buffer, 1m idle guard). Click to turn OFF for manual timer control.'
-                      : 'Auto-Display Tracking is OFF. Click to turn ON automatic screen window tracking.'
-                  }
-                  className={`inline-flex items-center gap-1.5 h-7 px-2 rounded-md border text-[12.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    autoDisplayEnabled
-                      ? 'border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-300 hover:bg-blue-500/20'
-                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {autoDisplayEnabled ? (
-                    <Monitor className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <MonitorOff className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className="hidden lg:inline">
-                    {autoDisplayEnabled ? 'Auto: ON' : 'Auto: OFF'}
-                  </span>
-                </button>
-
-                {activeTimer && (hubOpen || activeTab !== 'focus') && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectWorkspaceTab('focus')}
-                    className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-blue-500/35 bg-blue-500/10 font-mono tabular-nums text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/20 shrink-0"
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        activeTimer.isPaused ? 'bg-amber-500' : 'bg-red-500 animate-pulse'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    {formatTimerClock(elapsedSeconds)}
-                    {activeTimer.autoPausedIdle && (
-                      <span className="text-[12.5px] font-sans font-medium text-amber-500">
-                        · Idle
+            <div className="flex items-center gap-2 min-w-0 text-[13px]">
+              {/* View Breadcrumb */}
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 dark:text-cadence-text whitespace-nowrap shrink-0">
+                {hubOpen ? (
+                  <>
+                    <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-cadence-cyan" />
+                    <span>Inbox Hub</span>
+                  </>
+                ) : (
+                  <>
+                    {currentViewMeta.index && (
+                      <span className="font-mono tabular-nums text-[11.5px] font-semibold text-sky-600 dark:text-cadence-cyan">
+                        {currentViewMeta.index}
                       </span>
                     )}
-                  </button>
+                    {currentViewMeta.group && (
+                      <>
+                        <span className="text-slate-400 dark:text-cadence-muted">
+                          {currentViewMeta.group}
+                        </span>
+                        <span className="text-slate-300 dark:text-cadence-border" aria-hidden="true">
+                          /
+                        </span>
+                      </>
+                    )}
+                    <span>{currentViewMeta.label}</span>
+                  </>
                 )}
-              </div>
+              </span>
 
-              {/* Row 2: Selected Project/Client + Client Local Time + Live Power Telemetry */}
-            <div className="hidden sm:flex items-center gap-2 text-slate-500 dark:text-[#94A3B8] max-w-[440px] h-7">
-              {selectedProject ? (
-                <button
-                  type="button"
-                  onClick={() => setInspectedItem({ kind: 'project', id: selectedProject.id })}
-                  title="Inspect project details"
-                  className="inline-flex items-center gap-2 min-w-0 hover:opacity-80 transition-opacity"
-                >
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: selectedProject.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate font-medium text-slate-700 dark:text-[#F1F5F9]">
-                    {headerClient
-                      ? `${headerClient.name} · ${selectedProject.name}`
-                      : selectedProject.name}
+              {/* Tools inline quick switcher when inside Email / Meetings / Finance */}
+              {isToolViewActive && (
+                <div className="hidden xl:inline-flex items-center gap-0.5 ml-1 p-0.5 rounded-md border border-slate-200/90 dark:border-cadence-border bg-slate-100/70 dark:bg-cadence-bg/70">
+                  {TOOL_NAV_ITEMS.map((tool) => {
+                    const active = activeTab === tool.id;
+                    return (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => handleSelectWorkspaceTab(tool.id)}
+                        className={`h-6 px-2 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-2xs'
+                            : 'text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                        }`}
+                      >
+                        {tool.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Project / Client Scope Context */}
+              {!hubOpen && (
+                <div className="hidden md:flex items-center gap-2 min-w-0 text-slate-500 dark:text-cadence-muted">
+                  <span className="text-slate-300 dark:text-cadence-border" aria-hidden="true">
+                    /
                   </span>
-                </button>
-              ) : headerClient ? (
-                <button
-                  type="button"
-                  onClick={() => setInspectedItem({ kind: 'client', id: headerClient.id })}
-                  title="Inspect client details"
-                  className="truncate font-medium text-slate-700 dark:text-[#F1F5F9] hover:opacity-80 transition-opacity"
-                >
-                  {headerClient.name}
-                </button>
-              ) : (
-                <span className="truncate font-medium text-slate-600 dark:text-[#CBD5E1]">
-                  All Projects
-                </span>
-              )}
+                  {selectedProject ? (
+                    <button
+                      type="button"
+                      onClick={() => setInspectedItem({ kind: 'project', id: selectedProject.id })}
+                      title="Inspect project details"
+                      className="inline-flex items-center gap-1.5 min-w-0 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: selectedProject.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate max-w-[220px] xl:max-w-[280px] font-medium text-slate-700 dark:text-cadence-text">
+                        {headerClient
+                          ? `${headerClient.name} · ${selectedProject.name}`
+                          : selectedProject.name}
+                      </span>
+                    </button>
+                  ) : headerClient ? (
+                    <button
+                      type="button"
+                      onClick={() => setInspectedItem({ kind: 'client', id: headerClient.id })}
+                      title="Inspect client details"
+                      className="truncate max-w-[180px] font-medium text-slate-700 dark:text-cadence-text hover:text-sky-600 dark:hover:text-cadence-cyan transition-colors"
+                    >
+                      {headerClient.name}
+                    </button>
+                  ) : (
+                    <span className="truncate text-slate-500 dark:text-cadence-muted">
+                      All Projects
+                    </span>
+                  )}
 
-              {headerClientLocalTime && (
-                <span
-                  title={headerClientLocalTime.statusLabel}
-                  className="inline-flex items-center gap-1.5 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[12.5px] text-slate-600 dark:text-[#CBD5E1] whitespace-nowrap shrink-0"
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      headerClientLocalTime.isBusinessHours ? 'bg-emerald-500' : 'bg-amber-400'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span>{headerClientLocalTime.formattedTime}</span>
-                </span>
+                  {headerClientLocalTime && (
+                    <span
+                      title={headerClientLocalTime.statusLabel}
+                      className="inline-flex items-center gap-1.5 pl-2 border-l border-slate-200/80 dark:border-cadence-border font-mono tabular-nums text-[12px] text-slate-600 dark:text-cadence-muted whitespace-nowrap shrink-0"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          headerClientLocalTime.isBusinessHours
+                            ? 'bg-emerald-500 dark:bg-cadence-success'
+                            : 'bg-amber-400 dark:bg-cadence-warning'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{headerClientLocalTime.formattedTime}</span>
+                    </span>
+                  )}
+                </div>
               )}
-
-              {livePowerTelemetry && (
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  title={`${livePowerTelemetry.deviceId || deviceId} (${
-                    livePowerTelemetry.deviceType === 'laptop' ? 'Laptop' : 'Desktop PC'
-                  }) · ${livePowerTelemetry.label}: ${livePowerTelemetry.watts.toFixed(1)}W · CPU ${
-                    livePowerTelemetry.cpuLoadPercent
-                  }%${
-                    typeof livePowerTelemetry.batteryPercent === 'number'
-                      ? ` · Battery ${livePowerTelemetry.batteryPercent}%`
-                      : ''
-                  }${
-                    typeof livePowerTelemetry.cpuPackageWatts === 'number' ||
-                    typeof livePowerTelemetry.gpuPowerWatts === 'number'
-                      ? ` · Sensors CPU ${livePowerTelemetry.cpuPackageWatts ?? 0}W / GPU ${livePowerTelemetry.gpuPowerWatts ?? 0}W`
-                      : ''
-                  } — Click to configure Power Profile`}
-                  className="inline-flex items-center gap-1 pl-2 ml-0.5 border-l border-slate-200/80 dark:border-white/[0.1] font-mono tabular-nums text-[12px] text-slate-600 dark:text-[#CBD5E1] hover:text-amber-600 dark:hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Zap className="w-3 h-3 text-amber-500 shrink-0" aria-hidden="true" />
-                  <span>
-                    {Math.round(livePowerTelemetry.watts)}W · {livePowerTelemetry.label}
-                  </span>
-                </button>
-              )}
-            </div>
             </div>
           </div>
 
-          {/* Workspace Navigation Tabs: full-width clean wrap on mobile; single-line-first on desktop */}
-          <nav
-            className="flex items-center flex-wrap gap-1 w-full lg:w-auto lg:flex-1 lg:order-1 min-w-0 pt-1.5 border-t border-slate-200/70 dark:border-white/[0.06] lg:pt-0 lg:border-t-0"
-            aria-label="Workspace sections"
-          >
-            {TOP_WORKSPACE_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = !hubOpen && activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSelectWorkspaceTab(tab.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`relative h-7 inline-flex items-center gap-1.5 px-2 sm:px-2.5 rounded-md text-[12.5px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'bg-blue-50 text-slate-900 dark:bg-white/[0.08] dark:text-[#F1F5F9]'
-                      : 'text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100/80 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+          {/* Right Instrumentation Pills: Live Timer (off-focus) + Meeting + Inbox Hub + Auto-Track + PC Power (W) + Sync Status */}
+          <div className="flex items-center gap-1.5 shrink-0 text-[12px]">
+            {/* Live Timer Pill when viewing another tab or Inbox Hub */}
+            {activeTimer && (hubOpen || activeTab !== 'focus') && (
+              <button
+                type="button"
+                onClick={() => handleSelectWorkspaceTab('focus')}
+                title="Jump back to Focus Watch"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-sky-500/40 dark:border-cadence-cyan/45 bg-sky-500/10 dark:bg-cadence-cyan/10 font-mono tabular-nums text-[12.5px] font-semibold text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/15 dark:hover:bg-cadence-cyan/20 shrink-0 transition-colors"
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    activeTimer.isPaused
+                      ? 'bg-amber-500 dark:bg-cadence-warning'
+                      : 'bg-sky-500 dark:bg-cadence-cyan animate-pulse'
                   }`}
-                >
-                  <Icon
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isActive
-                        ? 'text-blue-600 dark:text-blue-400'
-                        : 'text-slate-400 dark:text-[#94A3B8]'
-                    }`}
-                  />
-                  <span>{tab.label}</span>
-                  {tab.id === 'meetings' && isMeetingListening && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
-                      title="Live Meeting Minutes recording active"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {isActive && (
-                    <span
-                      className="absolute bottom-0 left-2 right-2 h-[2px] bg-blue-600 dark:bg-blue-400 rounded-full"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+                  aria-hidden="true"
+                />
+                <span>{formatTimerClock(elapsedSeconds)}</span>
+                {activeTimer.autoPausedIdle && (
+                  <span className="text-[11px] font-sans font-medium text-amber-600 dark:text-cadence-warning">
+                    · Idle
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* Active Meeting Transcription Indicator */}
+            {(isMeetingListening || isMeetingStopping || isMeetingGenerating) && (
+              <button
+                type="button"
+                onClick={() => handleSelectWorkspaceTab('meetings')}
+                title={
+                  isMeetingListening
+                    ? `${
+                        (autoStartedMeeting || detectedMeeting)?.platformLabel || 'Meeting Minutes'
+                      } live transcription active — click to open Meeting Minutes`
+                    : 'Generating Meeting Minutes...'
+                }
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 font-mono tabular-nums text-[12px] font-medium text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors whitespace-nowrap shrink-0"
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  {isMeetingListening
+                    ? `${
+                        (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
+                          ? 'Teams'
+                          : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
+                            ? 'Zoom'
+                            : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
+                              ? 'Meet'
+                              : 'Meeting'
+                      } · ${formatTimerClock(meetingElapsedSeconds)}`
+                    : 'Summarizing...'}
+                </span>
+              </button>
+            )}
+
+            {/* Inbox Hub Pill with Unread Badge */}
+            <button
+              type="button"
+              onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
+              aria-pressed={hubOpen}
+              title={
+                hubOpen
+                  ? 'Close Inbox Browser Hub and return to workspace'
+                  : unreadAlertCount > 0
+                    ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
+                    : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
+              }
+              className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12px] font-medium transition-all whitespace-nowrap shrink-0 ${
+                hubOpen
+                  ? 'border-blue-500/60 bg-cadence-action text-white hover:bg-blue-600'
+                  : unreadAlertCount > 0
+                    ? 'border-cadence-cyan/70 bg-sky-500/10 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/20 ring-1 ring-cadence-cyan/35 shadow-[0_0_12px_rgba(66,213,245,0.35)]'
+                    : 'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-700 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-border/50'
+              }`}
+            >
+              {unreadAlertCount > 0 && !hubOpen && (
+                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cadence-cyan opacity-85" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-cadence-cyan" />
+                </span>
+              )}
+              <Globe
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  hubOpen
+                    ? 'text-white'
+                    : unreadAlertCount > 0
+                      ? 'text-sky-600 dark:text-cadence-cyan'
+                      : 'text-slate-500 dark:text-cadence-muted'
+                }`}
+              />
+              <span className="hidden sm:inline">Inbox Hub</span>
+              {unreadAlertCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono font-semibold tabular-nums bg-cadence-action text-white">
+                  {unreadAlertCount}
+                </span>
+              )}
+            </button>
+
+            {/* Auto-Track Instrumentation Pill + Live Countdown + Toggle */}
+            <div className="inline-flex items-center rounded-md overflow-hidden shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSelectWorkspaceTab('focus')}
+                title={autoStatusMeta.tooltip}
+                className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-l-md border border-r-0 text-[12px] font-medium font-mono tabular-nums max-w-[175px] md:max-w-[215px] xl:max-w-[260px] transition-colors ${autoStatusMeta.badgeClass}`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{autoStatusMeta.label}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleAutoDisplayTracking()}
+                aria-pressed={autoDisplayEnabled}
+                title={
+                  autoDisplayEnabled
+                    ? 'Auto-Display Tracking is ON (30s switch buffer, 1m idle guard). Click to turn OFF.'
+                    : 'Auto-Display Tracking is OFF. Click to turn ON automatic screen window tracking.'
+                }
+                className={`inline-flex items-center justify-center gap-1 h-7 px-2 rounded-md sm:rounded-l-none sm:rounded-r-md border text-[11.5px] font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  autoDisplayEnabled
+                    ? 'border-sky-500/40 dark:border-cadence-cyan/40 bg-sky-500/10 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/20'
+                    : 'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                }`}
+              >
+                {autoDisplayEnabled ? (
+                  <Monitor className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <MonitorOff className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden xl:inline">{autoDisplayEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+
+            {/* PC Power (W) Readout */}
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title={
+                livePowerTelemetry
+                  ? `${livePowerTelemetry.deviceId || deviceId} (${
+                      livePowerTelemetry.deviceType === 'laptop' ? 'Laptop' : 'Desktop PC'
+                    }) · ${livePowerTelemetry.label}: ${livePowerTelemetry.watts.toFixed(1)}W · CPU ${
+                      livePowerTelemetry.cpuLoadPercent
+                    }%${
+                      typeof livePowerTelemetry.batteryPercent === 'number'
+                        ? ` · Battery ${livePowerTelemetry.batteryPercent}%`
+                        : ''
+                    }${
+                      typeof livePowerTelemetry.cpuPackageWatts === 'number' ||
+                      typeof livePowerTelemetry.gpuPowerWatts === 'number'
+                        ? ` · Sensors CPU ${livePowerTelemetry.cpuPackageWatts ?? 0}W / GPU ${livePowerTelemetry.gpuPowerWatts ?? 0}W`
+                        : ''
+                    } — Click to configure Power Profile`
+                  : 'PC Power telemetry (live wattage sensors active in Cadence Desktop) — Click to configure Power Profile'
+              }
+              className="hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card font-mono tabular-nums text-[12px] text-slate-700 dark:text-cadence-text hover:border-amber-400/60 dark:hover:border-cadence-warning/60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Zap
+                className="w-3 h-3 text-amber-500 dark:text-cadence-warning shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                {livePowerTelemetry ? `${Math.round(livePowerTelemetry.watts)}W` : '—W'}
+              </span>
+            </button>
+
+            {/* Sync Status Pill */}
+            <button
+              type="button"
+              disabled={syncingJson}
+              onClick={() => void handleQuickSync()}
+              title={syncTooltip}
+              aria-label="Sync workspace backup"
+              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-[12px] font-medium text-slate-700 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-border/50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {syncingJson ? (
+                <RefreshCw className="w-3 h-3 animate-spin text-sky-600 dark:text-cadence-cyan shrink-0" />
+              ) : (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    syncFeedback?.type === 'err'
+                      ? 'bg-red-500'
+                      : hasBackupPath || syncFeedback?.type === 'ok'
+                        ? 'bg-emerald-500 dark:bg-cadence-success'
+                        : 'bg-slate-400 dark:bg-cadence-muted'
+                  }`}
+                  aria-hidden="true"
+                />
+              )}
+              <span
+                className={`max-w-[110px] truncate ${
+                  syncFeedback?.type === 'err'
+                    ? 'text-red-600 dark:text-red-400'
+                    : syncFeedback?.type === 'ok'
+                      ? 'text-emerald-600 dark:text-cadence-success'
+                      : ''
+                }`}
+              >
+                {syncingJson
+                  ? 'Syncing...'
+                  : syncFeedback
+                    ? syncFeedback.text
+                    : hasBackupPath
+                      ? 'Synced'
+                      : 'Sync'}
+              </span>
+            </button>
+          </div>
         </header>
 
-        {/* Main Viewport */}
-        <main className={`flex-1 min-w-0 ${hubOpen ? 'min-h-0 flex flex-col' : ''}`}>
+        {/* Main Viewport Canvas (Subtle 28px Architectural Drafting Grid) */}
+        <main
+          className={`flex-1 min-w-0 cadence-drafting-grid bg-slate-50/70 dark:bg-cadence-bg ${
+            hubOpen ? 'min-h-0 flex flex-col' : ''
+          }`}
+        >
           {hubOpen ? (
             <Suspense fallback={<div className="p-6"><ViewLoadingFallback /></div>}>
               <InboxBrowserHubModal
@@ -736,6 +840,7 @@ function WorkspaceShell() {
               {activeTab === 'focus' && (
                 <FocusWorkspaceView
                   selectedProjectId={selectedProjectId}
+                  selectedClientId={selectedClientId}
                   onSelectProject={setSelectedProjectId}
                   onOpenManualEntry={handleOpenManualEntry}
                   onOpenPopoutOverlay={() => setPopoutTriggerNonce((n) => n + 1)}
@@ -747,7 +852,7 @@ function WorkspaceShell() {
               )}
 
               {activeTab !== 'focus' && (
-                <div className="max-w-[1160px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
+                <div className="max-w-[1180px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
                   <Suspense fallback={<ViewLoadingFallback />}>
                     {activeTab === 'overview' && (
                       <OverviewView

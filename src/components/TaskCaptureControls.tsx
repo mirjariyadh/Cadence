@@ -784,12 +784,12 @@ export function TaskCaptureControls({
         type="button"
         onClick={(e) => openCaptureModal('before', e)}
         title={hasBefore ? 'Recapture Before screenshot' : 'Capture Before screenshot'}
-        className={`h-7 px-2 inline-flex items-center gap-1.5 rounded-md border text-[12px] font-medium transition-colors whitespace-nowrap ${
+        className={`h-6.5 px-2 inline-flex items-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
           isActive
-            ? 'border-amber-500/45 bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+            ? 'border-amber-500/45 dark:border-cadence-warning/50 bg-amber-500/12 dark:bg-cadence-warning/12 text-amber-700 dark:text-cadence-warning hover:bg-amber-500/20'
             : hasBefore
-              ? 'border-amber-500/30 bg-amber-500/[0.06] text-amber-700 dark:text-amber-300 hover:bg-amber-500/15'
-              : 'border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#141720] text-slate-600 dark:text-slate-300 hover:border-amber-500/40 hover:text-amber-700 dark:hover:text-amber-300'
+              ? 'border-amber-500/30 dark:border-cadence-warning/35 bg-amber-500/[0.06] dark:bg-cadence-warning/[0.08] text-amber-700 dark:text-cadence-warning hover:bg-amber-500/15'
+              : 'border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted hover:border-amber-500/45 dark:hover:border-cadence-warning/50 hover:text-amber-700 dark:hover:text-cadence-warning'
         }`}
       >
         <Camera className="w-3 h-3 shrink-0" />
@@ -800,12 +800,12 @@ export function TaskCaptureControls({
         type="button"
         onClick={(e) => openCaptureModal('after', e)}
         title={hasAfter ? 'Recapture After screenshot' : 'Capture After screenshot'}
-        className={`h-7 px-2 inline-flex items-center gap-1.5 rounded-md border text-[12px] font-medium transition-colors whitespace-nowrap ${
+        className={`h-6.5 px-2 inline-flex items-center gap-1.5 rounded-md border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
           isActive
-            ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+            ? 'border-emerald-500/45 dark:border-cadence-success/50 bg-emerald-500/12 dark:bg-cadence-success/12 text-emerald-700 dark:text-cadence-success hover:bg-emerald-500/20'
             : hasAfter
-              ? 'border-emerald-500/30 bg-emerald-500/[0.06] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-              : 'border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#141720] text-slate-600 dark:text-slate-300 hover:border-emerald-500/40 hover:text-emerald-700 dark:hover:text-emerald-300'
+              ? 'border-emerald-500/30 dark:border-cadence-success/35 bg-emerald-500/[0.06] dark:bg-cadence-success/[0.08] text-emerald-700 dark:text-cadence-success hover:bg-emerald-500/15'
+              : 'border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted hover:border-emerald-500/45 dark:hover:border-cadence-success/50 hover:text-emerald-700 dark:hover:text-cadence-success'
         }`}
       >
         <Camera className="w-3 h-3 shrink-0" />
@@ -814,7 +814,7 @@ export function TaskCaptureControls({
 
       {/* Clickable Preview Thumbnails (Before & After) */}
       {hasBefore && (
-        <div className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-md border border-slate-200/90 dark:border-white/[0.1] bg-slate-50 dark:bg-[#121621]">
+        <div className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-md border border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel">
           <button
             type="button"
             onClick={() => setLightboxSlot('before')}
@@ -837,7 +837,7 @@ export function TaskCaptureControls({
                 <ImageOff className="w-3 h-3 text-slate-500" />
               )}
             </span>
-            <span className="text-[11.5px] font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap">
+            <span className="text-[11.5px] font-medium text-amber-700 dark:text-cadence-warning whitespace-nowrap">
               Before
             </span>
           </button>
@@ -854,7 +854,7 @@ export function TaskCaptureControls({
       )}
 
       {hasAfter && (
-        <div className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-md border border-slate-200/90 dark:border-white/[0.1] bg-slate-50 dark:bg-[#121621]">
+        <div className="inline-flex items-center gap-1.5 pl-1 pr-1.5 py-0.5 rounded-md border border-slate-200/90 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel">
           <button
             type="button"
             onClick={() => setLightboxSlot('after')}
@@ -877,7 +877,7 @@ export function TaskCaptureControls({
                 <ImageOff className="w-3 h-3 text-slate-500" />
               )}
             </span>
-            <span className="text-[11.5px] font-medium text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+            <span className="text-[11.5px] font-medium text-emerald-700 dark:text-cadence-success whitespace-nowrap">
               After
             </span>
           </button>

@@ -1,31 +1,78 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BarChart3,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Folder,
+  FolderKanban,
   FolderOpen,
   GripVertical,
   Info,
   Layers,
+  LayoutDashboard,
+  Mail,
+  Mic,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
-  RefreshCw,
   Settings,
+  Sparkles,
   Sun,
+  Wallet,
+  Watch,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { formatDecimalHours, getDeadlineMeta } from '../lib/formatters';
 import { getAllClientReplyHistory } from '../lib/geminiEmailService';
-import { resolveBackupFileName } from '../lib/localStorageService';
 import { getProjectStalenessInfo } from '../lib/productivityUtils';
-import type { InspectableEntity } from '../types/models';
+import type { InspectableEntity, WorkspaceTab } from '../types/models';
 import { PWAInstallButton } from './PWAInstallButton';
 
+const SIDEBAR_COLLAPSED_KEY = 'cadence:sidebar-collapsed';
+
+function loadSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export const PRIMARY_NAV_ITEMS: ReadonlyArray<{
+  index: string;
+  id: WorkspaceTab;
+  label: string;
+  icon: typeof Watch;
+}> = [
+  { index: '01', id: 'focus', label: 'Focus', icon: Watch },
+  { index: '02', id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { index: '03', id: 'projects', label: 'Projects & Tasks', icon: FolderKanban },
+  { index: '04', id: 'timer', label: 'Time Logs', icon: Clock },
+  { index: '05', id: 'reports', label: 'Reports', icon: BarChart3 },
+];
+
+export const TOOL_NAV_ITEMS: ReadonlyArray<{
+  id: WorkspaceTab;
+  label: string;
+  icon: typeof Mail;
+}> = [
+  { id: 'email', label: 'Email Reply', icon: Mail },
+  { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
+  { id: 'finance', label: 'Finance', icon: Wallet },
+];
+
 interface SidebarProps {
+  activeTab: WorkspaceTab;
+  hubOpen: boolean;
+  isMeetingListening: boolean;
+  onSelectTab: (tab: WorkspaceTab) => void;
   selectedProjectId: string | 'all';
   selectedClientId: string | null;
   onSelectClient: (clientId: string | null) => void;
@@ -39,6 +86,10 @@ interface SidebarProps {
 }
 
 export const Sidebar = memo(function Sidebar({
+  activeTab,
+  hubOpen,
+  isMeetingListening,
+  onSelectTab,
   selectedProjectId,
   selectedClientId,
   onSelectClient,
@@ -52,41 +103,35 @@ export const Sidebar = memo(function Sidebar({
 }: SidebarProps) {
   const { isDark, toggleTheme } = useTheme();
   const {
-    settings,
     clients,
     projects,
     timeEntries,
     activeTimer,
     elapsedSeconds,
-    syncingJson,
     reorderClients,
     reorderProjects,
-    syncJsonBackup,
   } = useWorkspace();
 
-  const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
-    null
-  );
+  const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(() => loadSidebarCollapsed());
+  const isToolTabActive =
+    !hubOpen && (activeTab === 'email' || activeTab === 'meetings' || activeTab === 'finance');
+  const [toolsExpanded, setToolsExpanded] = useState<boolean>(true);
 
   useEffect(() => {
-    if (!syncFeedback) return;
-    const timeout = window.setTimeout(() => setSyncFeedback(null), 3500);
-    return () => window.clearTimeout(timeout);
-  }, [syncFeedback]);
+    if (isToolTabActive) {
+      setToolsExpanded(true);
+    }
+  }, [isToolTabActive]);
 
-  const syncTooltip = useMemo(() => {
-    const fileName = resolveBackupFileName(settings.jsonBackupFileName);
-    const dir = (settings.jsonBackupPath || '').trim().replace(/[\\/]+$/, '');
-    return dir ? `Sync JSON (${dir}/${fileName})` : `Sync JSON (${fileName})`;
-  }, [settings.jsonBackupPath, settings.jsonBackupFileName]);
-
-  const handleQuickSync = async () => {
-    setSyncFeedback(null);
-    const res = await syncJsonBackup({ silent: false, promptFolderIfMissing: true });
-    if (res.mode === 'canceled' && !res.message) return;
-    setSyncFeedback({
-      type: res.ok ? 'ok' : 'err',
-      text: res.message || (res.ok ? 'Synced' : 'Sync failed'),
+  const toggleDesktopCollapsed = () => {
+    setDesktopCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
     });
   };
 
@@ -332,777 +377,1054 @@ export const Sidebar = memo(function Sidebar({
     }
   };
 
-  const content = (
-    <div className="flex flex-col h-full w-[252px] bg-slate-50/80 dark:bg-[#0F1117] border-r border-slate-200/80 dark:border-white/[0.07] select-none">
-      {/* Brand Wordmark (Aligned with Main Window top tab bar height) */}
-      <div className="h-[52px] px-5 flex items-center justify-between border-b border-slate-200/80 dark:border-white/[0.07] shrink-0">
+  const handleSelectNavTab = (tab: WorkspaceTab) => {
+    onSelectTab(tab);
+    onCloseMobile();
+  };
+
+  const handleQuickFilterClient = (clientId: string) => {
+    setActiveClientId(clientId);
+    // If a project from a different client is currently selected, reset to All so client filter takes effect immediately
+    if (selectedProjectId !== 'all') {
+      const group = clientGroups.find((g) => g.id === clientId);
+      const ownsSelected =
+        group &&
+        (group.projects.some((p) => p.id === selectedProjectId) ||
+          group.archivedProjects.some((p) => p.id === selectedProjectId));
+      if (!ownsSelected) {
+        onSelectProject('all');
+      }
+    }
+  };
+
+  const renderSidebarContent = (isCollapsed: boolean) => (
+    <div
+      className={`flex flex-col h-full bg-white dark:bg-cadence-panel border-r border-slate-200/90 dark:border-cadence-border select-none transition-[width] duration-150 ${
+        isCollapsed ? 'w-[68px]' : 'w-[260px]'
+      }`}
+    >
+      {/* Top Brand Bar (aligned with 52px Top Telemetry Bar) */}
+      <div
+        className={`h-[52px] flex items-center border-b border-slate-200/80 dark:border-cadence-border shrink-0 ${
+          isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+        }`}
+      >
+        {!isCollapsed && (
+          <button
+            type="button"
+            onClick={() => {
+              onSelectProject('all');
+              setActiveClientId(null);
+              setViewingArchived(false);
+              handleSelectNavTab('focus');
+            }}
+            className="inline-flex items-center gap-2 text-[15px] font-semibold tracking-tight text-slate-900 dark:text-cadence-text whitespace-nowrap"
+          >
+            <span
+              className="w-5 h-5 rounded-[5px] border border-sky-500/50 dark:border-cadence-cyan/50 bg-sky-500/10 dark:bg-cadence-cyan/10 inline-flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <span className="w-2 h-2 rounded-[2px] bg-sky-600 dark:bg-cadence-cyan" />
+            </span>
+            <span>Cadence</span>
+          </button>
+        )}
+
+        {/* Desktop Collapse Toggle */}
         <button
           type="button"
-          onClick={() => {
-            onSelectProject('all');
-            setActiveClientId(null);
-            setViewingArchived(false);
-            onCloseMobile();
-          }}
-          className="text-[15px] font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap"
+          onClick={toggleDesktopCollapsed}
+          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-400 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-card transition-colors shrink-0"
         >
-          Cadence
+          {isCollapsed ? (
+            <PanelLeftOpen className="w-4 h-4" />
+          ) : (
+            <PanelLeftClose className="w-4 h-4" />
+          )}
         </button>
+
+        {/* Mobile Drawer Close */}
         <button
           type="button"
           onClick={onCloseMobile}
-          className="lg:hidden p-1.5 -mr-1.5 text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md transition-colors"
+          className="lg:hidden p-1.5 -mr-1 text-slate-400 hover:text-slate-900 dark:hover:text-cadence-text rounded-md transition-colors"
           aria-label="Close navigation menu"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Top Scope Selector: All Projects */}
-      <div className="px-3 pt-3 pb-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            onSelectProject('all');
-            setActiveClientId(null);
-            setViewingArchived(false);
-            onCloseMobile();
-          }}
-          className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
-            selectedProjectId === 'all'
-              ? 'bg-slate-200/80 dark:bg-white/[0.09] text-slate-900 dark:text-slate-100'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
-          }`}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <Layers
-              className={`w-4 h-4 shrink-0 ${
-                selectedProjectId === 'all'
-                  ? 'text-blue-600 dark:text-blue-400'
-                  : 'text-slate-400 dark:text-slate-400'
-              }`}
-            />
-            <span className="truncate">All Projects</span>
-          </span>
-          <span className="text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0">
-            {activeProjects.length}
-          </span>
-        </button>
-      </div>
-
-      <div className="mx-4 border-t border-slate-200/80 dark:border-white/[0.06]" />
-
-      {/* Middle Section: Clients Drill-Down View (NO Dropdowns / Accordions) */}
-      <div className="flex-1 overflow-y-auto px-3 py-3.5">
-        {viewingArchived ? (
-          /* GLOBAL ARCHIVED CLIENTS & PROJECTS DRILL-DOWN VIEW */
-          <div className="space-y-4">
-            <button
-              type="button"
-              onClick={() => setViewingArchived(false)}
-              className="w-full flex items-center gap-1.5 px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-              <span>Back to Clients</span>
-            </button>
-
-            {archivedClients.length > 0 && (
-              <div>
-                <div className="px-2.5 mb-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
-                    <FolderOpen className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span className="truncate">Archived Clients</span>
-                  </span>
-                  <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
-                    {archivedClients.length}
-                  </span>
-                </div>
-                <ul className="space-y-0.5">
-                  {archivedClients.map((client) => (
-                    <li key={client.id}>
-                      <button
-                        type="button"
-                        onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
-                        className="w-full py-2 px-2.5 flex items-center justify-between gap-2 rounded-md text-left text-slate-500 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
-                      >
-                        <span className="text-sm font-medium truncate">{client.name}</span>
-                        <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {archivedProjects.length > 0 && (
-              <div>
-                <div className="px-2.5 mb-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-[14px] font-semibold text-slate-900 dark:text-[#F1F5F9] truncate">
-                    <FolderOpen className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span className="truncate">Archived Projects</span>
-                  </span>
-                  <span className="text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8]">
-                    {archivedProjects.length}
-                  </span>
-                </div>
-
-                <ul className="space-y-0.5">
-                  {archivedProjects.map((project) => {
-                    const isSelected = selectedProjectId === project.id;
-                    const totalSecs = projectSecondsMap.get(project.id) || 0;
-
-                    return (
-                      <li key={project.id}>
-                        <div
-                          className={`group flex items-center gap-0.5 rounded-md transition-colors ${
-                            isSelected
-                              ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                              : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectProject(project.id);
-                              onInspectItem?.({ kind: 'project', id: project.id });
-                              onCloseMobile();
-                            }}
-                            className="flex-1 min-w-0 py-1.5 flex items-center justify-between gap-2 pl-2.5 pr-2 text-left"
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              {project.completed ? (
-                                <CheckCircle2
-                                  className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0"
-                                  aria-label="Completed"
-                                />
-                              ) : (
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0 opacity-50"
-                                  style={{ backgroundColor: project.color }}
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <span className="min-w-0">
-                                <span className="block text-sm font-medium truncate">
-                                  {project.name}
-                                </span>
-                                <span className="block text-[12px] text-slate-400 dark:text-slate-400 truncate">
-                                  {project.client || 'Personal'} ·{' '}
-                                  {project.completed ? 'Completed' : 'Incomplete'}
-                                </span>
-                              </span>
-                            </span>
-                            <span className="text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0">
-                              {formatDecimalHours(totalSecs, 1)}
-                            </span>
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-          </div>
-        ) : activeClientGroup === null ? (
-          /* DEFAULT VIEW: Clean list of Clients */
-          <div>
-            <div className="px-2.5 mb-2 flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-medium tracking-wide uppercase text-slate-400 dark:text-slate-400">
-                Clients
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenAddClient?.()}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
-              >
-                <Plus className="w-3 h-3" />
-                <span>Add Client</span>
-              </button>
+      {/* Scrollable Navigation + Client Quick-Filter Shortcuts */}
+      <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+        {/* PRIMARY (01–05) */}
+        <nav aria-label="Primary workspace navigation">
+          {!isCollapsed && (
+            <div className="px-2 mb-1.5 text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80">
+              Primary
             </div>
-
-            {clientGroups.length === 0 ? (
-              <p className="px-2.5 py-3 text-[12.5px] text-slate-400 dark:text-slate-400 leading-[1.55]">
-                No clients yet. Click + Add Client to organize your projects.
-              </p>
-            ) : (
-              <ul className="space-y-0.5">
-                {clientGroups.map((group) => {
-                  const hasSelectedProject =
-                    group.projects.some((p) => p.id === selectedProjectId) ||
-                    group.archivedProjects.some((p) => p.id === selectedProjectId);
-                  const hasActiveTimer = group.projects.some(
-                    (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
-                  );
-                  const hasStaleProject = group.projects.some((p) => staleProjectMap.has(p.id));
-                  const canManageClient = group.id !== '__unassigned__';
-                  const canReorderClients = canManageClient && managedClientIds.length > 1;
-                  const isDraggingThis = draggedClientId === group.id;
-                  const dropPos =
-                    clientDropTarget?.id === group.id ? clientDropTarget.position : null;
-
-                  return (
-                    <li
-                      key={group.id}
-                      draggable={canReorderClients}
-                      onDragStart={(e) => {
-                        if (!canReorderClients) return;
-                        setDraggedClientId(group.id);
-                        setClientDropTarget(null);
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', group.id);
-                      }}
-                      onDragOver={(e) => {
-                        if (!canReorderClients || !draggedClientId || draggedClientId === group.id) {
-                          return;
-                        }
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = 'move';
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const position: 'before' | 'after' =
-                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                        setClientDropTarget((prev) =>
-                          prev?.id === group.id && prev.position === position
-                            ? prev
-                            : { id: group.id, position }
-                        );
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                          setClientDropTarget((prev) => (prev?.id === group.id ? null : prev));
-                        }
-                      }}
-                      onDrop={(e) => {
-                        if (!canReorderClients || !draggedClientId) return;
-                        e.preventDefault();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const position: 'before' | 'after' =
-                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                        markDragFinished();
-                        void handleDropClient(group.id, position);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedClientId(null);
-                        setClientDropTarget(null);
-                        markDragFinished();
-                      }}
-                      className={`relative rounded-md transition-opacity ${
-                        isDraggingThis ? 'opacity-40' : ''
-                      }`}
-                    >
-                      {dropPos === 'before' && (
-                        <div
-                          className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
-                          aria-hidden="true"
-                        />
-                      )}
-                      {dropPos === 'after' && (
-                        <div
-                          className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <div
-                        className={`group flex items-center gap-0.5 rounded-md transition-colors ${
-                          hasSelectedProject
-                            ? 'text-slate-900 dark:text-slate-100 bg-slate-200/50 dark:bg-white/[0.05]'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
+          )}
+          <ul className="space-y-0.5">
+            {PRIMARY_NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = !hubOpen && activeTab === item.id;
+              return (
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNavTab(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    title={isCollapsed ? `${item.index} ${item.label}` : undefined}
+                    className={`w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
+                      isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+                    } ${
+                      isActive
+                        ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                        : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                    }`}
+                  >
+                    {!isCollapsed && (
+                      <span
+                        className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
+                          isActive
+                            ? 'text-sky-600 dark:text-cadence-cyan'
+                            : 'text-slate-400 dark:text-cadence-muted/65'
                         }`}
                       >
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => {
-                            if (justDraggedRef.current) return;
-                            setActiveClientId(group.id);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              setActiveClientId(group.id);
-                            }
-                          }}
-                          title={canReorderClients ? 'Click to open · Drag to reorder' : undefined}
-                          className={`flex-1 min-w-0 h-9 flex items-center justify-between gap-1.5 pr-1 text-left ${
-                            canReorderClients ? 'pl-1.5 cursor-grab active:cursor-grabbing' : 'pl-2.5 cursor-pointer'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            {canReorderClients && (
-                              <GripVertical
-                                className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
+                        {item.index}
+                      </span>
+                    )}
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive
+                          ? 'text-sky-600 dark:text-cadence-cyan'
+                          : 'text-slate-400 dark:text-cadence-muted'
+                      }`}
+                    />
+                    {!isCollapsed && (
+                      <span className="text-[13.5px] font-medium truncate">{item.label}</span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+
+        {/* TOOLS & SYSTEM */}
+        <nav aria-label="Tools and system navigation">
+          {!isCollapsed ? (
+            <div className="px-2 mb-1.5 text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80">
+              Tools &amp; System
+            </div>
+          ) : (
+            <div className="mx-2 mb-2 border-t border-slate-200/80 dark:border-cadence-border/70" />
+          )}
+
+          <div className="space-y-0.5">
+            {/* AI Insights */}
+            <button
+              type="button"
+              onClick={() => handleSelectNavTab('insights')}
+              aria-current={!hubOpen && activeTab === 'insights' ? 'page' : undefined}
+              title={isCollapsed ? 'AI Insights' : undefined}
+              className={`w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
+                isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+              } ${
+                !hubOpen && activeTab === 'insights'
+                  ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                  : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+              }`}
+            >
+              <Sparkles
+                className={`w-4 h-4 shrink-0 ${
+                  !hubOpen && activeTab === 'insights'
+                    ? 'text-sky-600 dark:text-cadence-cyan'
+                    : 'text-slate-400 dark:text-cadence-muted'
+                }`}
+              />
+              {!isCollapsed && (
+                <span className="text-[13.5px] font-medium truncate">AI Insights</span>
+              )}
+            </button>
+
+            {/* Tools Quick Switcher / Sub-tabs */}
+            {!isCollapsed ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setToolsExpanded((v) => !v)}
+                  aria-expanded={toolsExpanded}
+                  className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border transition-colors whitespace-nowrap ${
+                    isToolTabActive && !toolsExpanded
+                      ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                      : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Wrench
+                      className={`w-4 h-4 shrink-0 ${
+                        isToolTabActive
+                          ? 'text-sky-600 dark:text-cadence-cyan'
+                          : 'text-slate-400 dark:text-cadence-muted'
+                      }`}
+                    />
+                    <span className="text-[13.5px] font-medium truncate">Tools</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {isMeetingListening && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
+                        title="Live Meeting Minutes recording active"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {toolsExpanded ? (
+                      <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                    )}
+                  </span>
+                </button>
+
+                {toolsExpanded && (
+                  <ul className="mt-0.5 ml-3 pl-2.5 border-l border-slate-200/80 dark:border-cadence-border/80 space-y-0.5">
+                    {TOOL_NAV_ITEMS.map((tool) => {
+                      const ToolIcon = tool.icon;
+                      const isActive = !hubOpen && activeTab === tool.id;
+                      return (
+                        <li key={tool.id}>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectNavTab(tool.id)}
+                            aria-current={isActive ? 'page' : undefined}
+                            className={`w-full h-8 flex items-center justify-between gap-2 px-2 rounded-md border transition-colors whitespace-nowrap ${
+                              isActive
+                                ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                                : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <ToolIcon
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  isActive
+                                    ? 'text-sky-600 dark:text-cadence-cyan'
+                                    : 'text-slate-400 dark:text-cadence-muted'
+                                }`}
+                              />
+                              <span className="text-[13px] font-medium truncate">
+                                {tool.label}
+                              </span>
+                            </span>
+                            {tool.id === 'meetings' && isMeetingListening && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                                title="Live Meeting Minutes recording active"
                                 aria-hidden="true"
                               />
                             )}
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                hasActiveTimer
-                                  ? 'bg-blue-500'
-                                  : hasStaleProject
-                                    ? 'bg-amber-400'
-                                    : hasSelectedProject
-                                      ? 'bg-slate-400 dark:bg-slate-400'
-                                      : 'bg-slate-300 dark:bg-slate-700'
-                              }`}
-                              title={
-                                hasStaleProject && !hasActiveTimer
-                                  ? 'Has an active project with 3+ days no activity'
-                                  : undefined
-                              }
-                              aria-hidden="true"
-                            />
-                            <span className="text-sm font-medium truncate">
-                              {group.name}
-                            </span>
-                          </span>
-                          <span className="flex items-center gap-1 text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0 sm:group-hover:hidden">
-                            <span>{group.projects.length}</span>
-                            <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                          </span>
-                        </div>
-
-                        {canManageClient && (
-                          <div className="mr-1 flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onInspectItem?.({ kind: 'client', id: group.id });
-                              }}
-                              aria-label={`Inspect client ${group.name}`}
-                              title={`Inspect ${group.name} details`}
-                              className="w-6 h-6 inline-flex sm:hidden sm:group-hover:inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-blue-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
-                            >
-                              <Info className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-
-            {(archivedProjects.length > 0 || archivedClients.length > 0) && (
-              <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewingArchived(true);
-                    setActiveClientId(null);
-                  }}
-                  className="group w-full h-10 flex items-center justify-between gap-2 px-2.5 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-slate-100/60 dark:bg-white/[0.03] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors text-left"
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Folder className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                    <span className="text-[14px] font-medium truncate">Archived</span>
-                  </span>
-                  <span className="flex items-center gap-1 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
-                    <span>{archivedProjects.length + archivedClients.length}</span>
-                    <ChevronRight className="w-3.5 h-3.5 opacity-80 group-hover:translate-x-0.5 transition-all" />
-                  </span>
-                </button>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
+            ) : (
+              TOOL_NAV_ITEMS.map((tool) => {
+                const ToolIcon = tool.icon;
+                const isActive = !hubOpen && activeTab === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => handleSelectNavTab(tool.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    title={tool.label}
+                    className={`relative w-full h-9 flex items-center justify-center rounded-lg border transition-colors ${
+                      isActive
+                        ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                        : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                    }`}
+                  >
+                    <ToolIcon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive
+                          ? 'text-sky-600 dark:text-cadence-cyan'
+                          : 'text-slate-400 dark:text-cadence-muted'
+                      }`}
+                    />
+                    {tool.id === 'meetings' && isMeetingListening && (
+                      <span
+                        className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })
             )}
           </div>
-        ) : (
-          /* ACTIVE CLIENT DRILL-DOWN VIEW: Replaces client list with full project list */
-          <div>
+        </nav>
+
+        {/* Divider before Client Quick-Filter Shortcuts */}
+        <div className="mx-1 border-t border-slate-200/80 dark:border-cadence-border/75" />
+
+        {/* CLIENT QUICK-FILTER SHORTCUTS */}
+        {isCollapsed ? (
+          <div className="space-y-1 flex flex-col items-center">
             <button
               type="button"
               onClick={() => {
+                onSelectProject('all');
                 setActiveClientId(null);
+                setViewingArchived(false);
               }}
-              className="w-full mb-3 flex items-center gap-1.5 px-2 py-1 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md hover:bg-slate-200/40 dark:hover:bg-white/[0.04] transition-colors"
+              title={`All Projects (${activeProjects.length})`}
+              aria-label="All Projects"
+              className={`w-full h-9 flex items-center justify-center rounded-lg border transition-colors ${
+                selectedProjectId === 'all' && !activeClientId
+                  ? 'bg-sky-50/90 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan border-sky-200/90 dark:border-cadence-border'
+                  : 'border-transparent text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60'
+              }`}
             >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-              <span>Back to Clients</span>
+              <Layers className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleDesktopCollapsed}
+              title="Expand sidebar to filter by client or project"
+              aria-label="Expand sidebar for client filters"
+              className="w-full h-9 flex items-center justify-center rounded-lg text-slate-400 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+            >
+              <Folder className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {/* All Projects Quick Scope */}
+            <button
+              type="button"
+              onClick={() => {
+                onSelectProject('all');
+                setActiveClientId(null);
+                setViewingArchived(false);
+                onCloseMobile();
+              }}
+              className={`w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap ${
+                selectedProjectId === 'all' && !activeClientId
+                  ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                  : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Layers
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    selectedProjectId === 'all' && !activeClientId
+                      ? 'text-sky-600 dark:text-cadence-cyan'
+                      : 'text-slate-400 dark:text-cadence-muted'
+                  }`}
+                />
+                <span className="truncate">All Projects</span>
+              </span>
+              <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                {activeProjects.length}
+              </span>
             </button>
 
-            <div className="px-2.5 mb-2.5 flex items-center justify-between gap-1">
-              <button
-                type="button"
-                disabled={activeClientGroup.id === '__unassigned__'}
-                onClick={() => {
-                  if (activeClientGroup.id !== '__unassigned__') {
-                    onInspectItem?.({ kind: 'client', id: activeClientGroup.id });
-                  }
-                }}
-                title={
-                  activeClientGroup.id !== '__unassigned__'
-                    ? `Click to inspect ${activeClientGroup.name} details`
-                    : undefined
-                }
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-blue-400 truncate disabled:hover:text-slate-100 transition-colors"
-              >
-                <span className="truncate">{activeClientGroup.name}</span>
-                {activeClientGroup.id !== '__unassigned__' && (
-                  <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                )}
-              </button>
-              <div className="flex items-center gap-0.5 shrink-0">
+            {viewingArchived ? (
+              /* GLOBAL ARCHIVED CLIENTS & PROJECTS DRILL-DOWN VIEW */
+              <div className="space-y-3">
                 <button
                   type="button"
-                  onClick={() =>
-                    onOpenAddProject?.(
-                      activeClientGroup.id === '__unassigned__' ? null : activeClientGroup.id
-                    )
-                  }
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-white/[0.05] transition-colors whitespace-nowrap"
+                  onClick={() => setViewingArchived(false)}
+                  className="w-full flex items-center gap-1.5 px-2 py-1 text-[13px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors"
                 >
-                  <Plus className="w-3 h-3" />
-                  <span>Add Project</span>
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>Back to Clients</span>
                 </button>
-              </div>
-            </div>
 
-            {activeClientGroup.projects.length === 0 &&
-            activeClientGroup.archivedProjects.length === 0 ? (
-              <p className="px-2.5 py-3 text-[12.5px] text-slate-400 dark:text-slate-400 leading-[1.55]">
-                No projects under {activeClientGroup.name} yet. Click + Add Project above.
-              </p>
-            ) : (
-              <>
-                {activeClientGroup.projects.length === 0 ? (
-                  <p className="px-2.5 py-2 text-[12.5px] text-slate-400 dark:text-slate-400">
-                    No active projects.
-                  </p>
-                ) : (
-              <ul className="space-y-0.5">
-                {activeClientGroup.projects.map((project) => {
-                  const isSelected = selectedProjectId === project.id;
-                  const totalSecs = projectSecondsMap.get(project.id) || 0;
-                  const isTrackingThis =
-                    activeTimer?.projectId === project.id && !activeTimer.isPaused;
-                  const isCompleted = Boolean(project.completed);
-                  const deadlineMeta = getDeadlineMeta(project.deadline, isCompleted);
-                  const staleDays = staleProjectMap.get(project.id) || 0;
-                  const clientActiveProjectIds = activeClientGroup.projects.map((p) => p.id);
-                  const canReorderProjects = clientActiveProjectIds.length > 1;
-                  const isDraggingThis = draggedProjectId === project.id;
-                  const dropPos =
-                    projectDropTarget?.id === project.id ? projectDropTarget.position : null;
-
-                  return (
-                    <li
-                      key={project.id}
-                      draggable={canReorderProjects}
-                      onDragStart={(e) => {
-                        if (!canReorderProjects) return;
-                        setDraggedProjectId(project.id);
-                        setProjectDropTarget(null);
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', project.id);
-                      }}
-                      onDragOver={(e) => {
-                        if (
-                          !canReorderProjects ||
-                          !draggedProjectId ||
-                          draggedProjectId === project.id
-                        ) {
-                          return;
-                        }
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = 'move';
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const position: 'before' | 'after' =
-                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                        setProjectDropTarget((prev) =>
-                          prev?.id === project.id && prev.position === position
-                            ? prev
-                            : { id: project.id, position }
-                        );
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                          setProjectDropTarget((prev) => (prev?.id === project.id ? null : prev));
-                        }
-                      }}
-                      onDrop={(e) => {
-                        if (!canReorderProjects || !draggedProjectId) return;
-                        e.preventDefault();
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const position: 'before' | 'after' =
-                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                        markDragFinished();
-                        void handleDropProject(clientActiveProjectIds, project.id, position);
-                      }}
-                      onDragEnd={() => {
-                        setDraggedProjectId(null);
-                        setProjectDropTarget(null);
-                        markDragFinished();
-                      }}
-                      className={`relative rounded-md transition-opacity ${
-                        isDraggingThis ? 'opacity-40' : ''
-                      }`}
-                    >
-                      {dropPos === 'before' && (
-                        <div
-                          className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
-                          aria-hidden="true"
-                        />
-                      )}
-                      {dropPos === 'after' && (
-                        <div
-                          className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-blue-500 z-10"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <div
-                        className={`group flex items-center gap-0.5 rounded-md transition-colors ${
-                          isSelected
-                            ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => {
-                            if (justDraggedRef.current) return;
-                            onSelectProject(project.id);
-                            onCloseMobile();
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              onSelectProject(project.id);
-                              onCloseMobile();
-                            }
-                          }}
-                          title={canReorderProjects ? 'Click to select · Drag to reorder' : undefined}
-                          className={`flex-1 min-w-0 flex items-center justify-between gap-2 pr-1 text-left ${
-                            canReorderProjects
-                              ? 'pl-1.5 cursor-grab active:cursor-grabbing'
-                              : 'pl-2.5 cursor-pointer'
-                          } ${deadlineMeta || isCompleted ? 'py-1.5' : 'h-9'}`}
-                        >
-                          <span className="flex items-center gap-1.5 min-w-0">
-                            {canReorderProjects && (
-                              <GripVertical
-                                className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-slate-500 dark:group-hover:text-slate-400 shrink-0 transition-colors"
-                                aria-hidden="true"
-                              />
-                            )}
-                            {isCompleted ? (
-                              <CheckCircle2
-                                className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0"
-                                aria-label="Completed project"
-                              />
-                            ) : (
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: project.color }}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span className="min-w-0">
-                              <span className="flex items-center gap-1.5 min-w-0">
-                                <span
-                                  className={`text-sm font-medium truncate ${
-                                    isCompleted ? 'text-slate-400 dark:text-slate-400' : ''
-                                  }`}
-                                >
-                                  {project.name}
-                                </span>
-                                {staleDays > 0 && !isCompleted && (
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
-                                    title={`No activity or reply for ${staleDays} days`}
-                                    aria-label={`No activity or reply for ${staleDays} days`}
-                                  />
-                                )}
-                              </span>
-                              {isCompleted ? (
-                                <span className="block text-[12px] text-emerald-600 dark:text-emerald-400 truncate">
-                                  Completed
-                                </span>
-                              ) : (
-                                deadlineMeta && (
-                                  <span
-                                    className={`block text-[12.5px] font-mono tabular-nums truncate ${
-                                      deadlineMeta.tone === 'overdue'
-                                        ? 'text-red-600 dark:text-red-400'
-                                        : deadlineMeta.tone === 'soon'
-                                          ? 'text-amber-600 dark:text-amber-400'
-                                          : 'text-slate-400 dark:text-slate-400'
-                                    }`}
-                                  >
-                                    {deadlineMeta.tone === 'overdue'
-                                      ? `${deadlineMeta.relativeLabel} · ${deadlineMeta.formattedDate}`
-                                      : `Due ${deadlineMeta.formattedDate}`}
-                                  </span>
-                                )
-                              )}
-                            </span>
-                          </span>
-                          <span
-                            className={`text-[12.5px] font-mono tabular-nums shrink-0 sm:group-hover:hidden ${
-                              isTrackingThis
-                                ? 'text-blue-600 dark:text-blue-400 font-medium'
-                                : 'text-slate-400 dark:text-slate-400'
-                            }`}
-                          >
-                            {formatDecimalHours(totalSecs, 1)}
-                          </span>
-                        </div>
-
-                        <div className="mr-1 flex items-center gap-0.5 shrink-0">
+                {archivedClients.length > 0 && (
+                  <div>
+                    <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-slate-800 dark:text-cadence-text truncate">
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                        <span className="truncate">Archived Clients</span>
+                      </span>
+                      <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
+                        {archivedClients.length}
+                      </span>
+                    </div>
+                    <ul className="space-y-0.5">
+                      {archivedClients.map((client) => (
+                        <li key={client.id}>
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onInspectItem?.({ kind: 'project', id: project.id });
-                            }}
-                            aria-label={`Inspect project ${project.name}`}
-                            title={`Inspect ${project.name} details`}
-                            className="w-6 h-6 inline-flex sm:hidden sm:group-hover:inline-flex items-center justify-center rounded text-slate-400 dark:text-slate-400 hover:text-blue-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.06] transition-colors"
+                            onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
+                            className="w-full py-1.5 px-2 flex items-center justify-between gap-2 rounded-md text-left text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
                           >
-                            <Info className="w-3.5 h-3.5" />
+                            <span className="text-[13px] font-medium truncate">{client.name}</span>
+                            <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           </button>
-                        </div>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
 
-                {activeClientGroup.archivedProjects.length > 0 && (
-                  <div className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.08]">
-                    <button
-                      type="button"
-                      onClick={() => setClientArchivedFolderOpen((open) => !open)}
-                      aria-expanded={clientArchivedFolderOpen}
-                      className="w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border border-slate-200/70 dark:border-white/[0.08] bg-slate-100/60 dark:bg-white/[0.03] text-slate-700 dark:text-[#CBD5E1] hover:bg-slate-200/60 dark:hover:bg-white/[0.06] hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors text-left"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        {clientArchivedFolderOpen ? (
-                          <FolderOpen className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                        ) : (
-                          <Folder className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                        )}
-                        <span className="text-[14px] font-medium truncate">Archived</span>
+                {archivedProjects.length > 0 && (
+                  <div>
+                    <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-slate-800 dark:text-cadence-text truncate">
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                        <span className="truncate">Archived Projects</span>
                       </span>
-                      <span className="flex items-center gap-1 text-[12.5px] font-mono tabular-nums text-slate-500 dark:text-[#94A3B8] shrink-0">
-                        <span>{activeClientGroup.archivedProjects.length}</span>
-                        {clientArchivedFolderOpen ? (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        )}
+                      <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
+                        {archivedProjects.length}
                       </span>
-                    </button>
+                    </div>
 
-                    {clientArchivedFolderOpen && (
-                      <ul className="mt-1.5 space-y-0.5 pl-1">
-                        {activeClientGroup.archivedProjects.map((project) => {
-                          const isSelected = selectedProjectId === project.id;
-                          const totalSecs = projectSecondsMap.get(project.id) || 0;
+                    <ul className="space-y-0.5">
+                      {archivedProjects.map((project) => {
+                        const isSelected = selectedProjectId === project.id;
+                        const totalSecs = projectSecondsMap.get(project.id) || 0;
 
-                          return (
-                            <li key={project.id}>
-                              <div
-                                className={`group flex items-center gap-0.5 rounded-md transition-colors ${
-                                  isSelected
-                                    ? 'bg-slate-200/75 dark:bg-white/[0.08] text-slate-900 dark:text-slate-100'
-                                    : 'text-slate-400 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-700 dark:hover:text-slate-300'
-                                }`}
+                        return (
+                          <li key={project.id}>
+                            <div
+                              className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                                isSelected
+                                  ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-900 dark:text-cadence-text'
+                                  : 'text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectProject(project.id);
+                                  onInspectItem?.({ kind: 'project', id: project.id });
+                                  onCloseMobile();
+                                }}
+                                className="flex-1 min-w-0 py-1.5 flex items-center justify-between gap-2 pl-2 pr-2 text-left"
                               >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  {project.completed ? (
+                                    <CheckCircle2
+                                      className="w-3.5 h-3.5 text-emerald-500 dark:text-cadence-success shrink-0"
+                                      aria-label="Completed"
+                                    />
+                                  ) : (
+                                    <span
+                                      className="w-2 h-2 rounded-full shrink-0 opacity-50"
+                                      style={{ backgroundColor: project.color }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span className="min-w-0">
+                                    <span className="block text-[13px] font-medium truncate">
+                                      {project.name}
+                                    </span>
+                                    <span className="block text-[11.5px] text-slate-400 dark:text-cadence-muted truncate">
+                                      {project.client || 'Personal'} ·{' '}
+                                      {project.completed ? 'Completed' : 'Incomplete'}
+                                    </span>
+                                  </span>
+                                </span>
+                                <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                                  {formatDecimalHours(totalSecs, 1)}
+                                </span>
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : activeClientGroup === null ? (
+              /* DEFAULT VIEW: Compact Client Quick-Filter List */
+              <div>
+                <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80">
+                    Clients
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAddClient?.()}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add</span>
+                  </button>
+                </div>
+
+                {clientGroups.length === 0 ? (
+                  <p className="px-2 py-2 text-[12px] text-slate-400 dark:text-cadence-muted leading-[1.55]">
+                    No clients yet. Click + Add to organize projects.
+                  </p>
+                ) : (
+                  <ul className="space-y-0.5">
+                    {clientGroups.map((group) => {
+                      const hasSelectedProject =
+                        group.projects.some((p) => p.id === selectedProjectId) ||
+                        group.archivedProjects.some((p) => p.id === selectedProjectId);
+                      const hasActiveTimer = group.projects.some(
+                        (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
+                      );
+                      const hasStaleProject = group.projects.some((p) =>
+                        staleProjectMap.has(p.id)
+                      );
+                      const canManageClient = group.id !== '__unassigned__';
+                      const canReorderClients = canManageClient && managedClientIds.length > 1;
+                      const isDraggingThis = draggedClientId === group.id;
+                      const dropPos =
+                        clientDropTarget?.id === group.id ? clientDropTarget.position : null;
+
+                      return (
+                        <li
+                          key={group.id}
+                          draggable={canReorderClients}
+                          onDragStart={(e) => {
+                            if (!canReorderClients) return;
+                            setDraggedClientId(group.id);
+                            setClientDropTarget(null);
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', group.id);
+                          }}
+                          onDragOver={(e) => {
+                            if (
+                              !canReorderClients ||
+                              !draggedClientId ||
+                              draggedClientId === group.id
+                            ) {
+                              return;
+                            }
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = 'move';
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const position: 'before' | 'after' =
+                              e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                            setClientDropTarget((prev) =>
+                              prev?.id === group.id && prev.position === position
+                                ? prev
+                                : { id: group.id, position }
+                            );
+                          }}
+                          onDragLeave={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                              setClientDropTarget((prev) => (prev?.id === group.id ? null : prev));
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (!canReorderClients || !draggedClientId) return;
+                            e.preventDefault();
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const position: 'before' | 'after' =
+                              e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                            markDragFinished();
+                            void handleDropClient(group.id, position);
+                          }}
+                          onDragEnd={() => {
+                            setDraggedClientId(null);
+                            setClientDropTarget(null);
+                            markDragFinished();
+                          }}
+                          className={`relative rounded-md transition-opacity ${
+                            isDraggingThis ? 'opacity-40' : ''
+                          }`}
+                        >
+                          {dropPos === 'before' && (
+                            <div
+                              className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-cadence-cyan z-10"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {dropPos === 'after' && (
+                            <div
+                              className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-cadence-cyan z-10"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <div
+                            className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                              hasSelectedProject
+                                ? 'text-slate-900 dark:text-cadence-text bg-slate-100 dark:bg-cadence-card'
+                                : 'text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                            }`}
+                          >
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => {
+                                if (justDraggedRef.current) return;
+                                handleQuickFilterClient(group.id);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  handleQuickFilterClient(group.id);
+                                }
+                              }}
+                              title={
+                                canReorderClients
+                                  ? 'Click to filter & open projects · Drag to reorder'
+                                  : 'Click to filter & open projects'
+                              }
+                              className={`flex-1 min-w-0 h-8 flex items-center justify-between gap-1.5 pr-1 text-left ${
+                                canReorderClients
+                                  ? 'pl-1.5 cursor-grab active:cursor-grabbing'
+                                  : 'pl-2 cursor-pointer'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0">
+                                {canReorderClients && (
+                                  <GripVertical
+                                    className="w-3 h-3 text-slate-300 dark:text-cadence-border group-hover:text-slate-500 dark:group-hover:text-cadence-muted shrink-0 transition-colors"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    hasActiveTimer
+                                      ? 'bg-sky-500 dark:bg-cadence-cyan shadow-[0_0_6px_rgba(66,213,245,0.75)]'
+                                      : hasStaleProject
+                                        ? 'bg-amber-400 dark:bg-cadence-warning'
+                                        : hasSelectedProject
+                                          ? 'bg-slate-500 dark:bg-cadence-muted'
+                                          : 'bg-slate-300 dark:bg-cadence-border'
+                                  }`}
+                                  title={
+                                    hasStaleProject && !hasActiveTimer
+                                      ? 'Has an active project with 3+ days no activity'
+                                      : undefined
+                                  }
+                                  aria-hidden="true"
+                                />
+                                <span className="text-[13px] font-medium truncate">
+                                  {group.name}
+                                </span>
+                              </span>
+                              <span className="flex items-center gap-1 text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0 sm:group-hover:hidden">
+                                <span>{group.projects.length}</span>
+                                <ChevronRight className="w-3 h-3 opacity-60" />
+                              </span>
+                            </div>
+
+                            {canManageClient && (
+                              <div className="mr-1 flex items-center gap-0.5 shrink-0">
                                 <button
                                   type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onInspectItem?.({ kind: 'client', id: group.id });
+                                  }}
+                                  aria-label={`Inspect client ${group.name}`}
+                                  title={`Inspect ${group.name} details`}
+                                  className="w-6 h-6 inline-flex sm:hidden sm:group-hover:inline-flex items-center justify-center rounded text-slate-400 dark:text-cadence-muted hover:text-sky-600 dark:hover:text-cadence-cyan hover:bg-slate-200/60 dark:hover:bg-cadence-card transition-colors"
+                                >
+                                  <Info className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                {(archivedProjects.length > 0 || archivedClients.length > 0) && (
+                  <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-cadence-border/70">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewingArchived(true);
+                        setActiveClientId(null);
+                      }}
+                      className="group w-full h-8 flex items-center justify-between gap-2 px-2 rounded-md border border-slate-200/70 dark:border-cadence-border/80 bg-slate-50/80 dark:bg-cadence-card/50 text-slate-600 dark:text-cadence-muted hover:bg-slate-100 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors text-left"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Folder className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                        <span className="text-[12.5px] font-medium truncate">Archived</span>
+                      </span>
+                      <span className="flex items-center gap-1 text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                        <span>{archivedProjects.length + archivedClients.length}</span>
+                        <ChevronRight className="w-3 h-3 opacity-80 group-hover:translate-x-0.5 transition-all" />
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* ACTIVE CLIENT DRILL-DOWN VIEW: Client Projects */
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveClientId(null);
+                    onSelectProject('all');
+                  }}
+                  className="w-full mb-2 flex items-center gap-1.5 px-2 py-1 text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>All Clients</span>
+                </button>
+
+                <div className="px-2 mb-2 flex items-center justify-between gap-1">
+                  <button
+                    type="button"
+                    disabled={activeClientGroup.id === '__unassigned__'}
+                    onClick={() => {
+                      if (activeClientGroup.id !== '__unassigned__') {
+                        onInspectItem?.({ kind: 'client', id: activeClientGroup.id });
+                      }
+                    }}
+                    title={
+                      activeClientGroup.id !== '__unassigned__'
+                        ? `Click to inspect ${activeClientGroup.name} details`
+                        : undefined
+                    }
+                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-900 dark:text-cadence-text hover:text-sky-600 dark:hover:text-cadence-cyan truncate disabled:hover:text-slate-900 dark:disabled:hover:text-cadence-text transition-colors"
+                  >
+                    <span className="truncate">{activeClientGroup.name}</span>
+                    {activeClientGroup.id !== '__unassigned__' && (
+                      <Info className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted shrink-0" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAddProject?.(
+                        activeClientGroup.id === '__unassigned__' ? null : activeClientGroup.id
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Project</span>
+                  </button>
+                </div>
+
+                {activeClientGroup.projects.length === 0 &&
+                activeClientGroup.archivedProjects.length === 0 ? (
+                  <p className="px-2 py-2 text-[12px] text-slate-400 dark:text-cadence-muted leading-[1.55]">
+                    No projects under {activeClientGroup.name} yet. Click + Project above.
+                  </p>
+                ) : (
+                  <>
+                    {activeClientGroup.projects.length === 0 ? (
+                      <p className="px-2 py-1.5 text-[12px] text-slate-400 dark:text-cadence-muted">
+                        No active projects.
+                      </p>
+                    ) : (
+                      <ul className="space-y-0.5">
+                        {activeClientGroup.projects.map((project) => {
+                          const isSelected = selectedProjectId === project.id;
+                          const totalSecs = projectSecondsMap.get(project.id) || 0;
+                          const isTrackingThis =
+                            activeTimer?.projectId === project.id && !activeTimer.isPaused;
+                          const isCompleted = Boolean(project.completed);
+                          const deadlineMeta = getDeadlineMeta(project.deadline, isCompleted);
+                          const staleDays = staleProjectMap.get(project.id) || 0;
+                          const clientActiveProjectIds = activeClientGroup.projects.map(
+                            (p) => p.id
+                          );
+                          const canReorderProjects = clientActiveProjectIds.length > 1;
+                          const isDraggingThis = draggedProjectId === project.id;
+                          const dropPos =
+                            projectDropTarget?.id === project.id
+                              ? projectDropTarget.position
+                              : null;
+
+                          return (
+                            <li
+                              key={project.id}
+                              draggable={canReorderProjects}
+                              onDragStart={(e) => {
+                                if (!canReorderProjects) return;
+                                setDraggedProjectId(project.id);
+                                setProjectDropTarget(null);
+                                e.dataTransfer.effectAllowed = 'move';
+                                e.dataTransfer.setData('text/plain', project.id);
+                              }}
+                              onDragOver={(e) => {
+                                if (
+                                  !canReorderProjects ||
+                                  !draggedProjectId ||
+                                  draggedProjectId === project.id
+                                ) {
+                                  return;
+                                }
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = 'move';
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const position: 'before' | 'after' =
+                                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                setProjectDropTarget((prev) =>
+                                  prev?.id === project.id && prev.position === position
+                                    ? prev
+                                    : { id: project.id, position }
+                                );
+                              }}
+                              onDragLeave={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                  setProjectDropTarget((prev) =>
+                                    prev?.id === project.id ? null : prev
+                                  );
+                                }
+                              }}
+                              onDrop={(e) => {
+                                if (!canReorderProjects || !draggedProjectId) return;
+                                e.preventDefault();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const position: 'before' | 'after' =
+                                  e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                markDragFinished();
+                                void handleDropProject(
+                                  clientActiveProjectIds,
+                                  project.id,
+                                  position
+                                );
+                              }}
+                              onDragEnd={() => {
+                                setDraggedProjectId(null);
+                                setProjectDropTarget(null);
+                                markDragFinished();
+                              }}
+                              className={`relative rounded-md transition-opacity ${
+                                isDraggingThis ? 'opacity-40' : ''
+                              }`}
+                            >
+                              {dropPos === 'before' && (
+                                <div
+                                  className="pointer-events-none absolute -top-0.5 left-2 right-2 h-0.5 rounded-full bg-cadence-cyan z-10"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {dropPos === 'after' && (
+                                <div
+                                  className="pointer-events-none absolute -bottom-0.5 left-2 right-2 h-0.5 rounded-full bg-cadence-cyan z-10"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <div
+                                className={`group flex items-center gap-0.5 rounded-md border transition-colors ${
+                                  isSelected
+                                    ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                                    : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                                }`}
+                              >
+                                <div
+                                  role="button"
+                                  tabIndex={0}
                                   onClick={() => {
+                                    if (justDraggedRef.current) return;
                                     onSelectProject(project.id);
-                                    onInspectItem?.({ kind: 'project', id: project.id });
                                     onCloseMobile();
                                   }}
-                                  className="flex-1 min-w-0 h-8 flex items-center justify-between gap-2 pl-2.5 pr-2 text-left"
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      onSelectProject(project.id);
+                                      onCloseMobile();
+                                    }
+                                  }}
+                                  title={
+                                    canReorderProjects
+                                      ? 'Click to select · Drag to reorder'
+                                      : undefined
+                                  }
+                                  className={`flex-1 min-w-0 flex items-center justify-between gap-2 pr-1 text-left ${
+                                    canReorderProjects
+                                      ? 'pl-1.5 cursor-grab active:cursor-grabbing'
+                                      : 'pl-2 cursor-pointer'
+                                  } ${deadlineMeta || isCompleted ? 'py-1.5' : 'h-8'}`}
                                 >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    {project.completed ? (
+                                  <span className="flex items-center gap-1.5 min-w-0">
+                                    {canReorderProjects && (
+                                      <GripVertical
+                                        className="w-3 h-3 text-slate-300 dark:text-cadence-border group-hover:text-slate-500 dark:group-hover:text-cadence-muted shrink-0 transition-colors"
+                                        aria-hidden="true"
+                                      />
+                                    )}
+                                    {isCompleted ? (
                                       <CheckCircle2
-                                        className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0"
-                                        aria-label="Completed"
+                                        className="w-3.5 h-3.5 text-emerald-500 dark:text-cadence-success shrink-0"
+                                        aria-label="Completed project"
                                       />
                                     ) : (
                                       <span
-                                        className="w-2 h-2 rounded-full shrink-0 opacity-45"
+                                        className="w-2 h-2 rounded-full shrink-0"
                                         style={{ backgroundColor: project.color }}
                                         aria-hidden="true"
                                       />
                                     )}
-                                    <span className="text-[12.5px] font-medium truncate">
-                                      {project.name}
+                                    <span className="min-w-0">
+                                      <span className="flex items-center gap-1.5 min-w-0">
+                                        <span
+                                          className={`text-[13px] font-medium truncate ${
+                                            isCompleted
+                                              ? 'text-slate-400 dark:text-cadence-muted'
+                                              : ''
+                                          }`}
+                                        >
+                                          {project.name}
+                                        </span>
+                                        {staleDays > 0 && !isCompleted && (
+                                          <span
+                                            className="w-1.5 h-1.5 rounded-full bg-amber-400 dark:bg-cadence-warning shrink-0"
+                                            title={`No activity or reply for ${staleDays} days`}
+                                            aria-label={`No activity or reply for ${staleDays} days`}
+                                          />
+                                        )}
+                                      </span>
+                                      {isCompleted ? (
+                                        <span className="block text-[11px] text-emerald-600 dark:text-cadence-success truncate">
+                                          Completed
+                                        </span>
+                                      ) : (
+                                        deadlineMeta && (
+                                          <span
+                                            className={`block text-[11px] font-mono tabular-nums truncate ${
+                                              deadlineMeta.tone === 'overdue'
+                                                ? 'text-red-600 dark:text-red-400'
+                                                : deadlineMeta.tone === 'soon'
+                                                  ? 'text-amber-600 dark:text-cadence-warning'
+                                                  : 'text-slate-400 dark:text-cadence-muted'
+                                            }`}
+                                          >
+                                            {deadlineMeta.tone === 'overdue'
+                                              ? `${deadlineMeta.relativeLabel} · ${deadlineMeta.formattedDate}`
+                                              : `Due ${deadlineMeta.formattedDate}`}
+                                          </span>
+                                        )
+                                      )}
                                     </span>
                                   </span>
-                                  <span className="text-[12.5px] font-mono tabular-nums shrink-0 opacity-75">
+                                  <span
+                                    className={`text-[11.5px] font-mono tabular-nums shrink-0 sm:group-hover:hidden ${
+                                      isTrackingThis
+                                        ? 'text-sky-600 dark:text-cadence-cyan font-semibold'
+                                        : 'text-slate-400 dark:text-cadence-muted'
+                                    }`}
+                                  >
                                     {formatDecimalHours(totalSecs, 1)}
                                   </span>
-                                </button>
+                                </div>
+
+                                <div className="mr-1 flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onInspectItem?.({ kind: 'project', id: project.id });
+                                    }}
+                                    aria-label={`Inspect project ${project.name}`}
+                                    title={`Inspect ${project.name} details`}
+                                    className="w-6 h-6 inline-flex sm:hidden sm:group-hover:inline-flex items-center justify-center rounded text-slate-400 dark:text-cadence-muted hover:text-sky-600 dark:hover:text-cadence-cyan hover:bg-slate-200/60 dark:hover:bg-cadence-card transition-colors"
+                                  >
+                                    <Info className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             </li>
                           );
                         })}
                       </ul>
                     )}
-                  </div>
+
+                    {activeClientGroup.archivedProjects.length > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-cadence-border/70">
+                        <button
+                          type="button"
+                          onClick={() => setClientArchivedFolderOpen((open) => !open)}
+                          aria-expanded={clientArchivedFolderOpen}
+                          className="w-full h-8 flex items-center justify-between gap-2 px-2 rounded-md border border-slate-200/70 dark:border-cadence-border/80 bg-slate-50/80 dark:bg-cadence-card/50 text-slate-600 dark:text-cadence-muted hover:bg-slate-100 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors text-left"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {clientArchivedFolderOpen ? (
+                              <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                            ) : (
+                              <Folder className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                            )}
+                            <span className="text-[12.5px] font-medium truncate">Archived</span>
+                          </span>
+                          <span className="flex items-center gap-1 text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                            <span>{activeClientGroup.archivedProjects.length}</span>
+                            {clientArchivedFolderOpen ? (
+                              <ChevronDown className="w-3 h-3" />
+                            ) : (
+                              <ChevronRight className="w-3 h-3" />
+                            )}
+                          </span>
+                        </button>
+
+                        {clientArchivedFolderOpen && (
+                          <ul className="mt-1 space-y-0.5 pl-1">
+                            {activeClientGroup.archivedProjects.map((project) => {
+                              const isSelected = selectedProjectId === project.id;
+                              const totalSecs = projectSecondsMap.get(project.id) || 0;
+
+                              return (
+                                <li key={project.id}>
+                                  <div
+                                    className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                                      isSelected
+                                        ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-900 dark:text-cadence-text'
+                                        : 'text-slate-400 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-700 dark:hover:text-cadence-text'
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        onSelectProject(project.id);
+                                        onInspectItem?.({ kind: 'project', id: project.id });
+                                        onCloseMobile();
+                                      }}
+                                      className="flex-1 min-w-0 h-8 flex items-center justify-between gap-2 pl-2 pr-2 text-left"
+                                    >
+                                      <span className="flex items-center gap-2 min-w-0">
+                                        {project.completed ? (
+                                          <CheckCircle2
+                                            className="w-3.5 h-3.5 text-emerald-500 dark:text-cadence-success shrink-0"
+                                            aria-label="Completed"
+                                          />
+                                        ) : (
+                                          <span
+                                            className="w-2 h-2 rounded-full shrink-0 opacity-45"
+                                            style={{ backgroundColor: project.color }}
+                                            aria-hidden="true"
+                                          />
+                                        )}
+                                        <span className="text-[12px] font-medium truncate">
+                                          {project.name}
+                                        </span>
+                                      </span>
+                                      <span className="text-[11.5px] font-mono tabular-nums shrink-0 opacity-75">
+                                        {formatDecimalHours(totalSecs, 1)}
+                                      </span>
+                                    </button>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
-              </>
+              </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Bottom Section: Minimal Theme Toggle & Settings/Backup */}
-      <div className="p-3 border-t border-slate-200/80 dark:border-white/[0.06] space-y-0.5 shrink-0">
-        <PWAInstallButton onActionComplete={onCloseMobile} />
-
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 rounded-md transition-colors whitespace-nowrap"
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          {isDark ? (
-            <Sun className="w-4 h-4 text-slate-400 shrink-0" />
-          ) : (
-            <Moon className="w-4 h-4 text-slate-400 shrink-0" />
-          )}
-          <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={syncingJson}
-          onClick={() => void handleQuickSync()}
-          title={syncTooltip}
-          aria-label="Sync JSON backup"
-          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap"
-        >
-          <RefreshCw
-            className={`w-4 h-4 shrink-0 ${
-              syncingJson
-                ? 'animate-spin text-blue-500'
-                : syncFeedback?.type === 'ok'
-                  ? 'text-emerald-500'
-                  : syncFeedback?.type === 'err'
-                    ? 'text-red-500'
-                    : 'text-slate-400'
-            }`}
-          />
-          <span
-            className={`truncate ${
-              syncFeedback?.type === 'ok'
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : syncFeedback?.type === 'err'
-                  ? 'text-red-600 dark:text-red-400'
-                  : ''
-            }`}
-          >
-            {syncingJson ? 'Syncing...' : syncFeedback ? syncFeedback.text : 'Sync JSON'}
-          </span>
-        </button>
+      {/* Bottom-Pinned System Controls: Settings & Backup + Light/Dark Toggle */}
+      <div className="p-2.5 border-t border-slate-200/80 dark:border-cadence-border space-y-1 shrink-0">
+        {!isCollapsed && <PWAInstallButton onActionComplete={onCloseMobile} />}
 
         <button
           type="button"
@@ -1110,10 +1432,31 @@ export const Sidebar = memo(function Sidebar({
             onOpenSettings();
             onCloseMobile();
           }}
-          className="w-full h-8 flex items-center gap-2.5 px-2.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-200/40 dark:hover:bg-white/[0.04] hover:text-slate-900 dark:hover:text-slate-100 rounded-md transition-colors whitespace-nowrap"
+          title={isCollapsed ? 'Settings & Backup' : undefined}
+          aria-label="Settings and Backup"
+          className={`w-full h-8 flex items-center rounded-md text-[13px] font-medium text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors whitespace-nowrap ${
+            isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+          }`}
         >
-          <Settings className="w-4 h-4 text-slate-400 shrink-0" />
-          <span>Settings &amp; Backup</span>
+          <Settings className="w-4 h-4 shrink-0" />
+          {!isCollapsed && <span>Settings &amp; Backup</span>}
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          className={`w-full h-8 flex items-center rounded-md text-[13px] font-medium text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors whitespace-nowrap ${
+            isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+          }`}
+        >
+          {isDark ? (
+            <Sun className="w-4 h-4 shrink-0 text-cadence-warning" />
+          ) : (
+            <Moon className="w-4 h-4 shrink-0 text-slate-500" />
+          )}
+          {!isCollapsed && <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>}
         </button>
       </div>
     </div>
@@ -1122,17 +1465,17 @@ export const Sidebar = memo(function Sidebar({
   return (
     <>
       <aside className="hidden lg:block shrink-0 h-screen sticky top-0 no-print">
-        {content}
+        {renderSidebarContent(desktopCollapsed)}
       </aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
-            className="fixed inset-0 bg-slate-900/40 dark:bg-black/70 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-slate-900/40 dark:bg-black/75 backdrop-blur-[1px]"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 flex h-full">{content}</div>
+          <div className="relative z-10 flex h-full">{renderSidebarContent(false)}</div>
         </div>
       )}
     </>
