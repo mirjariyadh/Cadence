@@ -391,7 +391,13 @@ export function FocusWorkspaceView({
               return (
                 <div
                   key={sub.id}
-                  className="rounded-md border border-slate-200/85 dark:border-cadence-border/85 bg-slate-50/85 dark:bg-cadence-panel/90 px-2.5 py-2"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isEditingThis) return;
+                    onInspectItem?.({ kind: 'subTask', id: sub.id, taskId: task.id });
+                  }}
+                  title="Click to inspect, edit, archive, or delete sub-task"
+                  className="rounded-md border border-slate-200/85 dark:border-cadence-border/85 bg-slate-50/85 dark:bg-cadence-panel/90 hover:border-slate-300 dark:hover:border-cadence-cyan/40 px-2.5 py-2 cursor-pointer transition-colors"
                 >
                   <div className="flex items-start gap-2">
                     <CornerDownRight
@@ -400,7 +406,10 @@ export function FocusWorkspaceView({
                     />
                     <button
                       type="button"
-                      onClick={() => void toggleSubTaskCompleted(task.id, sub.id, !isSubDone)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void toggleSubTaskCompleted(task.id, sub.id, !isSubDone);
+                      }}
                       aria-label={
                         isSubDone
                           ? `Mark sub-task "${sub.title}" open`
@@ -423,6 +432,7 @@ export function FocusWorkspaceView({
                     <div className="flex-1 min-w-0">
                       {isEditingThis ? (
                         <form
+                          onClick={(e) => e.stopPropagation()}
                           onSubmit={(e) => {
                             e.preventDefault();
                             void handleCommitSubTaskRename();
@@ -463,25 +473,27 @@ export function FocusWorkspaceView({
                         </form>
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span
-                            onDoubleClick={() =>
-                              setEditingSubTask({
-                                taskId: task.id,
-                                subTaskId: sub.id,
-                                title: sub.title,
-                              })
-                            }
-                            title="Double-click to rename sub-task"
-                            className={`text-[13px] leading-snug break-words ${
-                              isSubDone
-                                ? 'text-slate-700 dark:text-cadence-text/90 font-medium'
-                                : 'text-slate-800 dark:text-cadence-text font-medium'
-                            }`}
-                          >
-                            {sub.title}
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`text-[13px] leading-snug break-words ${
+                                isSubDone
+                                  ? 'text-slate-700 dark:text-cadence-text/90 font-medium'
+                                  : 'text-slate-800 dark:text-cadence-text font-medium'
+                              }`}
+                            >
+                              {sub.title}
+                            </span>
+                            {sub.archived && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase tracking-wider border border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-cadence-warning shrink-0">
+                                Archived
+                              </span>
+                            )}
+                          </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div
+                            className="flex items-center gap-1.5 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <select
                               aria-label={`Status for sub-task "${sub.title}"`}
                               title="Change sub-task status"
@@ -525,13 +537,14 @@ export function FocusWorkspaceView({
 
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 setEditingSubTask({
                                   taskId: task.id,
                                   subTaskId: sub.id,
                                   title: sub.title,
-                                })
-                              }
+                                });
+                              }}
                               aria-label={`Rename sub-task "${sub.title}"`}
                               title="Rename sub-task"
                               className="p-1 rounded text-slate-400 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text hover:bg-slate-200/60 dark:hover:bg-cadence-card transition-colors"
@@ -540,7 +553,10 @@ export function FocusWorkspaceView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleDeleteSubTaskItem(task, sub)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteSubTaskItem(task, sub);
+                              }}
                               aria-label={`Delete sub-task "${sub.title}"`}
                               title="Delete sub-task"
                               className="p-1 rounded text-slate-400 dark:text-cadence-muted hover:text-red-500 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors"

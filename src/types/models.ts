@@ -74,6 +74,7 @@ export type InspectableEntity =
   | { kind: 'client'; id: string }
   | { kind: 'project'; id: string }
   | { kind: 'task'; id: string }
+  | { kind: 'subTask'; id: string; taskId: string }
   | { kind: 'timeEntry'; id: string }
   | { kind: 'financeEntry'; id: string };
 
@@ -160,9 +161,15 @@ export interface Project {
 export interface TaskSubItem {
   id: string;
   title: string;
+  notes?: string;
   status?: TaskStatus;
+  priority?: TaskPriority;
+  estimatedMinutes?: number;
+  billable?: boolean;
+  dueDate?: string; // YYYY-MM-DD or ''
   completed?: boolean;
   completedAt?: string;
+  archived?: boolean;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;

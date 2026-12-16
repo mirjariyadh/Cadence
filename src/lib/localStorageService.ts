@@ -609,14 +609,36 @@ export function normalizeWorkspaceData(
                 ? 'done'
                 : 'todo';
           const isCompleted = subStatus === 'done';
+          const subPriority: TaskPriority | undefined =
+            s.priority === 'low' || s.priority === 'medium' || s.priority === 'high'
+              ? s.priority
+              : undefined;
+          const subNotes =
+            typeof s.notes === 'string' && s.notes.trim()
+              ? cleanText(s.notes, FIELD_LIMITS.TASK_NOTES_MAX)
+              : undefined;
+          const subEstimatedMinutes =
+            typeof s.estimatedMinutes === 'number' && Number.isFinite(s.estimatedMinutes) && s.estimatedMinutes > 0
+              ? clampNumber(Math.round(s.estimatedMinutes), 0, FIELD_LIMITS.MAX_ESTIMATED_MINUTES)
+              : undefined;
+          const subDueDate =
+            typeof s.dueDate === 'string' && s.dueDate.trim()
+              ? cleanOptionalDateKey(s.dueDate)
+              : undefined;
           return {
             id: s.id.trim().slice(0, 120),
             title: cleanText(s.title, FIELD_LIMITS.TASK_TITLE_MAX),
+            ...(subNotes ? { notes: subNotes } : {}),
             status: subStatus,
+            ...(subPriority ? { priority: subPriority } : {}),
+            ...(subEstimatedMinutes !== undefined ? { estimatedMinutes: subEstimatedMinutes } : {}),
+            ...(typeof s.billable === 'boolean' ? { billable: s.billable } : {}),
+            ...(subDueDate ? { dueDate: subDueDate } : {}),
             ...(isCompleted ? { completed: true } : {}),
             ...(isCompleted && typeof s.completedAt === 'string' && s.completedAt.trim()
               ? { completedAt: s.completedAt.trim().slice(0, 64) }
               : {}),
+            ...(s.archived ? { archived: true } : {}),
             beforeImagePath: subBeforePath,
             beforeCaption: subBeforePath ? subBeforeCaption : undefined,
             beforeCapturedAt: subBeforePath ? subBeforeAt : undefined,

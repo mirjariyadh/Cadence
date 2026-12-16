@@ -206,6 +206,20 @@ interface WorkspaceContextValue {
     }
   ) => Promise<void>;
   addSubTask: (taskId: string, title: string) => Promise<string>;
+  updateSubTask: (
+    taskId: string,
+    subTaskId: string,
+    updates: {
+      title?: string;
+      notes?: string;
+      status?: TaskStatus;
+      priority?: TaskPriority;
+      estimatedMinutes?: number;
+      billable?: boolean;
+      dueDate?: string;
+      archived?: boolean;
+    }
+  ) => Promise<void>;
   updateSubTaskTitle: (taskId: string, subTaskId: string, title: string) => Promise<void>;
   setSubTaskStatus: (taskId: string, subTaskId: string, status: TaskStatus) => Promise<void>;
   toggleSubTaskCompleted: (taskId: string, subTaskId: string, completed: boolean) => Promise<void>;
@@ -2543,6 +2557,82 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return subId;
   }, []);
 
+  const updateSubTask = useCallback(
+    async (
+      taskId: string,
+      subTaskId: string,
+      updates: {
+        title?: string;
+        notes?: string;
+        status?: TaskStatus;
+        priority?: TaskPriority;
+        estimatedMinutes?: number;
+        billable?: boolean;
+        dueDate?: string;
+        archived?: boolean;
+      }
+    ) => {
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId || !t.subTasks?.length) return t;
+          return {
+            ...t,
+            subTasks: t.subTasks.map((s) => {
+              if (s.id !== subTaskId) return s;
+              const next: TaskSubItem = { ...s, updatedAt: nowIso };
+              if (typeof updates.title === 'string') {
+                const cleaned = cleanText(updates.title, FIELD_LIMITS.TASK_TITLE_MAX);
+                if (cleaned) next.title = cleaned;
+              }
+              if ('notes' in updates) {
+                const cleanedNotes = updates.notes
+                  ? cleanText(updates.notes, FIELD_LIMITS.TASK_NOTES_MAX)
+                  : '';
+                next.notes = cleanedNotes || undefined;
+              }
+              if (updates.status) {
+                const isDone = updates.status === 'done';
+                next.status = updates.status;
+                next.completed = isDone;
+                if (isDone) {
+                  next.completedAt = s.completedAt || nowIso;
+                } else {
+                  next.completedAt = undefined;
+                }
+              }
+              if (updates.priority) {
+                next.priority = updates.priority;
+              }
+              if (typeof updates.estimatedMinutes === 'number' && Number.isFinite(updates.estimatedMinutes)) {
+                const mins = clampNumber(
+                  Math.round(updates.estimatedMinutes),
+                  0,
+                  FIELD_LIMITS.MAX_ESTIMATED_MINUTES
+                );
+                next.estimatedMinutes = mins > 0 ? mins : undefined;
+              }
+              if (typeof updates.billable === 'boolean') {
+                next.billable = updates.billable;
+              }
+              if ('dueDate' in updates) {
+                const cleanedDue = cleanOptionalDateKey(updates.dueDate || '');
+                next.dueDate = cleanedDue || undefined;
+              }
+              if (typeof updates.archived === 'boolean') {
+                next.archived = updates.archived ? true : undefined;
+              }
+              return next;
+            }),
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    []
+  );
+
   const updateSubTaskTitle = useCallback(
     async (taskId: string, subTaskId: string, title: string) => {
       const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
@@ -4196,6 +4286,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskDueDate,
       updateTaskCapture,
       addSubTask,
+      updateSubTask,
       updateSubTaskTitle,
       setSubTaskStatus,
       toggleSubTaskCompleted,
@@ -4268,6 +4359,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskDueDate,
       updateTaskCapture,
       addSubTask,
+      updateSubTask,
       updateSubTaskTitle,
       setSubTaskStatus,
       toggleSubTaskCompleted,

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { formatMatchKeywords, parseMatchKeywords } from '../lib/autoTrackerUtils';
+import { deleteTaskCaptureFile } from '../lib/captureService';
 import {
   ALL_BDT_BANKS,
   ALL_BDT_CATEGORIES,
@@ -86,6 +87,7 @@ function toLocalTimeInput(iso?: string): string {
 
 export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsModalProps) {
   const {
+    settings,
     clients,
     projects,
     tasks,
@@ -100,6 +102,8 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
     updateTask,
     toggleTaskArchived,
     deleteTask,
+    updateSubTask,
+    deleteSubTask,
     createManualEntry,
     updateEntry,
     toggleEntryArchived,
@@ -151,6 +155,17 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   const resolvedTask = useMemo(
     () => (item?.kind === 'task' ? tasks.find((t) => t.id === item.id) || null : null),
     [item, tasks]
+  );
+  const resolvedSubTaskParent = useMemo(
+    () => (item?.kind === 'subTask' ? tasks.find((t) => t.id === item.taskId) || null : null),
+    [item, tasks]
+  );
+  const resolvedSubTask = useMemo(
+    () =>
+      item?.kind === 'subTask' && resolvedSubTaskParent
+        ? (resolvedSubTaskParent.subTasks ?? []).find((s) => s.id === item.id) || null
+        : null,
+    [item, resolvedSubTaskParent]
   );
   const resolvedEntry = useMemo(
     () => (item?.kind === 'timeEntry' ? timeEntries.find((e) => e.id === item.id) || null : null),
@@ -278,6 +293,27 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       setTaskLogNote('');
       setTaskLogFeedback('');
       setEditingTaskEntryId(null);
+    } else if (resolvedSubTask && resolvedSubTaskParent) {
+      setTaskTitle(resolvedSubTask.title);
+      setTaskProjectId(resolvedSubTaskParent.projectId);
+      setTaskNotes(resolvedSubTask.notes || '');
+      setTaskStatus(resolvedSubTask.status ?? (resolvedSubTask.completed ? 'done' : 'todo'));
+      setTaskPriority(resolvedSubTask.priority ?? resolvedSubTaskParent.priority);
+      setTaskEstMin(String(resolvedSubTask.estimatedMinutes ?? 0));
+      setTaskBillable(
+        resolvedSubTask.billable !== undefined
+          ? resolvedSubTask.billable
+          : resolvedSubTaskParent.billable !== false
+      );
+      setTaskDueDate(resolvedSubTask.dueDate || '');
+      setTaskLogHours('');
+      setTaskLogMinutes('');
+      setTaskLogDateKey(toDateKey(new Date()));
+      setTaskLogStartClock(toLocalTimeInput(new Date().toISOString()));
+      setTaskLogWorkType('deep_work');
+      setTaskLogNote('');
+      setTaskLogFeedback('');
+      setEditingTaskEntryId(null);
     } else if (resolvedEntry) {
       setEntryProjectId(resolvedEntry.projectId);
       setEntryTaskId(resolvedEntry.taskId || '');
@@ -305,7 +341,12 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   if (!item) return null;
 
   const exists = Boolean(
-    resolvedClient || resolvedProject || resolvedTask || resolvedEntry || resolvedTx
+    resolvedClient ||
+      resolvedProject ||
+      resolvedTask ||
+      (resolvedSubTask && resolvedSubTaskParent) ||
+      resolvedEntry ||
+      resolvedTx
   );
 
   if (!exists) {
@@ -316,6 +357,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
     resolvedClient?.archived ||
       resolvedProject?.status === 'archived' ||
       resolvedTask?.archived ||
+      resolvedSubTask?.archived ||
       resolvedEntry?.archived ||
       resolvedTx?.archived
   );
@@ -328,6 +370,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
     client: { label: 'Client Details', icon: User },
     project: { label: 'Project Details', icon: FolderKanban },
     task: { label: 'To-Do Details', icon: Layers },
+    subTask: { label: 'Sub-To-Do Details', icon: Layers },
     timeEntry: { label: 'Time Log Details', icon: Clock },
     financeEntry: { label: 'Finance Entry Details', icon: Receipt },
   }[item.kind];
@@ -440,6 +483,60 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
           setTaskLogMinutes('');
           setTaskLogNote('');
         }
+      } else if (resolvedSubTask && resolvedSubTaskParent) {
+        if (!taskTitle.trim()) {
+          setErrorMsg('Sub-task title is required.');
+          setSaving(false);
+          return;
+        }
+        const pendingHours = Math.max(0, Math.floor(Number(taskLogHours) || 0));
+        const pendingMinutes = Math.max(0, Math.floor(Number(taskLogMinutes) || 0));
+        const pendingLogSeconds = pendingHours * 3600 + pendingMinutes * 60;
+        if (pendingLogSeconds > FIELD_LIMITS.MAX_DURATION_SECONDS) {
+          setErrorMsg('Manual log duration cannot exceed 24 hours per entry.');
+          setSaving(false);
+          return;
+        }
+        await updateSubTask(resolvedSubTaskParent.id, resolvedSubTask.id, {
+          title: taskTitle.trim(),
+          notes: taskNotes,
+          status: taskStatus,
+          priority: taskPriority,
+          estimatedMinutes: Math.max(0, Math.round(Number(taskEstMin) || 0)),
+          billable: taskBillable,
+          dueDate: taskDueDate,
+        });
+        if (pendingLogSeconds >= 60) {
+          const safeDateKey = taskLogDateKey || toDateKey(new Date());
+          const [y, m, d] = safeDateKey.split('-').map(Number);
+          const [hh, mm] = (taskLogStartClock || '09:00').split(':').map(Number);
+          const startDt = new Date(
+            y,
+            (m || 1) - 1,
+            d || 1,
+            Number.isFinite(hh) ? hh : 9,
+            Number.isFinite(mm) ? mm : 0,
+            0,
+            0
+          );
+          const safeStart = Number.isNaN(startDt.getTime()) ? new Date() : startDt;
+          const safeEnd = new Date(safeStart.getTime() + pendingLogSeconds * 1000);
+          await createManualEntry({
+            projectId: resolvedSubTaskParent.projectId,
+            taskId: resolvedSubTaskParent.id,
+            description:
+              taskLogNote.trim() || `${resolvedSubTaskParent.title} › ${taskTitle.trim()}`,
+            workType: taskLogWorkType,
+            billable: taskBillable,
+            dateKey: safeDateKey,
+            startTime: safeStart.toISOString(),
+            endTime: safeEnd.toISOString(),
+            durationSeconds: pendingLogSeconds,
+          });
+          setTaskLogHours('');
+          setTaskLogMinutes('');
+          setTaskLogNote('');
+        }
       } else if (resolvedEntry) {
         const mins = Math.max(1, Math.round(Number(entryDurationMin) || 0));
         const durationSeconds = mins * 60;
@@ -496,6 +593,10 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
         );
       } else if (resolvedTask) {
         await toggleTaskArchived(resolvedTask.id, !resolvedTask.archived);
+      } else if (resolvedSubTask && resolvedSubTaskParent) {
+        await updateSubTask(resolvedSubTaskParent.id, resolvedSubTask.id, {
+          archived: !resolvedSubTask.archived,
+        });
       } else if (resolvedEntry) {
         await toggleEntryArchived(resolvedEntry.id, !resolvedEntry.archived);
       } else if (resolvedTx) {
@@ -526,6 +627,15 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
         await deleteProject(resolvedProject.id);
       } else if (resolvedTask) {
         await deleteTask(resolvedTask.id);
+      } else if (resolvedSubTask && resolvedSubTaskParent) {
+        const backupDir = settings?.jsonBackupPath || '';
+        await deleteSubTask(resolvedSubTaskParent.id, resolvedSubTask.id);
+        if (resolvedSubTask.beforeImagePath) {
+          void deleteTaskCaptureFile(resolvedSubTask.beforeImagePath, backupDir);
+        }
+        if (resolvedSubTask.afterImagePath) {
+          void deleteTaskCaptureFile(resolvedSubTask.afterImagePath, backupDir);
+        }
       } else if (resolvedEntry) {
         await deleteEntry(resolvedEntry.id);
       } else if (resolvedTx) {
@@ -564,16 +674,17 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
       ).length
     : 0;
 
-  const taskProject = resolvedTask
-    ? projects.find((p) => p.id === resolvedTask.projectId) || null
+  const activeTaskForMeta = resolvedTask ?? resolvedSubTaskParent;
+  const taskProject = activeTaskForMeta
+    ? projects.find((p) => p.id === activeTaskForMeta.projectId) || null
     : null;
-  const taskEntries = resolvedTask
-    ? timeEntries.filter((e) => !e.archived && e.taskId === resolvedTask.id)
+  const taskEntries = activeTaskForMeta
+    ? timeEntries.filter((e) => !e.archived && e.taskId === activeTaskForMeta.id)
     : [];
   const taskLoggedSeconds = taskEntries.reduce((sum, e) => sum + e.durationSeconds, 0);
 
   const handleAddTaskManualLog = async () => {
-    if (!resolvedTask) return;
+    if (!activeTaskForMeta) return;
     setErrorMsg('');
     setTaskLogFeedback('');
     const hrs = Math.max(0, Math.floor(Number(taskLogHours) || 0));
@@ -605,10 +716,13 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
 
     setAddingTaskLog(true);
     try {
+      const defaultDesc = resolvedSubTask
+        ? `${activeTaskForMeta.title} › ${taskTitle.trim() || resolvedSubTask.title}`
+        : taskTitle.trim() || activeTaskForMeta.title;
       await createManualEntry({
-        projectId: taskProjectId || resolvedTask.projectId,
-        taskId: resolvedTask.id,
-        description: taskLogNote.trim() || taskTitle.trim() || resolvedTask.title,
+        projectId: taskProjectId || activeTaskForMeta.projectId,
+        taskId: activeTaskForMeta.id,
+        description: taskLogNote.trim() || defaultDesc,
         workType: taskLogWorkType,
         billable: taskBillable,
         dateKey: safeDateKey,
@@ -645,7 +759,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
   };
 
   const handleSaveTaskEntryEdit = async () => {
-    if (!resolvedTask || !editingTaskEntryId) return;
+    if (!activeTaskForMeta || !editingTaskEntryId) return;
     const target = taskEntries.find((e) => e.id === editingTaskEntryId);
     if (!target) {
       setEditingTaskEntryId(null);
@@ -683,8 +797,8 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
     try {
       await updateEntry(target.id, {
         projectId: taskProjectId || target.projectId,
-        taskId: resolvedTask.id,
-        description: editTaskEntryNote.trim() || taskTitle.trim() || resolvedTask.title,
+        taskId: activeTaskForMeta.id,
+        description: editTaskEntryNote.trim() || taskTitle.trim() || activeTaskForMeta.title,
         workType: editTaskEntryWorkType,
         billable: target.billable,
         dateKey: safeDateKey,
@@ -1263,73 +1377,109 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
             </div>
           )}
 
-          {/* ================= TASK ================= */}
-          {resolvedTask && !isEditing && (
-            <div className="space-y-4">
-              <div>
-                <div className="text-[12.5px] text-slate-400">
-                  {taskProject ? `${taskProject.client} · ${taskProject.name}` : 'Unassigned Project'}
-                </div>
-                <div className="mt-1 text-[19px] font-semibold text-slate-100 break-words">
-                  {resolvedTask.title}
-                </div>
-              </div>
+          {/* ================= TASK & SUB-TASK ================= */}
+          {(resolvedTask || (resolvedSubTask && resolvedSubTaskParent)) && !isEditing && (() => {
+            const isSub = Boolean(resolvedSubTask && resolvedSubTaskParent);
+            const displayTitle = isSub ? resolvedSubTask!.title : resolvedTask!.title;
+            const displayStatus: TaskStatus = isSub
+              ? (resolvedSubTask!.status ?? (resolvedSubTask!.completed ? 'done' : 'todo'))
+              : resolvedTask!.status;
+            const displayPriority: TaskPriority = isSub
+              ? (resolvedSubTask!.priority ?? resolvedSubTaskParent!.priority)
+              : resolvedTask!.priority;
+            const displayEstMin = isSub
+              ? (resolvedSubTask!.estimatedMinutes ?? 0)
+              : resolvedTask!.estimatedMinutes;
+            const displayBillable = isSub
+              ? (resolvedSubTask!.billable !== undefined
+                  ? resolvedSubTask!.billable
+                  : resolvedSubTaskParent!.billable !== false)
+              : resolvedTask!.billable !== false;
+            const displayDueDate = isSub ? resolvedSubTask!.dueDate : resolvedTask!.dueDate;
+            const displayNotes = isSub ? resolvedSubTask!.notes : resolvedTask!.notes;
+            const displayCreatedAt = isSub ? resolvedSubTask!.createdAt : resolvedTask!.createdAt;
+            const displayCompletedAt = isSub
+              ? resolvedSubTask!.completedAt
+              : resolvedTask!.completedAt;
+            const displayUpdatedAt = isSub ? resolvedSubTask!.updatedAt : resolvedTask!.updatedAt;
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
-                  <div className="text-[12.5px] text-slate-400">Status</div>
-                  <div className="mt-1 text-[14px] font-medium text-slate-100 capitalize">
-                    {resolvedTask.status.replace('_', ' ')}
+            return (
+              <div className="space-y-4">
+                <div>
+                  <div className="text-[12.5px] text-slate-400">
+                    {taskProject ? `${taskProject.client} · ${taskProject.name}` : 'Unassigned Project'}
+                    {isSub && resolvedSubTaskParent ? ` › ${resolvedSubTaskParent.title}` : ''}
+                  </div>
+                  <div className="mt-1 text-[19px] font-semibold text-slate-100 break-words">
+                    {displayTitle}
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
-                  <div className="text-[12.5px] text-slate-400">Priority</div>
-                  <div className="mt-1 text-[14px] font-medium text-slate-100 capitalize">
-                    {resolvedTask.priority}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                    <div className="text-[12.5px] text-slate-400">Status</div>
+                    <div className="mt-1 text-[14px] font-medium text-slate-100 capitalize">
+                      {displayStatus.replace('_', ' ')}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                    <div className="text-[12.5px] text-slate-400">Priority</div>
+                    <div className="mt-1 text-[14px] font-medium text-slate-100 capitalize">
+                      {displayPriority}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                    <div className="text-[12.5px] text-slate-400">Logged / Est.</div>
+                    <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                      {formatHoursMinutes(taskLoggedSeconds)}
+                      {displayEstMin > 0 ? ` / ${formatHoursMinutes(displayEstMin * 60)}` : ''}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
+                    <div className="text-[12.5px] text-slate-400">Billing & Due</div>
+                    <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
+                      {displayBillable ? 'Billable' : 'Non-billable'}
+                      {displayDueDate ? ` · ${formatShortDate(displayDueDate)}` : ''}
+                    </div>
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
-                  <div className="text-[12.5px] text-slate-400">Logged / Est.</div>
-                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
-                    {formatHoursMinutes(taskLoggedSeconds)}
-                    {resolvedTask.estimatedMinutes > 0
-                      ? ` / ${formatHoursMinutes(resolvedTask.estimatedMinutes * 60)}`
-                      : ''}
-                  </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
+                  <div className="text-[12.5px] text-slate-400">Notes</div>
+                  <p className="mt-1.5 text-[14px] text-slate-200 leading-[1.55] whitespace-pre-wrap">
+                    {displayNotes?.trim() ||
+                      (isSub
+                        ? 'No notes added for this sub-to-do.'
+                        : 'No notes added for this to-do.')}
+                  </p>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5">
-                  <div className="text-[12.5px] text-slate-400">Billing & Due</div>
-                  <div className="mt-1 text-[14px] font-medium text-slate-100 tabular-nums">
-                    {resolvedTask.billable !== false ? 'Billable' : 'Non-billable'}
-                    {resolvedTask.dueDate ? ` · ${formatShortDate(resolvedTask.dueDate)}` : ''}
-                  </div>
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">
+                  {isSub && resolvedSubTaskParent && resolvedSubTask ? (
+                    <TaskCaptureControls
+                      task={resolvedSubTaskParent}
+                      subTask={resolvedSubTask}
+                      variant="modal"
+                    />
+                  ) : (
+                    <TaskCaptureControls task={resolvedTask!} variant="modal" />
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
+                  <div>Created: {formatTimestamp(displayCreatedAt)}</div>
+                  <div>Completed: {formatTimestamp(displayCompletedAt)}</div>
+                  <div>Updated: {formatTimestamp(displayUpdatedAt)}</div>
                 </div>
               </div>
+            );
+          })()}
 
-              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-4">
-                <div className="text-[12.5px] text-slate-400">Notes</div>
-                <p className="mt-1.5 text-[14px] text-slate-200 leading-[1.55] whitespace-pre-wrap">
-                  {resolvedTask.notes?.trim() || 'No notes added for this to-do.'}
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-4">
-                <TaskCaptureControls task={resolvedTask} variant="modal" />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-800 text-[12.5px] text-slate-400">
-                <div>Created: {formatTimestamp(resolvedTask.createdAt)}</div>
-                <div>Completed: {formatTimestamp(resolvedTask.completedAt)}</div>
-                <div>Updated: {formatTimestamp(resolvedTask.updatedAt)}</div>
-              </div>
-            </div>
-          )}
-
-          {resolvedTask && isEditing && (
+          {(resolvedTask || (resolvedSubTask && resolvedSubTaskParent)) && isEditing && (
             <div className="space-y-4">
               <div>
                 <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
-                  Task Title
+                  {resolvedSubTask ? 'Sub-To-Do Title' : 'Task Title'}
                 </label>
                 <input
                   type="text"
@@ -1341,22 +1491,33 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
-                    Project
-                  </label>
-                  <select
-                    value={taskProjectId}
-                    onChange={(e) => setTaskProjectId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
-                  >
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.client} · {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {resolvedSubTask && resolvedSubTaskParent ? (
+                  <div>
+                    <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                      Parent To-Do
+                    </label>
+                    <div className="w-full rounded-lg border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-[14px] text-slate-400 truncate">
+                      {resolvedSubTaskParent.title}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
+                      Project
+                    </label>
+                    <select
+                      value={taskProjectId}
+                      onChange={(e) => setTaskProjectId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 focus:border-blue-500 focus:outline-none"
+                    >
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.client} · {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="block text-[14px] font-medium text-slate-200 mb-1.5">
                     Status
