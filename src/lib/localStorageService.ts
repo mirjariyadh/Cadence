@@ -599,11 +599,22 @@ export function normalizeWorkspaceData(
             typeof s.afterCapturedAt === 'string' && s.afterCapturedAt.trim()
               ? s.afterCapturedAt.trim().slice(0, 64)
               : undefined;
+          const subStatus: TaskStatus =
+            s.status === 'todo' ||
+            s.status === 'in_progress' ||
+            s.status === 'review' ||
+            s.status === 'done'
+              ? s.status
+              : s.completed
+                ? 'done'
+                : 'todo';
+          const isCompleted = subStatus === 'done';
           return {
             id: s.id.trim().slice(0, 120),
             title: cleanText(s.title, FIELD_LIMITS.TASK_TITLE_MAX),
-            ...(s.completed ? { completed: true } : {}),
-            ...(typeof s.completedAt === 'string' && s.completedAt.trim()
+            status: subStatus,
+            ...(isCompleted ? { completed: true } : {}),
+            ...(isCompleted && typeof s.completedAt === 'string' && s.completedAt.trim()
               ? { completedAt: s.completedAt.trim().slice(0, 64) }
               : {}),
             beforeImagePath: subBeforePath,

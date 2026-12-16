@@ -207,6 +207,7 @@ interface WorkspaceContextValue {
   ) => Promise<void>;
   addSubTask: (taskId: string, title: string) => Promise<string>;
   updateSubTaskTitle: (taskId: string, subTaskId: string, title: string) => Promise<void>;
+  setSubTaskStatus: (taskId: string, subTaskId: string, status: TaskStatus) => Promise<void>;
   toggleSubTaskCompleted: (taskId: string, subTaskId: string, completed: boolean) => Promise<void>;
   deleteSubTask: (taskId: string, subTaskId: string) => Promise<void>;
   updateSubTaskCapture: (
@@ -2522,6 +2523,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const newSub: TaskSubItem = {
       id: subId,
       title: cleaned,
+      status: 'todo',
       completed: false,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -2563,9 +2565,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const toggleSubTaskCompleted = useCallback(
-    async (taskId: string, subTaskId: string, completed: boolean) => {
+  const setSubTaskStatus = useCallback(
+    async (taskId: string, subTaskId: string, status: TaskStatus) => {
       const nowIso = new Date().toISOString();
+      const completed = status === 'done';
       setStore((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) => {
@@ -2576,6 +2579,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               s.id === subTaskId
                 ? {
                     ...s,
+                    status,
                     completed,
                     completedAt: completed ? nowIso : undefined,
                     updatedAt: nowIso,
@@ -2588,6 +2592,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }));
     },
     []
+  );
+
+  const toggleSubTaskCompleted = useCallback(
+    async (taskId: string, subTaskId: string, completed: boolean) => {
+      await setSubTaskStatus(taskId, subTaskId, completed ? 'done' : 'todo');
+    },
+    [setSubTaskStatus]
   );
 
   const deleteSubTask = useCallback(async (taskId: string, subTaskId: string) => {
@@ -4186,6 +4197,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskCapture,
       addSubTask,
       updateSubTaskTitle,
+      setSubTaskStatus,
       toggleSubTaskCompleted,
       deleteSubTask,
       updateSubTaskCapture,
@@ -4257,6 +4269,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskCapture,
       addSubTask,
       updateSubTaskTitle,
+      setSubTaskStatus,
       toggleSubTaskCompleted,
       deleteSubTask,
       updateSubTaskCapture,

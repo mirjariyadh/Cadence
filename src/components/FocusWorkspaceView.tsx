@@ -196,6 +196,7 @@ export function FocusWorkspaceView({
     reorderTasks,
     addSubTask,
     updateSubTaskTitle,
+    setSubTaskStatus,
     toggleSubTaskCompleted,
     deleteSubTask,
     loadSampleWorkspace,
@@ -308,7 +309,7 @@ export function FocusWorkspaceView({
   const renderSubTaskTriggerButton = (task: Task) => {
     const subList = task.subTasks ?? [];
     const totalCount = subList.length;
-    const doneCount = subList.filter((s) => s.completed).length;
+    const doneCount = subList.filter((s) => s.status === 'done' || s.completed).length;
     const shotCount = subList.reduce(
       (sum, s) => sum + (s.beforeImagePath ? 1 : 0) + (s.afterImagePath ? 1 : 0),
       0
@@ -380,6 +381,12 @@ export function FocusWorkspaceView({
             {subList.map((sub) => {
               const isEditingThis =
                 editingSubTask?.taskId === task.id && editingSubTask?.subTaskId === sub.id;
+              const subStatus: TaskStatus = sub.status ?? (sub.completed ? 'done' : 'todo');
+              const isSubDone = subStatus === 'done';
+              const subStatusSelectClass =
+                subStatus === 'done'
+                  ? 'bg-emerald-500/10 dark:bg-cadence-success/12 text-emerald-700 dark:text-cadence-success border-emerald-500/35 dark:border-cadence-success/40 hover:border-emerald-500/55 dark:hover:border-cadence-success/60'
+                  : GROUP_STYLE_MAP[subStatus].selectClass;
 
               return (
                 <div
@@ -393,20 +400,20 @@ export function FocusWorkspaceView({
                     />
                     <button
                       type="button"
-                      onClick={() => void toggleSubTaskCompleted(task.id, sub.id, !sub.completed)}
+                      onClick={() => void toggleSubTaskCompleted(task.id, sub.id, !isSubDone)}
                       aria-label={
-                        sub.completed
+                        isSubDone
                           ? `Mark sub-task "${sub.title}" open`
                           : `Mark sub-task "${sub.title}" complete`
                       }
-                      title={sub.completed ? 'Mark open' : 'Mark complete'}
+                      title={isSubDone ? 'Mark open' : 'Mark complete'}
                       className={`mt-0.5 transition-colors shrink-0 ${
-                        sub.completed
+                        isSubDone
                           ? 'text-emerald-600 dark:text-cadence-success hover:text-slate-500 dark:hover:text-cadence-muted'
                           : 'text-slate-300 dark:text-cadence-muted/70 hover:text-emerald-600 dark:hover:text-cadence-success'
                       }`}
                     >
-                      {sub.completed ? (
+                      {isSubDone ? (
                         <CheckCircle2 className="w-4 h-4" />
                       ) : (
                         <Circle className="w-4 h-4" />
@@ -455,7 +462,7 @@ export function FocusWorkspaceView({
                           </button>
                         </form>
                       ) : (
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span
                             onDoubleClick={() =>
                               setEditingSubTask({
@@ -466,7 +473,7 @@ export function FocusWorkspaceView({
                             }
                             title="Double-click to rename sub-task"
                             className={`text-[13px] leading-snug break-words ${
-                              sub.completed
+                              isSubDone
                                 ? 'text-slate-700 dark:text-cadence-text/90 font-medium'
                                 : 'text-slate-800 dark:text-cadence-text font-medium'
                             }`}
@@ -474,7 +481,48 @@ export function FocusWorkspaceView({
                             {sub.title}
                           </span>
 
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <select
+                              aria-label={`Status for sub-task "${sub.title}"`}
+                              title="Change sub-task status"
+                              value={subStatus}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                void setSubTaskStatus(
+                                  task.id,
+                                  sub.id,
+                                  e.target.value as TaskStatus
+                                );
+                              }}
+                              className={`h-6 px-1.5 text-[11px] font-medium rounded border transition-colors focus:outline-none cursor-pointer shrink-0 ${subStatusSelectClass}`}
+                            >
+                              <option
+                                value="todo"
+                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                              >
+                                To Do
+                              </option>
+                              <option
+                                value="in_progress"
+                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                              >
+                                In Progress
+                              </option>
+                              <option
+                                value="review"
+                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                              >
+                                In Review
+                              </option>
+                              <option
+                                value="done"
+                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                              >
+                                Done
+                              </option>
+                            </select>
+
                             <button
                               type="button"
                               onClick={() =>

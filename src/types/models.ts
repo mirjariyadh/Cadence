@@ -160,6 +160,7 @@ export interface Project {
 export interface TaskSubItem {
   id: string;
   title: string;
+  status?: TaskStatus;
   completed?: boolean;
   completedAt?: string;
   beforeImagePath?: string;

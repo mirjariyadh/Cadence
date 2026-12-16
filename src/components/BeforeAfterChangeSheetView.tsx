@@ -438,7 +438,7 @@ export function BeforeAfterChangeSheetView({
             id: `${parent.id}::sub::${sub.id}`,
             title: `${parent.title} › ${sub.title}`,
             notes: '',
-            status: sub.completed ? 'done' : parent.status,
+            status: sub.status ?? (sub.completed ? 'done' : parent.status),
             completedAt: sub.completedAt || '',
             beforeImagePath: sub.beforeImagePath,
             beforeCaption: sub.beforeCaption,
