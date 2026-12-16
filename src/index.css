@@ -94,6 +94,62 @@ html[data-density="compact"] main {
   font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
 }
 
+/* Precision BIM/CAD telemetry running command button pulse */
+@keyframes cadence-cyan-border-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(66, 213, 245, 0.32), inset 0 0 12px rgba(66, 213, 245, 0.08);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(66, 213, 245, 0.16), 0 0 16px -2px rgba(66, 213, 245, 0.42), inset 0 0 14px rgba(66, 213, 245, 0.14);
+  }
+}
+
+.cadence-running-cmd {
+  animation: cadence-cyan-border-pulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cadence-running-cmd {
+    animation: none;
+  }
+}
+
+/* Seamless 4px hairline custom scrollbar for Focus Recent Logs */
+.cadence-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.dark .cadence-thin-scroll {
+  scrollbar-color: #293746 transparent;
+}
+
+.cadence-thin-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.cadence-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cadence-thin-scroll::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 2px;
+}
+
+.cadence-thin-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #0284c7;
+}
+
+.dark .cadence-thin-scroll::-webkit-scrollbar-thumb {
+  background-color: #293746;
+}
+
+.dark .cadence-thin-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: #42D5F5;
+}
+
 @media print {
   :root,
   .dark {
