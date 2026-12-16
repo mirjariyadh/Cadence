@@ -374,7 +374,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
         <div
           role="tablist"
           aria-label="Reports section mode"
-          className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+          className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-cadence-panel border border-slate-200 dark:border-cadence-border"
         >
           <button
             type="button"
@@ -383,8 +383,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             onClick={() => setReportSubTab('productivity')}
             className={`h-8 px-3.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap ${
               reportSubTab === 'productivity'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
             }`}
           >
             Productivity &amp; Billing Report
@@ -396,13 +396,13 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             onClick={() => setReportSubTab('change_sheet')}
             className={`h-8 px-3.5 rounded-lg text-[13px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-2 ${
               reportSubTab === 'change_sheet'
-                ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
             }`}
           >
             <span>Before &amp; After Change Sheet</span>
             {tasksWithCapturesCount > 0 && (
-              <span className="font-mono tabular-nums text-[11.5px] text-blue-600 dark:text-blue-400">
+              <span className="font-mono tabular-nums text-[11.5px] text-blue-600 dark:text-cadence-cyan">
                 ({tasksWithCapturesCount})
               </span>
             )}
@@ -415,10 +415,13 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
       ) : (
         <>
           {/* 1. Clean Header & Single-Row Filter Bar */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-4">
+          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-cadence-cyan">
+                  05 · Performance &amp; Submittal Center
+                </p>
+                <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted mt-0.5">
                   {scopedProject ? (
                     <>
                       {scopedProject.client ? `${scopedProject.client} · ` : ''}
@@ -431,11 +434,11 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     </>
                   )}
                 </p>
-                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 mt-0.5">
+                <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text mt-0.5">
                   {report.weekLabel}
                 </h2>
                 {report.isFiltered && (
-                  <p className="text-[12.5px] text-blue-600 dark:text-blue-400 mt-1">
+                  <p className="text-[12.5px] text-blue-600 dark:text-cadence-cyan mt-1">
                     {report.activeFilterSummary.join(' · ')}
                   </p>
                 )}
@@ -445,12 +448,12 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 <button
                   type="button"
                   onClick={() => void handleCopySummary()}
-                  className="h-9 inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                  className="h-9 inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
                 >
                   {copiedSummary ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-cadence-success" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                    <Copy className="w-3.5 h-3.5 text-slate-500 dark:text-cadence-muted" />
                   )}
                   <span>{copiedSummary ? 'Copied' : 'Copy Summary'}</span>
                 </button>
@@ -458,9 +461,9 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="h-9 inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                  className="h-9 inline-flex items-center gap-1.5 px-3 text-[13px] font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
                 >
-                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                  <Printer className="w-3.5 h-3.5 text-slate-500 dark:text-cadence-muted" />
                   <span>Print / PDF</span>
                 </button>
 
@@ -468,7 +471,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                   type="button"
                   onClick={handleExportCsv}
                   disabled={report.weekEntries.length === 0}
-                  className="h-9 inline-flex items-center gap-1.5 px-3.5 text-[13px] font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap"
+                  className="h-9 inline-flex items-center gap-1.5 px-3.5 text-[13px] font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export CSV</span>
@@ -477,7 +480,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
             </div>
 
             {/* Essential Filter Bar */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2.5 no-print">
+            <div className="pt-4 border-t border-slate-200/80 dark:border-cadence-border flex flex-wrap items-center gap-2.5 no-print">
               <select
                 aria-label="Date range"
                 value={periodMode}
@@ -485,7 +488,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                   setPeriodMode(e.target.value as ReportPeriodMode);
                   setDateCursor(new Date());
                 }}
-                className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+                className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
               >
                 {REPORT_PERIOD_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -495,7 +498,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               </select>
 
               {isNavigablePeriod && (
-                <div className="inline-flex items-center border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-950 overflow-hidden">
+                <div className="inline-flex items-center border border-slate-300 dark:border-cadence-border rounded-lg bg-slate-50 dark:bg-cadence-bg overflow-hidden">
                   <button
                     type="button"
                     onClick={() =>
@@ -508,7 +511,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       )
                     }
                     aria-label={`Previous ${periodMode}`}
-                    className="h-9 px-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    className="h-9 px-2 text-slate-600 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-panel transition-colors"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -516,7 +519,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     type="button"
                     onClick={() => setDateCursor(new Date())}
                     disabled={isCurrentPeriod}
-                    className="h-9 px-2.5 text-[13px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border-x border-slate-200 dark:border-slate-700 disabled:text-slate-400 dark:disabled:text-slate-500 whitespace-nowrap"
+                    className="h-9 px-2.5 text-[13px] font-medium text-slate-700 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-panel border-x border-slate-200 dark:border-cadence-border disabled:text-slate-400 dark:disabled:text-cadence-muted/60 whitespace-nowrap"
                   >
                     Current
                   </button>
@@ -532,7 +535,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       )
                     }
                     aria-label={`Next ${periodMode}`}
-                    className="h-9 px-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    className="h-9 px-2 text-slate-600 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-panel transition-colors"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -546,15 +549,15 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     aria-label="Report start date"
                     value={customStart}
                     onChange={(e) => setCustomStart(e.target.value)}
-                    className="h-9 px-2.5 text-[13px] font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+                    className="h-9 px-2.5 text-[13px] font-mono tabular-nums bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
                   />
-                  <span className="text-xs text-slate-400">to</span>
+                  <span className="text-xs text-slate-400 dark:text-cadence-muted">to</span>
                   <input
                     type="date"
                     aria-label="Report end date"
                     value={customEnd}
                     onChange={(e) => setCustomEnd(e.target.value)}
-                    className="h-9 px-2.5 text-[13px] font-mono tabular-nums bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+                    className="h-9 px-2.5 text-[13px] font-mono tabular-nums bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
                   />
                 </div>
               )}
@@ -565,7 +568,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     aria-label="Filter by client"
                     value={clientFilter}
                     onChange={(e) => setClientFilter(e.target.value)}
-                    className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 max-w-[180px]"
+                    className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan max-w-[180px]"
                   >
                     <option value="all">All Clients</option>
                     {clients.map((c) => (
@@ -583,7 +586,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     aria-label="Filter by project"
                     value={projectFilter}
                     onChange={(e) => setProjectFilter(e.target.value)}
-                    className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 max-w-[200px]"
+                    className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan max-w-[200px]"
                   >
                     <option value="all">All Projects</option>
                     {availableProjects.map((p) => (
@@ -599,7 +602,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               <div
                 role="group"
                 aria-label="Filter by billable status"
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border"
               >
                 {BILLABLE_OPTIONS.map((opt) => {
                   const active = billableFilter === opt.value;
@@ -611,8 +614,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       aria-pressed={active}
                       className={`h-8 px-2.5 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
                         active
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                          : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
                       }`}
                     >
                       {opt.label}
@@ -627,8 +630,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 aria-expanded={showMoreFilters}
                 className={`h-9 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
                   showMoreFilters || secondaryFilterCount > 0
-                    ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
+                    : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg text-slate-700 dark:text-cadence-text'
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -646,7 +649,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="h-9 px-2 inline-flex items-center gap-1 text-[13px] font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  className="h-9 px-2 inline-flex items-center gap-1 text-[13px] font-medium text-blue-600 dark:text-cadence-cyan hover:underline whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset</span>
@@ -656,7 +659,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
 
             {/* Optional Compact Filter Drawer (closed by default) */}
             {showMoreFilters && (
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3.5 no-print">
+              <div className="rounded-lg border border-slate-200 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-bg/70 p-4 space-y-3.5 no-print">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="relative">
                     <label
@@ -788,79 +791,86 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           </section>
 
           {/* 2. Unified 4-Metric Summary Strip */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 dark:divide-slate-800 print-break-avoid">
-            <div className="p-5">
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">Total Hours</p>
-              <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
+          <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 print-break-avoid">
+            <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5">
+              <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
+                Total Hours
+              </p>
+              <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-cadence-cyan">
                 {formatDecimalHours(report.totalSeconds)}
               </p>
-              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
                 {report.deltaPercent !== null
                   ? `${report.deltaPercent >= 0 ? '+' : ''}${report.deltaPercent}% vs prior ${periodMode}`
-                  : `${report.sessionCount} ${report.sessionCount === 1 ? 'session' : 'sessions'}`}
-                {periodMode === 'week' && !report.isFiltered
-                  ? ` · ${report.targetAttainmentPercent}% of ${report.targetHours}h`
-                  : ''}
+                  : `${report.sessionCount} ${report.sessionCount === 1 ? 'session' : 'sessions'}`}{' '}
+                · {formatCurrency(report.billableAmount)}
               </p>
             </div>
 
-            <div className="p-5">
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">Billable Value</p>
-              <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-                {formatCurrency(report.billableAmount)}
+            <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5">
+              <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
+                Weekly Goal
               </p>
-              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {formatDecimalHours(report.billableSeconds)} · {report.billablePercent}% billable
+              <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-cadence-text">
+                {report.targetAttainmentPercent}%
               </p>
-            </div>
-
-            <div className="p-5">
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">Deep Work</p>
-              <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
-                {report.deepWorkPercent}%
-              </p>
-              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {formatHoursMinutes(report.deepWorkSeconds)} · avg{' '}
-                {formatHoursMinutes(report.avgSessionSeconds)}
+              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+                {formatDecimalHours(report.billableSeconds)} billable ({report.billablePercent}%) ·{' '}
+                {report.targetHours}h target
               </p>
             </div>
 
-            <div className="p-5">
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400">Completed To-dos</p>
-              <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-slate-100">
+            <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5">
+              <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
+                Completed Tasks
+              </p>
+              <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-emerald-700 dark:text-cadence-success">
                 {report.completedTasks.length}
               </p>
-              <p className="mt-1.5 text-[12px] text-slate-500 dark:text-slate-400">
+              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
                 {report.daysActive} active {report.daysActive === 1 ? 'day' : 'days'} ·{' '}
                 {report.daysMeetingTarget} hit {report.dailyTargetHours}h goal
+              </p>
+            </div>
+
+            <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5">
+              <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
+                Deep-Work Ratio
+              </p>
+              <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-cadence-text">
+                {report.deepWorkPercent}%
+              </p>
+              <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+                {formatHoursMinutes(report.deepWorkSeconds)} · avg{' '}
+                {formatHoursMinutes(report.avgSessionSeconds)}
               </p>
             </div>
           </section>
 
           {/* 3. Hours Breakdown Chart + Work Mode Split */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch print-break-avoid">
-            <section className="lg:col-span-8 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 flex flex-col">
+            <section className="lg:col-span-8 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
-                  <h3 className="text-[15px] font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className="text-[15px] font-semibold text-slate-900 dark:text-cadence-text">
                     {isMonthlyChart ? 'Monthly Hours' : 'Daily Hours'}
                   </h3>
-                  <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted">
                     {isMonthlyChart
                       ? 'Logged hours grouped by month'
                       : `Logged hours per day · ${report.dailyTargetHours}h target line`}
                   </p>
                 </div>
 
-                <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg no-print">
+                <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border rounded-lg no-print">
                   <button
                     type="button"
                     onClick={() => setChartMode('category')}
                     aria-pressed={chartMode === 'category'}
                     className={`h-7 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                       chartMode === 'category'
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-xs'
+                        : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
                     }`}
                   >
                     By Category
@@ -871,8 +881,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     aria-pressed={chartMode === 'project'}
                     className={`h-7 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                       chartMode === 'project'
-                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-xs'
+                        : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
                     }`}
                   >
                     By Project
@@ -881,7 +891,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               </div>
 
               {report.dailySeries.length === 0 ? (
-                <div className="flex-1 min-h-[220px] flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
+                <div className="flex-1 min-h-[220px] flex items-center justify-center text-sm text-slate-500 dark:text-cadence-muted">
                   No logged hours for the selected filters.
                 </div>
               ) : (
@@ -895,31 +905,31 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         <CartesianGrid
                           strokeDasharray="3 3"
                           vertical={false}
-                          stroke={isDark ? '#1e293b' : '#e2e8f0'}
+                          stroke={isDark ? '#293746' : '#e2e8f0'}
                         />
                         <XAxis
                           dataKey="dayLabel"
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                         />
                         <YAxis
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                           tickFormatter={(v: number) => `${v}h`}
                         />
                         <Tooltip
-                          cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.12)' : '#f1f5f9' }}
+                          cursor={{ fill: isDark ? 'rgba(66, 213, 245, 0.06)' : '#f1f5f9' }}
                           contentStyle={{
-                            backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                            borderColor: isDark ? '#334155' : '#e2e8f0',
-                            color: isDark ? '#f1f5f9' : '#0f172a',
+                            backgroundColor: isDark ? '#111821' : '#ffffff',
+                            borderColor: isDark ? '#293746' : '#e2e8f0',
+                            color: isDark ? '#F0F5FA' : '#0f172a',
                             borderRadius: '8px',
                             fontSize: '12px',
                           }}
-                          labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a', fontWeight: 600 }}
-                          itemStyle={{ color: isDark ? '#cbd5e1' : '#334155' }}
+                          labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 600 }}
+                          itemStyle={{ color: isDark ? '#93A4B7' : '#334155' }}
                           formatter={(value, name) => [
                             `${Number(value ?? 0).toFixed(2)}h`,
                             WORK_TYPE_META[String(name) as WorkType]?.shortLabel ??
@@ -929,13 +939,14 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         {!isMonthlyChart && (
                           <ReferenceLine
                             y={report.dailyTargetHours}
-                            stroke={isDark ? '#64748b' : '#94a3b8'}
+                            stroke={isDark ? '#42D5F5' : '#94a3b8'}
+                            strokeOpacity={isDark ? 0.45 : 0.8}
                             strokeDasharray="4 4"
                           />
                         )}
-                        <Bar dataKey="deep_work" stackId="cat" fill="#2563EB" />
-                        <Bar dataKey="planning" stackId="cat" fill="#0D9488" />
-                        <Bar dataKey="meetings" stackId="cat" fill="#D97706" />
+                        <Bar dataKey="deep_work" stackId="cat" fill="#42D5F5" />
+                        <Bar dataKey="planning" stackId="cat" fill="#3B82F6" />
+                        <Bar dataKey="meetings" stackId="cat" fill="#F5B942" />
                         <Bar dataKey="admin" stackId="cat" fill="#64748B" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     ) : (
@@ -946,31 +957,31 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         <CartesianGrid
                           strokeDasharray="3 3"
                           vertical={false}
-                          stroke={isDark ? '#1e293b' : '#e2e8f0'}
+                          stroke={isDark ? '#293746' : '#e2e8f0'}
                         />
                         <XAxis
                           dataKey="dayLabel"
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                         />
                         <YAxis
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#94a3b8' : '#64748b', fontSize: 12 }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                           tickFormatter={(v: number) => `${v}h`}
                         />
                         <Tooltip
-                          cursor={{ fill: isDark ? 'rgba(148, 163, 184, 0.12)' : '#f1f5f9' }}
+                          cursor={{ fill: isDark ? 'rgba(66, 213, 245, 0.06)' : '#f1f5f9' }}
                           contentStyle={{
-                            backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                            borderColor: isDark ? '#334155' : '#e2e8f0',
-                            color: isDark ? '#f1f5f9' : '#0f172a',
+                            backgroundColor: isDark ? '#111821' : '#ffffff',
+                            borderColor: isDark ? '#293746' : '#e2e8f0',
+                            color: isDark ? '#F0F5FA' : '#0f172a',
                             borderRadius: '8px',
                             fontSize: '12px',
                           }}
-                          labelStyle={{ color: isDark ? '#f1f5f9' : '#0f172a', fontWeight: 600 }}
-                          itemStyle={{ color: isDark ? '#cbd5e1' : '#334155' }}
+                          labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 600 }}
+                          itemStyle={{ color: isDark ? '#93A4B7' : '#334155' }}
                           formatter={(value, name) => [
                             `${Number(value ?? 0).toFixed(2)}h`,
                             projectMap.get(String(name ?? ''))?.name ?? 'Project',
@@ -979,7 +990,8 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                         {!isMonthlyChart && (
                           <ReferenceLine
                             y={report.dailyTargetHours}
-                            stroke={isDark ? '#64748b' : '#94a3b8'}
+                            stroke={isDark ? '#42D5F5' : '#94a3b8'}
+                            strokeOpacity={isDark ? 0.45 : 0.8}
                             strokeDasharray="4 4"
                           />
                         )}
@@ -1003,53 +1015,63 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
               )}
             </section>
 
-            <section className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <section className="lg:col-span-4 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5">
               <div>
-                <h3 className="text-[15px] font-semibold text-slate-900 dark:text-slate-100 mb-3.5">
+                <h3 className="text-[15px] font-semibold text-slate-900 dark:text-cadence-text mb-3.5">
                   Work Mode Split
                 </h3>
                 <div className="space-y-3">
-                  {report.workCategories.map((cat) => (
-                    <div key={cat.workType}>
-                      <div className="flex items-center justify-between text-[12.5px] mb-1">
-                        <span className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 font-medium">
-                          <span
-                            className="w-2.5 h-2.5 rounded-[2px] shrink-0"
-                            style={{ backgroundColor: cat.color }}
-                            aria-hidden="true"
+                  {report.workCategories.map((cat) => {
+                    const barColor =
+                      cat.workType === 'deep_work'
+                        ? '#42D5F5'
+                        : cat.workType === 'planning'
+                          ? '#3B82F6'
+                          : cat.workType === 'meetings'
+                            ? '#F5B942'
+                            : '#64748B';
+                    return (
+                      <div key={cat.workType}>
+                        <div className="flex items-center justify-between text-[12.5px] mb-1">
+                          <span className="inline-flex items-center gap-2 text-slate-700 dark:text-cadence-text font-medium">
+                            <span
+                              className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                              style={{ backgroundColor: barColor }}
+                              aria-hidden="true"
+                            />
+                            {cat.label}
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-600 dark:text-cadence-muted">
+                            {formatHoursMinutes(cat.seconds)} · {cat.sharePercent}%
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${cat.sharePercent}%`,
+                              backgroundColor: barColor,
+                            }}
                           />
-                          {cat.label}
-                        </span>
-                        <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                          {formatHoursMinutes(cat.seconds)} · {cat.sharePercent}%
-                        </span>
+                        </div>
                       </div>
-                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${cat.sharePercent}%`,
-                            backgroundColor: cat.color,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2 text-[12.5px]">
+              <div className="pt-4 border-t border-slate-200/80 dark:border-cadence-border space-y-2 text-[12.5px]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">Peak day</span>
-                  <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  <span className="text-slate-500 dark:text-cadence-muted">Peak day</span>
+                  <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-cadence-text">
                     {report.peakDayHours > 0
                       ? `${report.peakDayLabel} (${report.peakDayHours.toFixed(1)}h)`
                       : '—'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">Longest block</span>
-                  <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                  <span className="text-slate-500 dark:text-cadence-muted">Longest block</span>
+                  <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-cadence-text">
                     {formatHoursMinutes(report.longestSessionSeconds)}
                   </span>
                 </div>
@@ -1058,12 +1080,12 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
           </div>
 
           {/* 4. Unified Tabbed Breakdown (Projects | Tasks | Entries | Completed | Snapshots) */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-5 sm:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+            <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/90 dark:border-cadence-border flex flex-wrap items-center justify-between gap-3">
               <div
                 role="tablist"
                 aria-label="Report breakdown views"
-                className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 no-print"
+                className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border no-print"
               >
                 {(
                   [
@@ -1104,12 +1126,12 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                       onClick={() => setBreakdownTab(tab.id)}
                       className={`h-8 px-3 rounded-md text-[12.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1.5 ${
                         active
-                          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                          : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
                       }`}
                     >
                       <span>{tab.label}</span>
-                      <span className="font-mono tabular-nums text-[11px] opacity-70">
+                      <span className="font-mono tabular-nums text-[11px] opacity-75">
                         {tab.count}
                       </span>
                     </button>
@@ -1123,7 +1145,7 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
                     type="button"
                     disabled={savingSnapshot || report.totalSeconds === 0}
                     onClick={() => void handleSaveSnapshot()}
-                    className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap"
+                    className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap"
                   >
                     {snapshotSavedMsg ? (
                       <>

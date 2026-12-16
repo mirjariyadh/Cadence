@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Bell,
+  Cloud,
   CloudDownload,
   CloudUpload,
   Cpu,
@@ -9,12 +11,15 @@ import {
   EyeOff,
   FolderOpen,
   Globe,
+  HardDrive,
   KeyRound,
   Laptop,
   LogOut,
   Monitor,
   Moon,
   RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -797,30 +802,36 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       <div
         onClick={handleAnimatedClose}
         aria-hidden="true"
-        className={`fixed inset-0 bg-slate-900/45 dark:bg-black/65 transition-opacity duration-200 ${
+        className={`fixed inset-0 bg-slate-900/50 dark:bg-black/75 backdrop-blur-[2px] transition-opacity duration-200 ${
           drawerVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
 
       {/* Left-aligned sliding drawer */}
       <div
-        className={`relative z-10 h-full w-full max-w-[540px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col text-left transform transition-transform duration-200 ease-out ${
+        className={`relative z-10 h-full w-full max-w-[580px] bg-slate-50 dark:bg-cadence-bg border-r border-slate-200/90 dark:border-cadence-border shadow-2xl flex flex-col text-left transform transition-transform duration-200 ease-out ${
           drawerVisible ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="shrink-0 px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-5 sm:px-6 py-4 bg-white dark:bg-cadence-panel border-b border-slate-200/90 dark:border-cadence-border flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h2 id="settings-modal-title" className="text-base font-semibold text-slate-900 dark:text-slate-100">
+            <p className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-slate-400 dark:text-cadence-cyan">
+              SYS · WORKSPACE CONFIGURATION
+            </p>
+            <h2
+              id="settings-modal-title"
+              className="text-base font-semibold text-slate-900 dark:text-cadence-text mt-0.5"
+            >
               Settings &amp; Backup
             </h2>
-            <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Workspace targets, unified Gemini API key &amp; cloud/local sync
+            <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
+              Modular CadenceData/ storage, dual-PC telemetry, cloud sync &amp; AI engine
             </p>
           </div>
           <button
             type="button"
             onClick={handleAnimatedClose}
-            className="p-1.5 text-slate-400 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg shrink-0 transition-colors"
+            className="p-1.5 text-slate-400 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-card border border-transparent hover:border-slate-200 dark:hover:border-cadence-border rounded-lg shrink-0 transition-colors"
             aria-label="Close settings"
           >
             <X className="w-4 h-4" />
@@ -828,1146 +839,1273 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 min-h-0 flex flex-col">
-          <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
-          <div>
-            <label htmlFor="settings-name" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Report Author Name
-            </label>
-            <input
-              id="settings-name"
-              type="text"
-              maxLength={FIELD_LIMITS.DISPLAY_NAME_MAX}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="settings-weekly" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Weekly Goal (Hours)
-              </label>
-              <input
-                id="settings-weekly"
-                type="number"
-                min={FIELD_LIMITS.MIN_WEEKLY_HOURS}
-                max={FIELD_LIMITS.MAX_WEEKLY_HOURS}
-                step="0.5"
-                value={weeklyTargetHours}
-                onChange={(e) => setWeeklyTargetHours(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                required
-              />
-            </div>
-
-            <div>
-              <label htmlFor="settings-daily" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Daily Goal (Hours)
-              </label>
-              <input
-                id="settings-daily"
-                type="number"
-                min={FIELD_LIMITS.MIN_DAILY_HOURS}
-                max={FIELD_LIMITS.MAX_DAILY_HOURS}
-                step="0.5"
-                value={dailyTargetHours}
-                onChange={(e) => setDailyTargetHours(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="settings-rate" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Default Rate (USD/h)
-              </label>
-              <input
-                id="settings-rate"
-                type="number"
-                min={0}
-                max={FIELD_LIMITS.MAX_HOURLY_RATE}
-                step="1"
-                value={defaultHourlyRate}
-                onChange={(e) => setDefaultHourlyRate(e.target.value)}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                required
-              />
-            </div>
-
-            <div>
-              <label htmlFor="settings-weekstart" className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Workweek Starts On
-              </label>
-              <select
-                id="settings-weekstart"
-                value={workweekStart}
-                onChange={(e) => setWorkweekStart(e.target.value as WorkweekStart)}
-                className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-              >
-                <option value="monday">Monday</option>
-                <option value="sunday">Sunday</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Device Identity & Workstation Power Profile */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                  <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span>Device &amp; Power Profile (Dual-PC Sync)</span>
-                </p>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Auto-detects Laptop battery vs. Desktop PC sensors. Desktop fallback wattage scales smoothly by live CPU load.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 text-[12.5px]">
-              <div className="flex items-center gap-2 min-w-0">
-                {livePowerTelemetry?.deviceType === 'laptop' ? (
-                  <Laptop className="w-4 h-4 text-blue-500 shrink-0" />
-                ) : (
-                  <Cpu className="w-4 h-4 text-emerald-500 shrink-0" />
-                )}
-                <div className="min-w-0">
-                  <span className="font-mono font-medium text-slate-800 dark:text-slate-100 truncate block">
-                    {deviceId}
-                  </span>
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {livePowerTelemetry
-                      ? livePowerTelemetry.deviceType === 'laptop'
-                        ? `Laptop · ${livePowerTelemetry.label}${typeof livePowerTelemetry.batteryPercent === 'number' ? ` (${livePowerTelemetry.batteryPercent}%)` : ''}`
-                        : `Workstation Desktop PC · ${livePowerTelemetry.label}`
-                      : 'Web / Preview mode (Desktop app measures live power)'}
-                  </span>
+          <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+            {/* Card 01: Workspace Targets & Appearance */}
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600 dark:text-cadence-cyan shrink-0" />
+                  <h3 className="text-[11.5px] font-mono font-semibold uppercase tracking-[0.1em] text-slate-700 dark:text-cadence-text truncate">
+                    01 · Workspace Targets &amp; Theme
+                  </h3>
                 </div>
-              </div>
-              {livePowerTelemetry && (
-                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-                  {livePowerTelemetry.watts.toFixed(1)} W · CPU {livePowerTelemetry.cpuLoadPercent}%
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label
-                  htmlFor="settings-desktop-idle-w"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  PC Idle (W)
-                </label>
-                <input
-                  id="settings-desktop-idle-w"
-                  type="number"
-                  min={10}
-                  max={400}
-                  step="5"
-                  value={desktopIdleWatts}
-                  onChange={(e) => setDesktopIdleWatts(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="settings-desktop-max-w"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  PC Full Load (W)
-                </label>
-                <input
-                  id="settings-desktop-max-w"
-                  type="number"
-                  min={30}
-                  max={1500}
-                  step="5"
-                  value={desktopMaxWatts}
-                  onChange={(e) => setDesktopMaxWatts(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="settings-kwh-rate"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Rate (৳/kWh)
-                </label>
-                <input
-                  id="settings-kwh-rate"
-                  type="number"
-                  min={0}
-                  max={500}
-                  step="0.5"
-                  value={electricityRateBdtPerKwh}
-                  onChange={(e) => setElectricityRateBdtPerKwh(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-              </div>
-            </div>
-            <p className="text-[11.5px] text-slate-500 dark:text-slate-400">
-              PC Idle &amp; PC Full Load are saved locally on this device only and are not synced in JSON backups.
-            </p>
-          </div>
-
-          {/* Appearance Theme Selector */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-            <span className="block text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 mb-2">
-              Appearance
-            </span>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-              {(
-                [
-                  { id: 'light', label: 'Light', icon: Sun },
-                  { id: 'dark', label: 'Dark', icon: Moon },
-                  { id: 'system', label: 'System', icon: Monitor },
-                ] as Array<{ id: ThemePreference; label: string; icon: typeof Sun }>
-              ).map((opt) => {
-                const Icon = opt.icon;
-                const active = theme === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setTheme(opt.id)}
-                    className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Reminder & Notification Sound Settings */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
-                  Reminder &amp; Notification Sound
-                </p>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Play a sound when 25m Focus finishes or a reminder interval elapses.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={notificationSoundEnabled}
-                aria-label="Toggle reminder notification sound"
-                onClick={() => setNotificationSoundEnabled((v) => !v)}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                  notificationSoundEnabled
-                    ? 'bg-blue-600'
-                    : 'bg-slate-300 dark:bg-slate-700'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                    notificationSoundEnabled ? 'translate-x-4.5' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="settings-sound-preset"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Notification Sound
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    id="settings-sound-preset"
-                    value={notificationSoundPreset}
-                    disabled={!notificationSoundEnabled}
-                    onChange={(e) => {
-                      const next = e.target.value as NotificationSoundPreset;
-                      setNotificationSoundPreset(next);
-                      playNotificationSound(next, notificationVolume);
-                    }}
-                    className="flex-1 min-w-0 px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:opacity-50"
-                  >
-                    {NOTIFICATION_SOUND_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    disabled={!notificationSoundEnabled || notificationSoundPreset === 'none'}
-                    onClick={() =>
-                      playNotificationSound(notificationSoundPreset, notificationVolume)
-                    }
-                    title="Test notification sound"
-                    aria-label="Test notification sound"
-                    className="h-[38px] px-2.5 inline-flex items-center justify-center gap-1 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>Test</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="settings-reminder-interval"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  Reminder Schedule
-                </label>
-                <select
-                  id="settings-reminder-interval"
-                  value={reminderIntervalMinutes}
-                  onChange={(e) => setReminderIntervalMinutes(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                >
-                  {REMINDER_INTERVAL_OPTIONS.map((opt) => (
-                    <option key={opt.minutes} value={opt.minutes}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between text-[12.5px] mb-1">
-                <label
-                  htmlFor="settings-sound-volume"
-                  className="font-medium text-slate-700 dark:text-slate-300"
-                >
-                  Sound Volume
-                </label>
-                <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  {notificationVolume}%
+                <span className="text-[10.5px] font-mono text-slate-400 dark:text-cadence-muted uppercase">
+                  Core Profile
                 </span>
               </div>
-              <input
-                id="settings-sound-volume"
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                disabled={!notificationSoundEnabled || notificationSoundPreset === 'none'}
-                value={notificationVolume}
-                onChange={(e) => setNotificationVolume(Number(e.target.value))}
-                className="w-full accent-blue-600 disabled:opacity-40 cursor-pointer"
-              />
-            </div>
-          </div>
 
-          {/* Inbox Hub Background Check (~7 min + jitter) */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                  <span>Inbox Hub Background Check (~7 min + jitter)</span>
-                </p>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                  Automatically checks logged-in Gmail, Zoho Mail, Fiverr, and Upwork tabs every ~7 minutes (with random jitter). Plays a sound, shows a pop-up notification, and glows the Inbox Hub badge when a new email or message arrives.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoScanEnabled}
-                aria-label="Toggle Inbox Hub background check"
-                onClick={() => {
-                  setAutoScanEnabled(!autoScanEnabled);
-                  setInboxCheckNotice(null);
-                }}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors mt-0.5 ${
-                  autoScanEnabled
-                    ? 'bg-blue-600'
-                    : 'bg-slate-300 dark:bg-slate-700'
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                    autoScanEnabled ? 'translate-x-4.5' : 'translate-x-1'
-                  }`}
-                />
-              </button>
-            </div>
+              <div className="p-4 space-y-3.5">
+                <div>
+                  <label
+                    htmlFor="settings-name"
+                    className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                  >
+                    Report Author Name
+                  </label>
+                  <input
+                    id="settings-name"
+                    type="text"
+                    maxLength={FIELD_LIMITS.DISPLAY_NAME_MAX}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                    required
+                  />
+                </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400">
-              <span>
-                {!isDesktopHubAvailable
-                  ? 'Available in the Cadence desktop app (persistent browser session).'
-                  : lastBackgroundCheckAt
-                    ? `Last checked ${formatModifiedTime(lastBackgroundCheckAt)}`
-                    : autoScanEnabled
-                      ? 'Active — checking every ~6.5–7.5 min in the background.'
-                      : 'Paused — saved locally on this device.'}
-              </span>
-
-              {isDesktopHubAvailable && (
-                <button
-                  type="button"
-                  disabled={isBackgroundChecking}
-                  onClick={() => {
-                    setInboxCheckNotice(null);
-                    void runBackgroundInboxCheck().then((res) => {
-                      if (res.error) {
-                        setInboxCheckNotice({ type: 'err', text: res.error });
-                      } else if (res.loggedInCount === 0) {
-                        setInboxCheckNotice({
-                          type: 'ok',
-                          text: 'No logged-in tabs yet — sign into Gmail, Zoho, Fiverr, or Upwork inside Inbox Hub first.',
-                        });
-                      } else if (res.newCount > 0) {
-                        setInboxCheckNotice({
-                          type: 'ok',
-                          text: `Found ${res.newCount} new message${res.newCount === 1 ? '' : 's'} across ${res.loggedInCount} logged-in inbox${res.loggedInCount === 1 ? '' : 'es'}.`,
-                        });
-                      } else {
-                        setInboxCheckNotice({
-                          type: 'ok',
-                          text: `Checked ${res.loggedInCount} logged-in inbox${res.loggedInCount === 1 ? '' : 'es'} — no new messages.`,
-                        });
-                      }
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-[12px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isBackgroundChecking ? 'animate-spin' : ''}`} />
-                  <span>{isBackgroundChecking ? 'Checking...' : 'Check Now'}</span>
-                </button>
-              )}
-            </div>
-
-            {inboxCheckNotice && (
-              <p
-                className={`text-[12px] leading-snug ${
-                  inboxCheckNotice.type === 'err'
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : 'text-emerald-700 dark:text-emerald-400'
-                }`}
-              >
-                {inboxCheckNotice.text}
-              </p>
-            )}
-
-            {/* Gmail App Password (Stays Signed In via IMAP) */}
-            {isDesktopHubAvailable && (
-              <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                      <KeyRound className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                      <span>Gmail App Password (Never Signs Out)</span>
-                    </p>
-                    <p className="text-[12px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                      Connect Gmail via TLS IMAP using a 16-character{' '}
-                      <a
-                        href="https://myaccount.google.com/apppasswords"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-blue-600 dark:text-blue-400 underline underline-offset-2"
-                      >
-                        Google App Password
-                      </a>{' '}
-                      so Gmail stays signed in permanently. Encrypted locally on this PC only.
-                    </p>
+                    <label
+                      htmlFor="settings-weekly"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Weekly Goal (Hours)
+                    </label>
+                    <input
+                      id="settings-weekly"
+                      type="number"
+                      min={FIELD_LIMITS.MIN_WEEKLY_HOURS}
+                      max={FIELD_LIMITS.MAX_WEEKLY_HOURS}
+                      step="0.5"
+                      value={weeklyTargetHours}
+                      onChange={(e) => setWeeklyTargetHours(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-daily"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Daily Goal (Hours)
+                    </label>
+                    <input
+                      id="settings-daily"
+                      type="number"
+                      min={FIELD_LIMITS.MIN_DAILY_HOURS}
+                      max={FIELD_LIMITS.MAX_DAILY_HOURS}
+                      step="0.5"
+                      value={dailyTargetHours}
+                      onChange={(e) => setDailyTargetHours(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      required
+                    />
                   </div>
                 </div>
 
-                {gmailImapConfig?.configured ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50/75 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-500/30 text-[12.5px]">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                      <span className="font-medium text-emerald-900 dark:text-emerald-200 truncate">
-                        Connected: {gmailImapConfig.email}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="settings-rate"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Default Rate (USD/h)
+                    </label>
+                    <input
+                      id="settings-rate"
+                      type="number"
+                      min={0}
+                      max={FIELD_LIMITS.MAX_HOURLY_RATE}
+                      step="1"
+                      value={defaultHourlyRate}
+                      onChange={(e) => setDefaultHourlyRate(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-weekstart"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Workweek Starts On
+                    </label>
+                    <select
+                      id="settings-weekstart"
+                      value={workweekStart}
+                      onChange={(e) => setWorkweekStart(e.target.value as WorkweekStart)}
+                      className="w-full px-3 py-2 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                    >
+                      <option value="monday">Monday</option>
+                      <option value="sunday">Sunday</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Appearance Theme Selector */}
+                <div className="pt-2 border-t border-slate-200/70 dark:border-cadence-border/70">
+                  <span className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-2">
+                    Appearance Theme
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-cadence-bg border border-slate-200/80 dark:border-cadence-border rounded-lg">
+                    {(
+                      [
+                        { id: 'light', label: 'Light', icon: Sun },
+                        { id: 'dark', label: 'Dark', icon: Moon },
+                        { id: 'system', label: 'System', icon: Monitor },
+                      ] as Array<{ id: ThemePreference; label: string; icon: typeof Sun }>
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = theme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTheme(opt.id)}
+                          className={`min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/90 dark:border-cadence-cyan/40 shadow-xs'
+                              : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Card 02: Dual-PC Sync & Workstation Power Profile */}
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Zap className="w-3.5 h-3.5 text-amber-500 dark:text-cadence-warning shrink-0" />
+                  <h3 className="text-[11.5px] font-mono font-semibold uppercase tracking-[0.1em] text-slate-700 dark:text-cadence-text truncate">
+                    02 · Dual-PC Sync &amp; Power Profile
+                  </h3>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-emerald-50 dark:bg-cadence-success/10 border border-emerald-200/80 dark:border-cadence-success/30 text-[10.5px] font-mono text-emerald-700 dark:text-cadence-success shrink-0">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success" />
+                  <span>HOST</span>
+                </span>
+              </div>
+
+              <div className="p-4 space-y-3.5">
+                <p className="text-[12px] text-slate-500 dark:text-cadence-muted leading-relaxed">
+                  Identifies this workstation via <span className="font-mono text-slate-700 dark:text-cadence-text">os.hostname()</span> for conflict-free dual-PC sync and live wattage telemetry.
+                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-cadence-bg border border-slate-200/90 dark:border-cadence-border text-[12.5px]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-white dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border flex items-center justify-center shrink-0">
+                      {livePowerTelemetry?.deviceType === 'laptop' ? (
+                        <Laptop className="w-4 h-4 text-blue-600 dark:text-cadence-cyan" />
+                      ) : (
+                        <Cpu className="w-4 h-4 text-emerald-600 dark:text-cadence-success" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-slate-900 dark:text-cadence-text truncate block">
+                        {deviceId}
                       </span>
+                      <span className="text-[11.5px] text-slate-500 dark:text-cadence-muted block truncate">
+                        {livePowerTelemetry
+                          ? livePowerTelemetry.deviceType === 'laptop'
+                            ? `Laptop · ${livePowerTelemetry.label}${typeof livePowerTelemetry.batteryPercent === 'number' ? ` (${livePowerTelemetry.batteryPercent}%)` : ''}`
+                            : `Workstation Desktop PC · ${livePowerTelemetry.label}`
+                          : 'Web / Preview mode (Desktop app measures live power)'}
+                      </span>
+                    </div>
+                  </div>
+                  {livePowerTelemetry && (
+                    <span className="px-2 py-1 rounded bg-white dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border font-mono tabular-nums text-[12px] font-semibold text-slate-900 dark:text-cadence-cyan whitespace-nowrap shrink-0">
+                      {livePowerTelemetry.watts.toFixed(1)} W · CPU {livePowerTelemetry.cpuLoadPercent}%
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div>
+                    <label
+                      htmlFor="settings-desktop-idle-w"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      PC Idle (W)
+                    </label>
+                    <input
+                      id="settings-desktop-idle-w"
+                      type="number"
+                      min={10}
+                      max={400}
+                      step="5"
+                      value={desktopIdleWatts}
+                      onChange={(e) => setDesktopIdleWatts(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-desktop-max-w"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      PC Full Load (W)
+                    </label>
+                    <input
+                      id="settings-desktop-max-w"
+                      type="number"
+                      min={30}
+                      max={1500}
+                      step="5"
+                      value={desktopMaxWatts}
+                      onChange={(e) => setDesktopMaxWatts(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-kwh-rate"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Rate (৳/kWh)
+                    </label>
+                    <input
+                      id="settings-kwh-rate"
+                      type="number"
+                      min={0}
+                      max={500}
+                      step="0.5"
+                      value={electricityRateBdtPerKwh}
+                      onChange={(e) => setElectricityRateBdtPerKwh(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                    />
+                  </div>
+                </div>
+                <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted">
+                  PC Idle &amp; PC Full Load are saved locally on this device only and are not synced in JSON backups.
+                </p>
+              </div>
+            </section>
+
+            {/* Card 03: Reminder Audio & Inbox Hub Background Check */}
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Bell className="w-3.5 h-3.5 text-blue-600 dark:text-cadence-cyan shrink-0" />
+                  <h3 className="text-[11.5px] font-mono font-semibold uppercase tracking-[0.1em] text-slate-700 dark:text-cadence-text truncate">
+                    03 · Alerts, Audio &amp; Inbox Hub
+                  </h3>
+                </div>
+                <span className="text-[10.5px] font-mono text-slate-400 dark:text-cadence-muted uppercase">
+                  Telemetry
+                </span>
+              </div>
+
+              <div className="p-4 space-y-4">
+                {/* Reminder & Notification Sound Settings */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-slate-900 dark:text-cadence-text">
+                        Reminder &amp; Notification Sound
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
+                        Play a sound when 25m Focus finishes or a reminder interval elapses.
+                      </p>
                     </div>
                     <button
                       type="button"
-                      disabled={gmailImapBusy}
-                      onClick={() => {
-                        if (!window.cadenceDesktop?.gmailImapClearConfig) return;
-                        setGmailImapBusy(true);
-                        setGmailImapNotice(null);
-                        void window.cadenceDesktop
-                          .gmailImapClearConfig()
-                          .then(async () => {
-                            await refreshGmailImapConfig();
-                            await refreshHubStatus();
-                            setGmailAppPassword('');
-                            setGmailImapNotice({
-                              type: 'ok',
-                              text: 'Disconnected Gmail App Password.',
-                            });
-                          })
-                          .finally(() => setGmailImapBusy(false));
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white/70 dark:hover:bg-white/[0.06] disabled:opacity-50"
+                      role="switch"
+                      aria-checked={notificationSoundEnabled}
+                      aria-label="Toggle reminder notification sound"
+                      onClick={() => setNotificationSoundEnabled((v) => !v)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        notificationSoundEnabled
+                          ? 'bg-cadence-action'
+                          : 'bg-slate-300 dark:bg-cadence-border'
+                      }`}
                     >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Disconnect</span>
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          notificationSoundEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
                     </button>
                   </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="email"
-                        placeholder="yourname@gmail.com"
-                        value={gmailAppEmail}
-                        onChange={(e) => setGmailAppEmail(e.target.value)}
-                        className="w-full px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                      />
-                      <div className="relative">
-                        <input
-                          type={showGmailAppPassword ? 'text' : 'password'}
-                          autoComplete="off"
-                          placeholder="16-char App Password"
-                          value={gmailAppPassword}
-                          onChange={(e) => setGmailAppPassword(e.target.value)}
-                          className="w-full pl-3 pr-9 py-1.5 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                        />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="settings-sound-preset"
+                        className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                      >
+                        Notification Sound
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          id="settings-sound-preset"
+                          value={notificationSoundPreset}
+                          disabled={!notificationSoundEnabled}
+                          onChange={(e) => {
+                            const next = e.target.value as NotificationSoundPreset;
+                            setNotificationSoundPreset(next);
+                            playNotificationSound(next, notificationVolume);
+                          }}
+                          className="flex-1 min-w-0 px-3 py-2 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan disabled:opacity-50"
+                        >
+                          {NOTIFICATION_SOUND_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+
                         <button
                           type="button"
-                          onClick={() => setShowGmailAppPassword((v) => !v)}
-                          aria-label={showGmailAppPassword ? 'Hide App Password' : 'Show App Password'}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                          disabled={!notificationSoundEnabled || notificationSoundPreset === 'none'}
+                          onClick={() =>
+                            playNotificationSound(notificationSoundPreset, notificationVolume)
+                          }
+                          title="Test notification sound"
+                          aria-label="Test notification sound"
+                          className="h-[38px] px-2.5 inline-flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors disabled:opacity-40 whitespace-nowrap shrink-0"
                         >
-                          {showGmailAppPassword ? (
-                            <EyeOff className="w-3.5 h-3.5" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>Test</span>
                         </button>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={gmailImapBusy || !gmailAppEmail.trim() || !gmailAppPassword.trim()}
-                      onClick={() => {
-                        if (!window.cadenceDesktop?.gmailImapSaveConfig) return;
-                        setGmailImapBusy(true);
-                        setGmailImapNotice(null);
-                        void window.cadenceDesktop
-                          .gmailImapSaveConfig({
-                            email: gmailAppEmail.trim(),
-                            appPassword: gmailAppPassword.trim(),
-                          })
-                          .then(async (res) => {
-                            if (!res.ok) {
-                              setGmailImapNotice({
-                                type: 'err',
-                                text: res.error || 'Could not verify Gmail App Password.',
-                              });
-                              return;
-                            }
-                            setGmailAppPassword('');
-                            await refreshGmailImapConfig();
-                            await refreshHubStatus();
-                            setGmailImapNotice({
-                              type: 'ok',
-                              text: `Connected ${res.email || gmailAppEmail.trim()} via encrypted Gmail App Password.`,
-                            });
-                          })
-                          .catch((err) => {
-                            setGmailImapNotice({
-                              type: 'err',
-                              text:
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Could not verify Gmail App Password.',
-                            });
-                          })
-                          .finally(() => setGmailImapBusy(false));
-                      }}
-                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>{gmailImapBusy ? 'Verifying...' : 'Verify & Connect Gmail'}</span>
-                    </button>
+                    <div>
+                      <label
+                        htmlFor="settings-reminder-interval"
+                        className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                      >
+                        Reminder Schedule
+                      </label>
+                      <select
+                        id="settings-reminder-interval"
+                        value={reminderIntervalMinutes}
+                        onChange={(e) => setReminderIntervalMinutes(Number(e.target.value))}
+                        className="w-full px-3 py-2 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      >
+                        {REMINDER_INTERVAL_OPTIONS.map((opt) => (
+                          <option key={opt.minutes} value={opt.minutes}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
-                )}
 
-                {gmailImapNotice && (
-                  <p
-                    className={`text-[12px] leading-snug ${
-                      gmailImapNotice.type === 'err'
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-emerald-700 dark:text-emerald-400'
-                    }`}
-                  >
-                    {gmailImapNotice.text}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Optional Google Drive Cloud Backup */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
-                  Google Drive Backup (Optional)
-                </p>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Save or restore <span className="font-mono">{BACKUP_FILENAME}</span> in your Google Drive.
-                </p>
-              </div>
-              {driveConnected && (
-                <button
-                  type="button"
-                  disabled={driveBusy}
-                  onClick={() => void handleDisconnectDrive()}
-                  className="inline-flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Disconnect
-                </button>
-              )}
-            </div>
-
-            {!driveConnected ? (
-              <button
-                type="button"
-                disabled={driveBusy}
-                onClick={() => void handleConnectDrive()}
-                className="w-full min-h-[42px] inline-flex items-center justify-center gap-3 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                  />
-                </svg>
-                <span>{driveBusy ? 'Connecting...' : 'Sign in with Google'}</span>
-              </button>
-            ) : (
-              <div className="space-y-3 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg p-3.5">
-                <div className="flex items-center justify-between gap-2 text-[12.5px]">
-                  <span className="font-medium text-slate-800 dark:text-slate-100 truncate">
-                    {driveUser?.email || driveUser?.displayName || 'Connected to Google Drive'}
-                  </span>
-                  <span className="text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                    {driveFile
-                      ? `Updated ${formatModifiedTime(driveFile.modifiedTime)}`
-                      : 'No backup yet'}
-                  </span>
+                  <div>
+                    <div className="flex items-center justify-between text-[12px] mb-1">
+                      <label
+                        htmlFor="settings-sound-volume"
+                        className="font-medium text-slate-700 dark:text-cadence-muted"
+                      >
+                        Sound Volume
+                      </label>
+                      <span className="font-mono tabular-nums text-slate-600 dark:text-cadence-cyan">
+                        {notificationVolume}%
+                      </span>
+                    </div>
+                    <input
+                      id="settings-sound-volume"
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      disabled={!notificationSoundEnabled || notificationSoundPreset === 'none'}
+                      value={notificationVolume}
+                      onChange={(e) => setNotificationVolume(Number(e.target.value))}
+                      className="w-full accent-blue-600 dark:accent-cadence-cyan disabled:opacity-40 cursor-pointer"
+                    />
+                  </div>
                 </div>
 
-                {/* Inline explicit confirmation dialog for overwriting, restoring, or deleting */}
-                {pendingConfirm && (
-                  <div className="p-3 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg space-y-2.5">
-                    <p className="text-[12.5px] text-slate-800 dark:text-slate-100 leading-[1.55]">
-                      {pendingConfirm === 'overwrite' &&
-                        `Merge "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with this device (${deviceId}) and upload the combined backup?`}
-                      {pendingConfirm === 'restore' &&
-                        `Replace your current browser workspace with "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)})?`}
-                      {pendingConfirm === 'delete' &&
-                        `Permanently delete "${BACKUP_FILENAME}" from your Google Drive? This action cannot be undone.`}
-                    </p>
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPendingConfirm(null)}
-                        className="px-3 py-1.5 text-sm font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-md"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={driveBusy}
-                        onClick={() => {
-                          if (pendingConfirm === 'overwrite') void executeSaveToDrive();
-                          if (pendingConfirm === 'restore') void executeRestoreFromDrive();
-                          if (pendingConfirm === 'delete') void executeDeleteFromDrive();
-                        }}
-                        className={`px-3 py-1.5 text-sm font-medium text-white rounded-md whitespace-nowrap ${
-                          pendingConfirm === 'delete'
-                            ? 'bg-red-600 hover:bg-red-700'
-                            : 'bg-blue-600 hover:bg-blue-700'
+                {/* Inbox Hub Background Check (~7 min + jitter) */}
+                <div className="pt-3.5 border-t border-slate-200/80 dark:border-cadence-border space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-slate-900 dark:text-cadence-text flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-blue-500 dark:text-cadence-cyan shrink-0" />
+                        <span>Inbox Hub Background Check (~7 min + jitter)</span>
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5 leading-relaxed">
+                        Automatically checks logged-in Gmail, Zoho Mail, Fiverr, and Upwork tabs every ~7 minutes (with random jitter). Plays a sound, shows a pop-up notification, and glows the Inbox Hub badge when a new email or message arrives.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoScanEnabled}
+                      aria-label="Toggle Inbox Hub background check"
+                      onClick={() => {
+                        setAutoScanEnabled(!autoScanEnabled);
+                        setInboxCheckNotice(null);
+                      }}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors mt-0.5 ${
+                        autoScanEnabled
+                          ? 'bg-cadence-action'
+                          : 'bg-slate-300 dark:bg-cadence-border'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          autoScanEnabled ? 'translate-x-4.5' : 'translate-x-1'
                         }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-cadence-muted">
+                    <span className="font-mono text-[11.5px]">
+                      {!isDesktopHubAvailable
+                        ? 'Available in the Cadence desktop app (persistent browser session).'
+                        : lastBackgroundCheckAt
+                          ? `Last checked ${formatModifiedTime(lastBackgroundCheckAt)}`
+                          : autoScanEnabled
+                            ? 'Active — checking every ~6.5–7.5 min in the background.'
+                            : 'Paused — saved locally on this device.'}
+                    </span>
+
+                    {isDesktopHubAvailable && (
+                      <button
+                        type="button"
+                        disabled={isBackgroundChecking}
+                        onClick={() => {
+                          setInboxCheckNotice(null);
+                          void runBackgroundInboxCheck().then((res) => {
+                            if (res.error) {
+                              setInboxCheckNotice({ type: 'err', text: res.error });
+                            } else if (res.loggedInCount === 0) {
+                              setInboxCheckNotice({
+                                type: 'ok',
+                                text: 'No logged-in tabs yet — sign into Gmail, Zoho, Fiverr, or Upwork inside Inbox Hub first.',
+                              });
+                            } else if (res.newCount > 0) {
+                              setInboxCheckNotice({
+                                type: 'ok',
+                                text: `Found ${res.newCount} new message${res.newCount === 1 ? '' : 's'} across ${res.loggedInCount} logged-in inbox${res.loggedInCount === 1 ? '' : 'es'}.`,
+                              });
+                            } else {
+                              setInboxCheckNotice({
+                                type: 'ok',
+                                text: `Checked ${res.loggedInCount} logged-in inbox${res.loggedInCount === 1 ? '' : 'es'} — no new messages.`,
+                              });
+                            }
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel text-[12px] font-medium text-slate-700 dark:text-cadence-text hover:bg-slate-50 dark:hover:bg-cadence-bg disabled:opacity-50 transition-colors whitespace-nowrap"
                       >
-                        {pendingConfirm === 'overwrite'
-                          ? 'Merge & Sync'
-                          : pendingConfirm === 'restore'
-                            ? 'Confirm Restore'
-                            : 'Confirm Delete'}
+                        <RefreshCw className={`w-3 h-3 ${isBackgroundChecking ? 'animate-spin' : ''}`} />
+                        <span>{isBackgroundChecking ? 'Checking...' : 'Check Now'}</span>
                       </button>
+                    )}
+                  </div>
+
+                  {inboxCheckNotice && (
+                    <p
+                      className={`text-[12px] leading-snug ${
+                        inboxCheckNotice.type === 'err'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-cadence-success'
+                      }`}
+                    >
+                      {inboxCheckNotice.text}
+                    </p>
+                  )}
+
+                  {/* Gmail App Password (Stays Signed In via IMAP) */}
+                  {isDesktopHubAvailable && (
+                    <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-cadence-border space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-[12.5px] font-semibold text-slate-900 dark:text-cadence-text flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                            <span>Gmail App Password (Never Signs Out)</span>
+                          </p>
+                          <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5 leading-relaxed">
+                            Connect Gmail via TLS IMAP using a 16-character{' '}
+                            <a
+                              href="https://myaccount.google.com/apppasswords"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-blue-600 dark:text-cadence-cyan underline underline-offset-2"
+                            >
+                              Google App Password
+                            </a>{' '}
+                            so Gmail stays signed in permanently. Encrypted locally on this PC only.
+                          </p>
+                        </div>
+                      </div>
+
+                      {gmailImapConfig?.configured ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50/75 dark:bg-cadence-success/10 border border-emerald-200/80 dark:border-cadence-success/30 text-[12.5px]">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-cadence-success shrink-0" />
+                            <span className="font-mono font-medium text-emerald-900 dark:text-cadence-success truncate">
+                              Connected: {gmailImapConfig.email}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={gmailImapBusy}
+                            onClick={() => {
+                              if (!window.cadenceDesktop?.gmailImapClearConfig) return;
+                              setGmailImapBusy(true);
+                              setGmailImapNotice(null);
+                              void window.cadenceDesktop
+                                .gmailImapClearConfig()
+                                .then(async () => {
+                                  await refreshGmailImapConfig();
+                                  await refreshHubStatus();
+                                  setGmailAppPassword('');
+                                  setGmailImapNotice({
+                                    type: 'ok',
+                                    text: 'Disconnected Gmail App Password.',
+                                  });
+                                })
+                                .finally(() => setGmailImapBusy(false));
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[12px] font-medium text-slate-600 dark:text-cadence-muted hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white/70 dark:hover:bg-cadence-panel disabled:opacity-50"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>Disconnect</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="email"
+                              placeholder="yourname@gmail.com"
+                              value={gmailAppEmail}
+                              onChange={(e) => setGmailAppEmail(e.target.value)}
+                              className="w-full px-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                            />
+                            <div className="relative">
+                              <input
+                                type={showGmailAppPassword ? 'text' : 'password'}
+                                autoComplete="off"
+                                placeholder="16-char App Password"
+                                value={gmailAppPassword}
+                                onChange={(e) => setGmailAppPassword(e.target.value)}
+                                className="w-full pl-3 pr-9 py-1.5 text-sm font-mono bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setShowGmailAppPassword((v) => !v)}
+                                aria-label={showGmailAppPassword ? 'Hide App Password' : 'Show App Password'}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text"
+                              >
+                                {showGmailAppPassword ? (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Eye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={gmailImapBusy || !gmailAppEmail.trim() || !gmailAppPassword.trim()}
+                            onClick={() => {
+                              if (!window.cadenceDesktop?.gmailImapSaveConfig) return;
+                              setGmailImapBusy(true);
+                              setGmailImapNotice(null);
+                              void window.cadenceDesktop
+                                .gmailImapSaveConfig({
+                                  email: gmailAppEmail.trim(),
+                                  appPassword: gmailAppPassword.trim(),
+                                })
+                                .then(async (res) => {
+                                  if (!res.ok) {
+                                    setGmailImapNotice({
+                                      type: 'err',
+                                      text: res.error || 'Could not verify Gmail App Password.',
+                                    });
+                                    return;
+                                  }
+                                  setGmailAppPassword('');
+                                  await refreshGmailImapConfig();
+                                  await refreshHubStatus();
+                                  setGmailImapNotice({
+                                    type: 'ok',
+                                    text: `Connected ${res.email || gmailAppEmail.trim()} via encrypted Gmail App Password.`,
+                                  });
+                                })
+                                .catch((err) => {
+                                  setGmailImapNotice({
+                                    type: 'err',
+                                    text:
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Could not verify Gmail App Password.',
+                                  });
+                                })
+                                .finally(() => setGmailImapBusy(false));
+                            }}
+                            className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-semibold bg-cadence-action hover:bg-blue-500 text-white disabled:opacity-50 transition-colors"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>{gmailImapBusy ? 'Verifying...' : 'Verify & Connect Gmail'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {gmailImapNotice && (
+                        <p
+                          className={`text-[12px] leading-snug ${
+                            gmailImapNotice.type === 'err'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-emerald-700 dark:text-cadence-success'
+                          }`}
+                        >
+                          {gmailImapNotice.text}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Card 04: Modular Storage & Archive (CadenceData/) */}
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <HardDrive className="w-3.5 h-3.5 text-blue-600 dark:text-cadence-cyan shrink-0" />
+                  <h3 className="text-[11.5px] font-mono font-semibold uppercase tracking-[0.1em] text-slate-700 dark:text-cadence-text truncate">
+                    04 · Modular Storage &amp; Archive (CadenceData/)
+                  </h3>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10.5px] font-mono uppercase shrink-0 border ${
+                    jsonAutoSyncEnabled
+                      ? 'bg-emerald-50 dark:bg-cadence-success/10 border-emerald-200/80 dark:border-cadence-success/30 text-emerald-700 dark:text-cadence-success'
+                      : 'bg-slate-100 dark:bg-cadence-bg border-slate-200 dark:border-cadence-border text-slate-500 dark:text-cadence-muted'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      jsonAutoSyncEnabled
+                        ? 'bg-emerald-500 dark:bg-cadence-success'
+                        : 'bg-slate-400 dark:bg-cadence-muted'
+                    }`}
+                  />
+                  <span>{jsonAutoSyncEnabled ? 'AUTO-SYNC' : 'MANUAL'}</span>
+                </span>
+              </div>
+
+              <div className="p-4 space-y-4">
+                {storageStats && (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="rounded-lg border border-slate-200/90 dark:border-cadence-border bg-slate-50/90 dark:bg-cadence-bg px-3 py-2.5">
+                        <p className="text-[10px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-cadence-muted">
+                          Core State
+                        </p>
+                        <p className="text-sm font-mono font-semibold tabular-nums text-slate-900 dark:text-cadence-text mt-1">
+                          {formatCompactBytes(storageStats.coreBytes)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/90 dark:border-cadence-border bg-slate-50/90 dark:bg-cadence-bg px-3 py-2.5">
+                        <p className="text-[10px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-cadence-muted">
+                          Monthly Logs
+                        </p>
+                        <p className="text-sm font-mono font-semibold tabular-nums text-blue-700 dark:text-cadence-cyan mt-1">
+                          {formatCompactBytes(storageStats.currentMonthBytes)}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/90 dark:border-cadence-border bg-slate-50/90 dark:bg-cadence-bg px-3 py-2.5">
+                        <p className="text-[10px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-cadence-muted">
+                          Captures
+                        </p>
+                        <p className="text-sm font-mono font-semibold tabular-nums text-slate-900 dark:text-cadence-text mt-1">
+                          {storageStats.captureFileCount}{' '}
+                          <span className="text-[11px] font-normal text-slate-500 dark:text-cadence-muted">
+                            {storageStats.captureFileCount === 1 ? 'file' : 'files'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-slate-200/80 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel/70 px-3 py-2 space-y-1">
+                      <p className="text-[11px] text-slate-500 dark:text-cadence-muted font-mono truncate">
+                        CadenceData/core-state.json · monthly-logs/logs-{storageStats.currentMonth}.json · captures/{storageStats.currentMonth}/
+                      </p>
+                      {(migratedLegacyFileName || storageStats.hasMigratedLegacy) && (
+                        <p className="text-[11.5px] text-emerald-700 dark:text-cadence-success">
+                          Legacy backup migrated safely (archived as {migratedLegacyFileName || 'cadence-backup.legacy.json'}).
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="space-y-3.5">
+                  <div>
+                    <label
+                      htmlFor="settings-backup-path"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Sync &amp; Backup Folder Path
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="settings-backup-path"
+                        type="text"
+                        maxLength={FIELD_LIMITS.BACKUP_PATH_MAX}
+                        value={jsonBackupPath}
+                        onChange={(e) => setJsonBackupPath(e.target.value)}
+                        placeholder={
+                          isDesktopBackupSupported
+                            ? 'Select shared sync folder (e.g. OneDrive/Cadence)'
+                            : 'Optional folder path (used on Desktop app)'
+                        }
+                        className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      />
+                      {isDesktopBackupSupported && (
+                        <button
+                          type="button"
+                          disabled={backupBusy}
+                          onClick={() => void handlePickBackupFolder()}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>Browse</span>
+                        </button>
+                      )}
+                    </div>
+                    {!isDesktopBackupSupported && (
+                      <p className="mt-1.5 text-[12px] text-slate-500 dark:text-cadence-muted">
+                        Desktop app organizes files into <span className="font-mono text-slate-700 dark:text-cadence-text">CadenceData/</span> inside this folder automatically.
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-backup-filename"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                    >
+                      Export Bundle Base Name
+                    </label>
+                    <input
+                      id="settings-backup-filename"
+                      type="text"
+                      maxLength={FIELD_LIMITS.BACKUP_FILENAME_MAX}
+                      value={jsonBackupFileName}
+                      onChange={(e) => setJsonBackupFileName(e.target.value)}
+                      placeholder={DEFAULT_JSON_BACKUP_FILENAME}
+                      className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                    />
+                    <p className="mt-1.5 text-[11.5px] text-slate-500 dark:text-cadence-muted">
+                      Bundle:{' '}
+                      <span className="font-mono text-slate-700 dark:text-cadence-cyan">
+                        {resolveBackupFileName(jsonBackupFileName).replace(/\.json$/i, '-full-bundle.json')}
+                      </span>{' '}
+                      · Tip: use <span className="font-mono">{'{date}'}</span> for today&apos;s date
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div>
+                      <p className="text-[12.5px] font-semibold text-slate-900 dark:text-cadence-text">
+                        Auto-Sync Modular Folder
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
+                        Writes only changed monthly/core files and merges dual-PC updates safely.
+                      </p>
+                      {jsonAutoSyncEnabled && isDesktopBackupSupported && !jsonBackupPath.trim() && (
+                        <p className="text-[12px] text-amber-600 dark:text-cadence-warning mt-1">
+                          Set a Sync &amp; Backup Folder Path above so auto-sync can run automatically.
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={jsonAutoSyncEnabled}
+                      aria-label="Toggle Auto-Sync Modular Folder"
+                      onClick={() => void handleToggleAutoSync()}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                        jsonAutoSyncEnabled
+                          ? 'bg-cadence-action'
+                          : 'bg-slate-300 dark:bg-cadence-border'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          jsonAutoSyncEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Archive Export / Import Controls */}
+                <div className="pt-3 border-t border-slate-200/80 dark:border-cadence-border flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleExportBackup(true)}
+                    className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export Full Backup
+                  </button>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    onClick={() => void handleImportClick()}
+                    className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Import Backup
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={(e) => void handleImportFile(e)}
+                    className="hidden"
+                  />
+                </div>
+                {backupNotice && (
+                  <p
+                    className={`text-[12px] break-all ${
+                      backupNotice.type === 'ok'
+                        ? 'text-emerald-700 dark:text-cadence-success'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {backupNotice.text}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            {/* Card 05: Optional Google Drive Cloud Backup */}
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Cloud className="w-3.5 h-3.5 text-blue-600 dark:text-cadence-cyan shrink-0" />
+                  <h3 className="text-[11.5px] font-mono font-semibold uppercase tracking-[0.1em] text-slate-700 dark:text-cadence-text truncate">
+                    05 · Google Drive Cloud Backup
+                  </h3>
+                </div>
+                {driveConnected ? (
                   <button
                     type="button"
                     disabled={driveBusy}
-                    onClick={() => void handleRequestSaveToDrive()}
-                    className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white dark:text-slate-900 bg-slate-900 dark:bg-slate-100 hover:bg-slate-800 dark:hover:bg-white disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                    onClick={() => void handleDisconnectDrive()}
+                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-rose-600 dark:hover:text-rose-400 whitespace-nowrap shrink-0 transition-colors"
                   >
-                    <CloudUpload className="w-3.5 h-3.5" />
-                    {driveFile ? 'Merge & Sync Drive' : 'Save to Drive'}
+                    <LogOut className="w-3 h-3" />
+                    Disconnect
                   </button>
-
-                  {driveFile && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={driveBusy}
-                        onClick={() => setPendingConfirm('restore')}
-                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
-                      >
-                        <CloudDownload className="w-3.5 h-3.5" />
-                        Restore
-                      </button>
-                      <button
-                        type="button"
-                        disabled={driveBusy}
-                        onClick={() => setPendingConfirm('delete')}
-                        aria-label="Delete Google Drive backup"
-                        title="Delete backup file from Google Drive"
-                        className="min-h-[36px] px-2.5 py-1.5 text-slate-400 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {driveNotice && (
-              <p
-                className={`text-[12.5px] leading-[1.55] ${
-                  driveNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
-                }`}
-              >
-                {driveNotice.text}
-              </p>
-            )}
-          </div>
-
-          {/* Local Modular Storage (CadenceData/) & Backup */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
-                Modular Storage &amp; Backup (<span className="font-mono">CadenceData/</span>)
-              </p>
-            </div>
-
-            {storageStats && (
-              <div className="rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50/80 dark:bg-slate-800/50 px-3 py-2.5 space-y-1">
-                <p className="text-[12.5px] font-medium text-slate-800 dark:text-slate-100 tabular-nums">
-                  Core: <span className="font-semibold">{formatCompactBytes(storageStats.coreBytes)}</span>
-                  {' · '}
-                  This Month: <span className="font-semibold">{formatCompactBytes(storageStats.currentMonthBytes)}</span>
-                  {' · '}
-                  Captures:{' '}
-                  <span className="font-semibold">
-                    {storageStats.captureFileCount} {storageStats.captureFileCount === 1 ? 'file' : 'files'}
+                ) : (
+                  <span className="text-[10.5px] font-mono text-slate-400 dark:text-cadence-muted uppercase">
+                    Optional
                   </span>
-                </p>
-                <p className="text-[11.5px] text-slate-500 dark:text-slate-400 font-mono truncate">
-                  CadenceData/core-state.json · monthly-logs/logs-{storageStats.currentMonth}.json · captures/{storageStats.currentMonth}/
-                </p>
-                {(migratedLegacyFileName || storageStats.hasMigratedLegacy) && (
-                  <p className="text-[11.5px] text-emerald-700 dark:text-emerald-400">
-                    Legacy backup migrated safely (archived as {migratedLegacyFileName || 'cadence-backup.legacy.json'}).
-                  </p>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-4">
-              <div>
-                <label
-                  htmlFor="settings-backup-path"
-                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
-                >
-                  Sync &amp; Backup Folder Path
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="settings-backup-path"
-                    type="text"
-                    maxLength={FIELD_LIMITS.BACKUP_PATH_MAX}
-                    value={jsonBackupPath}
-                    onChange={(e) => setJsonBackupPath(e.target.value)}
-                    placeholder={
-                      isDesktopBackupSupported
-                        ? 'Select shared sync folder (e.g. OneDrive/Cadence)'
-                        : 'Optional folder path (used on Desktop app)'
-                    }
-                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  />
-                  {isDesktopBackupSupported && (
-                    <button
-                      type="button"
-                      disabled={backupBusy}
-                      onClick={() => void handlePickBackupFolder()}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                    >
-                      <FolderOpen className="w-4 h-4" />
-                      <span>Browse</span>
-                    </button>
-                  )}
-                </div>
-                {!isDesktopBackupSupported && (
-                  <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                    Desktop app organizes files into <span className="font-mono">CadenceData/</span> inside this folder automatically.
-                  </p>
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="settings-backup-filename"
-                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
-                >
-                  Export Bundle Base Name
-                </label>
-                <input
-                  id="settings-backup-filename"
-                  type="text"
-                  maxLength={FIELD_LIMITS.BACKUP_FILENAME_MAX}
-                  value={jsonBackupFileName}
-                  onChange={(e) => setJsonBackupFileName(e.target.value)}
-                  placeholder={DEFAULT_JSON_BACKUP_FILENAME}
-                  className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-                <p className="mt-1.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                  Bundle:{' '}
-                  <span className="font-mono text-slate-700 dark:text-[#CBD5E1]">
-                    {resolveBackupFileName(jsonBackupFileName).replace(/\.json$/i, '-full-bundle.json')}
+              <div className="p-4 space-y-3">
+                <p className="text-[12px] text-slate-500 dark:text-cadence-muted">
+                  Save, merge, or restore{' '}
+                  <span className="font-mono text-slate-700 dark:text-cadence-text">
+                    {BACKUP_FILENAME}
                   </span>{' '}
-                  · Tip: use <span className="font-mono">{'{date}'}</span> for today&apos;s date
+                  directly in your Google Drive.
                 </p>
-              </div>
 
-              <div className="flex items-center justify-between gap-3 pt-1">
-                <div>
-                  <p className="text-sm font-medium text-slate-900 dark:text-[#F1F5F9]">
-                    Auto-Sync Modular Folder
-                  </p>
-                  <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                    Writes only changed monthly/core files and merges dual-PC updates safely.
-                  </p>
-                  {jsonAutoSyncEnabled && isDesktopBackupSupported && !jsonBackupPath.trim() && (
-                    <p className="text-[12.5px] text-amber-600 dark:text-amber-400 mt-1">
-                      Set a Sync &amp; Backup Folder Path above so auto-sync can run automatically.
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={jsonAutoSyncEnabled}
-                  aria-label="Toggle Auto-Sync Modular Folder"
-                  onClick={() => void handleToggleAutoSync()}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                    jsonAutoSyncEnabled
-                      ? 'bg-blue-600'
-                      : 'bg-slate-300 dark:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                      jsonAutoSyncEnabled ? 'translate-x-4.5' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={backupBusy}
-                onClick={() => void handleExportBackup(true)}
-                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                <Download className="w-4 h-4" />
-                Export Full Backup
-              </button>
-              <button
-                type="button"
-                disabled={backupBusy}
-                onClick={() => void handleImportClick()}
-                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
-              >
-                <Upload className="w-4 h-4" />
-                Import Backup
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={(e) => void handleImportFile(e)}
-                className="hidden"
-              />
-            </div>
-            {backupNotice && (
-              <p
-                className={`text-[12.5px] break-all ${
-                  backupNotice.type === 'ok' ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'
-                }`}
-              >
-                {backupNotice.text}
-              </p>
-            )}
-          </div>
-
-          {/* Unified AI API (Google AI Studio / Gemini API) */}
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-            <div>
-              <p className="text-[12.5px] font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <KeyRound className="w-3.5 h-3.5 text-slate-400" />
-                <span>Unified Gemini API — All AI Features (Google AI Studio)</span>
-              </p>
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                One API key powers Email Reply, Inbox Summaries, AI Insights, Meeting Minutes &amp; Finance. Stored locally on this device only (never included in JSON or Drive backups).
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              <div>
-                <label
-                  htmlFor="settings-gemini-key"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
-                >
-                  Google AI Studio API Key (Used Everywhere)
-                </label>
-                <div className="relative flex items-center">
-                  <input
-                    id="settings-gemini-key"
-                    type={showGeminiApiKey ? 'text' : 'password'}
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={geminiApiKey}
-                    onChange={(e) => setGeminiApiKey(e.target.value)}
-                    placeholder="AQ.... or AIza..."
-                    className="w-full pl-3 pr-9 py-1.5 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  />
+                {!driveConnected ? (
                   <button
                     type="button"
-                    onClick={() => setShowGeminiApiKey((v) => !v)}
-                    aria-label={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
-                    title={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
-                    className="absolute right-2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-100 rounded"
+                    disabled={driveBusy}
+                    onClick={() => void handleConnectDrive()}
+                    className="w-full min-h-[40px] inline-flex items-center justify-center gap-3 px-4 py-2 text-sm font-medium text-slate-800 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
                   >
-                    {showGeminiApiKey ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
+                      <path
+                        fill="#EA4335"
+                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                      />
+                      <path
+                        fill="#4285F4"
+                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                      />
+                    </svg>
+                    <span>{driveBusy ? 'Connecting...' : 'Sign in with Google'}</span>
+                  </button>
+                ) : (
+                  <div className="space-y-3 bg-slate-50 dark:bg-cadence-bg border border-slate-200/90 dark:border-cadence-border rounded-lg p-3.5">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="font-mono font-medium text-slate-800 dark:text-cadence-text truncate">
+                        {driveUser?.email || driveUser?.displayName || 'Connected to Google Drive'}
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-cadence-muted whitespace-nowrap shrink-0">
+                        {driveFile
+                          ? `Updated ${formatModifiedTime(driveFile.modifiedTime)}`
+                          : 'No backup yet'}
+                      </span>
+                    </div>
+
+                    {/* Inline explicit confirmation dialog for overwriting, restoring, or deleting */}
+                    {pendingConfirm && (
+                      <div className="p-3 bg-white dark:bg-cadence-panel border border-amber-300 dark:border-cadence-warning/50 rounded-lg space-y-2.5">
+                        <p className="text-[12px] text-slate-800 dark:text-cadence-text leading-[1.55]">
+                          {pendingConfirm === 'overwrite' &&
+                            `Merge "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)}) with this device (${deviceId}) and upload the combined backup?`}
+                          {pendingConfirm === 'restore' &&
+                            `Replace your current browser workspace with "${BACKUP_FILENAME}" from Google Drive (last updated ${formatModifiedTime(driveFile?.modifiedTime)})?`}
+                          {pendingConfirm === 'delete' &&
+                            `Permanently delete "${BACKUP_FILENAME}" from your Google Drive? This action cannot be undone.`}
+                        </p>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setPendingConfirm(null)}
+                            className="px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={driveBusy}
+                            onClick={() => {
+                              if (pendingConfirm === 'overwrite') void executeSaveToDrive();
+                              if (pendingConfirm === 'restore') void executeRestoreFromDrive();
+                              if (pendingConfirm === 'delete') void executeDeleteFromDrive();
+                            }}
+                            className={`px-3 py-1.5 text-xs font-semibold text-white rounded-md whitespace-nowrap ${
+                              pendingConfirm === 'delete'
+                                ? 'bg-rose-600 hover:bg-rose-700'
+                                : 'bg-cadence-action hover:bg-blue-500'
+                            }`}
+                          >
+                            {pendingConfirm === 'overwrite'
+                              ? 'Merge & Sync'
+                              : pendingConfirm === 'restore'
+                                ? 'Confirm Restore'
+                                : 'Confirm Delete'}
+                          </button>
+                        </div>
+                      </div>
                     )}
-                  </button>
-                </div>
-              </div>
 
-              <div>
-                <label
-                  htmlFor="settings-gemini-model"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
-                >
-                  Gemini Model (Email, AI Insights, Minutes &amp; Finance)
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    id="settings-gemini-model"
-                    type="text"
-                    maxLength={100}
-                    spellCheck={false}
-                    value={geminiModel}
-                    onChange={(e) => setGeminiModel(e.target.value)}
-                    onBlur={() => setGeminiModel((v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_EMAIL_MODEL)}
-                    placeholder={DEFAULT_GEMINI_EMAIL_MODEL}
-                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  />
-                  <button
-                    type="button"
-                    disabled={fetchingModels}
-                    onClick={() => void handleFetchModels()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${fetchingModels ? 'animate-spin' : ''}`} />
-                    <span>{fetchingModels ? 'Loading...' : 'Refresh Models'}</span>
-                  </button>
-                </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={driveBusy}
+                        onClick={() => void handleRequestSaveToDrive()}
+                        className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <CloudUpload className="w-3.5 h-3.5" />
+                        {driveFile ? 'Merge & Sync Drive' : 'Save to Drive'}
+                      </button>
 
-                {availableModels.length > 0 && (
-                  <select
-                    aria-label="Choose from available Google Gemini models"
-                    value={
-                      availableModels.some((m) => m.id === cleanGeminiModelName(geminiModel))
-                        ? cleanGeminiModelName(geminiModel)
-                        : ''
-                    }
-                    onChange={(e) => {
-                      if (e.target.value) setGeminiModel(e.target.value);
-                    }}
-                    className="mt-2 w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  >
-                    <option value="">Select a fetched model ({availableModels.length})...</option>
-                    {availableModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id}
-                        {m.displayName && m.displayName !== m.id ? ` — ${m.displayName}` : ''}
-                      </option>
-                    ))}
-                  </select>
+                      {driveFile && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={driveBusy}
+                            onClick={() => setPendingConfirm('restore')}
+                            className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-card border border-slate-300 dark:border-cadence-border disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                          >
+                            <CloudDownload className="w-3.5 h-3.5" />
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            disabled={driveBusy}
+                            onClick={() => setPendingConfirm('delete')}
+                            aria-label="Delete Google Drive backup"
+                            title="Delete backup file from Google Drive"
+                            className="min-h-[36px] px-2.5 py-1.5 text-slate-400 dark:text-cadence-muted hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-slate-200 dark:border-cadence-border bg-white dark:bg-cadence-panel rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 )}
 
-                {modelsNotice && (
+                {driveNotice && (
                   <p
-                    className={`mt-1.5 text-[12.5px] ${
-                      modelsNotice.type === 'ok'
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-red-600 dark:text-red-400'
+                    className={`text-[12px] leading-[1.55] ${
+                      driveNotice.type === 'ok'
+                        ? 'text-emerald-700 dark:text-cadence-success'
+                        : 'text-rose-600 dark:text-rose-400'
                     }`}
                   >
-                    {modelsNotice.text}
+                    {driveNotice.text}
                   </p>
                 )}
               </div>
+            </section>
 
-              <div>
-                <label
-                  htmlFor="settings-gemini-transcribe-model"
-                  className="block text-sm font-medium text-slate-700 dark:text-[#CBD5E1] mb-1.5"
-                >
-                  Transcript Model (Live Audio)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="settings-gemini-transcribe-model"
-                    type="text"
-                    maxLength={100}
-                    spellCheck={false}
-                    value={geminiTranscribeModel}
-                    onChange={(e) => setGeminiTranscribeModel(e.target.value)}
-                    onBlur={() =>
-                      setGeminiTranscribeModel(
-                        (v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_TRANSCRIBE_MODEL
-                      )
-                    }
-                    placeholder={DEFAULT_GEMINI_TRANSCRIBE_MODEL}
-                    className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-slate-800 text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  />
-                  <button
-                    type="button"
-                    disabled={fetchingTranscribeModels}
-                    onClick={() => void handleFetchTranscribeModels()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      className={`w-4 h-4 ${fetchingTranscribeModels ? 'animate-spin' : ''}`}
+            {/* Card 06: Unified AI API (Google AI Studio / Gemini API) */}
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 text-blue-600 dark:text-cadence-cyan shrink-0" />
+                  <h3 className="text-[11.5px] font-mono font-semibold uppercase tracking-[0.1em] text-slate-700 dark:text-cadence-text truncate">
+                    06 · Unified Gemini AI Engine
+                  </h3>
+                </div>
+                <span className="text-[10.5px] font-mono text-slate-400 dark:text-cadence-muted uppercase">
+                  Device Only
+                </span>
+              </div>
+
+              <div className="p-4 space-y-3">
+                <p className="text-[12px] text-slate-500 dark:text-cadence-muted leading-relaxed">
+                  One API key powers Email Reply, Inbox Summaries, AI Insights, Meeting Minutes &amp; Finance. Stored locally on this device only (never included in JSON or Drive backups).
+                </p>
+
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="settings-gemini-key"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1"
+                    >
+                      Google AI Studio API Key (Used Everywhere)
+                    </label>
+                    <div className="relative flex items-center">
+                      <input
+                        id="settings-gemini-key"
+                        type={showGeminiApiKey ? 'text' : 'password'}
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={geminiApiKey}
+                        onChange={(e) => setGeminiApiKey(e.target.value)}
+                        placeholder="AQ.... or AIza..."
+                        className="w-full pl-3 pr-9 py-2 text-sm font-mono bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowGeminiApiKey((v) => !v)}
+                        aria-label={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
+                        title={showGeminiApiKey ? 'Hide API key' : 'Show API key'}
+                        className="absolute right-2 p-1 text-slate-400 dark:text-cadence-muted hover:text-slate-600 dark:hover:text-cadence-text rounded"
+                      >
+                        {showGeminiApiKey ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-gemini-model"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1"
+                    >
+                      Gemini Model (Email, AI Insights, Minutes &amp; Finance)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="settings-gemini-model"
+                        type="text"
+                        maxLength={100}
+                        spellCheck={false}
+                        value={geminiModel}
+                        onChange={(e) => setGeminiModel(e.target.value)}
+                        onBlur={() =>
+                          setGeminiModel((v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_EMAIL_MODEL)
+                        }
+                        placeholder={DEFAULT_GEMINI_EMAIL_MODEL}
+                        className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      />
+                      <button
+                        type="button"
+                        disabled={fetchingModels}
+                        onClick={() => void handleFetchModels()}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${fetchingModels ? 'animate-spin' : ''}`} />
+                        <span>{fetchingModels ? 'Loading...' : 'Refresh Models'}</span>
+                      </button>
+                    </div>
+
+                    {availableModels.length > 0 && (
+                      <select
+                        aria-label="Choose from available Google Gemini models"
+                        value={
+                          availableModels.some((m) => m.id === cleanGeminiModelName(geminiModel))
+                            ? cleanGeminiModelName(geminiModel)
+                            : ''
+                        }
+                        onChange={(e) => {
+                          if (e.target.value) setGeminiModel(e.target.value);
+                        }}
+                        className="mt-2 w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      >
+                        <option value="">Select a fetched model ({availableModels.length})...</option>
+                        {availableModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.id}
+                            {m.displayName && m.displayName !== m.id ? ` — ${m.displayName}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {modelsNotice && (
+                      <p
+                        className={`mt-1.5 text-[12px] ${
+                          modelsNotice.type === 'ok'
+                            ? 'text-emerald-700 dark:text-cadence-success'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {modelsNotice.text}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-gemini-transcribe-model"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1"
+                    >
+                      Transcript Model (Live Audio)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="settings-gemini-transcribe-model"
+                        type="text"
+                        maxLength={100}
+                        spellCheck={false}
+                        value={geminiTranscribeModel}
+                        onChange={(e) => setGeminiTranscribeModel(e.target.value)}
+                        onBlur={() =>
+                          setGeminiTranscribeModel(
+                            (v) => cleanGeminiModelName(v) || DEFAULT_GEMINI_TRANSCRIBE_MODEL
+                          )
+                        }
+                        placeholder={DEFAULT_GEMINI_TRANSCRIBE_MODEL}
+                        className="flex-1 min-w-0 px-3 py-2 text-sm font-mono bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      />
+                      <button
+                        type="button"
+                        disabled={fetchingTranscribeModels}
+                        onClick={() => void handleFetchTranscribeModels()}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${fetchingTranscribeModels ? 'animate-spin' : ''}`}
+                        />
+                        <span>{fetchingTranscribeModels ? 'Loading...' : 'Refresh Models'}</span>
+                      </button>
+                    </div>
+
+                    {availableTranscribeModels.length > 0 && (
+                      <select
+                        aria-label="Choose from available Google Gemini transcription models"
+                        value={
+                          availableTranscribeModels.some(
+                            (m) => m.id === cleanGeminiModelName(geminiTranscribeModel)
+                          )
+                            ? cleanGeminiModelName(geminiTranscribeModel)
+                            : ''
+                        }
+                        onChange={(e) => {
+                          if (e.target.value) setGeminiTranscribeModel(e.target.value);
+                        }}
+                        className="mt-2 w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
+                      >
+                        <option value="">
+                          Select a transcription model ({availableTranscribeModels.length})...
+                        </option>
+                        {availableTranscribeModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.id}
+                            {m.displayName && m.displayName !== m.id ? ` — ${m.displayName}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    {transcribeModelsNotice && (
+                      <p
+                        className={`mt-1 text-[12px] ${
+                          transcribeModelsNotice.type === 'ok'
+                            ? 'text-emerald-700 dark:text-cadence-success'
+                            : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {transcribeModelsNotice.text}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-email-signature"
+                      className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1"
+                    >
+                      Default Email Signature
+                    </label>
+                    <input
+                      id="settings-email-signature"
+                      type="text"
+                      maxLength={80}
+                      value={emailSignature}
+                      onChange={(e) => setEmailSignature(e.target.value)}
+                      placeholder={DEFAULT_EMAIL_SIGNATURE}
+                      className="w-full px-3 py-2 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:focus:ring-cadence-cyan/20 focus:border-blue-600 dark:focus:border-cadence-cyan"
                     />
-                    <span>{fetchingTranscribeModels ? 'Loading...' : 'Refresh Models'}</span>
-                  </button>
+                  </div>
                 </div>
-
-                {availableTranscribeModels.length > 0 && (
-                  <select
-                    aria-label="Choose from available Google Gemini transcription models"
-                    value={
-                      availableTranscribeModels.some(
-                        (m) => m.id === cleanGeminiModelName(geminiTranscribeModel)
-                      )
-                        ? cleanGeminiModelName(geminiTranscribeModel)
-                        : ''
-                    }
-                    onChange={(e) => {
-                      if (e.target.value) setGeminiTranscribeModel(e.target.value);
-                    }}
-                    className="mt-2 w-full px-3 py-1.5 text-sm font-mono bg-slate-50 dark:bg-slate-800/80 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                  >
-                    <option value="">
-                      Select a transcription model ({availableTranscribeModels.length})...
-                    </option>
-                    {availableTranscribeModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id}
-                        {m.displayName && m.displayName !== m.id ? ` — ${m.displayName}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                )}
-
-                {transcribeModelsNotice && (
-                  <p
-                    className={`mt-1 text-[12.5px] ${
-                      transcribeModelsNotice.type === 'ok'
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-red-600 dark:text-red-400'
-                    }`}
-                  >
-                    {transcribeModelsNotice.text}
-                  </p>
-                )}
               </div>
-
-              <div>
-                <label
-                  htmlFor="settings-email-signature"
-                  className="block text-[12.5px] font-medium text-slate-700 dark:text-slate-300 mb-1"
-                >
-                  Default Email Signature
-                </label>
-                <input
-                  id="settings-email-signature"
-                  type="text"
-                  maxLength={80}
-                  value={emailSignature}
-                  onChange={(e) => setEmailSignature(e.target.value)}
-                  placeholder={DEFAULT_EMAIL_SIGNATURE}
-                  className="w-full px-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                />
-              </div>
-            </div>
+            </section>
           </div>
 
-          </div>
-
-          <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/95 flex items-center justify-end gap-3">
+          <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-panel flex items-center justify-end gap-3">
             <button
               type="button"
               onClick={handleAnimatedClose}
-              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-cadence-muted border border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text rounded-lg transition-colors whitespace-nowrap"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+              className="px-4 py-2 text-sm font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
             >
               {saving ? 'Saving...' : 'Save Settings'}
             </button>

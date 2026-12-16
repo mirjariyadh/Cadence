@@ -317,49 +317,78 @@ export function TimerLogsView({
   }, [filteredEntries, logsPage]);
 
   const groupedByDay = useMemo(() => {
-    const groups = new Map<string, { dateKey: string; totalSeconds: number; entries: TimeEntry[] }>();
+    const groups = new Map<
+      string,
+      { dateKey: string; totalSeconds: number; billableSeconds: number; entries: TimeEntry[] }
+    >();
     for (const entry of pagedEntries) {
       const group = groups.get(entry.dateKey) ?? {
         dateKey: entry.dateKey,
         totalSeconds: 0,
+        billableSeconds: 0,
         entries: [],
       };
       group.totalSeconds += entry.durationSeconds;
+      if (entry.billable) {
+        group.billableSeconds += entry.durationSeconds;
+      }
       group.entries.push(entry);
       groups.set(entry.dateKey, group);
     }
     return Array.from(groups.values()).sort((a, b) => b.dateKey.localeCompare(a.dateKey));
   }, [pagedEntries]);
 
+  const filteredTotalSeconds = useMemo(
+    () => filteredEntries.reduce((s, e) => s + e.durationSeconds, 0),
+    [filteredEntries]
+  );
+  const filteredBillableSeconds = useMemo(
+    () => filteredEntries.reduce((s, e) => s + (e.billable ? e.durationSeconds : 0), 0),
+    [filteredEntries]
+  );
+
   return (
     <div className="space-y-6">
-      {/* Live Timer Instrument Panel */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6 pb-5 sm:pb-6 border-b border-slate-100 dark:border-slate-800">
+      {/* Live Timer & Manual Log Entry Bar */}
+      <section className="relative bg-white dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 sm:p-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6 pb-5 sm:pb-6 border-b border-slate-200/80 dark:border-cadence-border">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg max-w-full w-fit mb-4">
-              {TIMER_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleMetaUpdate({ mode: m.id })}
-                  className={`px-2.5 sm:px-3 py-1.5 text-[13px] sm:text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                    currentMode === m.id
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-3 mb-3.5">
+              <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-cadence-cyan">
+                04 · Precision Time Ledger
+              </p>
+              <div className="flex flex-wrap items-center gap-1 p-0.5 bg-slate-100 dark:bg-cadence-bg border border-slate-200/80 dark:border-cadence-border rounded-lg max-w-full">
+                {TIMER_MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleMetaUpdate({ mode: m.id })}
+                    className={`px-2.5 sm:px-3 py-1 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                      currentMode === m.id
+                        ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                        : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span className="font-mono tabular-nums text-4xl sm:text-6xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              <span
+                className={`font-mono tabular-nums text-4xl sm:text-5xl font-semibold tracking-tight ${
+                  activeTimer
+                    ? activeTimer.isPaused
+                      ? 'text-amber-600 dark:text-cadence-warning'
+                      : 'text-cyan-700 dark:text-cadence-cyan'
+                    : 'text-slate-900 dark:text-cadence-text'
+                }`}
+              >
                 {formatTimerClock(elapsedSeconds)}
               </span>
               {focusTargetSeconds && (
-                <span className="font-mono tabular-nums text-sm text-slate-500 dark:text-slate-400">
+                <span className="font-mono tabular-nums text-sm text-slate-500 dark:text-cadence-muted">
                   {activeTimer
                     ? remainingFocusSeconds === 0
                       ? 'Interval complete'
@@ -370,10 +399,12 @@ export function TimerLogsView({
             </div>
 
             {focusTargetSeconds && activeTimer && (
-              <div className="mt-3 max-w-sm h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+              <div className="mt-3 max-w-sm h-1.5 bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all ${
-                    remainingFocusSeconds === 0 ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-blue-600 dark:bg-blue-500'
+                    remainingFocusSeconds === 0
+                      ? 'bg-emerald-600 dark:bg-cadence-success'
+                      : 'bg-blue-600 dark:bg-cadence-cyan'
                   }`}
                   style={{ width: `${focusProgressPercent}%` }}
                 />
@@ -381,22 +412,31 @@ export function TimerLogsView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenManualEntry(null)}
+              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-card hover:bg-slate-50 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 text-blue-600 dark:text-cadence-cyan" />
+              Manual Log Entry
+            </button>
+
             {!activeTimer ? (
               <button
                 type="button"
                 onClick={() => void handleStart()}
-                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-cadence-action hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap"
               >
                 <Play className="w-4 h-4 fill-current" />
-                Start Focus Session
+                Start Session
               </button>
             ) : (
               <>
                 <button
                   type="button"
                   onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-card hover:bg-slate-50 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
                 >
                   {activeTimer.isPaused ? (
                     <>
@@ -413,7 +453,7 @@ export function TimerLogsView({
                 <button
                   type="button"
                   onClick={() => void stopAndSaveTimer()}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-500 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
                   Stop &amp; Log
@@ -421,7 +461,7 @@ export function TimerLogsView({
                 <button
                   type="button"
                   onClick={() => void discardTimer()}
-                  className="min-h-[44px] px-3.5 py-2.5 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-colors whitespace-nowrap"
+                  className="min-h-[42px] px-3 py-2 text-sm font-medium text-slate-500 dark:text-cadence-muted hover:text-red-600 dark:hover:text-red-400 rounded-lg transition-colors whitespace-nowrap"
                 >
                   Discard
                 </button>
@@ -433,7 +473,7 @@ export function TimerLogsView({
         {/* Session Details Controls */}
         <div className="pt-5 grid grid-cols-1 md:grid-cols-12 gap-4">
           <div className="md:col-span-5 min-w-0">
-            <label htmlFor="timer-desc" className="block text-[12.5px] font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label htmlFor="timer-desc" className="block text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted mb-1.5">
               Session Note
             </label>
             <input
@@ -462,16 +502,16 @@ export function TimerLogsView({
                   (e.target as HTMLInputElement).blur();
                 }
               }}
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full min-h-[38px] px-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
             />
           </div>
 
           <div className="md:col-span-3 min-w-0">
-            <label htmlFor="timer-project" className="block text-[12.5px] font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label htmlFor="timer-project" className="block text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted mb-1.5">
               Project
             </label>
             {!isAllScope && !activeTimer && scopedProject ? (
-              <div className="w-full min-h-[40px] px-3 py-2 text-sm bg-slate-50 dark:bg-slate-800/60 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700/80 rounded-lg flex items-center gap-2 truncate">
+              <div className="w-full min-h-[38px] px-3 py-1.5 text-sm bg-slate-50 dark:bg-cadence-card text-slate-900 dark:text-cadence-text border border-slate-200 dark:border-cadence-border rounded-lg flex items-center gap-2 truncate">
                 <span
                   className="w-2.5 h-2.5 rounded-[2px] shrink-0"
                   style={{ backgroundColor: scopedProject.color }}
@@ -486,7 +526,7 @@ export function TimerLogsView({
                 onChange={(e) =>
                   handleMetaUpdate({ projectId: e.target.value, taskId: '' })
                 }
-                className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full min-h-[38px] px-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
               >
                 {activeProjects.length === 0 && <option value="">Default General Work</option>}
                 {activeProjects.map((p) => (
@@ -499,7 +539,7 @@ export function TimerLogsView({
           </div>
 
           <div className="md:col-span-2 min-w-0">
-            <label htmlFor="timer-task" className="block text-[12.5px] font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label htmlFor="timer-task" className="block text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted mb-1.5">
               Task
             </label>
             <select
@@ -507,7 +547,7 @@ export function TimerLogsView({
               value={currentTaskId}
               onChange={(e) => handleMetaUpdate({ taskId: e.target.value })}
               disabled={!currentProjectId}
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:bg-slate-50 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-400"
+              className="w-full min-h-[38px] px-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan disabled:opacity-50"
             >
               <option value="">None</option>
               {projectTasks.map((t) => (
@@ -519,14 +559,14 @@ export function TimerLogsView({
           </div>
 
           <div className="md:col-span-2 min-w-0">
-            <label htmlFor="timer-category" className="block text-[12.5px] font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+            <label htmlFor="timer-category" className="block text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted mb-1.5">
               Category
             </label>
             <select
               id="timer-category"
               value={currentWorkType}
               onChange={(e) => handleMetaUpdate({ workType: e.target.value as WorkType })}
-              className="w-full min-h-[40px] px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+              className="w-full min-h-[38px] px-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
             >
               {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
                 <option key={key} value={key}>
@@ -538,38 +578,33 @@ export function TimerLogsView({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-[12.5px] text-slate-600 dark:text-slate-400 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 text-[12.5px] text-slate-600 dark:text-cadence-muted cursor-pointer select-none">
             <input
               type="checkbox"
               checked={currentBillable}
               onChange={(e) => handleMetaUpdate({ billable: e.target.checked })}
-              className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-500"
+              className="w-4 h-4 rounded border-slate-300 dark:border-cadence-border text-cadence-action focus:ring-cadence-cyan"
             />
             <span>Billable session</span>
           </label>
-          <button
-            type="button"
-            onClick={() => onOpenManualEntry(null)}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Log Past Hours Manually
-          </button>
+          <span className="text-[11.5px] font-mono text-slate-400 dark:text-cadence-muted">
+            Click any ledger row below to inspect, edit duration, or toggle billable status
+          </span>
         </div>
       </section>
 
-      {/* Filterable Time Logs Table */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3">
+      {/* Filterable Precision Time Ledger */}
+      <section className="bg-white dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border rounded-xl">
+        <div className="px-4 sm:px-6 py-4 border-b border-slate-200/90 dark:border-cadence-border space-y-3 rounded-t-xl">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-cadence-text">
                   Time Log Ledger
                 </h2>
                 {!isAllScope && scopedProject && (
-                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 dark:text-slate-300 min-w-0">
-                    <span className="text-slate-300 dark:text-slate-400">·</span>
+                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-slate-600 dark:text-cadence-text/90 min-w-0">
+                    <span className="text-slate-300 dark:text-cadence-muted">·</span>
                     <span
                       className="w-2 h-2 rounded-[2px] shrink-0"
                       style={{ backgroundColor: scopedProject.color }}
@@ -582,25 +617,27 @@ export function TimerLogsView({
                   </span>
                 )}
               </div>
-              <p className="text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted mt-0.5 font-mono tabular-nums">
                 {filteredEntries.length} {filteredEntries.length === 1 ? 'session' : 'sessions'} · Total{' '}
-                <span className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-100">
-                  {formatHoursMinutes(
-                    filteredEntries.reduce((s, e) => s + e.durationSeconds, 0)
-                  )}
+                <span className="font-semibold text-slate-900 dark:text-cadence-text">
+                  {formatHoursMinutes(filteredTotalSeconds)}
+                </span>{' '}
+                · Billable{' '}
+                <span className="font-semibold text-emerald-700 dark:text-cadence-success">
+                  {formatHoursMinutes(filteredBillableSeconds)}
                 </span>
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <div className="relative w-full sm:w-48">
-                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={isAllScope ? 'Search notes, projects...' : 'Search notes or tasks...'}
-                  className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
                 />
               </div>
 
@@ -610,7 +647,7 @@ export function TimerLogsView({
                     aria-label="Filter logs by client"
                     value={filterClient}
                     onChange={(e) => setFilterClient(e.target.value)}
-                    className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[180px] min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[180px] min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
                   >
                     <option value="all">All Clients</option>
                     {clients.map((c) => (
@@ -627,7 +664,7 @@ export function TimerLogsView({
                     aria-label="Filter logs by project"
                     value={filterProject}
                     onChange={(e) => setFilterProject(e.target.value)}
-                    className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[200px] min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[200px] min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
                   >
                     <option value="all">All Projects</option>
                     {availableFilterProjects.map((p) => (
@@ -644,7 +681,7 @@ export function TimerLogsView({
                 aria-label="Filter logs by date range"
                 value={dateRange}
                 onChange={(e) => setDateRange(e.target.value as LogDateRange)}
-                className="w-full sm:w-auto min-w-0 max-w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full sm:w-auto min-w-0 max-w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
               >
                 <option value="all">All Dates</option>
                 <option value="today">Today</option>
@@ -657,7 +694,7 @@ export function TimerLogsView({
                 aria-label="Filter logs by category"
                 value={filterCategory}
                 onChange={(e) => setFilterCategory(e.target.value as 'all' | WorkType)}
-                className="w-full sm:w-auto min-w-0 max-w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                className="w-full sm:w-auto min-w-0 max-w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
               >
                 <option value="all">All Categories</option>
                 {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
@@ -672,14 +709,14 @@ export function TimerLogsView({
                 onClick={() => setShowArchived((v) => !v)}
                 className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
                   showArchived
-                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                    : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/70'
+                    ? 'bg-amber-50 dark:bg-cadence-warning/15 border-amber-300 dark:border-cadence-warning/40 text-amber-800 dark:text-cadence-warning'
+                    : 'bg-white dark:bg-cadence-bg border-slate-300 dark:border-cadence-border text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
                 }`}
               >
                 <Archive className="w-3.5 h-3.5" />
                 <span>Archived</span>
                 {archivedEntryCount > 0 && (
-                  <span className="text-[12.5px] font-mono tabular-nums opacity-80">
+                  <span className="text-[12px] font-mono tabular-nums opacity-80">
                     ({archivedEntryCount})
                   </span>
                 )}
@@ -689,7 +726,7 @@ export function TimerLogsView({
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-blue-600 dark:text-cadence-cyan hover:underline transition-colors whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset
@@ -700,21 +737,21 @@ export function TimerLogsView({
 
           {dateRange === 'custom' && (
             <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 pt-1">
-              <span className="text-[12.5px] text-slate-500 dark:text-slate-400">Date range:</span>
+              <span className="text-[12.5px] text-slate-500 dark:text-cadence-muted">Date range:</span>
               <input
                 type="date"
                 aria-label="Filter logs start date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="min-w-0 max-w-full min-h-[34px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                className="min-w-0 max-w-full min-h-[34px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg"
               />
-              <span className="text-[12.5px] text-slate-400">to</span>
+              <span className="text-[12.5px] text-slate-400 dark:text-cadence-muted">to</span>
               <input
                 type="date"
                 aria-label="Filter logs end date"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="min-w-0 max-w-full min-h-[34px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
+                className="min-w-0 max-w-full min-h-[34px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg"
               />
             </div>
           )}
@@ -722,7 +759,7 @@ export function TimerLogsView({
 
         {groupedByDay.length === 0 ? (
           <div className="p-12 text-center">
-            <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
+            <p className="text-sm text-slate-500 dark:text-cadence-muted mb-4">
               {timeEntries.length === 0
                 ? 'No working hours logged yet.'
                 : !isAllScope && !hasActiveFilters && scopedProject
@@ -732,7 +769,7 @@ export function TimerLogsView({
             <button
               type="button"
               onClick={() => onOpenManualEntry(null)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-cadence-action hover:bg-blue-500 rounded-lg whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               Log First Entry
@@ -741,17 +778,30 @@ export function TimerLogsView({
         ) : (
           <div>
             {groupedByDay.map((group) => (
-              <div key={group.dateKey} className="border-b border-slate-200 dark:border-slate-800 last:border-b-0">
-                <div className="px-4 sm:px-6 py-2.5 bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-[12.5px]">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
+              <div key={group.dateKey} className="border-b border-slate-200/80 dark:border-cadence-border last:border-b-0">
+                {/* Sticky Date Header with Daily Total & Billable Subtotal */}
+                <div className="sticky top-[52px] z-10 px-4 sm:px-6 py-2.5 bg-slate-100/95 dark:bg-cadence-panel/95 backdrop-blur-sm border-b border-slate-200/90 dark:border-cadence-border flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <span className="font-mono uppercase tracking-wider font-semibold text-slate-700 dark:text-cadence-text">
                     {formatDayHeading(group.dateKey)}
                   </span>
-                  <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-                    {formatHoursMinutes(group.totalSeconds)}
-                  </span>
+                  <div className="flex items-center gap-4 font-mono tabular-nums">
+                    <span className="text-slate-500 dark:text-cadence-muted">
+                      Billable{' '}
+                      <span className="font-semibold text-emerald-700 dark:text-cadence-success">
+                        {formatHoursMinutes(group.billableSeconds)}
+                      </span>
+                    </span>
+                    <span className="text-slate-500 dark:text-cadence-muted">
+                      Total{' '}
+                      <span className="font-semibold text-slate-900 dark:text-cadence-cyan">
+                        {formatHoursMinutes(group.totalSeconds)}
+                      </span>
+                    </span>
+                  </div>
                 </div>
 
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {/* High-Readability Card Rows */}
+                <div className="p-3 sm:p-4 space-y-2 bg-slate-50/40 dark:bg-cadence-bg/40">
                   {group.entries.map((entry) => {
                     const project = projectMap.get(entry.projectId);
                     const task = entry.taskId ? taskMap.get(entry.taskId) : undefined;
@@ -767,14 +817,25 @@ export function TimerLogsView({
                             onInspectItem?.({ kind: 'timeEntry', id: entry.id });
                           }
                         }}
-                        className="px-4 sm:px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors cursor-pointer"
+                        className="px-3.5 sm:px-4 py-3 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border hover:border-blue-400/70 dark:hover:border-cadence-cyan/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 transition-colors cursor-pointer"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                            {entry.description || 'Working session'}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-medium max-w-full truncate">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-medium text-slate-900 dark:text-cadence-text truncate">
+                              {entry.description || 'Working session'}
+                            </p>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 text-[10.5px] font-mono uppercase tracking-wider font-medium rounded border whitespace-nowrap ${
+                                entry.billable
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-cadence-success/10 dark:text-cadence-success dark:border-cadence-success/35'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-cadence-bg dark:text-cadence-muted dark:border-cadence-border'
+                              }`}
+                            >
+                              {entry.billable ? 'Billable' : 'Non-Billable'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-500 dark:text-cadence-muted mt-1">
+                            <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-cadence-text/90 font-medium max-w-full truncate">
                               <span
                                 className="w-2 h-2 rounded-[2px] shrink-0"
                                 style={{ backgroundColor: project?.color ?? '#64748B' }}
@@ -790,17 +851,13 @@ export function TimerLogsView({
                             )}
                             <span aria-hidden="true">·</span>
                             <span>{WORK_TYPE_META[entry.workType].shortLabel}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className={entry.billable ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-400'}>
-                              {entry.billable ? 'Billable' : 'Non-billable'}
-                            </span>
                             {entry.activity &&
                               (entry.activity.mouseMoves > 0 ||
                                 entry.activity.mouseClicks > 0 ||
                                 entry.activity.keyPresses > 0) && (
                                 <>
                                   <span aria-hidden="true">·</span>
-                                  <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                  <span className="font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
                                     {formatCompactCount(entry.activity.mouseMoves)} moves ·{' '}
                                     {formatCompactCount(entry.activity.mouseClicks)} clicks ·{' '}
                                     {formatCompactCount(entry.activity.keyPresses)} keys
@@ -811,10 +868,10 @@ export function TimerLogsView({
                         </div>
 
                         <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-5 shrink-0">
-                          <span className="font-mono tabular-nums text-[12.5px] text-slate-500 dark:text-slate-400">
+                          <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted">
                             {formatTimeRange(entry.startTime, entry.endTime)}
                           </span>
-                          <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100 sm:w-16 text-right">
+                          <span className="font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-cadence-text sm:w-16 text-right">
                             {formatHoursMinutes(entry.durationSeconds)}
                           </span>
                         </div>

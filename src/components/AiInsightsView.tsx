@@ -111,14 +111,14 @@ function SevenDayActiveVsMiscSvgChart({
                 x2={width - padRight}
                 y1={y}
                 y2={y}
-                className="stroke-slate-200 dark:stroke-slate-800"
+                className="stroke-slate-200 dark:stroke-[#293746]"
                 strokeWidth={1}
               />
               <text
                 x={padLeft - 6}
                 y={y + 3.5}
                 textAnchor="end"
-                className="fill-slate-400 dark:fill-slate-500 text-[10px] font-mono"
+                className="fill-slate-400 dark:fill-[#93A4B7] text-[10px] font-mono"
               >
                 {tick}h
               </text>
@@ -134,8 +134,8 @@ function SevenDayActiveVsMiscSvgChart({
               x2={width - padRight}
               y1={targetY}
               y2={targetY}
-              stroke="#3B82F6"
-              strokeOpacity={0.45}
+              stroke="#42D5F5"
+              strokeOpacity={0.55}
               strokeDasharray="4 4"
               strokeWidth={1.25}
             />
@@ -143,7 +143,7 @@ function SevenDayActiveVsMiscSvgChart({
               x={width - padRight}
               y={targetY - 4}
               textAnchor="end"
-              className="fill-blue-600 dark:fill-blue-400 text-[9.5px] font-mono font-medium"
+              className="fill-cyan-700 dark:fill-[#42D5F5] text-[9.5px] font-mono font-medium"
             >
               Goal {dailyTargetHours}h
             </text>
@@ -172,7 +172,7 @@ function SevenDayActiveVsMiscSvgChart({
                   width={barW}
                   height={Math.max(activeH, 2)}
                   rx={miscH > 0 ? 2 : 4}
-                  className="fill-blue-600 dark:fill-blue-500"
+                  className="fill-cyan-600 dark:fill-[#42D5F5]"
                 />
               )}
               {/* Misc Hours */}
@@ -183,7 +183,7 @@ function SevenDayActiveVsMiscSvgChart({
                   width={barW}
                   height={Math.max(miscH, 2)}
                   rx={3}
-                  className="fill-amber-400 dark:fill-amber-500"
+                  className="fill-amber-500 dark:fill-[#F5B942]"
                 />
               )}
               {/* Subtle zero baseline dot */}
@@ -194,7 +194,7 @@ function SevenDayActiveVsMiscSvgChart({
                   width={barW}
                   height={2}
                   rx={1}
-                  className="fill-slate-200 dark:fill-slate-700"
+                  className="fill-slate-200 dark:fill-[#293746]"
                 />
               )}
               {/* Total hours label */}
@@ -203,7 +203,7 @@ function SevenDayActiveVsMiscSvgChart({
                   x={cx}
                   y={Math.max(12, miscY - 5)}
                   textAnchor="middle"
-                  className="fill-slate-600 dark:fill-slate-300 text-[10px] font-mono font-medium"
+                  className="fill-slate-600 dark:fill-[#F0F5FA] text-[10px] font-mono font-medium"
                 >
                   {d.totalHours}h
                 </text>
@@ -213,7 +213,7 @@ function SevenDayActiveVsMiscSvgChart({
                 x={cx}
                 y={height - 18}
                 textAnchor="middle"
-                className="fill-slate-700 dark:fill-slate-300 text-[10.5px] font-medium"
+                className="fill-slate-700 dark:fill-[#F0F5FA] text-[10.5px] font-medium"
               >
                 {d.dayLabel}
               </text>
@@ -221,7 +221,7 @@ function SevenDayActiveVsMiscSvgChart({
                 x={cx}
                 y={height - 5}
                 textAnchor="middle"
-                className="fill-slate-400 dark:fill-slate-500 text-[9px] font-mono"
+                className="fill-slate-400 dark:fill-[#93A4B7] text-[9px] font-mono"
               >
                 {d.shortDate}
               </text>
@@ -300,7 +300,7 @@ function HourlyProductivityStripSvgChart({
           x2={width - padRight}
           y1={padTop + plotH}
           y2={padTop + plotH}
-          className="stroke-slate-200 dark:stroke-slate-800"
+          className="stroke-slate-200 dark:stroke-[#293746]"
           strokeWidth={1}
         />
 
@@ -339,7 +339,7 @@ function HourlyProductivityStripSvgChart({
                   className={
                     bucket.isLateNight
                       ? 'fill-rose-500 dark:fill-rose-400'
-                      : 'fill-emerald-500 dark:fill-emerald-400'
+                      : 'fill-emerald-500 dark:fill-[#34D399]'
                   }
                 />
               )}
@@ -350,7 +350,7 @@ function HourlyProductivityStripSvgChart({
                   width={barW}
                   height={Math.max(miscH, 2)}
                   rx={2}
-                  className="fill-amber-400 dark:fill-amber-500"
+                  className="fill-amber-400 dark:fill-[#F5B942]"
                 />
               )}
               {bucket.totalMinutes === 0 && (
@@ -360,7 +360,7 @@ function HourlyProductivityStripSvgChart({
                   width={barW}
                   height={2}
                   rx={1}
-                  className="fill-slate-200 dark:fill-slate-800"
+                  className="fill-slate-200 dark:fill-[#293746]"
                 />
               )}
               {showAxisLabel && (
@@ -371,7 +371,7 @@ function HourlyProductivityStripSvgChart({
                   className={`text-[9.5px] font-mono ${
                     bucket.isLateNight
                       ? 'fill-rose-600 dark:fill-rose-400 font-medium'
-                      : 'fill-slate-500 dark:fill-slate-400'
+                      : 'fill-slate-500 dark:fill-[#93A4B7]'
                   }`}
                 >
                   {bucket.label}
@@ -392,7 +392,7 @@ function ProjectCapUtilizationSvgChart({
 }) {
   if (items.length === 0) {
     return (
-      <div className="py-10 text-center text-[13px] text-slate-500 dark:text-slate-400">
+      <div className="py-10 text-center text-[13px] text-slate-500 dark:text-cadence-muted">
         No active project hours or weekly caps recorded yet.
       </div>
     );
@@ -420,7 +420,7 @@ function ProjectCapUtilizationSvgChart({
           const fillW = (clampedPct / 100) * barW;
           const isOver = item.capType !== 'none' && item.percent >= 100;
           const isWarn = item.capType !== 'none' && item.percent >= 85 && item.percent < 100;
-          const barColor = isOver ? '#DC2626' : isWarn ? '#D97706' : item.color || '#2563EB';
+          const barColor = isOver ? '#EF4444' : isWarn ? '#F5B942' : '#34D399';
           const shortName =
             item.projectName.length > 34
               ? `${item.projectName.slice(0, 32)}…`
@@ -437,11 +437,11 @@ function ProjectCapUtilizationSvgChart({
               <title>
                 {`${item.projectName} (${item.clientName}) — ${rightStat}`}
               </title>
-              <circle cx={barX + 4} cy={10} r={4} fill={item.color || '#2563EB'} />
+              <circle cx={barX + 4} cy={10} r={4} fill={item.color || '#42D5F5'} />
               <text
                 x={barX + 14}
                 y={13.5}
-                className="fill-slate-800 dark:fill-slate-100 text-[11.5px] font-medium"
+                className="fill-slate-800 dark:fill-[#F0F5FA] text-[11.5px] font-medium"
               >
                 {shortName}
               </text>
@@ -453,8 +453,8 @@ function ProjectCapUtilizationSvgChart({
                   isOver
                     ? 'fill-red-600 dark:fill-red-400'
                     : isWarn
-                      ? 'fill-amber-600 dark:fill-amber-400'
-                      : 'fill-slate-500 dark:fill-slate-400'
+                      ? 'fill-amber-600 dark:fill-[#F5B942]'
+                      : 'fill-slate-500 dark:fill-[#93A4B7]'
                 }`}
               >
                 {rightStat}
@@ -466,7 +466,7 @@ function ProjectCapUtilizationSvgChart({
                 width={barW}
                 height={9}
                 rx={4.5}
-                className="fill-slate-100 dark:fill-slate-800"
+                className="fill-slate-100 dark:fill-[#0B0F14]"
               />
               {/* Fill Bar */}
               {fillW > 0 && (
@@ -577,6 +577,17 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
 
   const taskPaceDiff = telemetry.tasksCompletedThisWeek - telemetry.tasksCompletedLastWeek;
 
+  // Weekly Focus Score (0–100) derived from active-vs-misc ratio, weekly target pace, and late-night discipline
+  const weeklyFocusScore = useMemo(() => {
+    const total7d = telemetry.totalActiveHours + telemetry.totalMiscHours;
+    if (total7d <= 0) return 0;
+    const focusPurity = Math.max(0, Math.min(100, 100 - telemetry.miscSharePct));
+    const weeklyGoalHours = Math.max(1, telemetry.dailyTargetHours * 5);
+    const goalAttainment = Math.min(100, (telemetry.totalActiveHours / weeklyGoalHours) * 100);
+    const latePenalty = Math.min(18, Math.round(telemetry.lateNightMinutes / 20));
+    return Math.max(0, Math.min(100, Math.round(focusPurity * 0.6 + goalAttainment * 0.4 - latePenalty)));
+  }, [telemetry]);
+
   const insightSections = activeReport
     ? [
         {
@@ -584,32 +595,32 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
           title: '⏱️ সময় অপচয় ও প্রোডাক্টিভিটি (Time Leaks & Peak Hours)',
           bullets: activeReport.timeLeaksAndPeakHours,
           cardClass:
-            'border-blue-200/80 dark:border-blue-500/20 bg-white dark:bg-[#131722]',
+            'border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-card',
           headerBg:
-            'bg-blue-50/75 dark:bg-blue-500/[0.08] border-b border-blue-100 dark:border-blue-500/15',
-          titleClass: 'text-blue-950 dark:text-blue-100',
-          markerClass: 'marker:text-blue-500 dark:marker:text-blue-400',
+            'bg-cyan-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border',
+          titleClass: 'text-slate-900 dark:text-cadence-cyan',
+          markerClass: 'marker:text-cyan-600 dark:marker:text-cadence-cyan',
         },
         {
           key: 'workOutput',
           title: '📈 কাজের গতি ও উন্নতির জায়গা (Work Output & Improvement Areas)',
           bullets: activeReport.workOutputAndImprovement,
           cardClass:
-            'border-emerald-200/80 dark:border-emerald-500/20 bg-white dark:bg-[#131722]',
+            'border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-card',
           headerBg:
-            'bg-emerald-50/75 dark:bg-emerald-500/[0.08] border-b border-emerald-100 dark:border-emerald-500/15',
-          titleClass: 'text-emerald-950 dark:text-emerald-100',
-          markerClass: 'marker:text-emerald-500 dark:marker:text-emerald-400',
+            'bg-emerald-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border',
+          titleClass: 'text-slate-900 dark:text-cadence-success',
+          markerClass: 'marker:text-emerald-600 dark:marker:text-cadence-success',
         },
         {
           key: 'healthRhythm',
           title: '🩺 স্বাস্থ্য ও বার্নআউট সতর্কতা (Health & Work Rhythm)',
           bullets: activeReport.healthAndWorkRhythm,
           cardClass:
-            'border-rose-200/80 dark:border-rose-500/20 bg-white dark:bg-[#131722]',
+            'border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-card',
           headerBg:
-            'bg-rose-50/75 dark:bg-rose-500/[0.08] border-b border-rose-100 dark:border-rose-500/15',
-          titleClass: 'text-rose-950 dark:text-rose-100',
+            'bg-rose-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border',
+          titleClass: 'text-slate-900 dark:text-rose-400',
           markerClass: 'marker:text-rose-500 dark:marker:text-rose-400',
         },
         {
@@ -617,39 +628,72 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
           title: '🎯 আগামী ৭ দিনের অ্যাকশন প্ল্যান (Next 7 Days Action Plan)',
           bullets: activeReport.next7DaysActionPlan,
           cardClass:
-            'border-amber-200/90 dark:border-amber-500/25 bg-white dark:bg-[#131722]',
+            'border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-card',
           headerBg:
-            'bg-amber-50/80 dark:bg-amber-500/[0.1] border-b border-amber-100 dark:border-amber-500/15',
-          titleClass: 'text-amber-950 dark:text-amber-100',
-          markerClass: 'marker:text-amber-600 dark:marker:text-amber-400',
+            'bg-amber-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border',
+          titleClass: 'text-slate-900 dark:text-cadence-warning',
+          markerClass: 'marker:text-amber-600 dark:marker:text-cadence-warning',
         },
       ]
     : [];
 
   return (
     <div className="space-y-6">
-      {/* Header & Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Header & Weekly Focus Score Badge */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-slate-100">
+          <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-cadence-cyan">
+            Intelligence · Telemetry Review
+          </p>
+          <div className="flex flex-wrap items-center gap-2.5 mt-0.5">
+            <h1 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-cadence-text">
               AI Insights
             </h1>
-            <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
               {telemetry.periodLabel}
             </span>
           </div>
-          <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[13px] text-slate-500 dark:text-cadence-muted mt-0.5">
             7-day productivity, Misc leak, cap utilization &amp; burnout telemetry with concise Bengali + English bullet analysis.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {/* Weekly Focus Score Badge */}
+          <div className="flex items-center gap-3 px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border">
+            <div>
+              <p className="text-[10px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
+                Weekly Focus Score
+              </p>
+              <p className="text-[11px] font-mono text-slate-500 dark:text-cadence-muted">
+                {weeklyFocusScore >= 80
+                  ? 'Optimal cadence'
+                  : weeklyFocusScore >= 60
+                    ? 'Steady output'
+                    : weeklyFocusScore > 0
+                      ? 'Needs focus guard'
+                      : 'No data yet'}
+              </p>
+            </div>
+            <div
+              className={`px-2.5 py-1 rounded-md font-mono tabular-nums text-lg font-bold border ${
+                weeklyFocusScore >= 80
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-cadence-success/10 dark:text-cadence-success dark:border-cadence-success/40'
+                  : weeklyFocusScore >= 60
+                    ? 'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cadence-cyan/10 dark:text-cadence-cyan dark:border-cadence-cyan/40'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-cadence-warning/10 dark:text-cadence-warning dark:border-cadence-warning/40'
+              }`}
+            >
+              {weeklyFocusScore}
+              <span className="text-[11px] font-normal opacity-75">/100</span>
+            </div>
+          </div>
+
           <button
             type="button"
             disabled={generating}
             onClick={() => void handleGenerate()}
-            className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13.5px] font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-55 transition-colors whitespace-nowrap shadow-xs"
+            className="h-10 px-4 inline-flex items-center gap-2 rounded-lg text-[13.5px] font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-55 transition-colors whitespace-nowrap shadow-xs"
           >
             {generating ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -665,60 +709,60 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
 
       {/* Key Metrics Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-0">
-          <p className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
+        <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
             Active Project Hours (7d)
           </p>
-          <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-cadence-cyan">
             {telemetry.totalActiveHours}h
           </p>
-          <p className="mt-1 text-[12px] text-slate-500 dark:text-slate-400 truncate">
-            Peak: <span className="font-mono text-slate-700 dark:text-slate-300">{telemetry.peakWindowLabel}</span>
+          <p className="mt-1 text-[12px] text-slate-500 dark:text-cadence-muted truncate">
+            Peak: <span className="font-mono text-slate-700 dark:text-cadence-text">{telemetry.peakWindowLabel}</span>
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-0">
-          <p className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
+        <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
             Misc Time (7d)
           </p>
-          <p className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
+          <p className="mt-1.5 text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-cadence-warning">
             {telemetry.totalMiscHours}h
-            <span className="ml-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
+            <span className="ml-1.5 text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted">
               ({telemetry.miscSharePct}%)
             </span>
           </p>
-          <p className="mt-1 text-[12px] text-slate-500 dark:text-slate-400 truncate">
-            Leak window: <span className="font-mono text-slate-700 dark:text-slate-300">{telemetry.miscPeakWindowLabel}</span>
+          <p className="mt-1 text-[12px] text-slate-500 dark:text-cadence-muted truncate">
+            Leak window: <span className="font-mono text-slate-700 dark:text-cadence-text">{telemetry.miscPeakWindowLabel}</span>
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-0">
-          <p className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
+        <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted">
             Tasks Done (7d)
           </p>
-          <p className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+          <p className="mt-1.5 text-xl font-bold font-mono tabular-nums text-emerald-600 dark:text-cadence-success">
             {telemetry.tasksCompletedThisWeek}
-            <span className="ml-1.5 text-[12.5px] font-medium text-slate-500 dark:text-slate-400">
+            <span className="ml-1.5 text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted">
               ({taskPaceDiff >= 0 ? `+${taskPaceDiff}` : taskPaceDiff} vs prev)
             </span>
           </p>
-          <p className="mt-1 text-[12px] text-slate-500 dark:text-slate-400 truncate">
+          <p className="mt-1 text-[12px] text-slate-500 dark:text-cadence-muted truncate">
             {telemetry.openTasksTotal} open · {telemetry.overdueTasks.length} overdue
           </p>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 min-w-0">
-          <p className="text-[12px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
+        <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 min-w-0">
+          <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-muted flex items-center gap-1">
             <Moon className="w-3.5 h-3.5 text-rose-500 shrink-0" />
             <span>Late-Night &amp; Streaks</span>
           </p>
-          <p className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <p className="mt-1.5 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-cadence-text">
             {telemetry.lateNightMinutes}m
             <span className="ml-1.5 text-[12.5px] font-medium text-rose-600 dark:text-rose-400">
               11p+
             </span>
           </p>
-          <p className="mt-1 text-[12px] text-slate-500 dark:text-slate-400 truncate">
+          <p className="mt-1 text-[12px] text-slate-500 dark:text-cadence-muted truncate">
             Max stretch {telemetry.longestStreakMinutes}m · {telemetry.streaksOver90Count} &gt;90m
           </p>
         </div>
@@ -727,23 +771,23 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
       {/* 3 Visual SVG Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Chart 1: 7-Day Active vs. Misc Hours */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 min-w-0">
+        <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 sm:p-5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
                 7-Day Active vs. Misc Hours
               </h2>
-              <p className="text-[12px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12px] text-slate-500 dark:text-cadence-muted">
                 Daily billable/project focus vs. uncategorized Misc time
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11.5px] text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-3 text-[11.5px] text-slate-600 dark:text-cadence-muted">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 dark:bg-blue-500" />
+                <span className="w-2.5 h-2.5 rounded-xs bg-cyan-600 dark:bg-cadence-cyan" />
                 Active
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-xs bg-amber-400 dark:bg-amber-500" />
+                <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 dark:bg-cadence-warning" />
                 Misc
               </span>
             </div>
@@ -755,19 +799,19 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
         </section>
 
         {/* Chart 2: 24-Hour Productivity & Late-Night Strip */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 min-w-0">
+        <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 sm:p-5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
                 24-Hour Productivity &amp; Late-Night Strip
               </h2>
-              <p className="text-[12px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12px] text-slate-500 dark:text-cadence-muted">
                 Hourly rhythm across the last 7 days (11:00 PM–5:00 AM highlighted)
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11.5px] text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-3 text-[11.5px] text-slate-600 dark:text-cadence-muted">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 dark:bg-cadence-success" />
                 Focus
               </span>
               <span className="inline-flex items-center gap-1.5">
@@ -780,17 +824,17 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
         </section>
 
         {/* Chart 3: Project Cap Utilization (full width on desktop for easy reading) */}
-        <section className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 min-w-0">
+        <section className="lg:col-span-2 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-4 sm:p-5 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
                 Project Cap Utilization
               </h2>
-              <p className="text-[12px] text-slate-500 dark:text-slate-400">
+              <p className="text-[12px] text-slate-500 dark:text-cadence-muted">
                 Active projects tracked against weekly hour caps or total project hour budgets
               </p>
             </div>
-            <span className="text-[11.5px] font-mono text-slate-500 dark:text-slate-400">
+            <span className="text-[11.5px] font-mono text-slate-500 dark:text-cadence-muted">
               {telemetry.projectCaps.length} active{' '}
               {telemetry.projectCaps.length === 1 ? 'project' : 'projects'}
             </span>
@@ -825,11 +869,11 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-            <h2 className="bilingual-insights-heading text-[15.5px] font-semibold text-slate-900 dark:text-slate-100">
+            <Sparkles className="w-4 h-4 text-blue-600 dark:text-cadence-cyan shrink-0" />
+            <h2 className="bilingual-insights-heading text-[15.5px] font-semibold text-slate-900 dark:text-cadence-text">
               AI Insights Summary (বাংলা + English)
             </h2>
-            <span className="text-[11.5px] font-mono text-slate-400 dark:text-slate-500">
+            <span className="text-[11.5px] font-mono text-slate-400 dark:text-cadence-muted">
               {activeReport?.modelUsed || configuredModel}
             </span>
           </div>
@@ -838,12 +882,12 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
             <div className="flex flex-wrap items-center gap-2 max-w-full">
               {reports.length > 1 && (
                 <div className="inline-flex items-center gap-1.5 max-w-full">
-                  <History className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <History className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted shrink-0" />
                   <select
                     aria-label="Select saved AI insight report"
                     value={activeReport.id}
                     onChange={(e) => setSelectedReportId(e.target.value)}
-                    className="h-8 max-w-[230px] px-2 text-[12.5px] font-mono bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg"
+                    className="h-8 max-w-[230px] px-2 text-[12.5px] font-mono bg-white dark:bg-cadence-panel text-slate-700 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg"
                   >
                     {reports.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -857,10 +901,10 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
               <button
                 type="button"
                 onClick={() => void handleCopyReport()}
-                className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12.5px] font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 transition-colors whitespace-nowrap"
+                className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12.5px] font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-card border border-slate-300 dark:border-cadence-border transition-colors whitespace-nowrap"
               >
                 {copied ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-cadence-success" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -872,7 +916,7 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
                 onClick={() => handleDeleteReport(activeReport.id)}
                 aria-label="Delete this saved insight report"
                 title="Delete saved report"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 dark:text-cadence-muted hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-cadence-panel transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -881,15 +925,15 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
         </div>
 
         {!activeReport ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+          <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-8 text-center space-y-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-cadence-cyan/10 text-blue-600 dark:text-cadence-cyan flex items-center justify-center mx-auto border border-blue-200/60 dark:border-cadence-cyan/30">
               <Sparkles className="w-5 h-5" />
             </div>
             <div className="max-w-lg mx-auto space-y-1">
-              <h3 className="bilingual-insights-heading text-[15px] font-semibold text-slate-900 dark:text-slate-100">
+              <h3 className="bilingual-insights-heading text-[15px] font-semibold text-slate-900 dark:text-cadence-text">
                 গত ৭ দিনের কাজের স্মার্ট অ্যানালাইসিস তৈরি করুন
               </h3>
-              <p className="bilingual-insights-copy text-slate-500 dark:text-slate-400">
+              <p className="bilingual-insights-copy text-slate-500 dark:text-cadence-muted">
                 আপনার 7-day peak focus hours, <code className="font-mono text-[12.5px]">Misc</code> time leaks, project cap এবং late-night work rhythm দেখে বাংলা + English bullet points-এ রিপোর্ট তৈরি হবে এবং <code className="font-mono text-[12.5px]">cadence-backup.json</code>-এ সেভ থাকবে।
               </p>
             </div>
@@ -898,7 +942,7 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
                 type="button"
                 disabled={generating}
                 onClick={() => void handleGenerate()}
-                className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13.5px] font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-55 transition-colors"
+                className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13.5px] font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-55 transition-colors"
               >
                 {generating ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -911,7 +955,7 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
+            <p className="text-[12px] font-mono text-slate-500 dark:text-cadence-muted">
               Saved report · Generated {format(new Date(activeReport.generatedAt), 'MMM d, yyyy · h:mm a')} · Window {activeReport.periodStartKey} to {activeReport.periodEndKey} · Synced in cadence-backup.json
             </p>
 
@@ -928,9 +972,9 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
                       {section.title}
                     </h3>
                   </header>
-                  <div className="p-4 flex-1 bilingual-insights-copy text-slate-800 dark:text-slate-200">
+                  <div className="p-4 flex-1 bilingual-insights-copy text-slate-800 dark:text-cadence-text/95">
                     {section.bullets.length === 0 ? (
-                      <p className="text-slate-500 dark:text-slate-400 text-[13.5px]">
+                      <p className="text-slate-500 dark:text-cadence-muted text-[13.5px]">
                         এই সেকশনের জন্য পর্যাপ্ত ডেটা পাওয়া যায়নি।
                       </p>
                     ) : (

@@ -670,18 +670,18 @@ export function EmailReplyView({
     AUTO_LEARN_EVERY_N_COPIES - (styleProfile.totalCopiedCount % AUTO_LEARN_EVERY_N_COPIES);
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-5">
       {/* Header & Context Indicator */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
             Email Reply
           </h1>
 
           {/* Context Indicator */}
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-[#CBD5E1]">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-cadence-muted">
             {selectedProjectId !== 'all' && activeContextProject ? (
-              <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-900 dark:text-[#F1F5F9]">
+              <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-900 dark:text-cadence-text">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: activeContextProject.color }}
@@ -690,25 +690,25 @@ export function EmailReplyView({
                 {activeClientName ? (
                   <>
                     <span>
-                      <span className="font-normal text-slate-500 dark:text-[#94A3B8]">Client: </span>
+                      <span className="font-normal text-slate-500 dark:text-cadence-muted">Client: </span>
                       {activeClientName}
                     </span>
-                    <span className="text-slate-400 dark:text-[#94A3B8]" aria-hidden="true">·</span>
+                    <span className="text-slate-400 dark:text-cadence-muted" aria-hidden="true">·</span>
                     <span>
-                      <span className="font-normal text-slate-500 dark:text-[#94A3B8]">Project: </span>
+                      <span className="font-normal text-slate-500 dark:text-cadence-muted">Project: </span>
                       {activeContextProject.name}
                     </span>
                   </>
                 ) : (
                   <span>
-                    <span className="font-normal text-slate-500 dark:text-[#94A3B8]">Project: </span>
+                    <span className="font-normal text-slate-500 dark:text-cadence-muted">Project: </span>
                     {activeContextProject.name}
                   </span>
                 )}
               </span>
             ) : (
               <>
-                <span className="text-slate-500 dark:text-[#94A3B8]">Project:</span>
+                <span className="text-slate-500 dark:text-cadence-muted">Project:</span>
                 <select
                   aria-label="Select client and project context"
                   value={manualContextProjectId}
@@ -716,7 +716,7 @@ export function EmailReplyView({
                     setManualContextProjectId(e.target.value);
                     setMatchedClientOverrideId('');
                   }}
-                  className="h-9 px-3 text-sm font-medium bg-slate-50 dark:bg-[#141720] text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="h-9 px-3 text-sm font-medium bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan"
                 >
                   <option value="">General (no specific project)</option>
                   {selectableProjects.map((proj) => {
@@ -730,7 +730,7 @@ export function EmailReplyView({
                   })}
                 </select>
                 {!activeContextProject && activeClientName && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-blue-500/10 border border-blue-500/25 text-xs font-medium text-blue-700 dark:text-blue-300">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-sky-500/10 dark:bg-cadence-cyan/10 border border-sky-500/30 dark:border-cadence-cyan/35 text-xs font-medium text-sky-700 dark:text-cadence-cyan">
                     <span>Client: {activeClientName}</span>
                     <button
                       type="button"
@@ -751,12 +751,12 @@ export function EmailReplyView({
           <button
             type="button"
             onClick={openStyleModal}
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-white dark:bg-[#141720] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-card hover:bg-slate-100 dark:hover:bg-cadence-panel border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-[#94A3B8]" />
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-cadence-cyan" />
             <span>View / Edit Learned Style</span>
             {styleProfile.rules.length > 0 && (
-              <span className="ml-0.5 text-[12.5px] font-mono tabular-nums text-blue-600 dark:text-blue-400">
+              <span className="ml-0.5 text-[12.5px] font-mono tabular-nums text-sky-600 dark:text-cadence-cyan">
                 ({styleProfile.rules.length})
               </span>
             )}
@@ -765,13 +765,13 @@ export function EmailReplyView({
       </div>
 
       {/* Main Composer Card */}
-      <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl p-5 sm:p-6 space-y-4">
+      <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 space-y-4">
         {/* Incoming Client Message */}
         <div>
           <div className="flex items-center justify-between mb-2 gap-2">
             <label
               htmlFor="client-email-input"
-              className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9]"
+              className="text-sm font-medium text-slate-800 dark:text-cadence-text"
             >
               {selectedIntent === 'rewrite_polish' || selectedIntent === 'custom'
                 ? 'Client Email or Message (Optional)'
@@ -781,9 +781,9 @@ export function EmailReplyView({
               <button
                 type="button"
                 onClick={() => void handlePasteClientMessage()}
-                className="h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors"
+                className="h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-cadence-text border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg rounded-lg transition-colors"
               >
-                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-cadence-muted" />
                 <span>Paste</span>
               </button>
               {clientMessage && (
@@ -793,7 +793,7 @@ export function EmailReplyView({
                     setClientMessage('');
                     setErrorBanner(null);
                   }}
-                  className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors"
+                  className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-cadence-muted border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text rounded-lg transition-colors"
                 >
                   Clear
                 </button>
@@ -807,7 +807,7 @@ export function EmailReplyView({
             onChange={(e) => setClientMessage(e.target.value)}
             onKeyDown={handleKeyDownShortcut}
             placeholder="Paste the client's email or message thread here..."
-            className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors"
+            className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors"
           />
         </div>
 
@@ -829,8 +829,8 @@ export function EmailReplyView({
                   onClick={() => handleSelectIntent(opt.id)}
                   className={`h-9 px-3.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
                     isSelected
-                      ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/70'
-                      : 'bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                      ? 'bg-sky-50 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-500/70 dark:border-cadence-cyan/60'
+                      : 'bg-slate-50 dark:bg-cadence-panel text-slate-700 dark:text-cadence-muted border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text'
                   }`}
                 >
                   {opt.label}
@@ -844,7 +844,7 @@ export function EmailReplyView({
             <div className="flex items-center justify-between mb-2 gap-2">
               <label
                 htmlFor="custom-draft-input"
-                className="text-sm font-medium text-slate-700 dark:text-[#CBD5E1]"
+                className="text-sm font-medium text-slate-700 dark:text-cadence-text"
               >
                 {selectedIntent === 'rewrite_polish'
                   ? 'Rough Draft to Rewrite & Polish'
@@ -856,9 +856,9 @@ export function EmailReplyView({
                 <button
                   type="button"
                   onClick={() => void handlePasteCustomInstruction()}
-                  className="h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors"
+                  className="h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 dark:text-cadence-text border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg rounded-lg transition-colors"
                 >
-                  <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                  <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-cadence-muted" />
                   <span>Paste</span>
                 </button>
                 {customInstruction && (
@@ -868,7 +868,7 @@ export function EmailReplyView({
                       setCustomInstruction('');
                       setErrorBanner(null);
                     }}
-                    className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors"
+                    className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-cadence-muted border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text rounded-lg transition-colors"
                   >
                     Clear
                   </button>
@@ -888,10 +888,10 @@ export function EmailReplyView({
                   ? 'Paste or type your rough email/message draft here to fix grammar, clarity, and tone...'
                   : 'Type your instruction or rough notes for how to reply...'
               }
-              className={`w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors ${
+              className={`w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors ${
                 selectedIntent === 'custom' || selectedIntent === 'rewrite_polish'
-                  ? 'border-blue-500/70'
-                  : 'border-slate-300 dark:border-slate-700'
+                  ? 'border-sky-500/70 dark:border-cadence-cyan/60'
+                  : 'border-slate-300 dark:border-cadence-border'
               }`}
             />
           </div>
@@ -901,7 +901,7 @@ export function EmailReplyView({
         <div className="pt-1 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
             <div
-              className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-700 rounded-lg"
+              className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border rounded-lg"
               role="radiogroup"
               aria-label="Reply tone"
             >
@@ -916,8 +916,8 @@ export function EmailReplyView({
                     onClick={() => setTone(opt.id)}
                     className={`h-9 px-3.5 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-white dark:bg-[#1B202C] text-slate-900 dark:text-[#F1F5F9] shadow-xs'
-                        : 'text-slate-600 dark:text-[#94A3B8] hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                        ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-xs border border-slate-200/80 dark:border-cadence-cyan/35'
+                        : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
                     }`}
                   >
                     {opt.label}
@@ -932,14 +932,14 @@ export function EmailReplyView({
               role="switch"
               aria-checked={chatMode}
               onClick={handleToggleChatMode}
-              className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] transition-colors select-none"
+              className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text transition-colors select-none"
               title="Omit greeting and sign-off for Fiverr, Upwork, or Teams chats"
             >
               <span
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
                   chatMode
-                    ? 'bg-blue-600 border-blue-600'
-                    : 'bg-slate-200 dark:bg-[#1B202C] border-slate-300 dark:border-slate-700'
+                    ? 'bg-cadence-action border-cadence-action'
+                    : 'bg-slate-200 dark:bg-cadence-bg border-slate-300 dark:border-cadence-border'
                 }`}
               >
                 <span
@@ -948,7 +948,7 @@ export function EmailReplyView({
                   }`}
                 />
               </span>
-              <span className={chatMode ? 'text-slate-900 dark:text-[#F1F5F9] font-medium' : ''}>
+              <span className={chatMode ? 'text-slate-900 dark:text-cadence-text font-medium' : ''}>
                 Chat Mode (No Greeting/Sign-off)
               </span>
             </button>
@@ -958,7 +958,7 @@ export function EmailReplyView({
             type="button"
             disabled={isBusy}
             onClick={() => void runGeneration(false)}
-            className="h-10 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            className="h-10 px-5 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             {generating ? (
               <>
@@ -1008,13 +1008,13 @@ export function EmailReplyView({
       </div>
 
       {/* Generated Output Card (always visible with quick refine actions below) */}
-      <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-3">
+      <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+            <span className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
               Generated Reply
             </span>
-            <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+            <span className="text-[12.5px] font-mono text-slate-500 dark:text-cadence-muted truncate">
               {chatMode ? '· Chat Mode' : `· Sign-off: ${signature}`}
             </span>
           </div>
@@ -1031,7 +1031,7 @@ export function EmailReplyView({
               onClick={() => void runGeneration(true)}
               title="Regenerate reply"
               aria-label="Regenerate reply"
-              className="h-9 w-9 inline-flex items-center justify-center text-slate-600 dark:text-[#CBD5E1] hover:text-slate-900 dark:hover:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 rounded-lg transition-colors"
+              className="h-9 w-9 inline-flex items-center justify-center text-slate-600 dark:text-cadence-text hover:text-slate-900 dark:hover:text-cadence-cyan border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-card hover:bg-slate-100 dark:hover:bg-cadence-bg disabled:opacity-40 rounded-lg transition-colors"
             >
               <RefreshCw className={`w-4 h-4 ${generating ? 'animate-spin' : ''}`} />
             </button>
@@ -1042,8 +1042,8 @@ export function EmailReplyView({
               onClick={() => void handleCopy()}
               className={`h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap disabled:opacity-40 ${
                 copied
-                  ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/40'
-                  : 'bg-white dark:bg-[#0B0D12] text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                  ? 'bg-emerald-50 dark:bg-cadence-success/15 text-emerald-700 dark:text-cadence-success border-emerald-300 dark:border-cadence-success/40'
+                  : 'bg-white dark:bg-cadence-card text-slate-700 dark:text-cadence-text border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-cyan'
               }`}
             >
               {copied ? (
@@ -1063,8 +1063,8 @@ export function EmailReplyView({
 
         <div className="p-5 sm:p-6 space-y-4">
           {generating && !generatedReply ? (
-            <div className="py-8 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-[#94A3B8]">
-              <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+            <div className="py-8 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-cadence-muted">
+              <Loader2 className="w-4 h-4 animate-spin text-sky-500 dark:text-cadence-cyan" />
               <span>Drafting reply...</span>
             </div>
           ) : (
@@ -1076,13 +1076,13 @@ export function EmailReplyView({
               disabled={refiningAction !== null}
               placeholder="Your generated reply will appear here — or paste any draft to refine it directly."
               aria-label="Generated email reply"
-              className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/50 dark:bg-[#0B0D12] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:opacity-65 transition-colors"
+              className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan disabled:opacity-65 transition-colors"
             />
           )}
 
           {/* Quick Tone & Length Adjusters */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <span className="text-[12.5px] font-medium text-slate-500 dark:text-[#94A3B8] mr-1">
+            <span className="text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted mr-1">
               Quick refine:
             </span>
             {EMAIL_REFINE_OPTIONS.map((opt) => {
@@ -1095,8 +1095,8 @@ export function EmailReplyView({
                   onClick={() => void handleRefine(opt.id)}
                   className={`h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
                     isThisRefining
-                      ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-400 dark:border-blue-500/40'
-                      : 'bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                      ? 'bg-sky-50 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-400 dark:border-cadence-cyan/50'
+                      : 'bg-slate-50 dark:bg-cadence-panel text-slate-700 dark:text-cadence-muted border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text'
                   }`}
                 >
                   {isThisRefining && (
@@ -1113,7 +1113,7 @@ export function EmailReplyView({
       {/* View / Edit Learned Style Modal */}
       {styleModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[2px]"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) {
               setStyleModalOpen(false);
@@ -1125,18 +1125,18 @@ export function EmailReplyView({
             role="dialog"
             aria-modal="true"
             aria-labelledby="learned-style-modal-title"
-            className="w-full max-w-xl max-h-[85vh] flex flex-col bg-white dark:bg-[#11141C] border border-slate-200 dark:border-white/[0.09] rounded-2xl shadow-2xl overflow-hidden"
+            className="w-full max-w-xl max-h-[85vh] flex flex-col bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-2xl shadow-2xl overflow-hidden"
           >
             {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-3 shrink-0">
+            <div className="px-5 py-4 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3 shrink-0">
               <div>
                 <h2
                   id="learned-style-modal-title"
-                  className="text-sm font-semibold text-slate-900 dark:text-slate-100"
+                  className="text-sm font-semibold text-slate-900 dark:text-cadence-text"
                 >
                   Learned Writing Style
                 </h2>
-                <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-slate-400">
+                <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-cadence-muted">
                   Automatically learns from your edited &amp; copied replies every {AUTO_LEARN_EVERY_N_COPIES} copies
                   {styleProfile.totalCopiedCount > 0
                     ? ` · ${copiesUntilNextLearn} ${copiesUntilNextLearn === 1 ? 'copy' : 'copies'} until next update`
@@ -1151,7 +1151,7 @@ export function EmailReplyView({
                   setConfirmResetStyle(false);
                 }}
                 aria-label="Close learned style editor"
-                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-lg transition-colors"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:text-cadence-muted dark:hover:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-card rounded-lg transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1172,7 +1172,7 @@ export function EmailReplyView({
               {/* Editable Style Rules */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium text-slate-700 dark:text-slate-300">
+                  <span className="text-[12.5px] font-medium text-slate-700 dark:text-cadence-text">
                     Personal Style Rules ({draftRules.length}/{MAX_STYLE_RULES})
                   </span>
                   {styleProfile.recentExamples.length > 0 && hasApiKey && (
@@ -1180,7 +1180,7 @@ export function EmailReplyView({
                       type="button"
                       disabled={analyzingStyle}
                       onClick={() => void handleManualAnalyzeStyle()}
-                      className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 disabled:opacity-50 transition-colors"
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-600 dark:text-cadence-cyan hover:text-sky-700 dark:hover:text-sky-300 disabled:opacity-50 transition-colors"
                     >
                       {analyzingStyle ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -1193,7 +1193,7 @@ export function EmailReplyView({
                 </div>
 
                 {draftRules.length === 0 ? (
-                  <div className="px-3.5 py-4 rounded-lg bg-slate-50/70 dark:bg-[#0B0D12] border border-dashed border-slate-200 dark:border-white/[0.08] text-[12.5px] text-slate-500 dark:text-slate-400 leading-[1.55]">
+                  <div className="px-3.5 py-4 rounded-lg bg-slate-50/70 dark:bg-cadence-bg border border-dashed border-slate-200 dark:border-cadence-border text-[12.5px] text-slate-500 dark:text-cadence-muted leading-[1.55]">
                     No style rules learned yet. Edit and copy a few replies—Cadence will silently
                     extract your personal rules, or add your own below.
                   </div>
@@ -1201,7 +1201,7 @@ export function EmailReplyView({
                   <div className="space-y-2">
                     {draftRules.map((rule, idx) => (
                       <div key={idx} className="flex items-center gap-2">
-                        <span className="w-5 text-right text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-slate-400 shrink-0">
+                        <span className="w-5 text-right text-[12.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
                           {idx + 1}.
                         </span>
                         <input
@@ -1215,7 +1215,7 @@ export function EmailReplyView({
                             );
                           }}
                           aria-label={`Style rule ${idx + 1}`}
-                          className="flex-1 min-w-0 h-8 px-2.5 text-sm bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                          className="flex-1 min-w-0 h-8 px-2.5 text-sm bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-200 dark:border-cadence-border rounded-md focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan"
                         />
                         <button
                           type="button"
@@ -1246,13 +1246,13 @@ export function EmailReplyView({
                         }
                       }}
                       placeholder="Add a rule (e.g., Keep paragraphs to 1–2 short sentences)..."
-                      className="flex-1 min-w-0 h-8 px-3 text-sm bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 border border-slate-200 dark:border-white/[0.08] rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                      className="flex-1 min-w-0 h-8 px-3 text-sm bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-200 dark:border-cadence-border rounded-md focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan"
                     />
                     <button
                       type="button"
                       disabled={!newRuleInput.trim()}
                       onClick={handleAddDraftRule}
-                      className="h-9 px-3 inline-flex items-center gap-1 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-40 rounded-lg transition-colors shrink-0"
+                      className="h-9 px-3 inline-flex items-center gap-1 text-sm font-medium text-slate-700 dark:text-cadence-text border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg disabled:opacity-40 rounded-lg transition-colors shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Add</span>
@@ -1263,11 +1263,11 @@ export function EmailReplyView({
 
               {/* Recent Finalized Examples Preview */}
               <div className="space-y-2">
-                <span className="text-[12.5px] font-medium text-slate-700 dark:text-slate-300">
+                <span className="text-[12.5px] font-medium text-slate-700 dark:text-cadence-text">
                   Recent Finalized Examples ({styleProfile.recentExamples.length}/3)
                 </span>
                 {styleProfile.recentExamples.length === 0 ? (
-                  <p className="text-[12.5px] text-slate-400 dark:text-slate-400">
+                  <p className="text-[12.5px] text-slate-400 dark:text-cadence-muted">
                     Your last 3 copied replies will be saved here locally to match your exact voice.
                   </p>
                 ) : (
@@ -1275,16 +1275,16 @@ export function EmailReplyView({
                     {styleProfile.recentExamples.map((ex, idx) => (
                       <div
                         key={`${ex.copiedAt}-${idx}`}
-                        className="p-3 rounded-lg bg-slate-50/70 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07] space-y-1.5"
+                        className="p-3 rounded-lg bg-slate-50/70 dark:bg-cadence-bg border border-slate-200/80 dark:border-cadence-border space-y-1.5"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[12.5px] text-slate-400 dark:text-slate-400">
+                        <div className="flex items-center justify-between gap-2 text-[12.5px] font-mono text-slate-400 dark:text-cadence-muted">
                           <span>
                             Example {idx + 1}
                             {ex.wasEdited ? ' · Edited by you' : ''}
                             {ex.chatMode ? ' · Chat Mode' : ''}
                           </span>
                         </div>
-                        <p className="text-sm text-slate-600 dark:text-[#CBD5E1] whitespace-pre-line line-clamp-4 leading-[1.55]">
+                        <p className="text-sm text-slate-600 dark:text-cadence-muted whitespace-pre-line line-clamp-4 leading-[1.55]">
                           {ex.text}
                         </p>
                       </div>
@@ -1295,7 +1295,7 @@ export function EmailReplyView({
             </div>
 
             {/* Modal Footer */}
-            <div className="px-5 py-3.5 border-t border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3 shrink-0 bg-slate-50/50 dark:bg-[#0D1017]">
+            <div className="px-5 py-3.5 border-t border-slate-200/80 dark:border-cadence-border flex flex-wrap items-center justify-between gap-3 shrink-0 bg-slate-50/50 dark:bg-cadence-panel">
               {!confirmResetStyle ? (
                 <button
                   type="button"
@@ -1305,14 +1305,14 @@ export function EmailReplyView({
                     draftRules.length === 0
                   }
                   onClick={() => setConfirmResetStyle(true)}
-                  className="inline-flex items-center gap-1.5 h-8 px-2.5 text-sm font-medium text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-35 rounded-md transition-colors"
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 text-sm font-medium text-slate-500 dark:text-cadence-muted hover:text-red-600 dark:hover:text-red-400 disabled:opacity-35 rounded-md transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset Style</span>
                 </button>
               ) : (
                 <div className="flex items-center gap-2">
-                  <span className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[12.5px] text-slate-500 dark:text-cadence-muted">
                     Clear all learned rules &amp; examples?
                   </span>
                   <button
@@ -1325,7 +1325,7 @@ export function EmailReplyView({
                   <button
                     type="button"
                     onClick={() => setConfirmResetStyle(false)}
-                    className="h-7 px-2 text-sm text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100"
+                    className="h-7 px-2 text-sm text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text"
                   >
                     Cancel
                   </button>
@@ -1339,14 +1339,14 @@ export function EmailReplyView({
                     setStyleModalOpen(false);
                     setConfirmResetStyle(false);
                   }}
-                  className="h-9 px-3.5 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors"
+                  className="h-9 px-3.5 text-sm font-medium text-slate-700 dark:text-cadence-text border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-card hover:bg-slate-100 dark:hover:bg-cadence-bg rounded-lg transition-colors"
                 >
                   Close
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveStyleRules}
-                  className="h-8 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                  className="h-9 px-3.5 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-cadence-action hover:bg-blue-500 rounded-lg transition-colors"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>Save Changes</span>

@@ -930,13 +930,16 @@ export function BeforeAfterChangeSheetView({
   return (
     <div className="space-y-6">
       {/* Selector & Export Controls Card */}
-      <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-6 space-y-5">
+      <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 space-y-5">
         <div className="space-y-4">
           <div className="min-w-0">
-            <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-cadence-cyan">
+              05 · Submittal Document Builder
+            </p>
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text mt-0.5">
               Before &amp; After Change Sheet
             </h2>
-            <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">
+            <p className="mt-1 text-[13px] text-slate-500 dark:text-cadence-muted">
               Select a Client, Project, and one or more To-Dos to generate a client-ready A4 PDF comparing Before and After screen captures.
             </p>
           </div>
@@ -946,7 +949,7 @@ export function BeforeAfterChangeSheetView({
               <div
                 role="group"
                 aria-label="PDF page orientation"
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border"
               >
                 <button
                   type="button"
@@ -954,8 +957,8 @@ export function BeforeAfterChangeSheetView({
                   aria-pressed={orientation === 'landscape'}
                   className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
                     orientation === 'landscape'
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                      : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
                   }`}
                 >
                   A4 Landscape
@@ -966,8 +969,8 @@ export function BeforeAfterChangeSheetView({
                   aria-pressed={orientation === 'portrait'}
                   className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
                     orientation === 'portrait'
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
+                      : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
                   }`}
                 >
                   A4 Portrait
@@ -988,8 +991,8 @@ export function BeforeAfterChangeSheetView({
                   showCustomFilterPanel ||
                   activeCustomFilterCount > 0 ||
                   (projectTasks.length > 0 && selectedTasks.length !== projectTasks.length)
-                    ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
+                    : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg text-slate-700 dark:text-cadence-text'
                 }`}
               >
                 <Filter className="w-3.5 h-3.5 shrink-0" />
@@ -1018,8 +1021,8 @@ export function BeforeAfterChangeSheetView({
                 aria-expanded={showCustomizeSheetPanel}
                 className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   showCustomizeSheetPanel || isSheetCustomized
-                    ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
-                    : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                    ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
+                    : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg text-slate-700 dark:text-cadence-text'
                 }`}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -1038,17 +1041,17 @@ export function BeforeAfterChangeSheetView({
 
               <label className="relative inline-flex items-center">
                 <ArrowUpDown
-                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none"
+                  className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-2.5 pointer-events-none"
                   aria-hidden="true"
                 />
                 <select
                   aria-label="Sort change sheet tasks"
                   value={taskSort}
                   onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
-                  className={`h-9 pl-8 pr-2.5 text-[13px] font-medium rounded-lg border transition-colors focus:outline-none focus:border-blue-500 ${
+                  className={`h-9 pl-8 pr-2.5 text-[13px] font-medium rounded-lg border transition-colors focus:outline-none focus:border-cadence-cyan ${
                     taskSort !== 'manual'
-                      ? 'border-blue-500/60 bg-blue-50/70 dark:bg-blue-950/35 text-blue-700 dark:text-blue-300'
-                      : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200'
+                      ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
+                      : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel text-slate-700 dark:text-cadence-text'
                   }`}
                 >
                   {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
@@ -1064,7 +1067,7 @@ export function BeforeAfterChangeSheetView({
               type="button"
               disabled={selectedTasks.length === 0 || exporting}
               onClick={() => void handleExportPdf()}
-              className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-45 transition-colors whitespace-nowrap shadow-xs"
+              className="h-9 px-4 inline-flex items-center gap-2 rounded-lg text-sm font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-45 transition-colors whitespace-nowrap shadow-xs"
             >
               {exporting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1083,11 +1086,11 @@ export function BeforeAfterChangeSheetView({
         </div>
 
         {/* 1. Client & 2. Project Row */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-200/80 dark:border-cadence-border">
           <div>
             <label
               htmlFor="change-sheet-client"
-              className="block text-[12.5px] font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              className="block text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted mb-1.5"
             >
               1. Client
             </label>
@@ -1095,7 +1098,7 @@ export function BeforeAfterChangeSheetView({
               id="change-sheet-client"
               value={selectedClientId}
               onChange={(e) => setSelectedClientId(e.target.value)}
-              className="w-full h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500"
+              className="w-full h-9 px-3 text-sm bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
             >
               <option value="all">All Clients ({clients.length})</option>
               {clients.map((c) => (
@@ -1111,12 +1114,12 @@ export function BeforeAfterChangeSheetView({
             <div className="flex items-center justify-between gap-2 mb-1.5">
               <label
                 htmlFor="change-sheet-project"
-                className="text-[12.5px] font-medium text-slate-600 dark:text-slate-400"
+                className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted"
               >
                 2. Project
               </label>
               {projectTasks.length > 0 && (
-                <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
                   {selectedTasks.length}/{projectTasks.length} tasks · {capturedTasksInProject.length} captured
                 </span>
               )}
@@ -1126,7 +1129,7 @@ export function BeforeAfterChangeSheetView({
               value={selectedProjId}
               onChange={(e) => setSelectedProjId(e.target.value)}
               disabled={clientProjects.length === 0}
-              className="w-full h-9 px-3 text-sm bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:border-blue-500 disabled:opacity-50"
+              className="w-full h-9 px-3 text-sm bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan disabled:opacity-50"
             >
               {clientProjects.length === 0 ? (
                 <option value="">No projects for this client</option>
@@ -1150,7 +1153,7 @@ export function BeforeAfterChangeSheetView({
 
         {/* Custom Filter & Task Checkbox Selection Panel */}
         {showCustomFilterPanel && (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-3.5">
+          <div className="rounded-xl border border-slate-200 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
@@ -1727,7 +1730,7 @@ export function BeforeAfterChangeSheetView({
             <div
               role="group"
               aria-label="To-Dos per A4 sheet"
-              className="inline-flex items-center rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5"
+              className="inline-flex items-center rounded-md border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-bg p-0.5"
             >
               {([1, 2] as const).map((count) => {
                 const active = tasksPerSheet === count;
@@ -1743,8 +1746,8 @@ export function BeforeAfterChangeSheetView({
                     }
                     className={`h-6 px-2 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        ? 'bg-slate-900 text-white dark:bg-cadence-card dark:text-cadence-cyan dark:border dark:border-cadence-cyan/35'
+                        : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
                     }`}
                   >
                     {count} / sheet
@@ -1752,7 +1755,7 @@ export function BeforeAfterChangeSheetView({
                 );
               })}
             </div>
-            <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-cadence-text cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={sheetDesign.showCoverSheet}
@@ -1762,12 +1765,12 @@ export function BeforeAfterChangeSheetView({
                     showCoverSheet: e.target.checked,
                   })
                 }
-                className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500"
+                className="h-3.5 w-3.5 rounded border-slate-400 dark:border-cadence-border bg-white dark:bg-cadence-bg text-cadence-action focus:ring-cadence-cyan"
               />
-              <FileText className="w-3.5 h-3.5 text-slate-400" />
+              <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted" />
               <span>Include Cover Sheet</span>
             </label>
-            <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-cadence-text cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={sheetDesign.showTimeSpent}
@@ -1777,20 +1780,20 @@ export function BeforeAfterChangeSheetView({
                     showTimeSpent: e.target.checked,
                   })
                 }
-                className="h-3.5 w-3.5 rounded border-slate-400 dark:border-slate-600 bg-white dark:bg-slate-900 text-blue-600 focus:ring-blue-500"
+                className="h-3.5 w-3.5 rounded border-slate-400 dark:border-cadence-border bg-white dark:bg-cadence-bg text-cadence-action focus:ring-cadence-cyan"
               />
-              <Clock className="w-3.5 h-3.5 text-slate-400" />
+              <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted" />
               <span>Include Time Spent</span>
             </label>
           </div>
         </div>
 
         {selectedTasks.length === 0 || !activeProject ? (
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 py-16 px-6 text-center space-y-3">
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+          <div className="rounded-xl border border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-card py-16 px-6 text-center space-y-3">
+            <p className="text-sm font-medium text-slate-700 dark:text-cadence-text">
               No To-Dos selected for the Before &amp; After Change Sheet.
             </p>
-            <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+            <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted">
               Open Custom Filter to choose tasks from the checkbox list (Shift+click to select a range).
             </p>
             {!showCustomFilterPanel && projectTasks.length > 0 && (
@@ -1798,7 +1801,7 @@ export function BeforeAfterChangeSheetView({
                 <button
                   type="button"
                   onClick={() => setShowCustomFilterPanel(true)}
-                  className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                  className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg text-xs font-medium text-slate-700 dark:text-cadence-text transition-colors"
                 >
                   <Filter className="w-3.5 h-3.5" />
                   <span>Open Custom Filter</span>
@@ -1809,7 +1812,7 @@ export function BeforeAfterChangeSheetView({
         ) : (
           <div
             ref={previewStageRef}
-            className="rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-slate-100/80 dark:bg-[#0B0E15] p-3 sm:p-6 overflow-hidden space-y-6"
+            className="rounded-xl border border-slate-300/80 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel p-3 sm:p-6 overflow-hidden space-y-6"
           >
             {/* Optional Cover Sheet (Page 1 Summary) */}
             {sheetDesign.showCoverSheet && (() => {

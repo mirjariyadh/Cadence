@@ -853,6 +853,52 @@ function WorkspaceShell() {
 
               {activeTab !== 'focus' && (
                 <div className="max-w-[1180px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
+                  {/* Unified Segmented Sub-Navigation Header inside Tools Route */}
+                  {isToolViewActive && (
+                    <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border">
+                      <div className="min-w-0">
+                        <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-sky-600 dark:text-cadence-cyan">
+                          Tools · Workspace Utilities
+                        </p>
+                        <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted mt-0.5 truncate">
+                          Switch between AI client email drafting, live meeting minutes, and BDT/USD finance tracking.
+                        </p>
+                      </div>
+
+                      <nav
+                        aria-label="Tools sub-navigation"
+                        className="inline-flex items-center p-1 rounded-lg bg-slate-100/90 dark:bg-cadence-bg border border-slate-200/90 dark:border-cadence-border shrink-0 self-start sm:self-auto"
+                      >
+                        {TOOL_NAV_ITEMS.map((tool) => {
+                          const Icon = tool.icon;
+                          const active = activeTab === tool.id;
+                          return (
+                            <button
+                              key={tool.id}
+                              type="button"
+                              aria-current={active ? 'page' : undefined}
+                              onClick={() => handleSelectWorkspaceTab(tool.id)}
+                              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-[12.5px] font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-white dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan border border-slate-200/90 dark:border-cadence-cyan/40 shadow-2xs'
+                                  : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
+                              <span>{tool.label}</span>
+                              {tool.id === 'meetings' && isMeetingListening && (
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </nav>
+                    </div>
+                  )}
+
                   <Suspense fallback={<ViewLoadingFallback />}>
                     {activeTab === 'overview' && (
                       <OverviewView
@@ -936,14 +982,14 @@ function WorkspaceShell() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-16 right-4 z-50 w-72 bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/[0.1] rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 no-print"
+          className="fixed top-16 right-4 z-50 w-72 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl px-4 py-3 shadow-lg flex items-start gap-3 no-print"
         >
-          <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
+          <Bell className="w-4 h-4 text-sky-600 dark:text-cadence-cyan mt-0.5 shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
+            <p className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
               {activeReminder.title}
             </p>
-            <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+            <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-cadence-muted truncate">
               {activeReminder.subtitle}
             </p>
           </div>
@@ -951,7 +997,7 @@ function WorkspaceShell() {
             type="button"
             onClick={dismissReminder}
             aria-label="Dismiss reminder"
-            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-[#F1F5F9] rounded"
+            className="p-0.5 text-slate-400 hover:text-slate-700 dark:text-cadence-muted dark:hover:text-cadence-text rounded"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -965,7 +1011,7 @@ function WorkspaceShell() {
           aria-live="polite"
           className={`fixed ${
             activeReminder ? 'top-36' : 'top-20'
-          } right-4 z-50 w-80 sm:w-96 bg-white dark:bg-[#141926] border border-blue-500/45 rounded-xl p-3.5 shadow-[0_12px_32px_-8px_rgba(37,99,235,0.45)] ring-1 ring-blue-500/20 no-print`}
+          } right-4 z-50 w-80 sm:w-96 bg-white dark:bg-cadence-card border border-sky-500/45 dark:border-cadence-cyan/50 rounded-xl p-3.5 shadow-[0_12px_32px_-8px_rgba(66,213,245,0.28)] ring-1 ring-sky-500/20 dark:ring-cadence-cyan/20 no-print`}
         >
           <div className="flex items-start gap-3">
             <span className="relative flex h-2.5 w-2.5 mt-1.5 shrink-0" aria-hidden="true">

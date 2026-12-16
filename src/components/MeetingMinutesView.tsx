@@ -179,17 +179,17 @@ export function MeetingMinutesView({
   const liveCallBadge = autoStartedMeeting || detectedMeeting;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-5">
       {/* Header & Linked Project Context */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
             Meeting Minutes
           </h1>
 
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-[#CBD5E1]">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-cadence-muted">
             {selectedProjectId !== 'all' && activeProject ? (
-              <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-900 dark:text-[#F1F5F9]">
+              <span className="inline-flex flex-wrap items-center gap-2 font-medium text-slate-900 dark:text-cadence-text">
                 <span
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{ backgroundColor: activeProject.color }}
@@ -198,16 +198,16 @@ export function MeetingMinutesView({
                 {activeClientName ? (
                   <>
                     <span>
-                      <span className="font-normal text-slate-500 dark:text-[#94A3B8]">
+                      <span className="font-normal text-slate-500 dark:text-cadence-muted">
                         Client:{' '}
                       </span>
                       {activeClientName}
                     </span>
-                    <span className="text-slate-400 dark:text-[#94A3B8]" aria-hidden="true">
+                    <span className="text-slate-400 dark:text-cadence-muted" aria-hidden="true">
                       ·
                     </span>
                     <span>
-                      <span className="font-normal text-slate-500 dark:text-[#94A3B8]">
+                      <span className="font-normal text-slate-500 dark:text-cadence-muted">
                         Project:{' '}
                       </span>
                       {activeProject.name}
@@ -215,7 +215,7 @@ export function MeetingMinutesView({
                   </>
                 ) : (
                   <span>
-                    <span className="font-normal text-slate-500 dark:text-[#94A3B8]">
+                    <span className="font-normal text-slate-500 dark:text-cadence-muted">
                       Project:{' '}
                     </span>
                     {activeProject.name}
@@ -224,12 +224,12 @@ export function MeetingMinutesView({
               </span>
             ) : (
               <>
-                <span className="text-slate-500 dark:text-[#94A3B8]">Project:</span>
+                <span className="text-slate-500 dark:text-cadence-muted">Project:</span>
                 <select
                   aria-label="Select project for meeting minutes"
                   value={manualProjectId}
                   onChange={(e) => setManualProjectId(e.target.value)}
-                  className="h-9 px-3 text-sm font-medium bg-slate-50 dark:bg-[#141720] text-slate-900 dark:text-[#F1F5F9] border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  className="h-9 px-3 text-sm font-medium bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan"
                 >
                   <option value="">General (select project to sync tasks)</option>
                   {selectableProjects.map((proj) => {
@@ -256,32 +256,34 @@ export function MeetingMinutesView({
             aria-checked={autoMeetingMinutesEnabled}
             onClick={() => void toggleAutoMeetingMinutes()}
             title="Automatically turn on live Meeting Minutes when a Microsoft Teams, Zoom, or Google Meet call starts, and generate minutes when the call ends."
-            className={`inline-flex items-center gap-2 h-8 px-3 text-[12.5px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
+            className={`inline-flex items-center gap-2 h-9 px-3 text-[12.5px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
               autoMeetingMinutesEnabled
-                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-                : 'border-slate-300 dark:border-slate-700 bg-transparent text-slate-600 dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'border-emerald-500/40 dark:border-cadence-success/45 bg-emerald-500/10 dark:bg-cadence-success/10 text-emerald-700 dark:text-cadence-success hover:bg-emerald-500/15'
+                : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-card text-slate-600 dark:text-cadence-muted hover:bg-slate-100 dark:hover:bg-cadence-panel'
             }`}
           >
             <Radio
               className={`w-3.5 h-3.5 shrink-0 ${
-                autoMeetingMinutesEnabled ? 'text-emerald-500' : 'text-slate-400'
+                autoMeetingMinutesEnabled
+                  ? 'text-emerald-500 dark:text-cadence-success'
+                  : 'text-slate-400 dark:text-cadence-muted'
               }`}
             />
             <span>
               Auto-Start Calls (Teams / Zoom / Meet):{' '}
-              <strong>{autoMeetingMinutesEnabled ? 'ON' : 'OFF'}</strong>
+              <strong className="font-mono">{autoMeetingMinutesEnabled ? 'ON' : 'OFF'}</strong>
             </span>
           </button>
         </div>
       </div>
 
       {/* Live Listening Controls & Real-Time Transcript Card */}
-      <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl p-5 sm:p-6 space-y-5">
+      <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 space-y-5">
         {/* Detected Active Call Banner (Teams / Zoom / Google Meet) */}
         {liveCallBadge && (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-blue-50/70 dark:bg-blue-500/10 border border-blue-200/80 dark:border-blue-500/25 text-[12.5px] text-blue-800 dark:text-blue-200">
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-sky-50/80 dark:bg-cadence-cyan/10 border border-sky-200/80 dark:border-cadence-cyan/35 text-[12.5px] text-sky-900 dark:text-cadence-cyan">
             <div className="flex items-center gap-2 min-w-0">
-              <Video className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+              <Video className="w-4 h-4 text-sky-600 dark:text-cadence-cyan shrink-0" />
               <span className="truncate">
                 <strong>{liveCallBadge.platformLabel}</strong>
                 {liveCallBadge.meetingTitle ? ` · ${liveCallBadge.meetingTitle}` : ''}
@@ -293,7 +295,7 @@ export function MeetingMinutesView({
               </span>
             </div>
             {isListening && autoStartedMeeting && (
-              <span className="text-[11.5px] text-blue-600/90 dark:text-blue-300/90 whitespace-nowrap shrink-0">
+              <span className="text-[11.5px] font-mono text-sky-700/90 dark:text-cadence-cyan/90 whitespace-nowrap shrink-0">
                 Auto-stops when call ends
               </span>
             )}
@@ -308,7 +310,7 @@ export function MeetingMinutesView({
                 type="button"
                 disabled={startingCapture || isBusySummarizing}
                 onClick={() => void startLiveTranscript()}
-                className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
               >
                 {startingCapture ? (
                   <>
@@ -339,7 +341,7 @@ export function MeetingMinutesView({
                 type="button"
                 disabled={isBusySummarizing || inFlightChunks > 0}
                 onClick={() => void handleGenerateAndScroll()}
-                className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-slate-700 dark:text-[#CBD5E1] bg-transparent border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                className="h-10 px-4 inline-flex items-center justify-center gap-2 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel border border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
               >
                 {isBusySummarizing ? (
                   <>
@@ -348,7 +350,7 @@ export function MeetingMinutesView({
                   </>
                 ) : (
                   <>
-                    <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <Sparkles className="w-4 h-4 text-sky-600 dark:text-cadence-cyan shrink-0" />
                     <span>Generate Minutes</span>
                   </>
                 )}
@@ -358,27 +360,27 @@ export function MeetingMinutesView({
 
           {/* Live Session Readout (Visible only while listening or finalizing) */}
           {isListening && (
-            <div className="flex items-center gap-3 text-[12.5px] text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-100/80 dark:bg-cadence-panel border border-slate-200 dark:border-cadence-border text-[12.5px] text-slate-600 dark:text-cadence-muted">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
-                <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-cadence-text">
                   {formatTimerClock(elapsedSeconds)}
                 </span>
               </div>
 
               {/* Minimal live voice level bar */}
               <div
-                className="w-12 h-1.5 bg-slate-200 dark:bg-white/[0.08] rounded-full overflow-hidden"
+                className="w-12 h-1.5 bg-slate-200 dark:bg-cadence-bg rounded-full overflow-hidden"
                 aria-hidden="true"
               >
                 <div
-                  className="h-full bg-blue-500 transition-[width] duration-100"
+                  className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-100"
                   style={{ width: `${Math.max(8, Math.round(audioLevel * 100))}%` }}
                 />
               </div>
 
               {sourceMode && (
-                <span className="text-[12.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <span className="text-[12px] font-mono text-slate-500 dark:text-cadence-muted whitespace-nowrap">
                   {SOURCE_MODE_LABEL[sourceMode]}
                 </span>
               )}
@@ -386,7 +388,7 @@ export function MeetingMinutesView({
           )}
 
           {!isListening && isBusySummarizing && (
-            <div className="flex items-center gap-2 text-[12.5px] text-blue-600 dark:text-blue-400">
+            <div className="flex items-center gap-2 text-[12.5px] text-sky-600 dark:text-cadence-cyan">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>
                 {inFlightChunks > 0
@@ -400,19 +402,19 @@ export function MeetingMinutesView({
         {/* Subtle 20-second slice progress bar while listening */}
         {isListening && (
           <div className="space-y-1">
-            <div className="h-1 w-full bg-slate-100 dark:bg-white/[0.06] rounded-full overflow-hidden">
+            <div className="h-1 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
               <div
-                className="h-full bg-blue-600/80 dark:bg-blue-400/80 transition-[width] duration-500"
+                className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-500"
                 style={{ width: `${sliceProgressPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-[12.5px] text-slate-400 dark:text-slate-400">
+            <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
               <span>
                 Next 20s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately
                 after transcription
               </span>
               {inFlightChunks > 0 && (
-                <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400">
+                <span className="inline-flex items-center gap-1 text-sky-600 dark:text-cadence-cyan">
                   <Loader2 className="w-3 h-3 animate-spin" />
                   Transcribing...
                 </span>
@@ -423,13 +425,13 @@ export function MeetingMinutesView({
 
         {/* Info Notice (e.g., auto-started call or mic-only fallback notice) */}
         {infoNotice && (
-          <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300">
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-cadence-panel border border-slate-200/80 dark:border-cadence-border text-[12.5px] text-slate-600 dark:text-cadence-muted">
             <span>{infoNotice}</span>
             <button
               type="button"
               onClick={() => setInfoNotice(null)}
               aria-label="Dismiss notice"
-              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 rounded shrink-0"
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:text-cadence-muted dark:hover:text-cadence-text rounded shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -474,11 +476,11 @@ export function MeetingMinutesView({
             <div className="flex items-center gap-2 min-w-0">
               <label
                 htmlFor="live-transcript-feed"
-                className="text-sm font-medium text-slate-800 dark:text-[#F1F5F9]"
+                className="text-sm font-medium text-slate-800 dark:text-cadence-text"
               >
                 Live Transcript
               </label>
-              <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+              <span className="text-[12px] font-mono text-slate-500 dark:text-cadence-muted truncate">
                 · In-memory only (no audio saved)
               </span>
             </div>
@@ -487,7 +489,7 @@ export function MeetingMinutesView({
               <button
                 type="button"
                 onClick={clearSession}
-                className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-[#CBD5E1] border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9] rounded-lg transition-colors shrink-0"
+                className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-cadence-muted border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text rounded-lg transition-colors shrink-0"
               >
                 Clear
               </button>
@@ -506,7 +508,7 @@ export function MeetingMinutesView({
                 ? 'Listening... Spoken dialogue with Speaker 1 / Speaker 2 labels will appear here every 20 seconds.'
                 : 'Starts automatically when a Microsoft Teams, Zoom, or Google Meet call begins — or click "Start Live Transcript" / paste a transcript here.'
             }
-            className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-[#0B0D12] text-slate-900 dark:text-[#F1F5F9] placeholder:text-slate-400 dark:placeholder:text-[#94A3B8] border border-slate-300 dark:border-slate-700 rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 transition-colors"
+            className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors"
           />
         </div>
       </div>
@@ -515,15 +517,15 @@ export function MeetingMinutesView({
       {(minutes || isBusySummarizing) && (
         <div
           ref={minutesSectionRef}
-          className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden"
+          className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden"
         >
-          <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+          <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text truncate">
                 {minutes?.title || 'Generating Meeting Minutes...'}
               </h2>
               {activeProject && (
-                <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate mt-0.5">
+                <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted truncate mt-0.5">
                   {activeClientName
                     ? `Client: ${activeClientName}  ·  Project: ${activeProject.name}`
                     : `Project: ${activeProject.name}`}
@@ -537,8 +539,8 @@ export function MeetingMinutesView({
                 onClick={() => void handleCopyAll()}
                 className={`h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                   copiedAll
-                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                    : 'text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                    ? 'bg-emerald-50 dark:bg-cadence-success/15 text-emerald-700 dark:text-cadence-success border-emerald-200 dark:border-cadence-success/35'
+                    : 'bg-white dark:bg-cadence-card text-slate-700 dark:text-cadence-text border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-cyan'
                 }`}
               >
                 {copiedAll ? (
@@ -558,8 +560,8 @@ export function MeetingMinutesView({
 
           <div className="p-5 sm:p-6 space-y-6">
             {isBusySummarizing && !minutes ? (
-              <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-slate-400 dark:text-slate-400">
-                <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+              <div className="py-10 flex items-center justify-center gap-2 text-[12.5px] text-slate-400 dark:text-cadence-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-500 dark:text-cadence-cyan" />
                 <span>
                   {inFlightChunks > 0
                     ? 'Finishing final transcript slice...'
@@ -572,10 +574,10 @@ export function MeetingMinutesView({
                   {/* 1) Executive Summary */}
                   {minutes.executiveSummary && (
                     <section className="space-y-2">
-                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
+                      <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-cyan">
                         Executive Summary
                       </h3>
-                      <p className="text-sm leading-[1.55] text-slate-700 dark:text-[#CBD5E1]">
+                      <p className="text-sm leading-[1.55] text-slate-700 dark:text-cadence-text/90">
                         {minutes.executiveSummary}
                       </p>
                     </section>
@@ -584,17 +586,17 @@ export function MeetingMinutesView({
                   {/* 2) Key Decisions */}
                   {minutes.keyDecisions.length > 0 && (
                     <section className="space-y-2">
-                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
+                      <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-cyan">
                         Key Decisions
                       </h3>
                       <ul className="space-y-2">
                         {minutes.keyDecisions.map((decision, idx) => (
                           <li
                             key={`dec_${idx}`}
-                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-[#CBD5E1] leading-[1.55]"
+                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-cadence-text/90 leading-[1.55]"
                           >
                             <span
-                              className="w-1.5 h-1.5 rounded-full bg-blue-500 mt-2 shrink-0"
+                              className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-cadence-cyan mt-2 shrink-0"
                               aria-hidden="true"
                             />
                             <span>{decision}</span>
@@ -607,22 +609,22 @@ export function MeetingMinutesView({
                   {/* 3) Action Items with "+ Add to Project To-Do" sync */}
                   <section className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
+                      <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-cyan">
                         Action Items
                       </h3>
                       {!activeProject && minutes.actionItems.length > 0 && (
-                        <span className="text-[12.5px] text-amber-600 dark:text-amber-400">
+                        <span className="text-[12.5px] text-amber-600 dark:text-cadence-warning">
                           Select a project above to push tasks to Focus Watch
                         </span>
                       )}
                     </div>
 
                     {minutes.actionItems.length === 0 ? (
-                      <p className="text-sm text-slate-500 dark:text-[#94A3B8]">
+                      <p className="text-sm text-slate-500 dark:text-cadence-muted">
                         No specific action items were identified in this transcript.
                       </p>
                     ) : (
-                      <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06] border border-slate-200/80 dark:border-white/[0.08] rounded-lg bg-slate-50/50 dark:bg-[#0B0D12]">
+                      <ul className="divide-y divide-slate-200/70 dark:divide-cadence-border border border-slate-200/80 dark:border-cadence-border rounded-lg bg-slate-50/50 dark:bg-cadence-bg">
                         {minutes.actionItems.map((item) => {
                           const added = Boolean(addedActionIds[item.id]);
                           return (
@@ -631,11 +633,11 @@ export function MeetingMinutesView({
                               className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                             >
                               <div className="min-w-0">
-                                <p className="text-sm text-slate-900 dark:text-[#F1F5F9] leading-[1.55]">
+                                <p className="text-sm text-slate-900 dark:text-cadence-text leading-[1.55]">
                                   {item.title}
                                 </p>
                                 {(item.owner || item.dueDate) && (
-                                  <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
+                                  <p className="mt-0.5 text-[12px] font-mono text-slate-500 dark:text-cadence-muted">
                                     {[
                                       item.owner ? `Owner: ${item.owner}` : '',
                                       item.dueDate ? `Due: ${item.dueDate}` : '',
@@ -652,8 +654,8 @@ export function MeetingMinutesView({
                                 onClick={() => void addActionItemToProject(item)}
                                 className={`self-start sm:self-center h-9 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                                   added
-                                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-500/35 cursor-default'
-                                    : 'bg-white dark:bg-[#141720] text-slate-700 dark:text-[#CBD5E1] border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-[#F1F5F9]'
+                                    ? 'bg-emerald-50 dark:bg-cadence-success/15 text-emerald-700 dark:text-cadence-success border-emerald-300 dark:border-cadence-success/40 cursor-default'
+                                    : 'bg-white dark:bg-cadence-card text-slate-700 dark:text-cadence-text border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-panel hover:text-slate-900 dark:hover:text-cadence-cyan'
                                 }`}
                               >
                                 {added ? (
@@ -678,17 +680,17 @@ export function MeetingMinutesView({
                   {/* 4) Next Steps */}
                   {minutes.nextSteps.length > 0 && (
                     <section className="space-y-2">
-                      <h3 className="text-[12.5px] font-semibold uppercase tracking-wider text-slate-500 dark:text-[#94A3B8]">
+                      <h3 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-cadence-cyan">
                         Next Steps
                       </h3>
                       <ul className="space-y-2">
                         {minutes.nextSteps.map((step, idx) => (
                           <li
                             key={`step_${idx}`}
-                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-[#CBD5E1] leading-[1.55]"
+                            className="flex items-start gap-2.5 text-sm text-slate-700 dark:text-cadence-text/90 leading-[1.55]"
                           >
                             <span
-                              className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-2 shrink-0"
+                              className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success mt-2 shrink-0"
                               aria-hidden="true"
                             />
                             <span>{step}</span>
@@ -705,26 +707,29 @@ export function MeetingMinutesView({
       )}
 
       {/* Saved Meeting Minutes History (synced in cadence-backup.json) */}
-      <div className="bg-white dark:bg-[#11141C] border border-slate-200/90 dark:border-white/[0.08] rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-4 border-b border-slate-200/80 dark:border-white/[0.07] flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-[#F1F5F9]">
-            Saved Meeting Minutes ({scopedSavedMinutes.length})
+      <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text flex items-center gap-2">
+            <span>Saved Meeting Minutes</span>
+            <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted">
+              ({scopedSavedMinutes.length})
+            </span>
           </h2>
           {activeProject && (
-            <span className="text-[12.5px] text-slate-500 dark:text-[#94A3B8] truncate">
+            <span className="text-[12.5px] text-slate-500 dark:text-cadence-muted truncate">
               {activeProject.name}
             </span>
           )}
         </div>
 
         {scopedSavedMinutes.length === 0 ? (
-          <p className="px-5 sm:px-6 py-6 text-sm text-slate-500 dark:text-[#94A3B8]">
+          <p className="px-5 sm:px-6 py-6 text-sm text-slate-500 dark:text-cadence-muted">
             No saved meeting minutes yet. Start a Teams, Zoom, or Google Meet call — or click Start
             Live Transcript above — to generate your first summary.
           </p>
         ) : (
           <div>
-            <ul className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            <ul className="divide-y divide-slate-200/70 dark:divide-cadence-border">
               {scopedSavedMinutes
                 .slice(
                   (historyPage - 1) * SAVED_MINUTES_PAGE_SIZE,
@@ -748,8 +753,8 @@ export function MeetingMinutesView({
                   key={rec.id}
                   className={`px-5 py-3 flex items-center justify-between gap-3 transition-colors ${
                     isSelected
-                      ? 'bg-blue-50/50 dark:bg-blue-500/[0.07]'
-                      : 'hover:bg-slate-50 dark:hover:bg-white/[0.025]'
+                      ? 'bg-sky-50/70 dark:bg-cadence-cyan/10 border-l-2 border-l-sky-500 dark:border-l-cadence-cyan'
+                      : 'hover:bg-slate-50 dark:hover:bg-cadence-panel/70'
                   }`}
                 >
                   <button
@@ -760,13 +765,13 @@ export function MeetingMinutesView({
                     <p
                       className={`text-sm truncate ${
                         isSelected
-                          ? 'font-medium text-blue-700 dark:text-blue-300'
-                          : 'text-slate-800 dark:text-slate-100'
+                          ? 'font-medium text-sky-700 dark:text-cadence-cyan'
+                          : 'text-slate-800 dark:text-cadence-text'
                       }`}
                     >
                       {rec.title}
                     </p>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-slate-400 dark:text-slate-400">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
                       {dateLabel && (
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3 shrink-0" />
@@ -774,7 +779,7 @@ export function MeetingMinutesView({
                         </span>
                       )}
                       {!activeProject && rec.projectName && (
-                        <span className="truncate">
+                        <span className="truncate font-sans">
                           · {rec.clientName ? `${rec.clientName} › ` : ''}
                           {rec.projectName}
                         </span>
@@ -793,7 +798,7 @@ export function MeetingMinutesView({
                     onClick={() => deleteSavedMinutes(rec.id)}
                     aria-label={`Delete saved meeting "${rec.title}"`}
                     title="Delete saved meeting minutes"
-                    className="h-7 w-7 inline-flex items-center justify-center text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors shrink-0"
+                    className="h-7 w-7 inline-flex items-center justify-center text-slate-400 hover:text-red-600 dark:text-cadence-muted dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-md transition-colors shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
