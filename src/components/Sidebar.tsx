@@ -1434,9 +1434,12 @@ export const Sidebar = memo(function Sidebar({
           }}
           title={isCollapsed ? 'Settings & Backup' : undefined}
           aria-label="Settings and Backup"
-          className={`w-full h-8 flex items-center rounded-md text-[13px] font-medium text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors whitespace-nowrap ${
-            isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
-          }`}
+          aria-current={!hubOpen && activeTab === 'settings' ? 'page' : undefined}
+          className={`w-full h-8 flex items-center rounded-md text-[13px] font-medium transition-colors whitespace-nowrap border ${
+            !hubOpen && activeTab === 'settings'
+              ? 'bg-sky-50/90 dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan border-sky-200/90 dark:border-cadence-cyan/40'
+              : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text'
+          } ${isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
         >
           <Settings className="w-4 h-4 shrink-0" />
           {!isCollapsed && <span>Settings &amp; Backup</span>}

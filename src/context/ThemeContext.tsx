@@ -1,4 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  applyDeviceVisualPrefsToDom,
+  getStoredDraftingGridIntensity,
+  getStoredUiDensity,
+} from '../lib/devicePrefsService';
 import { markAppPreferencesUpdated, notifyAiMemoryUpdated } from '../lib/geminiEmailService';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -8,6 +13,7 @@ interface ThemeContextValue {
   resolvedTheme: 'light' | 'dark';
   isDark: boolean;
   setTheme: (next: ThemePreference) => void;
+  previewTheme: (next: ThemePreference | null) => void;
   toggleTheme: () => void;
 }
 
@@ -52,16 +58,23 @@ function getSystemDark(): boolean {
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemePreference>(() => getStoredThemePreference());
+  const [previewOverride, setPreviewOverride] = useState<ThemePreference | null>(null);
   const [systemDark, setSystemDark] = useState<boolean>(() => getSystemDark());
 
+  const effectiveTheme = previewOverride ?? theme;
   const resolvedTheme: 'light' | 'dark' =
-    theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+    effectiveTheme === 'system' ? (systemDark ? 'dark' : 'light') : effectiveTheme;
   const isDark = resolvedTheme === 'dark';
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('dark', isDark);
   }, [isDark]);
+
+  // Apply machine-local visual preferences (density + drafting grid opacity) on startup
+  useEffect(() => {
+    applyDeviceVisualPrefsToDom(getStoredUiDensity(), getStoredDraftingGridIntensity());
+  }, []);
 
   useEffect(() => {
     if (!window.matchMedia) return;
@@ -89,8 +102,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setTheme = useCallback((next: ThemePreference) => {
+    setPreviewOverride(null);
     setThemeState(next);
     saveStoredThemePreference(next);
+  }, []);
+
+  const previewTheme = useCallback((next: ThemePreference | null) => {
+    setPreviewOverride(next);
   }, []);
 
   const toggleTheme = useCallback(() => {
@@ -104,6 +122,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         resolvedTheme,
         isDark,
         setTheme,
+        previewTheme,
         toggleTheme,
       }}
     >

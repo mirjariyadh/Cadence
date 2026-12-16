@@ -63,8 +63,8 @@ const CreateClientProjectModal = lazy(() =>
 const DailyWrapUpModal = lazy(() =>
   import('./components/DailyWrapUpModal').then((m) => ({ default: m.DailyWrapUpModal }))
 );
-const SettingsModal = lazy(() =>
-  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
 
 function ViewLoadingFallback() {
@@ -93,6 +93,7 @@ import {
   AGENT_PLATFORM_MAP,
   type OpenInboxExtractedMessage,
 } from './lib/agentInboxService';
+import type { SettingsCategoryId } from './components/SettingsView';
 import type {
   CheckInDraftRequest,
   InspectableEntity,
@@ -111,6 +112,7 @@ const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string
   email: { group: 'Tools', label: 'Email Reply' },
   meetings: { group: 'Tools', label: 'Meeting Minutes' },
   finance: { group: 'Tools', label: 'Finance' },
+  settings: { group: 'System', label: 'Settings & Backup' },
 };
 
 function WorkspaceShell() {
@@ -159,7 +161,7 @@ function WorkspaceShell() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>('all');
   const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('workspace');
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
@@ -244,7 +246,6 @@ function WorkspaceShell() {
     if (
       hubOpen &&
       (mobileMenuOpen ||
-        settingsOpen ||
         wrapUpOpen ||
         manualModalOpen ||
         Boolean(inspectedItem) ||
@@ -255,7 +256,6 @@ function WorkspaceShell() {
   }, [
     hubOpen,
     mobileMenuOpen,
-    settingsOpen,
     wrapUpOpen,
     manualModalOpen,
     inspectedItem,
@@ -441,9 +441,18 @@ function WorkspaceShell() {
     setActiveTab(tabId);
   };
 
+  const handleOpenSettings = (category: SettingsCategoryId = 'workspace') => {
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setSettingsCategory(category);
+    setActiveTab('settings');
+  };
+
   const currentViewMeta = VIEW_BREADCRUMB_MAP[activeTab];
   const isToolViewActive =
     !hubOpen && (activeTab === 'email' || activeTab === 'meetings' || activeTab === 'finance');
+  const isFullHeightView = hubOpen || activeTab === 'settings';
   const hasBackupPath = Boolean((settings.jsonBackupPath || '').trim());
 
   // Unused export reference guard (keeps PRIMARY_NAV_ITEMS tree-shake clean if needed)
@@ -452,7 +461,7 @@ function WorkspaceShell() {
   return (
     <div
       className={`${
-        hubOpen ? 'h-screen overflow-hidden' : 'min-h-screen overflow-x-clip'
+        isFullHeightView ? 'h-screen overflow-hidden' : 'min-h-screen overflow-x-clip'
       } flex bg-slate-50 text-slate-900 dark:bg-cadence-bg dark:text-cadence-text transition-colors`}
     >
       <Sidebar
@@ -464,7 +473,7 @@ function WorkspaceShell() {
         selectedClientId={selectedClientId}
         onSelectClient={setSelectedClientId}
         onSelectProject={setSelectedProjectId}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => handleOpenSettings('workspace')}
         onInspectItem={setInspectedItem}
         onOpenAddClient={() => setCreateModal({ kind: 'client' })}
         onOpenAddProject={(clientId) => setCreateModal({ kind: 'project', clientId })}
@@ -745,7 +754,7 @@ function WorkspaceShell() {
             {/* PC Power (W) Readout */}
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => handleOpenSettings('device_power')}
               title={
                 livePowerTelemetry
                   ? `${livePowerTelemetry.deviceId || deviceId} (${
@@ -822,17 +831,14 @@ function WorkspaceShell() {
         {/* Main Viewport Canvas (Subtle 28px Architectural Drafting Grid) */}
         <main
           className={`flex-1 min-w-0 cadence-drafting-grid bg-slate-50/70 dark:bg-cadence-bg ${
-            hubOpen ? 'min-h-0 flex flex-col' : ''
+            isFullHeightView ? 'min-h-0 flex flex-col' : ''
           }`}
         >
           {hubOpen ? (
             <Suspense fallback={<div className="p-6"><ViewLoadingFallback /></div>}>
               <InboxBrowserHubModal
                 onReadyReply={handleReadyReplyFromOpenMessage}
-                onOpenSettings={() => {
-                  closeInboxHub();
-                  setSettingsOpen(true);
-                }}
+                onOpenSettings={() => handleOpenSettings('ai_integrations')}
               />
             </Suspense>
           ) : (
@@ -851,7 +857,16 @@ function WorkspaceShell() {
                 />
               )}
 
-              {activeTab !== 'focus' && (
+              {activeTab === 'settings' && (
+                <Suspense fallback={<div className="p-6"><ViewLoadingFallback /></div>}>
+                  <SettingsView
+                    initialCategory={settingsCategory}
+                    onClose={() => setActiveTab('focus')}
+                  />
+                </Suspense>
+              )}
+
+              {activeTab !== 'focus' && activeTab !== 'settings' && (
                 <div className="max-w-[1180px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
                   {/* Unified Segmented Sub-Navigation Header inside Tools Route */}
                   {isToolViewActive && (
@@ -936,12 +951,12 @@ function WorkspaceShell() {
                       <WeeklyReportView selectedProjectId={selectedProjectId} />
                     )}
                     {activeTab === 'insights' && (
-                      <AiInsightsView onOpenSettings={() => setSettingsOpen(true)} />
+                      <AiInsightsView onOpenSettings={() => handleOpenSettings('ai_integrations')} />
                     )}
                     {activeTab === 'email' && (
                       <EmailReplyView
                         selectedProjectId={selectedProjectId}
-                        onOpenSettings={() => setSettingsOpen(true)}
+                        onOpenSettings={() => handleOpenSettings('ai_integrations')}
                         checkInRequest={checkInRequest}
                         readyReplyRequest={readyReplyRequest}
                       />
@@ -949,12 +964,12 @@ function WorkspaceShell() {
                     {activeTab === 'meetings' && (
                       <MeetingMinutesView
                         selectedProjectId={selectedProjectId}
-                        onOpenSettings={() => setSettingsOpen(true)}
+                        onOpenSettings={() => handleOpenSettings('ai_integrations')}
                       />
                     )}
                     {activeTab === 'finance' && (
                       <FinanceView
-                        onOpenSettings={() => setSettingsOpen(true)}
+                        onOpenSettings={() => handleOpenSettings('ai_integrations')}
                         onInspectItem={setInspectedItem}
                         onOpenInboxHub={(platform) => openInboxHub(platform)}
                       />
@@ -1136,12 +1151,6 @@ function WorkspaceShell() {
       {wrapUpOpen && (
         <Suspense fallback={null}>
           <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
-        </Suspense>
-      )}
-
-      {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
         </Suspense>
       )}
     </div>

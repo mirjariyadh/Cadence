@@ -52,12 +52,14 @@ import {
   buildSampleWorkspaceData,
   clampNumber,
   cleanActivityMetrics,
+  cleanAiInsightsLanguage,
   cleanBackupFileNameTemplate,
   cleanBackupPath,
   cleanDateKey,
   cleanHexColor,
   cleanOptionalDateKey,
   cleanText,
+  cleanWorkweekDays,
   createEmptyActivityMetrics,
   createValidId,
   loadWorkspaceFromStorage,
@@ -231,10 +233,21 @@ interface WorkspaceContextValue {
       Partial<
         Pick<
           UserSettings,
-          'desktopIdleWatts' | 'desktopMaxWatts' | 'electricityRateBdtPerKwh'
+          | 'workweekDays'
+          | 'autoTrackIdleThresholdSeconds'
+          | 'autoTrackSwitchBufferSeconds'
+          | 'autoPauseIdleEnabled'
+          | 'autoDisplayTrackingEnabled'
+          | 'autoMeetingMinutesEnabled'
+          | 'aiInsightsLanguage'
+          | 'desktopIdleWatts'
+          | 'desktopMaxWatts'
+          | 'electricityRateBdtPerKwh'
         >
       >
   ) => Promise<void>;
+  archiveDataOlderThan6Months: () => Promise<{ archivedEntries: number; archivedTasks: number }>;
+  compactOldTimeLogs: (days?: number) => Promise<{ compactedCount: number }>;
   loadSampleWorkspace: () => Promise<void>;
   exportWorkspaceJson: () => string;
   exportModularBackupJson: () => string;
@@ -1055,8 +1068,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const nowMs = Date.now();
       const activeTimer = currentStore.activeTimer;
 
-      // 1-Minute (60s) Idle Guard
-      if (ctx.isIdle || idleSecs >= 60) {
+      // Configurable Idle Guard (default 60s)
+      const idleThresholdSec = clampNumber(
+        Math.round(Number(currentStore.settings.autoTrackIdleThresholdSeconds ?? 60)),
+        30,
+        600
+      );
+      const idleThresholdMs = idleThresholdSec * 1000;
+      const idleGuardMinMs = Math.max(5_000, idleThresholdMs - 5_000);
+      if (idleSecs >= idleThresholdSec || (ctx.isIdle && idleThresholdSec <= 60)) {
         autoTrackerIsIdleRef.current = true;
         pendingSwitchRef.current = null;
         if (
@@ -1065,14 +1085,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           currentStore.settings.autoPauseIdleEnabled !== false
         ) {
           const msSinceLocalInput =
-            lastInputAtMsRef.current > 0 ? nowMs - lastInputAtMsRef.current : 60_000;
+            lastInputAtMsRef.current > 0 ? nowMs - lastInputAtMsRef.current : idleThresholdMs;
           const msSinceStarted = nowMs - activeTimer.startedAtMs;
-          if (msSinceLocalInput >= 55_000 && msSinceStarted >= 55_000) {
+          if (msSinceLocalInput >= idleGuardMinMs && msSinceStarted >= idleGuardMinMs) {
             const flushedDelta = consumePendingActivity();
             setStore((prev) => {
               if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
               const rawTotal = computeElapsedSeconds(prev.activeTimer);
-              const adjustedTotal = Math.max(0, rawTotal - 60);
+              const adjustedTotal = Math.max(0, rawTotal - idleThresholdSec);
               return {
                 ...prev,
                 activeTimer: {
@@ -1242,8 +1262,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         pendingSwitchRef.current.matchedKeyword = match.matchedKeyword;
       }
 
+      const configuredSwitchBufferMs =
+        clampNumber(
+          Math.round(Number(currentStore.settings.autoTrackSwitchBufferSeconds ?? 30)),
+          5,
+          180
+        ) * 1000;
       const elapsedBufferMs = nowMs - pendingSwitchRef.current.pendingSinceTimestamp;
-      if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
+      if (elapsedBufferMs >= configuredSwitchBufferMs) {
         const ready = pendingSwitchRef.current;
         pendingSwitchRef.current = null;
         switchOrStartAutoTimer({
@@ -1255,7 +1281,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       } else {
         const remainingSec = Math.max(
           1,
-          Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000)
+          Math.ceil((configuredSwitchBufferMs - elapsedBufferMs) / 1000)
         );
         const currentProj = currentTarget
           ? currentStore.projects.find((p) => p.id === currentTarget)
@@ -1307,8 +1333,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const configuredSwitchBufferMs =
+        clampNumber(
+          Math.round(Number(currentStore.settings.autoTrackSwitchBufferSeconds ?? 30)),
+          5,
+          180
+        ) * 1000;
       const elapsedBufferMs = Date.now() - pending.pendingSinceTimestamp;
-      if (elapsedBufferMs >= AUTO_SWITCH_BUFFER_MS) {
+      if (elapsedBufferMs >= configuredSwitchBufferMs) {
         pendingSwitchRef.current = null;
         switchOrStartAutoTimer({
           targetProjectId: pending.pendingTarget,
@@ -1319,7 +1351,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       } else {
         const remainingSec = Math.max(
           1,
-          Math.ceil((AUTO_SWITCH_BUFFER_MS - elapsedBufferMs) / 1000)
+          Math.ceil((configuredSwitchBufferMs - elapsedBufferMs) / 1000)
         );
         setAutoTrackerStatus((prev) =>
           prev.pendingProjectName === pending.targetDisplayName &&
@@ -2694,7 +2726,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         Partial<
           Pick<
             UserSettings,
-            'desktopIdleWatts' | 'desktopMaxWatts' | 'electricityRateBdtPerKwh'
+            | 'workweekDays'
+            | 'autoTrackIdleThresholdSeconds'
+            | 'autoTrackSwitchBufferSeconds'
+            | 'autoPauseIdleEnabled'
+            | 'autoDisplayTrackingEnabled'
+            | 'autoMeetingMinutesEnabled'
+            | 'aiInsightsLanguage'
+            | 'desktopIdleWatts'
+            | 'desktopMaxWatts'
+            | 'electricityRateBdtPerKwh'
           >
         >
     ) => {
@@ -2737,13 +2778,35 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           0,
           500
         );
+        const nextIdleThreshold = clampNumber(
+          Math.round(
+            Number(
+              updates.autoTrackIdleThresholdSeconds ??
+                prev.settings.autoTrackIdleThresholdSeconds ??
+                60
+            )
+          ),
+          30,
+          600
+        );
+        const nextSwitchBuffer = clampNumber(
+          Math.round(
+            Number(
+              updates.autoTrackSwitchBufferSeconds ??
+                prev.settings.autoTrackSwitchBufferSeconds ??
+                30
+            )
+          ),
+          5,
+          180
+        );
 
         return {
           ...prev,
           settings: {
             ...prev.settings,
             displayName: cleanText(
-              updates.displayName || 'Personal Workspace',
+              updates.displayName || 'Mirja Riyadh',
               FIELD_LIMITS.DISPLAY_NAME_MAX
             ),
             weeklyTargetHours: clampNumber(
@@ -2757,6 +2820,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               FIELD_LIMITS.MAX_DAILY_HOURS
             ),
             workweekStart: updates.workweekStart === 'sunday' ? 'sunday' : 'monday',
+            workweekDays:
+              updates.workweekDays !== undefined
+                ? cleanWorkweekDays(updates.workweekDays)
+                : prev.settings.workweekDays || [1, 2, 3, 4, 5],
             defaultHourlyRate: clampNumber(
               Number(updates.defaultHourlyRate),
               0,
@@ -2775,6 +2842,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             jsonBackupPath: cleanBackupPath(updates.jsonBackupPath),
             jsonBackupFileName: cleanBackupFileNameTemplate(updates.jsonBackupFileName),
             jsonAutoSyncEnabled: Boolean(updates.jsonAutoSyncEnabled),
+            autoPauseIdleEnabled:
+              typeof updates.autoPauseIdleEnabled === 'boolean'
+                ? updates.autoPauseIdleEnabled
+                : prev.settings.autoPauseIdleEnabled ?? true,
+            autoDisplayTrackingEnabled:
+              typeof updates.autoDisplayTrackingEnabled === 'boolean'
+                ? updates.autoDisplayTrackingEnabled
+                : prev.settings.autoDisplayTrackingEnabled ?? true,
+            autoMeetingMinutesEnabled:
+              typeof updates.autoMeetingMinutesEnabled === 'boolean'
+                ? updates.autoMeetingMinutesEnabled
+                : prev.settings.autoMeetingMinutesEnabled ?? true,
+            autoTrackIdleThresholdSeconds: nextIdleThreshold,
+            autoTrackSwitchBufferSeconds: nextSwitchBuffer,
+            aiInsightsLanguage:
+              updates.aiInsightsLanguage !== undefined
+                ? cleanAiInsightsLanguage(updates.aiInsightsLanguage)
+                : prev.settings.aiInsightsLanguage || 'bilingual_bn_en',
             desktopIdleWatts: nextIdleW,
             desktopMaxWatts: nextMaxW,
             electricityRateBdtPerKwh: nextRate,
@@ -2785,6 +2870,80 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const archiveDataOlderThan6Months = useCallback(async () => {
+    const cutoffMs = Date.now() - 183 * 24 * 60 * 60 * 1000;
+    const nowIso = new Date().toISOString();
+    let archivedEntries = 0;
+    let archivedTasks = 0;
+
+    setStore((prev) => {
+      const touchedMonths = new Set<string>();
+      const nextEntries = prev.timeEntries.map((entry) => {
+        if (entry.archived) return entry;
+        const entryTimeMs = Date.parse(entry.endTime || entry.startTime || `${entry.dateKey}T00:00:00Z`);
+        if (Number.isFinite(entryTimeMs) && entryTimeMs < cutoffMs) {
+          archivedEntries += 1;
+          touchedMonths.add(extractMonthKey(entry.dateKey));
+          return { ...entry, archived: true, updatedAt: nowIso };
+        }
+        return entry;
+      });
+
+      const nextTasks = prev.tasks.map((task) => {
+        if (task.archived || task.status !== 'done') return task;
+        const refIso = task.completedAt || task.updatedAt || task.createdAt || '';
+        const taskTimeMs = Date.parse(refIso);
+        if (Number.isFinite(taskTimeMs) && taskTimeMs < cutoffMs) {
+          archivedTasks += 1;
+          return { ...task, archived: true, updatedAt: nowIso };
+        }
+        return task;
+      });
+
+      if (archivedEntries === 0 && archivedTasks === 0) return prev;
+      if (archivedTasks > 0) isCoreDirtyRef.current = true;
+      for (const m of touchedMonths) dirtyMonthsRef.current.add(m);
+      return {
+        ...prev,
+        timeEntries: nextEntries,
+        tasks: nextTasks,
+      };
+    });
+
+    return { archivedEntries, archivedTasks };
+  }, []);
+
+  const compactOldTimeLogs = useCallback(async (days = 30) => {
+    const safeDays = clampNumber(Math.round(days), 7, 365);
+    const cutoffMs = Date.now() - safeDays * 24 * 60 * 60 * 1000;
+    const nowIso = new Date().toISOString();
+    let compactedCount = 0;
+
+    setStore((prev) => {
+      const touchedMonths = new Set<string>();
+      const nextEntries = prev.timeEntries.map((entry) => {
+        if (!entry.activity) return entry;
+        const entryTimeMs = Date.parse(entry.endTime || entry.startTime || `${entry.dateKey}T00:00:00Z`);
+        if (Number.isFinite(entryTimeMs) && entryTimeMs < cutoffMs) {
+          compactedCount += 1;
+          touchedMonths.add(extractMonthKey(entry.dateKey));
+          const { activity: _stripped, ...rest } = entry;
+          return { ...rest, updatedAt: nowIso };
+        }
+        return entry;
+      });
+
+      if (compactedCount === 0) return prev;
+      for (const m of touchedMonths) dirtyMonthsRef.current.add(m);
+      return {
+        ...prev,
+        timeEntries: nextEntries,
+      };
+    });
+
+    return { compactedCount };
+  }, []);
 
   const loadSampleWorkspace = useCallback(async () => {
     setStore((prev) => buildSampleWorkspaceData(prev.settings));
@@ -3866,6 +4025,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       saveWeeklySnapshot,
       deleteWeeklySnapshot,
       updateSettings,
+      archiveDataOlderThan6Months,
+      compactOldTimeLogs,
       loadSampleWorkspace,
       exportWorkspaceJson,
       exportModularBackupJson,
@@ -3930,6 +4091,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       saveWeeklySnapshot,
       deleteWeeklySnapshot,
       updateSettings,
+      archiveDataOlderThan6Months,
+      compactOldTimeLogs,
       loadSampleWorkspace,
       exportWorkspaceJson,
       exportModularBackupJson,

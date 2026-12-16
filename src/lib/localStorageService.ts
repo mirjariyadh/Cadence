@@ -4,6 +4,7 @@ import {
   PROJECT_PALETTE,
   type ActiveTimer,
   type ActivityMetrics,
+  type AiInsightsLanguage,
   type BillingType,
   type Client,
   type NotificationSoundPreset,
@@ -205,15 +206,35 @@ export function sortProjects(list: Project[]): Project[] {
   });
 }
 
+export function cleanWorkweekDays(raw?: unknown): number[] {
+  if (!Array.isArray(raw)) return [1, 2, 3, 4, 5];
+  const unique = Array.from(
+    new Set(
+      raw
+        .map((v) => Math.round(Number(v)))
+        .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+    )
+  ).sort((a, b) => a - b);
+  return unique.length > 0 ? unique : [1, 2, 3, 4, 5];
+}
+
+export function cleanAiInsightsLanguage(raw?: unknown): AiInsightsLanguage {
+  if (raw === 'english' || raw === 'bengali' || raw === 'bilingual_bn_en') {
+    return raw;
+  }
+  return 'bilingual_bn_en';
+}
+
 export function createDefaultSettings(): UserSettings {
   const now = new Date().toISOString();
   return {
     id: LOCAL_USER_ID,
     userId: LOCAL_USER_ID,
-    displayName: 'Personal Workspace',
+    displayName: 'Mirja Riyadh',
     weeklyTargetHours: 40,
     dailyTargetHours: 8,
     workweekStart: 'monday' as WorkweekStart,
+    workweekDays: [1, 2, 3, 4, 5],
     defaultHourlyRate: 95,
     notificationSoundEnabled: true,
     notificationSoundPreset: 'chime',
@@ -225,6 +246,9 @@ export function createDefaultSettings(): UserSettings {
     autoPauseIdleEnabled: true,
     autoDisplayTrackingEnabled: true,
     autoMeetingMinutesEnabled: true,
+    autoTrackIdleThresholdSeconds: 60,
+    autoTrackSwitchBufferSeconds: 30,
+    aiInsightsLanguage: 'bilingual_bn_en',
     desktopIdleWatts: 65,
     desktopMaxWatts: 220,
     electricityRateBdtPerKwh: 10,
@@ -353,6 +377,30 @@ export function normalizeWorkspaceData(
       typeof parsed.settings?.autoMeetingMinutesEnabled === 'boolean'
         ? parsed.settings.autoMeetingMinutesEnabled
         : true,
+    workweekDays: cleanWorkweekDays(parsed.settings?.workweekDays ?? defaults.workweekDays),
+    autoTrackIdleThresholdSeconds: clampNumber(
+      Math.round(
+        Number(
+          parsed.settings?.autoTrackIdleThresholdSeconds ??
+            defaults.autoTrackIdleThresholdSeconds ??
+            60
+        )
+      ),
+      30,
+      600
+    ),
+    autoTrackSwitchBufferSeconds: clampNumber(
+      Math.round(
+        Number(
+          parsed.settings?.autoTrackSwitchBufferSeconds ??
+            defaults.autoTrackSwitchBufferSeconds ??
+            30
+        )
+      ),
+      5,
+      180
+    ),
+    aiInsightsLanguage: cleanAiInsightsLanguage(parsed.settings?.aiInsightsLanguage),
     desktopIdleWatts: clampNumber(
       Math.round(Number(parsed.settings?.desktopIdleWatts ?? defaults.desktopIdleWatts ?? 65)),
       5,

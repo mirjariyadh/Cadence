@@ -6,6 +6,7 @@ export type BillingType = 'hourly' | 'fixed';
 export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';
 export type WorkweekStart = 'monday' | 'sunday';
 export type NotificationSoundPreset = 'chime' | 'bell' | 'pulse' | 'soft' | 'none';
+export type AiInsightsLanguage = 'bilingual_bn_en' | 'english' | 'bengali';
 
 export type WorkspaceTab =
   | 'focus'
@@ -16,7 +17,8 @@ export type WorkspaceTab =
   | 'insights'
   | 'email'
   | 'meetings'
-  | 'finance';
+  | 'finance'
+  | 'settings';
 
 export const FIELD_LIMITS = {
   DISPLAY_NAME_MAX: 80,
@@ -103,9 +105,13 @@ export interface UserSettings {
   jsonBackupPath: string; // Optional default folder path for JSON import/export
   jsonBackupFileName: string; // Default JSON backup filename (supports {date})
   jsonAutoSyncEnabled: boolean; // Automatically pull/push JSON backup changes
-  autoPauseIdleEnabled?: boolean; // 1-minute system-wide idle auto-pause (default true)
+  autoPauseIdleEnabled?: boolean; // System-wide idle auto-pause (default true)
   autoDisplayTrackingEnabled?: boolean; // Full-display window auto-time tracker (default true)
   autoMeetingMinutesEnabled?: boolean; // Auto-start Meeting Minutes on Teams/Zoom/Google Meet calls (default true)
+  workweekDays?: number[]; // Active workweek days (0=Sun..6=Sat, default [1,2,3,4,5])
+  autoTrackIdleThresholdSeconds?: number; // Idle guard threshold in seconds (default 60)
+  autoTrackSwitchBufferSeconds?: number; // Window switch confirmation buffer in seconds (default 30)
+  aiInsightsLanguage?: AiInsightsLanguage; // AI Insights output language preference
   desktopIdleWatts?: number; // Configurable Desktop PC base/idle wattage profile (default 65W)
   desktopMaxWatts?: number; // Configurable Desktop PC full-load wattage profile (default 220W)
   electricityRateBdtPerKwh?: number; // BDT per kWh for estimated electricity cost (default 10)
