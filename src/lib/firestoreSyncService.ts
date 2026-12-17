@@ -27,7 +27,6 @@ import {
 } from './localStorageService';
 import {
   FIELD_LIMITS,
-  type ActiveTimer,
   type Client,
   type Project,
   type Task,
@@ -35,7 +34,6 @@ import {
   type TaskStatus,
   type TaskSubItem,
   type TimeEntry,
-  type TimerMode,
   type UserSettings,
   type WeeklyReportSnapshot,
   type WorkspaceStoreData,
@@ -48,8 +46,6 @@ const COLLECTION_QUERY_LIMIT = 500;
 export interface FirestoreRemoteIndex {
   hasSettings: boolean;
   settingsHash: string;
-  hasActiveTimer: boolean;
-  activeTimerHash: string;
   clients: Map<string, string>;
   projects: Map<string, string>;
   tasks: Map<string, string>;
@@ -61,8 +57,6 @@ export function createEmptyRemoteIndex(): FirestoreRemoteIndex {
   return {
     hasSettings: false,
     settingsHash: '',
-    hasActiveTimer: false,
-    activeTimerHash: '',
     clients: new Map(),
     projects: new Map(),
     tasks: new Map(),
@@ -109,10 +103,6 @@ function cleanTaskPriority(val: unknown): TaskPriority {
 
 function cleanTaskStatus(val: unknown): TaskStatus {
   return val === 'in_progress' || val === 'review' || val === 'done' ? val : 'todo';
-}
-
-function cleanTimerMode(val: unknown): TimerMode {
-  return val === 'focus_25' || val === 'focus_50' ? val : 'stopwatch';
 }
 
 function sanitizeSubTasksForFirestore(subTasks?: TaskSubItem[]): TaskSubItem[] {
@@ -204,12 +194,8 @@ function buildSettingsFields(uid: string, s: UserSettings): Record<string, unkno
         : 'chime',
     notificationVolume: Math.round(clampNumber(s.notificationVolume ?? 65, 0, 100)),
     reminderIntervalMinutes: Math.round(clampNumber(s.reminderIntervalMinutes ?? 0, 0, 480)),
-    autoPauseIdleEnabled: s.autoPauseIdleEnabled !== false,
     autoMeetingMinutesEnabled: s.autoMeetingMinutesEnabled !== false,
     workweekDays: cleanWorkweekDays(s.workweekDays),
-    autoTrackIdleThresholdSeconds: Math.round(
-      clampNumber(s.autoTrackIdleThresholdSeconds ?? 60, 15, 3600)
-    ),
     autoTrackSwitchBufferSeconds: Math.round(
       clampNumber(s.autoTrackSwitchBufferSeconds ?? 30, 5, 600)
     ),
@@ -365,65 +351,6 @@ function buildTimeEntryFields(
   };
 }
 
-function buildActiveTimerFields(
-  uid: string,
-  t: ActiveTimer,
-  validProjectIds: Set<string>,
-  validTaskIds: Set<string>
-): Record<string, unknown> {
-  const safeProjectId = t.projectId && validProjectIds.has(t.projectId) ? t.projectId : '';
-  const safeTaskId = t.taskId && validTaskIds.has(t.taskId) ? t.taskId : '';
-  const safeSubTaskId = safeTaskId ? cleanOptionalId(t.subTaskId) : '';
-  const rawStartedAtMs = Number(t.startedAtMs);
-  const rawAccumulated = Number(t.accumulatedSeconds);
-  return {
-    userId: uid,
-    projectId: safeProjectId,
-    taskId: safeTaskId,
-    subTaskId: safeSubTaskId,
-    description: cleanText(safeStr(t.description), FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
-    workType: cleanWorkType(t.workType),
-    billable: Boolean(t.billable),
-    mode: cleanTimerMode(t.mode),
-    isPaused: Boolean(t.isPaused),
-    autoPausedIdle: Boolean(t.autoPausedIdle),
-    autoTracked: Boolean(t.autoTracked),
-    startedAtMs: Number.isFinite(rawStartedAtMs) ? Math.max(0, Math.round(rawStartedAtMs)) : 0,
-    accumulatedSeconds: Math.round(
-      clampNumber(
-        Number.isFinite(rawAccumulated) ? rawAccumulated : 0,
-        0,
-        FIELD_LIMITS.MAX_DURATION_SECONDS
-      )
-    ),
-  };
-}
-
-export function syncRemoteIndexActiveTimer(
-  remoteIndex: FirestoreRemoteIndex,
-  uid: string,
-  remoteTimer: ActiveTimer | null,
-  projects: Project[],
-  tasks: Task[]
-): void {
-  if (!remoteTimer) {
-    remoteIndex.hasActiveTimer = false;
-    remoteIndex.activeTimerHash = '';
-    return;
-  }
-  const validProjectIds = new Set<string>();
-  for (const p of projects) {
-    if (isValidDocId(p.id)) validProjectIds.add(p.id);
-  }
-  const validTaskIds = new Set<string>();
-  for (const t of tasks) {
-    if (isValidDocId(t.id)) validTaskIds.add(t.id);
-  }
-  const fields = buildActiveTimerFields(uid, remoteTimer, validProjectIds, validTaskIds);
-  remoteIndex.hasActiveTimer = true;
-  remoteIndex.activeTimerHash = stableHash(fields);
-}
-
 function buildWeeklyReportFields(uid: string, r: WeeklyReportSnapshot): Record<string, unknown> {
   return {
     userId: uid,
@@ -492,11 +419,8 @@ function mapDocToSettings(
       typeof data.reminderIntervalMinutes === 'number'
         ? Math.round(clampNumber(data.reminderIntervalMinutes, 0, 480))
         : localSettings.reminderIntervalMinutes,
-    autoPauseIdleEnabled:
-      typeof data.autoPauseIdleEnabled === 'boolean'
-        ? data.autoPauseIdleEnabled
-        : localSettings.autoPauseIdleEnabled,
-    // Always preserve machine-local preferences (backup folder, wattage profile, auto-track toggle)
+    // Always preserve machine-local preferences (backup folder, wattage profile, idle auto-pause, auto-track toggle)
+    autoPauseIdleEnabled: localSettings.autoPauseIdleEnabled,
     autoDisplayTrackingEnabled: localSettings.autoDisplayTrackingEnabled,
     autoMeetingMinutesEnabled:
       typeof data.autoMeetingMinutesEnabled === 'boolean'
@@ -505,10 +429,7 @@ function mapDocToSettings(
     workweekDays: Array.isArray(data.workweekDays)
       ? cleanWorkweekDays(data.workweekDays)
       : localSettings.workweekDays,
-    autoTrackIdleThresholdSeconds:
-      typeof data.autoTrackIdleThresholdSeconds === 'number'
-        ? Math.round(clampNumber(data.autoTrackIdleThresholdSeconds, 15, 3600))
-        : localSettings.autoTrackIdleThresholdSeconds,
+    autoTrackIdleThresholdSeconds: localSettings.autoTrackIdleThresholdSeconds,
     autoTrackSwitchBufferSeconds:
       typeof data.autoTrackSwitchBufferSeconds === 'number'
         ? Math.round(clampNumber(data.autoTrackSwitchBufferSeconds, 5, 600))
@@ -649,27 +570,6 @@ function mapDocToTimeEntry(id: string, uid: string, data: DocumentData): TimeEnt
   };
 }
 
-function mapDocToActiveTimer(uid: string, data: DocumentData): ActiveTimer {
-  return {
-    id: uid,
-    userId: uid,
-    projectId: typeof data.projectId === 'string' ? data.projectId : '',
-    taskId: typeof data.taskId === 'string' ? data.taskId : '',
-    subTaskId: typeof data.subTaskId === 'string' && data.subTaskId ? data.subTaskId : undefined,
-    description: cleanText(data.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
-    workType: cleanWorkType(data.workType),
-    billable: Boolean(data.billable),
-    mode: cleanTimerMode(data.mode),
-    isPaused: Boolean(data.isPaused),
-    autoPausedIdle: Boolean(data.autoPausedIdle),
-    autoTracked: Boolean(data.autoTracked),
-    startedAtMs: Math.max(0, Number(data.startedAtMs) || 0),
-    accumulatedSeconds: Math.max(0, Number(data.accumulatedSeconds) || 0),
-    createdAt: toIsoString(data.createdAt),
-    updatedAt: toIsoString(data.updatedAt),
-  };
-}
-
 function mapDocToWeeklyReport(id: string, uid: string, data: DocumentData): WeeklyReportSnapshot {
   return {
     id,
@@ -709,13 +609,6 @@ export async function pullWorkspaceFromFirestore(
     settingsSnap = await getDoc(doc(db, 'users', uid));
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `users/${uid}`);
-  }
-
-  let timerSnap;
-  try {
-    timerSnap = await getDoc(doc(db, 'activeTimers', uid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `activeTimers/${uid}`);
   }
 
   const fetchCollection = async (colName: string) => {
@@ -792,17 +685,8 @@ export async function pullWorkspaceFromFirestore(
     remoteIndex.settingsHash = stableHash(buildSettingsFields(uid, settings));
   }
 
-  const activeTimer = timerSnap.exists() ? mapDocToActiveTimer(uid, timerSnap.data()) : null;
-  if (activeTimer) {
-    remoteIndex.hasActiveTimer = true;
-    remoteIndex.activeTimerHash = stableHash(
-      buildActiveTimerFields(uid, activeTimer, validProjectIds, validTaskIds)
-    );
-  }
-
   const hasAnyRemoteData =
     settingsSnap.exists() ||
-    timerSnap.exists() ||
     clients.length > 0 ||
     projects.length > 0 ||
     tasks.length > 0 ||
@@ -816,7 +700,7 @@ export async function pullWorkspaceFromFirestore(
     projects,
     tasks,
     timeEntries,
-    activeTimer,
+    activeTimer: null,
     weeklySnapshots,
   });
 
@@ -1021,99 +905,7 @@ export async function pushWorkspaceDiffToFirestore(
     }
   }
 
-  // 6. Active Timer (/activeTimers/{uid})
-  if (store.activeTimer) {
-    let fields = buildActiveTimerFields(uid, store.activeTimer, localProjectIds, localTaskIds);
-    const hash = stableHash(fields);
-    if (!remoteIndex.hasActiveTimer || remoteIndex.activeTimerHash !== hash) {
-      try {
-        await upsertFirestoreDoc('activeTimers', uid, fields, remoteIndex.hasActiveTimer);
-        remoteIndex.hasActiveTimer = true;
-        remoteIndex.activeTimerHash = hash;
-        writtenCount += 1;
-      } catch (error) {
-        // Recovery path if referenced project/task was deleted remotely on another device
-        if (
-          getFirestoreErrorCode(error) === 'permission-denied' &&
-          (Boolean(fields.projectId) || Boolean(fields.taskId))
-        ) {
-          let adjusted = false;
-          const patched = { ...fields };
-          if (typeof patched.projectId === 'string' && patched.projectId) {
-            try {
-              const pSnap = await getDoc(doc(db, 'projects', patched.projectId));
-              if (!pSnap.exists()) {
-                patched.projectId = '';
-                patched.taskId = '';
-                patched.subTaskId = '';
-                adjusted = true;
-              }
-            } catch {
-              patched.projectId = '';
-              patched.taskId = '';
-              patched.subTaskId = '';
-              adjusted = true;
-            }
-          }
-          if (typeof patched.taskId === 'string' && patched.taskId) {
-            try {
-              const tSnap = await getDoc(doc(db, 'tasks', patched.taskId));
-              if (!tSnap.exists()) {
-                patched.taskId = '';
-                patched.subTaskId = '';
-                adjusted = true;
-              }
-            } catch {
-              patched.taskId = '';
-              patched.subTaskId = '';
-              adjusted = true;
-            }
-          }
-          if (adjusted) {
-            try {
-              fields = patched;
-              await upsertFirestoreDoc('activeTimers', uid, fields, remoteIndex.hasActiveTimer);
-              remoteIndex.hasActiveTimer = true;
-              remoteIndex.activeTimerHash = stableHash(fields);
-              writtenCount += 1;
-            } catch (retryError) {
-              handleFirestoreError(
-                retryError,
-                remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
-                `activeTimers/${uid}`
-              );
-            }
-          } else {
-            handleFirestoreError(
-              error,
-              remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
-              `activeTimers/${uid}`
-            );
-          }
-        } else {
-          handleFirestoreError(
-            error,
-            remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
-            `activeTimers/${uid}`
-          );
-        }
-      }
-    }
-  } else if (remoteIndex.hasActiveTimer) {
-    try {
-      await deleteDoc(doc(db, 'activeTimers', uid));
-      remoteIndex.hasActiveTimer = false;
-      remoteIndex.activeTimerHash = '';
-      deletedCount += 1;
-    } catch (error) {
-      if (getFirestoreErrorCode(error) === 'not-found') {
-        remoteIndex.hasActiveTimer = false;
-        remoteIndex.activeTimerHash = '';
-      } else {
-        handleFirestoreError(error, OperationType.DELETE, `activeTimers/${uid}`);
-      }
-    }
-  }
+  // 6. Active Timer stays strictly device-local; only completed timeEntries sync on stop.
 
   // 7. Weekly Reports (/weeklyReports/{reportId}) — create-only immutable snapshots
   const localReportIds = new Set<string>();
@@ -1250,13 +1042,8 @@ export function computeCloudSyncFingerprint(uid: string, store: WorkspaceStoreDa
   }
   reportParts.sort();
 
-  const timerHash = store.activeTimer
-    ? stableHash(buildActiveTimerFields(uid, store.activeTimer, validProjectIds, validTaskIds))
-    : 'none';
-
   return JSON.stringify([
     settingsHash,
-    timerHash,
     clientParts,
     projectParts,
     taskParts,
@@ -1274,7 +1061,6 @@ export type SyncableCollectionKey =
 
 export interface WorkspaceRealtimeHandlers {
   onSettings: (data: DocumentData) => void;
-  onActiveTimer: (timer: ActiveTimer | null) => void;
   onCollectionDelta: (delta: {
     collection: SyncableCollectionKey;
     upserts: Array<{ id: string; data: DocumentData }>;
@@ -1373,23 +1159,8 @@ export function subscribeWorkspaceSnapshots(
     )
   );
 
-  // 2. Live Active Timer (/activeTimers/{uid})
-  unsubscribers.push(
-    onSnapshot(
-      doc(db, 'activeTimers', uid),
-      (snap) => {
-        if (snap.metadata.hasPendingWrites) return;
-        if (!snap.exists()) {
-          handlers.onActiveTimer(null);
-          return;
-        }
-        handlers.onActiveTimer(mapDocToActiveTimer(uid, snap.data()));
-      },
-      (error) => handleListenerError(error, OperationType.GET, `activeTimers/${uid}`)
-    )
-  );
-
-  // 3–7. Bounded User-Owned Collections (docChanges delta stream for conflict-safe ID+updatedAt merge)
+  // 2–6. Bounded User-Owned Collections (live running timers stay strictly device-local;
+  // completed timeEntries sync in real time once a session stops)
   const collections: SyncableCollectionKey[] = [
     'clients',
     'projects',
@@ -1439,33 +1210,4 @@ export function subscribeWorkspaceSnapshots(
       }
     }
   };
-}
-
-export function subscribeActiveTimerSnapshot(
-  uid: string,
-  onRemoteTimer: (timer: ActiveTimer | null) => void,
-  onError?: (err: Error) => void
-): () => void {
-  const path = `activeTimers/${uid}`;
-  const ref = doc(db, 'activeTimers', uid);
-  return onSnapshot(
-    ref,
-    (snap) => {
-      if (snap.metadata.hasPendingWrites) return;
-      if (!snap.exists()) {
-        onRemoteTimer(null);
-        return;
-      }
-      onRemoteTimer(mapDocToActiveTimer(uid, snap.data()));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.GET, path);
-      } catch (wrapped) {
-        if (onError && wrapped instanceof Error) {
-          onError(wrapped);
-        }
-      }
-    }
-  );
 }

@@ -12,6 +12,7 @@ const {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
 } = require('electron');
 const { execFile, spawn } = require('child_process');
@@ -1549,6 +1550,7 @@ function startLocalRendererServer() {
         res.writeHead(200, {
           'Content-Type': contentType,
           'Cache-Control': 'no-cache',
+          'Permissions-Policy': 'microphone=(self), display-capture=(self)',
         });
         res.end(content);
       });
@@ -4809,6 +4811,44 @@ ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {
   return agentBrowserHub.showDesktopNotification(payload || {});
 });
 
+ipcMain.handle('cadence:get-mic-access-status', async () => {
+  try {
+    if (systemPreferences && typeof systemPreferences.getMediaAccessStatus === 'function') {
+      let status = systemPreferences.getMediaAccessStatus('microphone');
+      if (
+        process.platform === 'darwin' &&
+        status === 'not-determined' &&
+        typeof systemPreferences.askForMediaAccess === 'function'
+      ) {
+        const granted = await systemPreferences.askForMediaAccess('microphone');
+        status = granted ? 'granted' : 'denied';
+      }
+      return { status: String(status || 'unknown'), platform: process.platform };
+    }
+  } catch {
+    // Fall through to unknown
+  }
+  return { status: 'unknown', platform: process.platform };
+});
+
+ipcMain.handle('cadence:open-mic-privacy-settings', async () => {
+  try {
+    if (process.platform === 'win32') {
+      await shell.openExternal('ms-settings:privacy-microphone');
+      return { ok: true };
+    }
+    if (process.platform === 'darwin') {
+      await shell.openExternal(
+        'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+      );
+      return { ok: true };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+});
+
 // Register Windows AppUserModelID matching electron-builder appId so Windows Action Center
 // associates Cadence notifications properly and plays native toast audio when requested.
 if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
@@ -4861,53 +4901,60 @@ if (!gotLock) {
     }
 
     // Auto-grant microphone / audio capture permissions for hands-free Meeting Minutes
-    if (session?.defaultSession?.setPermissionCheckHandler) {
-      session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-        if (
-          permission === 'media' ||
-          permission === 'audioCapture' ||
-          permission === 'display-capture' ||
-          permission === 'microphone' ||
-          permission === 'notifications'
-        ) {
+    const grantMediaPermissions = (targetSession) => {
+      if (!targetSession) return;
+      if (typeof targetSession.setPermissionCheckHandler === 'function') {
+        targetSession.setPermissionCheckHandler((_webContents, permission) => {
+          if (
+            permission === 'media' ||
+            permission === 'audioCapture' ||
+            permission === 'display-capture' ||
+            permission === 'microphone' ||
+            permission === 'notifications'
+          ) {
+            return true;
+          }
           return true;
-        }
-        return true;
-      });
-    }
-    if (session?.defaultSession?.setPermissionRequestHandler) {
-      session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-        if (
-          permission === 'media' ||
-          permission === 'audioCapture' ||
-          permission === 'display-capture' ||
-          permission === 'microphone'
-        ) {
+        });
+      }
+      if (typeof targetSession.setPermissionRequestHandler === 'function') {
+        targetSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+          if (
+            permission === 'media' ||
+            permission === 'audioCapture' ||
+            permission === 'display-capture' ||
+            permission === 'microphone'
+          ) {
+            callback(true);
+            return;
+          }
           callback(true);
-          return;
-        }
-        callback(true);
-      });
-    }
-
-    // Enable PC system audio loopback for in-memory Live Transcript capture
-    if (session?.defaultSession?.setDisplayMediaRequestHandler) {
-      session.defaultSession.setDisplayMediaRequestHandler(
-        async (_request, callback) => {
-          try {
-            const sources = await desktopCapturer.getSources({ types: ['screen'] });
-            if (sources && sources.length > 0) {
-              callback({ video: sources[0], audio: 'loopback' });
-            } else {
+        });
+      }
+      if (typeof targetSession.setDevicePermissionHandler === 'function') {
+        targetSession.setDevicePermissionHandler(() => true);
+      }
+      // Enable PC system audio loopback for in-memory Live Transcript capture
+      if (typeof targetSession.setDisplayMediaRequestHandler === 'function') {
+        targetSession.setDisplayMediaRequestHandler(
+          async (_request, callback) => {
+            try {
+              const sources = await desktopCapturer.getSources({ types: ['screen'] });
+              if (sources && sources.length > 0) {
+                callback({ video: sources[0], audio: 'loopback' });
+              } else {
+                callback({});
+              }
+            } catch {
               callback({});
             }
-          } catch {
-            callback({});
-          }
-        },
-        { useSystemPicker: false }
-      );
-    }
+          },
+          { useSystemPicker: false }
+        );
+      }
+    };
+
+    grantMediaPermissions(session?.defaultSession);
 
     if (!process.env.CADENCE_DEV_URL) {
       appUrl = await startLocalRendererServer();

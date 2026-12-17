@@ -406,6 +406,8 @@ export interface CadenceDesktopBridge {
     loginHint?: string;
   }) => Promise<CadenceExternalGoogleAuthResult>;
   cancelExternalGoogleAuth?: () => Promise<{ ok: boolean }>;
+  getMicAccessStatus?: () => Promise<{ status: string; platform: string }>;
+  openMicPrivacySettings?: () => Promise<{ ok: boolean }>;
 }
 
 export interface CadenceExternalGoogleAuthResult {

@@ -283,6 +283,8 @@ function stripVolatileBackupFields(raw: Record<string, unknown>): Record<string,
     delete cleanSettings.jsonBackupPath;
     delete cleanSettings.jsonBackupFileName;
     delete cleanSettings.jsonAutoSyncEnabled;
+    delete cleanSettings.autoPauseIdleEnabled;
+    delete cleanSettings.autoTrackIdleThresholdSeconds;
     delete cleanSettings.autoDisplayTrackingEnabled;
     delete cleanSettings.desktopIdleWatts;
     delete cleanSettings.desktopMaxWatts;
@@ -325,6 +327,8 @@ export function buildWorkspaceBackupJson(
   const updatedAt = (options?.updatedAt || new Date().toISOString()).trim();
 
   const {
+    autoPauseIdleEnabled: _omitLocalAutoPauseIdle,
+    autoTrackIdleThresholdSeconds: _omitLocalIdleThreshold,
     autoDisplayTrackingEnabled: _omitLocalAutoTracking,
     desktopIdleWatts: _omitLocalDesktopIdleWatts,
     desktopMaxWatts: _omitLocalDesktopMaxWatts,
@@ -333,6 +337,7 @@ export function buildWorkspaceBackupJson(
 
   const payload: WorkspaceBackupPayload = {
     ...store,
+    activeTimer: null,
     settings: syncableSettings,
     deviceId,
     updatedAt,

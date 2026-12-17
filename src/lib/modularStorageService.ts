@@ -116,7 +116,11 @@ const SIXTY_DAYS_MS = 60 * 24 * 60 * 60 * 1000;
 
 export type SyncableSettings = Omit<
   UserSettings,
-  'autoDisplayTrackingEnabled' | 'desktopIdleWatts' | 'desktopMaxWatts'
+  | 'autoPauseIdleEnabled'
+  | 'autoTrackIdleThresholdSeconds'
+  | 'autoDisplayTrackingEnabled'
+  | 'desktopIdleWatts'
+  | 'desktopMaxWatts'
 >;
 
 export interface CoreStateFile {
@@ -301,6 +305,8 @@ export function buildCoreStateFile(
   const categoryBudgetsUpdatedAt = getStoredCategoryBudgetsUpdatedAt();
 
   const {
+    autoPauseIdleEnabled: _omitAutoPauseIdle,
+    autoTrackIdleThresholdSeconds: _omitIdleThreshold,
     autoDisplayTrackingEnabled: _omitAutoDisplay,
     desktopIdleWatts: _omitIdleWatts,
     desktopMaxWatts: _omitMaxWatts,
@@ -550,6 +556,8 @@ function stripCoreVolatile(raw: Record<string, unknown>): Record<string, unknown
     delete s.jsonBackupPath;
     delete s.jsonBackupFileName;
     delete s.jsonAutoSyncEnabled;
+    delete s.autoPauseIdleEnabled;
+    delete s.autoTrackIdleThresholdSeconds;
     delete s.autoDisplayTrackingEnabled;
     delete s.desktopIdleWatts;
     delete s.desktopMaxWatts;
@@ -1096,6 +1104,8 @@ export function splitLegacyMonolithicBackup(
       new Date().toISOString()).trim();
 
   const {
+    autoPauseIdleEnabled: _omitAutoPauseIdle,
+    autoTrackIdleThresholdSeconds: _omitIdleThreshold,
     autoDisplayTrackingEnabled: _omitAutoDisplay,
     desktopIdleWatts: _omitIdleWatts,
     desktopMaxWatts: _omitMaxWatts,

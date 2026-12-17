@@ -27,6 +27,7 @@ export interface LiveAudioCaptureOptions {
 export interface LiveAudioCaptureSession {
   sourceMode: AudioCaptureSourceMode;
   warnings: string[];
+  micBlockedByOs: boolean;
   flushNow: () => boolean;
   getDiagnostics: () => LiveAudioDiagnostics;
   stopAndFlush: () => void;
@@ -254,12 +255,22 @@ export async function startLiveAudioCapture(
   }
 
   // 2) Request microphone input with automatic fallback to bare `{ audio: true }`
+  let micBlockedByOs = false;
   if (wantMic) {
     const micRes = await requestMicrophoneStream();
     if (micRes.stream) {
       micStream = micRes.stream;
-    } else if (systemStream) {
-      warnings.push(describeMicFailure(micRes.error));
+    } else {
+      const errName =
+        micRes.error && typeof micRes.error === 'object' && 'name' in micRes.error
+          ? String((micRes.error as { name?: string }).name || '')
+          : '';
+      if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+        micBlockedByOs = true;
+      }
+      if (systemStream) {
+        warnings.push(describeMicFailure(micRes.error));
+      }
     }
   }
 
@@ -488,6 +499,7 @@ export async function startLiveAudioCapture(
   return {
     sourceMode,
     warnings,
+    micBlockedByOs,
     flushNow,
     getDiagnostics,
     stopAndFlush,

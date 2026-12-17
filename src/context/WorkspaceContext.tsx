@@ -17,7 +17,6 @@ import {
   pullWorkspaceFromFirestore,
   pushWorkspaceDiffToFirestore,
   subscribeWorkspaceSnapshots,
-  syncRemoteIndexActiveTimer,
   type FirestoreRemoteIndex,
 } from '../lib/firestoreSyncService';
 import {
@@ -1802,7 +1801,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleAutoPauseIdle = useCallback(async (enabled?: boolean) => {
-    const nowIso = new Date().toISOString();
     setStore((prev) => {
       const current = prev.settings.autoPauseIdleEnabled !== false;
       const next = typeof enabled === 'boolean' ? enabled : !current;
@@ -1811,7 +1809,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         settings: {
           ...prev.settings,
           autoPauseIdleEnabled: next,
-          updatedAt: nowIso,
         },
       };
     });
@@ -3403,6 +3400,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setStore((prev) => {
       const nextStore: WorkspaceStoreData = {
         ...normalized,
+        activeTimer: prev.activeTimer,
         settings: {
           ...normalized.settings,
           jsonBackupPath:
@@ -3416,6 +3414,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               ? normalized.settings.jsonBackupFileName
               : prev.settings.jsonBackupFileName,
           jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
+          autoPauseIdleEnabled: prev.settings.autoPauseIdleEnabled,
+          autoTrackIdleThresholdSeconds: prev.settings.autoTrackIdleThresholdSeconds,
           autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
           desktopIdleWatts: prev.settings.desktopIdleWatts,
           desktopMaxWatts: prev.settings.desktopMaxWatts,
@@ -4211,7 +4211,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           notificationSoundPreset: store.settings.notificationSoundPreset,
           notificationVolume: store.settings.notificationVolume,
           reminderIntervalMinutes: store.settings.reminderIntervalMinutes,
-          autoPauseIdleEnabled: store.settings.autoPauseIdleEnabled !== false,
           autoMeetingMinutesEnabled: store.settings.autoMeetingMinutesEnabled !== false,
           electricityRateBdtPerKwh:
             store.settings.electricityRateBdtPerKwh ?? DEFAULT_ELECTRICITY_RATE_BDT_PER_KWH,
@@ -4232,7 +4231,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store.settings.notificationSoundPreset,
       store.settings.notificationVolume,
       store.settings.reminderIntervalMinutes,
-      store.settings.autoPauseIdleEnabled,
       store.settings.autoMeetingMinutesEnabled,
       store.settings.electricityRateBdtPerKwh,
     ]
@@ -4596,54 +4594,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             jsonBackupPath: prev.settings.jsonBackupPath,
             jsonBackupFileName: prev.settings.jsonBackupFileName,
             jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
+            autoPauseIdleEnabled: prev.settings.autoPauseIdleEnabled,
+            autoTrackIdleThresholdSeconds: prev.settings.autoTrackIdleThresholdSeconds,
             autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
             desktopIdleWatts: prev.settings.desktopIdleWatts,
             desktopMaxWatts: prev.settings.desktopMaxWatts,
             electricityRateBdtPerKwh: prev.settings.electricityRateBdtPerKwh,
           };
           const nextStore = { ...prev, settings: nextSettings };
-          lastPushedCloudFingerprintRef.current = computeCloudSyncFingerprint(
-            verifiedFirebaseUid,
-            nextStore
-          );
-          return nextStore;
-        });
-        setFirestoreLastSyncedAt(new Date().toISOString());
-        window.setTimeout(() => {
-          applyingRemoteFirestoreRef.current = false;
-        }, 60);
-      },
-
-      onActiveTimer: (remoteTimer) => {
-        if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) return;
-
-        // Always keep remoteIndex in sync with live server existence/hash
-        syncRemoteIndexActiveTimer(
-          firestoreRemoteIndexRef.current,
-          verifiedFirebaseUid,
-          remoteTimer,
-          storeRef.current.projects,
-          storeRef.current.tasks
-        );
-
-        const localTimer = storeRef.current.activeTimer;
-        const localSig = localTimer
-          ? `${localTimer.projectId}|${localTimer.taskId}|${localTimer.subTaskId || ''}|${localTimer.isPaused}|${localTimer.startedAtMs}|${localTimer.accumulatedSeconds}|${localTimer.mode}|${localTimer.description}`
-          : 'none';
-        const remoteSig = remoteTimer
-          ? `${remoteTimer.projectId}|${remoteTimer.taskId}|${remoteTimer.subTaskId || ''}|${remoteTimer.isPaused}|${remoteTimer.startedAtMs}|${remoteTimer.accumulatedSeconds}|${remoteTimer.mode}|${remoteTimer.description}`
-          : 'none';
-        if (localSig === remoteSig) return;
-
-        const localUpdated = localTimer?.updatedAt ? Date.parse(localTimer.updatedAt) : 0;
-        const remoteUpdated = remoteTimer?.updatedAt ? Date.parse(remoteTimer.updatedAt) : 0;
-        if (remoteTimer && localTimer && remoteUpdated > 0 && localUpdated > remoteUpdated) {
-          return;
-        }
-
-        applyingRemoteFirestoreRef.current = true;
-        setStore((prev) => {
-          const nextStore = { ...prev, activeTimer: remoteTimer };
           lastPushedCloudFingerprintRef.current = computeCloudSyncFingerprint(
             verifiedFirebaseUid,
             nextStore

@@ -848,23 +848,15 @@ export function mergeWorkspaceStores(
     jsonBackupPath: local.settings.jsonBackupPath,
     jsonBackupFileName: local.settings.jsonBackupFileName,
     jsonAutoSyncEnabled: local.settings.jsonAutoSyncEnabled,
+    autoPauseIdleEnabled: local.settings.autoPauseIdleEnabled,
+    autoTrackIdleThresholdSeconds: local.settings.autoTrackIdleThresholdSeconds,
     autoDisplayTrackingEnabled: local.settings.autoDisplayTrackingEnabled,
     desktopIdleWatts: local.settings.desktopIdleWatts,
     desktopMaxWatts: local.settings.desktopMaxWatts,
     electricityRateBdtPerKwh: local.settings.electricityRateBdtPerKwh,
   };
 
-  let mergedActiveTimer = local.activeTimer;
-  if (!local.activeTimer && remote.activeTimer) {
-    mergedActiveTimer = remote.activeTimer;
-  } else if (local.activeTimer && remote.activeTimer) {
-    const localTimerTs = local.activeTimer.updatedAt || local.activeTimer.createdAt || '';
-    const remoteTimerTs = remote.activeTimer.updatedAt || remote.activeTimer.createdAt || '';
-    if (remoteTimerTs > localTimerTs) {
-      mergedActiveTimer = remote.activeTimer;
-    }
-  }
-
+  // Live running timers stay strictly device-local; only completed timeEntries merge across devices
   const merged = normalizeWorkspaceData({
     version: 2,
     settings: mergedSettings,
@@ -872,7 +864,7 @@ export function mergeWorkspaceStores(
     projects: sortProjects(mergedProjects.items),
     tasks: mergedTasks.items,
     timeEntries: mergedEntries.items,
-    activeTimer: mergedActiveTimer,
+    activeTimer: local.activeTimer,
     weeklySnapshots: mergedSnapshots.items,
     deletedIds: mergedDeletedIds,
   });

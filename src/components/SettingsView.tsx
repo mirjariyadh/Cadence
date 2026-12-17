@@ -1756,17 +1756,20 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                         Configure idle detection guard, window switch confirmation buffer, and desktop automation.
                       </p>
                     </div>
-                    <ScopeBadge scope="synced" compact />
+                    <ScopeBadge scope="hybrid" compact />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label
-                        htmlFor="settings-idle-threshold"
-                        className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
-                      >
-                        Idle Auto-Pause Threshold (seconds)
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="settings-idle-threshold"
+                          className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted"
+                        >
+                          Idle Auto-Pause Threshold (seconds)
+                        </label>
+                        <ScopeBadge scope="local" compact />
+                      </div>
                       <input
                         id="settings-idle-threshold"
                         type="number"
@@ -1780,7 +1783,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                         className={MONO_INPUT_CLASS}
                       />
                       <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted mt-1">
-                        Range 30s–600s (default 60s). Idle duration is deducted automatically.
+                        Range 30s–600s (default 60s) on this machine only. Idle duration is deducted automatically.
                       </p>
                     </div>
 
@@ -1812,11 +1815,14 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                   <div className="divide-y divide-slate-200/80 dark:divide-cadence-border pt-1">
                     <div className="py-3 flex items-center justify-between gap-4">
                       <div className="min-w-0">
-                        <p className="text-[13px] font-medium text-slate-900 dark:text-cadence-text">
-                          Auto-Pause Timer When System Is Idle
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-[13px] font-medium text-slate-900 dark:text-cadence-text">
+                            Auto-Pause Timer When System Is Idle
+                          </p>
+                          <ScopeBadge scope="local" compact />
+                        </div>
                         <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
-                          Automatically pauses active tracking after the idle threshold and resumes on input.
+                          Automatically pauses active tracking after the idle threshold and resumes on input on this machine only.
                         </p>
                       </div>
                       <ToggleSwitch
@@ -2868,7 +2874,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                             </span>
                           </div>
                           <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted mt-0.5 leading-snug">
-                            Automatically syncs tasks, projects, clients, timer lifecycle events, manual logs, and global settings across your Workstation PC and Laptop. Skips 1s timer ticks, raw images, and device-local wattage/folder settings.
+                            Automatically syncs tasks, projects, clients, completed time logs (once tracking stops), manual logs, and global settings across your Workstation PC and Laptop. Running timers stay local to each device until stopped, and skips raw images and device-local settings.
                           </p>
                         </div>
                         <button

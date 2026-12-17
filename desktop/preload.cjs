@@ -236,4 +236,12 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
   cancelExternalGoogleAuth() {
     return ipcRenderer.invoke('cadence:cancel-external-google-auth');
   },
+
+  getMicAccessStatus() {
+    return ipcRenderer.invoke('cadence:get-mic-access-status');
+  },
+
+  openMicPrivacySettings() {
+    return ipcRenderer.invoke('cadence:open-mic-privacy-settings');
+  },
 });
