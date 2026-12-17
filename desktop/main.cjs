@@ -2959,23 +2959,13 @@ async function readCaptureDataUrlFromDisk(imagePath, backupDir) {
 
 const SNIP_OVERLAY_HTML = path.join(__dirname, 'snip-overlay.html');
 const SNIP_OVERLAY_PRELOAD = path.join(__dirname, 'snip-overlay-preload.cjs');
-const SNIP_POOL_IDLE_TTL_MS = 5 * 60 * 1000;
 
 let activeSnipSession = null;
 let snipLaunchInProgress = false;
 const snipOverlayPool = new Map();
-let snipPoolIdleTimer = null;
 let snipDisplayListenersBound = false;
 
-function clearSnipPoolIdleTimer() {
-  if (snipPoolIdleTimer) {
-    clearTimeout(snipPoolIdleTimer);
-    snipPoolIdleTimer = null;
-  }
-}
-
 function destroySnipOverlayPool() {
-  clearSnipPoolIdleTimer();
   for (const entry of snipOverlayPool.values()) {
     try {
       if (entry.win && !entry.win.isDestroyed()) {
@@ -2988,28 +2978,47 @@ function destroySnipOverlayPool() {
   snipOverlayPool.clear();
 }
 
-function scheduleSnipPoolIdleCleanup() {
-  clearSnipPoolIdleTimer();
-  if (snipOverlayPool.size === 0) return;
-  snipPoolIdleTimer = setTimeout(() => {
-    if (!activeSnipSession && !snipLaunchInProgress) {
-      destroySnipOverlayPool();
+function prewarmSnipOverlayPool() {
+  try {
+    ensureSnipDisplayListeners();
+    const displays = screen.getAllDisplays();
+    if (!displays || displays.length === 0) return;
+    const activeKeys = new Set(displays.map((d) => String(d.id)));
+    for (const [pooledKey, entry] of snipOverlayPool.entries()) {
+      if (!activeKeys.has(pooledKey)) {
+        try {
+          if (entry.win && !entry.win.isDestroyed()) entry.win.destroy();
+        } catch {
+          // Ignore stale display cleanup errors
+        }
+        snipOverlayPool.delete(pooledKey);
+      }
     }
-  }, SNIP_POOL_IDLE_TTL_MS);
+    for (const d of displays) {
+      getOrCreatePooledSnipWindow(String(d.id), d.bounds);
+    }
+  } catch {
+    // Non-critical prewarm error
+  }
 }
 
 function ensureSnipDisplayListeners() {
   if (snipDisplayListenersBound) return;
   snipDisplayListenersBound = true;
-  const invalidateIfIdle = () => {
+  const rebuildIfIdle = () => {
     if (!activeSnipSession && !snipLaunchInProgress) {
       destroySnipOverlayPool();
+      setTimeout(() => {
+        if (!activeSnipSession && !snipLaunchInProgress) {
+          prewarmSnipOverlayPool();
+        }
+      }, 300);
     }
   };
   try {
-    screen.on('display-added', invalidateIfIdle);
-    screen.on('display-removed', invalidateIfIdle);
-    screen.on('display-metrics-changed', invalidateIfIdle);
+    screen.on('display-added', rebuildIfIdle);
+    screen.on('display-removed', rebuildIfIdle);
+    screen.on('display-metrics-changed', rebuildIfIdle);
   } catch {
     // Ignore if screen events unavailable
   }
@@ -3021,20 +3030,20 @@ function getOrCreatePooledSnipWindow(displayKey, bounds) {
     return existing;
   }
 
-  // Opaque hardware-accelerated window (transparent: false) avoids Windows DWM per-pixel
-  // alpha compositing overhead across 2K/4K displays while still showing the frozen desktop snapshot.
+  // Transparent frameless GPU-composited overlay lets the live desktop remain 100% sharp
+  // with zero startup screenshot lag, zero JPEG shimmer, and instant Greenshot-like crosshair.
   const win = new BrowserWindow({
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
     height: bounds.height,
     frame: false,
-    transparent: false,
-    backgroundColor: '#0f172a',
+    transparent: true,
+    backgroundColor: '#00000000',
     alwaysOnTop: true,
     skipTaskbar: true,
     enableLargerThanScreen: true,
-    resizable: false,
+    resizable: true,
     movable: false,
     minimizable: false,
     maximizable: false,
@@ -3082,9 +3091,9 @@ function getOrCreatePooledSnipWindow(displayKey, bounds) {
   return entry;
 }
 
-function hideOverlaysAndRestoreWindows(sessionRef) {
-  if (!sessionRef || sessionRef.uiRestored) return;
-  sessionRef.uiRestored = true;
+function hideOverlaysOnly(sessionRef) {
+  if (!sessionRef || sessionRef.overlaysHidden) return;
+  sessionRef.overlaysHidden = true;
 
   try {
     globalShortcut.unregister('Escape');
@@ -3103,6 +3112,11 @@ function hideOverlaysAndRestoreWindows(sessionRef) {
     }
   }
   sessionRef.windows = [];
+}
+
+function restoreMainWindows(sessionRef) {
+  if (!sessionRef || sessionRef.uiRestored) return;
+  sessionRef.uiRestored = true;
 
   if (sessionRef.hidMiniWindow && miniWindow && !miniWindow.isDestroyed()) {
     try {
@@ -3120,8 +3134,6 @@ function hideOverlaysAndRestoreWindows(sessionRef) {
       // Ignore main window restore error
     }
   }
-
-  scheduleSnipPoolIdleCleanup();
 }
 
 function finalizeActiveSnipSession(result) {
@@ -3131,8 +3143,9 @@ function finalizeActiveSnipSession(result) {
   activeSnipSession = null;
   snipLaunchInProgress = false;
 
-  hideOverlaysAndRestoreWindows(sessionRef);
-  sessionRef.displayCaptures.clear();
+  hideOverlaysOnly(sessionRef);
+  restoreMainWindows(sessionRef);
+  sessionRef.displaysByKey.clear();
   sessionRef.resolve(result);
 }
 
@@ -3140,85 +3153,117 @@ ipcMain.on('cadence:snip-cancel', () => {
   finalizeActiveSnipSession({ ok: false, canceled: true });
 });
 
-ipcMain.on('cadence:snip-complete', (_event, sel) => {
+ipcMain.on('cadence:snip-complete', async (_event, sel) => {
   const sessionRef = activeSnipSession;
   if (!sessionRef || sessionRef.settled) return;
 
-  const displayKey = String(sel?.displayId || '');
-  const captureEntry =
-    sessionRef.displayCaptures.get(displayKey) ||
-    sessionRef.displayCaptures.values().next().value;
-
-  if (!captureEntry || !captureEntry.nativeImg || captureEntry.nativeImg.isEmpty()) {
-    finalizeActiveSnipSession({
-      ok: false,
-      canceled: false,
-      error: 'Captured display snapshot was unavailable for cropping.',
-    });
-    return;
-  }
-
-  // Mark settled & hide overlays + restore Cadence IMMEDIATELY so mouseup feels instant (<5ms)
   sessionRef.settled = true;
   activeSnipSession = null;
   snipLaunchInProgress = false;
-  hideOverlaysAndRestoreWindows(sessionRef);
 
-  // Perform lossless PNG crop on the next tick so Windows compositor paints the restored app first
-  setImmediate(() => {
-    try {
-      const { display, nativeImg, imgW, imgH } = captureEntry;
-      const vpW = Math.max(1, Number(sel?.viewportWidth) || display.bounds?.width || 1);
-      const vpH = Math.max(1, Number(sel?.viewportHeight) || display.bounds?.height || 1);
-      const scaleX = imgW / vpW;
-      const scaleY = imgH / vpH;
+  const displayKey = String(sel?.displayId || '');
+  const targetDisplay =
+    sessionRef.displaysByKey.get(displayKey) ||
+    sessionRef.displaysByKey.values().next().value ||
+    screen.getPrimaryDisplay();
 
-      const rawX = Math.max(0, Number(sel?.x) || 0);
-      const rawY = Math.max(0, Number(sel?.y) || 0);
-      const rawW = Math.max(1, Number(sel?.width) || 0);
-      const rawH = Math.max(1, Number(sel?.height) || 0);
+  // Hide all transparent overlay windows IMMEDIATELY so the cyan selection box never appears in the capture
+  hideOverlaysOnly(sessionRef);
 
-      const cropX = Math.max(0, Math.min(imgW - 2, Math.round(rawX * scaleX)));
-      const cropY = Math.max(0, Math.min(imgH - 2, Math.round(rawY * scaleY)));
-      const cropW = Math.max(2, Math.min(imgW - cropX, Math.round(rawW * scaleX)));
-      const cropH = Math.max(2, Math.min(imgH - cropY, Math.round(rawH * scaleY)));
+  try {
+    // Wait 2 DWM frames (~32ms) so Windows clears the selection box completely before grabbing pixels
+    await new Promise((r) => setTimeout(r, 32));
 
-      const cropped = nativeImg.crop({
-        x: cropX,
-        y: cropY,
-        width: cropW,
-        height: cropH,
-      });
-      const finalSize = cropped.getSize();
-      const pngBuffer = cropped.toPNG();
-      sessionRef.displayCaptures.clear();
+    const scale = Math.max(1, targetDisplay?.scaleFactor || 1);
+    const targetPhysW = Math.min(
+      3840,
+      Math.max(
+        1,
+        Math.round((targetDisplay?.size?.width || targetDisplay?.bounds?.width || 1920) * scale)
+      )
+    );
+    const targetPhysH = Math.min(
+      2160,
+      Math.max(
+        1,
+        Math.round((targetDisplay?.size?.height || targetDisplay?.bounds?.height || 1080) * scale)
+      )
+    );
 
-      sessionRef.resolve({
-        ok: true,
-        canceled: false,
-        dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
-        width: finalSize.width,
-        height: finalSize.height,
-      });
-    } catch (err) {
-      sessionRef.displayCaptures.clear();
-      sessionRef.resolve({
-        ok: false,
-        canceled: false,
-        error: err instanceof Error ? err.message : 'Failed to crop selected screen region.',
-      });
+    const rawSources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: targetPhysW, height: targetPhysH },
+      fetchWindowIcons: false,
+    });
+
+    const validSources = rawSources.filter(
+      (src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty()
+    );
+    if (validSources.length === 0) {
+      throw new Error('Could not capture active display.');
     }
-  });
+
+    const matchedSource =
+      validSources.find((s) => String(s.display_id || '') === displayKey) ||
+      validSources.find((s) => String(s.id || '').includes(displayKey)) ||
+      validSources[0];
+
+    const nativeImg = matchedSource.thumbnail;
+    const sz = nativeImg.getSize();
+    const imgW = sz.width;
+    const imgH = sz.height;
+
+    const vpW = Math.max(1, Number(sel?.viewportWidth) || targetDisplay?.bounds?.width || 1);
+    const vpH = Math.max(1, Number(sel?.viewportHeight) || targetDisplay?.bounds?.height || 1);
+    const scaleX = imgW / vpW;
+    const scaleY = imgH / vpH;
+
+    const rawX = Math.max(0, Number(sel?.x) || 0);
+    const rawY = Math.max(0, Number(sel?.y) || 0);
+    const rawW = Math.max(1, Number(sel?.width) || 0);
+    const rawH = Math.max(1, Number(sel?.height) || 0);
+
+    const cropX = Math.max(0, Math.min(imgW - 2, Math.round(rawX * scaleX)));
+    const cropY = Math.max(0, Math.min(imgH - 2, Math.round(rawY * scaleY)));
+    const cropW = Math.max(2, Math.min(imgW - cropX, Math.round(rawW * scaleX)));
+    const cropH = Math.max(2, Math.min(imgH - cropY, Math.round(rawH * scaleY)));
+
+    const cropped = nativeImg.crop({
+      x: cropX,
+      y: cropY,
+      width: cropW,
+      height: cropH,
+    });
+    const finalSize = cropped.getSize();
+    const pngBuffer = cropped.toPNG();
+
+    sessionRef.displaysByKey.clear();
+    restoreMainWindows(sessionRef);
+
+    sessionRef.resolve({
+      ok: true,
+      canceled: false,
+      dataUrl: `data:image/png;base64,${pngBuffer.toString('base64')}`,
+      width: finalSize.width,
+      height: finalSize.height,
+    });
+  } catch (err) {
+    sessionRef.displaysByKey.clear();
+    restoreMainWindows(sessionRef);
+    sessionRef.resolve({
+      ok: false,
+      canceled: false,
+      error: err instanceof Error ? err.message : 'Failed to capture selected screen region.',
+    });
+  }
 });
 
 ipcMain.handle('cadence:start-region-snip', async () => {
-  // Never tear down or overlap an active region snipping session on duplicate triggers
   if (activeSnipSession || snipLaunchInProgress) {
     return { ok: false, canceled: true };
   }
 
   ensureSnipDisplayListeners();
-  clearSnipPoolIdleTimer();
   snipLaunchInProgress = true;
   let hidMainWindow = false;
   let hidMiniWindow = false;
@@ -3229,7 +3274,7 @@ ipcMain.handle('cadence:start-region-snip', async () => {
       throw new Error('No active displays were detected.');
     }
 
-    // Pre-create/warm overlay windows in parallel while mainWindow hides so they are ready ASAP
+    // Ensure pooled overlay windows exist and are loaded (instant when pre-warmed at startup)
     const activeDisplayKeys = new Set(displays.map((d) => String(d.id)));
     for (const [pooledKey, entry] of snipOverlayPool.entries()) {
       if (!activeDisplayKeys.has(pooledKey)) {
@@ -3241,92 +3286,20 @@ ipcMain.handle('cadence:start-region-snip', async () => {
         snipOverlayPool.delete(pooledKey);
       }
     }
-    const poolEntries = new Map();
+
+    const poolEntries = [];
     for (const d of displays) {
-      const idStr = String(d.id);
-      poolEntries.set(idStr, getOrCreatePooledSnipWindow(idStr, d.bounds));
+      const key = String(d.id);
+      const entry = getOrCreatePooledSnipWindow(key, d.bounds);
+      poolEntries.push({ key, display: d, entry });
     }
 
-    if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
-      miniWindow.hide();
-      hidMiniWindow = true;
-    }
-
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
-      mainWindow.hide();
-      hidMainWindow = true;
-    }
-
-    if (hidMainWindow || hidMiniWindow) {
-      // Short DWM flush (~65ms) so Cadence is completely off-screen before grabbing desktop pixels
-      await new Promise((r) => setTimeout(r, 65));
-    }
-
-    const maxPhysW = Math.min(
-      3840,
-      Math.max(
-        1920,
-        ...displays.map((d) =>
-          Math.round((d.size?.width || d.bounds?.width || 1920) * Math.max(1, d.scaleFactor || 1))
-        )
-      )
-    );
-    const maxPhysH = Math.min(
-      2160,
-      Math.max(
-        1080,
-        ...displays.map((d) =>
-          Math.round((d.size?.height || d.bounds?.height || 1080) * Math.max(1, d.scaleFactor || 1))
-        )
-      )
-    );
-
-    const rawSources = await desktopCapturer.getSources({
-      types: ['screen'],
-      thumbnailSize: { width: maxPhysW, height: maxPhysH },
-      fetchWindowIcons: false,
-    });
-
-    const validSources = rawSources.filter(
-      (src) => src && src.id && src.thumbnail && !src.thumbnail.isEmpty()
-    );
-    if (validSources.length === 0) {
-      throw new Error('Could not capture any active display.');
-    }
-
-    const usedSourceIds = new Set();
-    const matchedPairs = [];
-
-    for (const d of displays) {
-      const idStr = String(d.id);
-      let src =
-        validSources.find(
-          (s) => !usedSourceIds.has(s.id) && String(s.display_id || '') === idStr
-        ) ||
-        validSources.find(
-          (s) => !usedSourceIds.has(s.id) && String(s.id || '').includes(idStr)
-        ) ||
-        validSources.find((s) => !usedSourceIds.has(s.id));
-
-      if (!src) continue;
-      usedSourceIds.add(src.id);
-      const sz = src.thumbnail.getSize();
-      // Fast binary JPEG(80) buffer for instant zero-base64 overlay display (final crop still outputs lossless PNG from nativeImg)
-      const useJpeg = typeof src.thumbnail.toJPEG === 'function';
-      const backdropBuf = useJpeg ? src.thumbnail.toJPEG(80) : src.thumbnail.toPNG();
-      matchedPairs.push({
-        key: idStr,
-        display: d,
-        nativeImg: src.thumbnail,
-        imgW: sz.width,
-        imgH: sz.height,
-        imageBuffer: backdropBuf,
-        mimeType: useJpeg ? 'image/jpeg' : 'image/png',
-      });
-    }
-
-    if (matchedPairs.length === 0) {
-      throw new Error('No matching display snapshot was captured.');
+    // Wait only if any overlay wasn't already pre-warmed (0ms on warm pool)
+    const pendingLoads = poolEntries
+      .filter((item) => !item.entry.loaded && item.entry.loadPromise)
+      .map((item) => item.entry.loadPromise);
+    if (pendingLoads.length > 0) {
+      await Promise.all(pendingLoads);
     }
 
     let cursorDisplayId = '';
@@ -3337,17 +3310,29 @@ ipcMain.handle('cadence:start-region-snip', async () => {
       // Ignore cursor display query errors
     }
 
+    // Hide Cadence immediately and show transparent overlays right away — ZERO desktopCapturer lag!
+    if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
+      miniWindow.hide();
+      hidMiniWindow = true;
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+      mainWindow.hide();
+      hidMainWindow = true;
+    }
+
     return await new Promise((resolve) => {
-      const displayCaptures = new Map();
+      const displaysByKey = new Map();
       const overlayWindows = [];
 
       const sessionRef = {
         settled: false,
+        overlaysHidden: false,
         uiRestored: false,
         hidMainWindow,
         hidMiniWindow,
         windows: overlayWindows,
-        displayCaptures,
+        displaysByKey,
         resolve,
       };
       activeSnipSession = sessionRef;
@@ -3361,87 +3346,43 @@ ipcMain.handle('cadence:start-region-snip', async () => {
         // Overlay window keydown/before-input-event still handles Escape
       }
 
-      const loadPromises = matchedPairs.map(async (pair) => {
-        displayCaptures.set(pair.key, {
-          display: pair.display,
-          nativeImg: pair.nativeImg,
-          imgW: pair.imgW,
-          imgH: pair.imgH,
-        });
+      let focusTarget = null;
 
-        const bounds = pair.display.bounds;
-        const poolEntry =
-          poolEntries.get(pair.key) || getOrCreatePooledSnipWindow(pair.key, bounds);
-        const win = poolEntry.win;
+      for (const item of poolEntries) {
+        const win = item.entry.win;
+        if (!win || win.isDestroyed()) continue;
+
+        displaysByKey.set(item.key, item.display);
         overlayWindows.push(win);
 
-        if (!poolEntry.loaded && poolEntry.loadPromise) {
-          await poolEntry.loadPromise;
-        }
-        if (sessionRef.settled || win.isDestroyed()) return;
-
-        await new Promise((readyResolve) => {
-          let done = false;
-          const finishReady = () => {
-            if (done) return;
-            done = true;
-            ipcMain.removeListener('cadence:snip-ready', onPaintReady);
-            clearTimeout(fallbackTimer);
-            readyResolve();
-          };
-
-          const onPaintReady = (evt, readyDisplayId) => {
-            if (
-              (evt?.sender && !win.isDestroyed() && evt.sender.id === win.webContents.id) ||
-              String(readyDisplayId || '') === pair.key
-            ) {
-              finishReady();
-            }
-          };
-
-          const fallbackTimer = setTimeout(finishReady, 450);
-          ipcMain.on('cadence:snip-ready', onPaintReady);
-
-          try {
-            win.setBounds(bounds);
-            win.setAlwaysOnTop(true, 'screen-saver');
-            if (typeof win.setVisibleOnAllWorkspaces === 'function') {
-              win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-            }
-          } catch {
-            // Ignore OS-specific window placement quirks
+        try {
+          win.setBounds(item.display.bounds);
+          win.setAlwaysOnTop(true, 'screen-saver');
+          if (typeof win.setVisibleOnAllWorkspaces === 'function') {
+            win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
           }
-
-          win.webContents.send('cadence:snip-init', {
-            displayId: pair.key,
-            imageBuffer: pair.imageBuffer,
-            mimeType: pair.mimeType,
-            imageWidth: pair.imgW,
-            imageHeight: pair.imgH,
-            scaleFactor: pair.display.scaleFactor || 1,
-          });
-        });
-      });
-
-      Promise.all(loadPromises).then(() => {
-        if (sessionRef.settled) return;
-        let focusTarget = overlayWindows[0] || null;
-        matchedPairs.forEach((pair, idx) => {
-          const win = overlayWindows[idx];
-          if (!win || win.isDestroyed()) return;
-          if (pair.key === cursorDisplayId) {
-            focusTarget = win;
-          }
-        });
-        overlayWindows.forEach((win) => {
-          if (!win || win.isDestroyed() || win === focusTarget) return;
-          win.showInactive();
-        });
-        if (focusTarget && !focusTarget.isDestroyed()) {
-          focusTarget.show();
-          focusTarget.focus();
+        } catch {
+          // Ignore OS-specific window placement quirks
         }
-      });
+
+        win.webContents.send('cadence:snip-init', {
+          displayId: item.key,
+          scaleFactor: item.display.scaleFactor || 1,
+        });
+
+        if (item.key === cursorDisplayId || !focusTarget) {
+          focusTarget = win;
+        }
+      }
+
+      for (const win of overlayWindows) {
+        if (!win || win.isDestroyed() || win === focusTarget) continue;
+        win.showInactive();
+      }
+      if (focusTarget && !focusTarget.isDestroyed()) {
+        focusTarget.show();
+        focusTarget.focus();
+      }
     });
   } catch (err) {
     snipLaunchInProgress = false;
@@ -4962,6 +4903,10 @@ if (!gotLock) {
     if (shouldRunDisplayContextMonitor()) {
       startDisplayContextMonitor();
     }
+    // Pre-warm transparent region-snip overlays silently so first capture opens instantaneously
+    setTimeout(() => {
+      prewarmSnipOverlayPool();
+    }, 1200);
 
     // Reset cursor reference cleanly when displays are added, removed, or rearranged
     const handleDisplayChange = () => {

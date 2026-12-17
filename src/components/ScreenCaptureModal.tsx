@@ -33,13 +33,6 @@ interface BrowserSnapshotState {
   height: number;
 }
 
-interface PixelSelectionBox {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 export function ScreenCaptureModal({
   open,
   task,
@@ -58,15 +51,16 @@ export function ScreenCaptureModal({
   const [caption, setCaption] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // Web-preview fallback Greenshot-style fullscreen snip state
+  // Web-preview fallback Greenshot-style fullscreen snip state (zero React renders during drag)
   const [browserSnapshot, setBrowserSnapshot] = useState<BrowserSnapshotState | null>(null);
-  const [browserDragging, setBrowserDragging] = useState(false);
-  const [browserSelBox, setBrowserSelBox] = useState<PixelSelectionBox | null>(null);
-  const [browserCursor, setBrowserCursor] = useState<{ x: number; y: number } | null>(null);
+  const browserDraggingRef = useRef(false);
   const browserOriginRef = useRef<{ x: number; y: number } | null>(null);
   const browserImgRef = useRef<HTMLImageElement | null>(null);
+  const browserSelBoxRef = useRef<HTMLDivElement | null>(null);
+  const browserBadgeRef = useRef<HTMLDivElement | null>(null);
   const browserMoveRafRef = useRef<number>(0);
   const browserLatestPtrRef = useRef<{ x: number; y: number } | null>(null);
+  const browserLastBadgeTextRef = useRef('');
   const activeRunIdRef = useRef(0);
   const snipInFlightRef = useRef(false);
   const launchedKeyRef = useRef<string | null>(null);
@@ -89,8 +83,8 @@ export function ScreenCaptureModal({
     setStage('snipping');
     setCroppedCapture(null);
     setBrowserSnapshot(null);
-    setBrowserSelBox(null);
-    setBrowserDragging(false);
+    browserDraggingRef.current = false;
+    browserOriginRef.current = null;
     setErrorMsg(null);
 
     if (desktopSnipSupported) {
@@ -191,7 +185,13 @@ export function ScreenCaptureModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, saving]);
 
-  const handleBrowserMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const hideBrowserSelectionVisuals = () => {
+    if (browserSelBoxRef.current) browserSelBoxRef.current.style.display = 'none';
+    if (browserBadgeRef.current) browserBadgeRef.current.style.display = 'none';
+    browserLastBadgeTextRef.current = '';
+  };
+
+  const handleBrowserPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button === 2) {
       e.preventDefault();
       onClose();
@@ -199,47 +199,87 @@ export function ScreenCaptureModal({
     }
     if (e.button !== 0) return;
     e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors
+    }
     browserOriginRef.current = { x: e.clientX, y: e.clientY };
-    setBrowserDragging(true);
-    setBrowserCursor({ x: e.clientX, y: e.clientY });
-    setBrowserSelBox({ x: e.clientX, y: e.clientY, width: 0, height: 0 });
+    browserDraggingRef.current = true;
+    browserLatestPtrRef.current = { x: e.clientX, y: e.clientY };
+    hideBrowserSelectionVisuals();
   };
 
-  const handleBrowserMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleBrowserPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!browserDraggingRef.current || !browserOriginRef.current || !browserSnapshot) return;
     browserLatestPtrRef.current = { x: e.clientX, y: e.clientY };
     if (browserMoveRafRef.current) return;
     browserMoveRafRef.current = window.requestAnimationFrame(() => {
       browserMoveRafRef.current = 0;
       const ptr = browserLatestPtrRef.current;
-      if (!ptr) return;
-      setBrowserCursor(ptr);
       const origin = browserOriginRef.current;
-      if (!origin) return;
-      const x = Math.min(origin.x, ptr.x);
-      const y = Math.min(origin.y, ptr.y);
-      const width = Math.abs(ptr.x - origin.x);
-      const height = Math.abs(ptr.y - origin.y);
-      setBrowserSelBox({ x, y, width, height });
+      const boxEl = browserSelBoxRef.current;
+      const badgeEl = browserBadgeRef.current;
+      if (!ptr || !origin || !boxEl || !badgeEl) return;
+
+      const rx = Math.round(Math.min(origin.x, ptr.x));
+      const ry = Math.round(Math.min(origin.y, ptr.y));
+      const rw = Math.round(Math.abs(ptr.x - origin.x));
+      const rh = Math.round(Math.abs(ptr.y - origin.y));
+
+      if (rw < 2 && rh < 2) {
+        hideBrowserSelectionVisuals();
+        return;
+      }
+
+      boxEl.style.display = 'block';
+      boxEl.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+      boxEl.style.width = `${Math.max(2, rw)}px`;
+      boxEl.style.height = `${Math.max(2, rh)}px`;
+
+      const imgRect = browserImgRef.current?.getBoundingClientRect();
+      const scaleX = imgRect && imgRect.width > 0 ? browserSnapshot.width / imgRect.width : 1;
+      const scaleY = imgRect && imgRect.height > 0 ? browserSnapshot.height / imgRect.height : 1;
+      const pxW = Math.max(1, Math.round(rw * scaleX));
+      const pxH = Math.max(1, Math.round(rh * scaleY));
+      const label = `${pxW} × ${pxH} px`;
+      if (label !== browserLastBadgeTextRef.current) {
+        browserLastBadgeTextRef.current = label;
+        badgeEl.textContent = label;
+      }
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const bx = ptr.x + 128 > vw ? Math.max(8, ptr.x - 122) : ptr.x + 14;
+      const by = ptr.y + 44 > vh ? Math.max(8, ptr.y - 38) : ptr.y + 16;
+      badgeEl.style.display = 'block';
+      badgeEl.style.transform = `translate3d(${Math.round(bx)}px, ${Math.round(by)}px, 0)`;
     });
   };
 
-  const handleBrowserMouseUp = async (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!browserDragging || !browserOriginRef.current || !browserSnapshot) return;
+  const handleBrowserPointerUp = async (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!browserDraggingRef.current || !browserOriginRef.current || !browserSnapshot) return;
     const origin = browserOriginRef.current;
     const x = Math.min(origin.x, e.clientX);
     const y = Math.min(origin.y, e.clientY);
     const width = Math.abs(e.clientX - origin.x);
     const height = Math.abs(e.clientY - origin.y);
 
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore release errors
+    }
+
     if (browserMoveRafRef.current) {
       window.cancelAnimationFrame(browserMoveRafRef.current);
       browserMoveRafRef.current = 0;
     }
-    setBrowserDragging(false);
+    browserDraggingRef.current = false;
     browserOriginRef.current = null;
+    hideBrowserSelectionVisuals();
 
     if (width < 6 || height < 6) {
-      setBrowserSelBox(null);
       return;
     }
 
@@ -263,7 +303,6 @@ export function ScreenCaptureModal({
         height: nh,
       });
       setBrowserSnapshot(null);
-      setBrowserSelBox(null);
       setCroppedCapture(processed);
       setStage('confirm');
     } catch (err) {
@@ -340,38 +379,16 @@ export function ScreenCaptureModal({
   if (stage === 'snipping' && !desktopSnipSupported) {
     if (!browserSnapshot) return null;
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const imgRect = browserImgRef.current?.getBoundingClientRect();
-    const scaleX =
-      imgRect && imgRect.width > 0 ? browserSnapshot.width / imgRect.width : 1;
-    const scaleY =
-      imgRect && imgRect.height > 0 ? browserSnapshot.height / imgRect.height : 1;
-    const livePxW = browserSelBox ? Math.max(1, Math.round(browserSelBox.width * scaleX)) : 0;
-    const livePxH = browserSelBox ? Math.max(1, Math.round(browserSelBox.height * scaleY)) : 0;
-
-    const hasSel = Boolean(browserSelBox && browserSelBox.width >= 2 && browserSelBox.height >= 2);
-    const badgeLeft = browserCursor
-      ? browserCursor.x + 128 > vw
-        ? Math.max(8, browserCursor.x - 122)
-        : browserCursor.x + 14
-      : 16;
-    const badgeTop = browserCursor
-      ? browserCursor.y + 44 > vh
-        ? Math.max(8, browserCursor.y - 38)
-        : browserCursor.y + 16
-      : 16;
-
     const greenshotCursor =
       'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'25\' height=\'25\' viewBox=\'0 0 25 25\'%3E%3Cpath d=\'M12.5 1v9M12.5 15v9M1 12.5h9M15 12.5h9\' stroke=\'%23000000\' stroke-width=\'3\' stroke-linecap=\'square\'/%3E%3Cpath d=\'M12.5 1v9M12.5 15v9M1 12.5h9M15 12.5h9\' stroke=\'%23ffffff\' stroke-width=\'1.5\' stroke-linecap=\'square\'/%3E%3Ccircle cx=\'12.5\' cy=\'12.5\' r=\'1.2\' fill=\'%2342D5F5\' stroke=\'%23000000\' stroke-width=\'0.75\'/%3E%3C/svg%3E") 12 12, crosshair';
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[90] select-none overflow-hidden"
+        className="fixed inset-0 z-[90] select-none overflow-hidden touch-none"
         style={{ cursor: greenshotCursor }}
-        onMouseDown={handleBrowserMouseDown}
-        onMouseMove={handleBrowserMouseMove}
-        onMouseUp={(e) => void handleBrowserMouseUp(e)}
+        onPointerDown={handleBrowserPointerDown}
+        onPointerMove={handleBrowserPointerMove}
+        onPointerUp={(e) => void handleBrowserPointerUp(e)}
         onContextMenu={(e) => {
           e.preventDefault();
           onClose();
@@ -386,33 +403,24 @@ export function ScreenCaptureModal({
           className="fixed inset-0 w-full h-full object-fill pointer-events-none"
         />
 
-        {/* Crisp Greenshot-style selection box ONLY while dragging (no screen dim, no banners) */}
-        {hasSel && browserSelBox && (
-          <div
-            className="fixed pointer-events-none border-2 border-[#42D5F5] bg-[#42D5F5]/12 shadow-[0_0_0_1px_rgba(15,23,42,0.7)]"
-            style={{
-              left: browserSelBox.x,
-              top: browserSelBox.y,
-              width: browserSelBox.width,
-              height: browserSelBox.height,
-            }}
-          >
-            <span className="absolute -top-[4px] -left-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
-            <span className="absolute -top-[4px] -right-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
-            <span className="absolute -bottom-[4px] -left-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
-            <span className="absolute -bottom-[4px] -right-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
-          </div>
-        )}
+        {/* GPU-composited selection box (updated via DOM refs, zero React renders during drag) */}
+        <div
+          ref={browserSelBoxRef}
+          className="fixed top-0 left-0 pointer-events-none border-2 border-[#42D5F5] bg-[#42D5F5]/12 shadow-[0_0_0_1px_rgba(15,23,42,0.7)] will-change-[transform,width,height]"
+          style={{ display: 'none' }}
+        >
+          <span className="absolute -top-[4px] -left-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+          <span className="absolute -top-[4px] -right-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+          <span className="absolute -bottom-[4px] -left-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+          <span className="absolute -bottom-[4px] -right-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+        </div>
 
         {/* Live floating dimension badge near cursor while dragging */}
-        {hasSel && browserCursor && (
-          <div
-            className="fixed pointer-events-none px-2 py-0.5 rounded-[4px] bg-[#0B0F14]/92 border border-[#42D5F5]/75 text-slate-50 font-mono tabular-nums text-[12px] font-semibold shadow-lg whitespace-nowrap"
-            style={{ left: badgeLeft, top: badgeTop }}
-          >
-            {livePxW} × {livePxH} px
-          </div>
-        )}
+        <div
+          ref={browserBadgeRef}
+          className="fixed top-0 left-0 pointer-events-none px-2 py-0.5 rounded-[4px] bg-[#0B0F14]/92 border border-[#42D5F5]/75 text-slate-50 font-mono tabular-nums text-[12px] font-semibold shadow-lg whitespace-nowrap will-change-transform"
+          style={{ display: 'none' }}
+        />
       </div>,
       document.body
     );
