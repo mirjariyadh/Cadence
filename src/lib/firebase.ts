@@ -2,6 +2,7 @@ import { getApps, initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -69,6 +70,23 @@ export function handleFirestoreError(
 }
 
 export async function signInWithGoogle(): Promise<User> {
+  if (typeof window !== 'undefined' && window.cadenceDesktop?.startExternalGoogleAuth) {
+    const res = await window.cadenceDesktop.startExternalGoogleAuth({
+      mode: 'firebase',
+    });
+    if (!res?.ok || (!res.idToken && !res.accessToken)) {
+      throw new Error(
+        res?.error || 'Google sign-in was cancelled or did not return credentials.'
+      );
+    }
+    const credential = GoogleAuthProvider.credential(
+      res.idToken || null,
+      res.accessToken || null
+    );
+    const result = await signInWithCredential(auth, credential);
+    return result.user;
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const result = await signInWithPopup(auth, provider);

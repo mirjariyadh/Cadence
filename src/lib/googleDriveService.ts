@@ -1,6 +1,7 @@
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   type User,
 } from 'firebase/auth';
@@ -50,6 +51,27 @@ export async function connectGoogleDrive(
 ): Promise<{ user: User; accessToken: string }> {
   try {
     isSigningIn = true;
+
+    if (typeof window !== 'undefined' && window.cadenceDesktop?.startExternalGoogleAuth) {
+      const res = await window.cadenceDesktop.startExternalGoogleAuth({
+        mode: 'drive',
+        scopes: [...SCOPES],
+        loginHint: loginHint || undefined,
+      });
+      if (!res?.ok || !res.accessToken) {
+        throw new Error(
+          res?.error || 'Could not obtain a Google Drive access token. Please try again.'
+        );
+      }
+      const credential = GoogleAuthProvider.credential(
+        res.idToken || null,
+        res.accessToken
+      );
+      const result = await signInWithCredential(auth, credential);
+      cachedAccessToken = res.accessToken;
+      return { user: result.user, accessToken: cachedAccessToken };
+    }
+
     const authProvider = new GoogleAuthProvider();
     for (const scope of SCOPES) {
       authProvider.addScope(scope);

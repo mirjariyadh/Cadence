@@ -228,4 +228,12 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
   revealFile(filePath) {
     return ipcRenderer.invoke('cadence:reveal-file', filePath);
   },
+
+  startExternalGoogleAuth(payload) {
+    return ipcRenderer.invoke('cadence:start-external-google-auth', payload || {});
+  },
+
+  cancelExternalGoogleAuth() {
+    return ipcRenderer.invoke('cadence:cancel-external-google-auth');
+  },
 });

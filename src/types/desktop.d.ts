@@ -400,6 +400,21 @@ export interface CadenceDesktopBridge {
     error?: string;
   }>;
   revealFile?: (filePath: string) => Promise<{ ok: boolean }>;
+  startExternalGoogleAuth?: (payload?: {
+    mode?: 'firebase' | 'drive';
+    scopes?: string[];
+    loginHint?: string;
+  }) => Promise<CadenceExternalGoogleAuthResult>;
+  cancelExternalGoogleAuth?: () => Promise<{ ok: boolean }>;
+}
+
+export interface CadenceExternalGoogleAuthResult {
+  ok: boolean;
+  canceled?: boolean;
+  idToken?: string;
+  accessToken?: string;
+  email?: string;
+  error?: string;
 }
 
 export interface CadenceRegionSnipResult {

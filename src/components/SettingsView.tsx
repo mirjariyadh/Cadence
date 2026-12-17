@@ -2700,35 +2700,52 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                       <p className="text-[12.5px] text-slate-600 dark:text-cadence-muted">
                         Sign in with Google to automatically sync clients, projects, tasks, sub-tasks, time logs, and your live timer across devices via Firestore.
                       </p>
-                      <button
-                        type="button"
-                        disabled={firestoreBusy || !firebaseAuthReady}
-                        onClick={async () => {
-                          setFirestoreBusy(true);
-                          setFirestoreNotice(null);
-                          try {
-                            await signInFirestore();
-                            setFirestoreNotice({
-                              type: 'ok',
-                              text: 'Signed in with Google — syncing workspace with Firestore.',
-                            });
-                          } catch (err) {
-                            setFirestoreNotice({
-                              type: 'err',
-                              text:
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to sign in with Google.',
-                            });
-                          } finally {
-                            setFirestoreBusy(false);
-                          }
-                        }}
-                        className="h-9 px-3.5 rounded-lg bg-cadence-action hover:bg-blue-600 disabled:opacity-50 text-white text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors whitespace-nowrap"
-                      >
-                        <Cloud className="w-3.5 h-3.5" />
-                        <span>{firestoreBusy ? 'Signing in...' : 'Sign in with Google'}</span>
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {firestoreBusy && window.cadenceDesktop?.cancelExternalGoogleAuth && (
+                          <button
+                            type="button"
+                            onClick={() => void window.cadenceDesktop?.cancelExternalGoogleAuth?.()}
+                            className="h-9 px-3 rounded-lg border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-card text-slate-600 dark:text-cadence-muted text-[12px] font-medium transition-colors whitespace-nowrap"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={firestoreBusy || !firebaseAuthReady}
+                          onClick={async () => {
+                            setFirestoreBusy(true);
+                            setFirestoreNotice(null);
+                            try {
+                              await signInFirestore();
+                              setFirestoreNotice({
+                                type: 'ok',
+                                text: 'Signed in with Google — syncing workspace with Firestore.',
+                              });
+                            } catch (err) {
+                              setFirestoreNotice({
+                                type: 'err',
+                                text:
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to sign in with Google.',
+                              });
+                            } finally {
+                              setFirestoreBusy(false);
+                            }
+                          }}
+                          className="h-9 px-3.5 rounded-lg bg-cadence-action hover:bg-blue-600 disabled:opacity-50 text-white text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors whitespace-nowrap"
+                        >
+                          <Cloud className="w-3.5 h-3.5" />
+                          <span>
+                            {firestoreBusy
+                              ? window.cadenceDesktop?.isDesktop
+                                ? 'Finish in browser...'
+                                : 'Signing in...'
+                              : 'Sign in with Google'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-3">

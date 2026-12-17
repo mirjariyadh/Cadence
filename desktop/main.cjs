@@ -15,6 +15,7 @@ const {
   Tray,
 } = require('electron');
 const { execFile, spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -1393,10 +1394,132 @@ function formatClock(totalSeconds) {
   return [hrs, mins, secs].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
+const EXTERNAL_AUTH_CALLBACK_PATH = '/__cadence_auth_callback';
+const EXTERNAL_AUTH_TIMEOUT_MS = 5 * 60 * 1000;
+const pendingExternalAuths = new Map();
+
+function cancelAllPendingExternalAuths(reason) {
+  for (const [nonce, entry] of pendingExternalAuths.entries()) {
+    pendingExternalAuths.delete(nonce);
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.devCallbackServer) {
+      try {
+        entry.devCallbackServer.close();
+      } catch {
+        // Ignore close error
+      }
+    }
+    entry.resolve({
+      ok: false,
+      canceled: true,
+      error: reason || 'Google sign-in was cancelled.',
+    });
+  }
+}
+
+function handleExternalAuthCallbackRequest(req, res, allowedCorsOrigin) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  };
+  if (allowedCorsOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedCorsOrigin;
+    headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Content-Type';
+  }
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, headers);
+    res.end();
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.writeHead(405, headers);
+    res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+    return;
+  }
+
+  let bodyText = '';
+  let bodyTooLarge = false;
+
+  req.on('data', (chunk) => {
+    if (bodyTooLarge) return;
+    bodyText += chunk.toString('utf8');
+    if (bodyText.length > 65536) {
+      bodyTooLarge = true;
+    }
+  });
+
+  req.on('end', () => {
+    if (bodyTooLarge) {
+      res.writeHead(413, headers);
+      res.end(JSON.stringify({ ok: false, error: 'Payload too large' }));
+      return;
+    }
+
+    let parsed = null;
+    try {
+      parsed = JSON.parse(bodyText || '{}');
+    } catch {
+      res.writeHead(400, headers);
+      res.end(JSON.stringify({ ok: false, error: 'Invalid JSON payload' }));
+      return;
+    }
+
+    const nonce = typeof parsed?.nonce === 'string' ? parsed.nonce.trim() : '';
+    const entry = nonce ? pendingExternalAuths.get(nonce) : null;
+    if (!entry) {
+      res.writeHead(400, headers);
+      res.end(JSON.stringify({ ok: false, error: 'Invalid or expired sign-in session' }));
+      return;
+    }
+
+    pendingExternalAuths.delete(nonce);
+    if (entry.timer) clearTimeout(entry.timer);
+    if (entry.devCallbackServer) {
+      try {
+        entry.devCallbackServer.close();
+      } catch {
+        // Ignore close error
+      }
+    }
+
+    const ok = Boolean(parsed.ok);
+    const idToken = typeof parsed.idToken === 'string' ? parsed.idToken.trim() : '';
+    const accessToken =
+      typeof parsed.accessToken === 'string' ? parsed.accessToken.trim() : '';
+    const email = typeof parsed.email === 'string' ? parsed.email.trim() : '';
+    const error = typeof parsed.error === 'string' ? parsed.error.trim() : '';
+    const canceled = Boolean(parsed.canceled);
+
+    res.writeHead(200, headers);
+    res.end(JSON.stringify({ ok: true }));
+
+    entry.resolve({
+      ok: ok && Boolean(idToken || accessToken),
+      canceled,
+      idToken: idToken || undefined,
+      accessToken: accessToken || undefined,
+      email: email || undefined,
+      error: error || undefined,
+    });
+
+    if (ok) {
+      showMainWindow();
+    }
+  });
+}
+
 function startLocalRendererServer() {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const reqUrl = (req.url || '/').split('?')[0];
+      if (reqUrl === EXTERNAL_AUTH_CALLBACK_PATH) {
+        handleExternalAuthCallbackRequest(req, res, '');
+        return;
+      }
+
       let relPath = decodeURIComponent(reqUrl);
       if (relPath === '/' || relPath === '') {
         relPath = '/index.html';
@@ -4526,6 +4649,135 @@ ipcMain.handle('cadence:reveal-file', async (_event, filePath) => {
   } catch {
     return { ok: false };
   }
+});
+
+ipcMain.handle('cadence:cancel-external-google-auth', async () => {
+  cancelAllPendingExternalAuths('Google sign-in was cancelled.');
+  return { ok: true };
+});
+
+ipcMain.handle('cadence:start-external-google-auth', async (_event, payload) => {
+  const mode = payload?.mode === 'drive' ? 'drive' : 'firebase';
+  const scopes = Array.isArray(payload?.scopes)
+    ? payload.scopes
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.startsWith('https://'))
+    : [];
+  const loginHint =
+    typeof payload?.loginHint === 'string' ? payload.loginHint.trim() : '';
+
+  const baseUrl = (process.env.CADENCE_DEV_URL || appUrl || '').replace(/\/+$/, '');
+  if (!baseUrl) {
+    return {
+      ok: false,
+      error: 'Local Cadence auth server is not ready yet. Please try again.',
+    };
+  }
+
+  // Cancel any stale in-flight browser sign-in before starting a fresh one
+  cancelAllPendingExternalAuths('Superseded by a new sign-in request.');
+
+  const nonce = crypto.randomBytes(24).toString('hex');
+  let callbackUrl = EXTERNAL_AUTH_CALLBACK_PATH;
+  let devCallbackServer = null;
+
+  // In dev mode (CADENCE_DEV_URL without localServer), spin up an ephemeral 127.0.0.1 callback receiver
+  if (!localServer) {
+    try {
+      const allowedOrigin = new URL(baseUrl).origin;
+      devCallbackServer = http.createServer((req, res) => {
+        const reqPath = (req.url || '/').split('?')[0];
+        if (reqPath === EXTERNAL_AUTH_CALLBACK_PATH) {
+          handleExternalAuthCallbackRequest(req, res, allowedOrigin);
+          return;
+        }
+        res.writeHead(404);
+        res.end('Not found');
+      });
+      await new Promise((resolveListen, rejectListen) => {
+        devCallbackServer.once('error', rejectListen);
+        devCallbackServer.listen(0, '127.0.0.1', resolveListen);
+      });
+      const addr = devCallbackServer.address();
+      if (addr && typeof addr === 'object' && addr.port) {
+        callbackUrl = `http://127.0.0.1:${addr.port}${EXTERNAL_AUTH_CALLBACK_PATH}`;
+      }
+    } catch {
+      if (devCallbackServer) {
+        try {
+          devCallbackServer.close();
+        } catch {
+          // Ignore
+        }
+      }
+      return {
+        ok: false,
+        error: 'Unable to start local loopback listener for Google sign-in.',
+      };
+    }
+  }
+
+  const params = new URLSearchParams({
+    cadenceAuthBridge: '1',
+    nonce,
+    mode,
+    callbackUrl,
+  });
+  if (scopes.length > 0) {
+    params.set('scopes', scopes.join(','));
+  }
+  if (loginHint) {
+    params.set('loginHint', loginHint);
+  }
+
+  const bridgeUrl = `${baseUrl}/?${params.toString()}`;
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      const entry = pendingExternalAuths.get(nonce);
+      if (!entry) return;
+      pendingExternalAuths.delete(nonce);
+      if (entry.devCallbackServer) {
+        try {
+          entry.devCallbackServer.close();
+        } catch {
+          // Ignore
+        }
+      }
+      resolve({
+        ok: false,
+        canceled: true,
+        error: 'Google sign-in timed out. Please try again.',
+      });
+    }, EXTERNAL_AUTH_TIMEOUT_MS);
+
+    pendingExternalAuths.set(nonce, {
+      resolve,
+      timer,
+      devCallbackServer,
+    });
+
+    shell.openExternal(bridgeUrl).catch((err) => {
+      const entry = pendingExternalAuths.get(nonce);
+      if (!entry) return;
+      pendingExternalAuths.delete(nonce);
+      if (entry.timer) clearTimeout(entry.timer);
+      if (entry.devCallbackServer) {
+        try {
+          entry.devCallbackServer.close();
+        } catch {
+          // Ignore
+        }
+      }
+      resolve({
+        ok: false,
+        error:
+          err instanceof Error
+            ? `Could not open system browser: ${err.message}`
+            : 'Could not open system browser for Google sign-in.',
+      });
+    });
+  });
 });
 
 const {
