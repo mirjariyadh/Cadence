@@ -12,6 +12,7 @@ import {
   pullWorkspaceFromFirestore,
   pushWorkspaceDiffToFirestore,
   subscribeActiveTimerSnapshot,
+  syncRemoteIndexActiveTimer,
   type FirestoreRemoteIndex,
 } from '../lib/firestoreSyncService';
 import {
@@ -4442,6 +4443,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       verifiedFirebaseUid,
       (remoteTimer) => {
         if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) return;
+
+        // Always keep remoteIndex in sync with live server existence/hash so pushes never
+        // attempt `setDoc` (with a fresh createdAt) on an already-existing activeTimers doc.
+        syncRemoteIndexActiveTimer(
+          firestoreRemoteIndexRef.current,
+          verifiedFirebaseUid,
+          remoteTimer,
+          storeRef.current.projects,
+          storeRef.current.tasks
+        );
+
         const localTimer = storeRef.current.activeTimer;
         const localSig = localTimer
           ? `${localTimer.projectId}|${localTimer.taskId}|${localTimer.subTaskId || ''}|${localTimer.isPaused}|${localTimer.startedAtMs}|${localTimer.accumulatedSeconds}|${localTimer.mode}`

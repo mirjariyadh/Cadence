@@ -375,23 +375,54 @@ function buildActiveTimerFields(
   const safeProjectId = t.projectId && validProjectIds.has(t.projectId) ? t.projectId : '';
   const safeTaskId = t.taskId && validTaskIds.has(t.taskId) ? t.taskId : '';
   const safeSubTaskId = safeTaskId ? cleanOptionalId(t.subTaskId) : '';
+  const rawStartedAtMs = Number(t.startedAtMs);
+  const rawAccumulated = Number(t.accumulatedSeconds);
   return {
     userId: uid,
     projectId: safeProjectId,
     taskId: safeTaskId,
     subTaskId: safeSubTaskId,
-    description: cleanText(t.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+    description: cleanText(safeStr(t.description), FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
     workType: cleanWorkType(t.workType),
     billable: Boolean(t.billable),
     mode: cleanTimerMode(t.mode),
     isPaused: Boolean(t.isPaused),
     autoPausedIdle: Boolean(t.autoPausedIdle),
     autoTracked: Boolean(t.autoTracked),
-    startedAtMs: Math.max(0, Math.round(Number(t.startedAtMs) || 0)),
+    startedAtMs: Number.isFinite(rawStartedAtMs) ? Math.max(0, Math.round(rawStartedAtMs)) : 0,
     accumulatedSeconds: Math.round(
-      clampNumber(t.accumulatedSeconds, 0, FIELD_LIMITS.MAX_DURATION_SECONDS)
+      clampNumber(
+        Number.isFinite(rawAccumulated) ? rawAccumulated : 0,
+        0,
+        FIELD_LIMITS.MAX_DURATION_SECONDS
+      )
     ),
   };
+}
+
+export function syncRemoteIndexActiveTimer(
+  remoteIndex: FirestoreRemoteIndex,
+  uid: string,
+  remoteTimer: ActiveTimer | null,
+  projects: Project[],
+  tasks: Task[]
+): void {
+  if (!remoteTimer) {
+    remoteIndex.hasActiveTimer = false;
+    remoteIndex.activeTimerHash = '';
+    return;
+  }
+  const validProjectIds = new Set<string>();
+  for (const p of projects) {
+    if (isValidDocId(p.id)) validProjectIds.add(p.id);
+  }
+  const validTaskIds = new Set<string>();
+  for (const t of tasks) {
+    if (isValidDocId(t.id)) validTaskIds.add(t.id);
+  }
+  const fields = buildActiveTimerFields(uid, remoteTimer, validProjectIds, validTaskIds);
+  remoteIndex.hasActiveTimer = true;
+  remoteIndex.activeTimerHash = stableHash(fields);
 }
 
 function buildWeeklyReportFields(uid: string, r: WeeklyReportSnapshot): Record<string, unknown> {
@@ -795,6 +826,82 @@ export async function pullWorkspaceFromFirestore(
   return { remoteStore, remoteIndex, hasAnyRemoteData };
 }
 
+function getFirestoreErrorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    if (msg.includes('permission-denied') || msg.includes('missing or insufficient permissions')) {
+      return 'permission-denied';
+    }
+    if (msg.includes('not-found') || msg.includes('no document to update')) {
+      return 'not-found';
+    }
+  }
+  return '';
+}
+
+async function upsertFirestoreDoc(
+  colName: string,
+  docId: string,
+  fields: Record<string, unknown>,
+  knownExists: boolean
+): Promise<OperationType> {
+  const ref = doc(db, colName, docId);
+  const { userId: _omit, ...updatePayload } = fields;
+
+  if (knownExists) {
+    try {
+      await updateDoc(ref, {
+        ...updatePayload,
+        updatedAt: serverTimestamp(),
+      });
+      return OperationType.UPDATE;
+    } catch (error) {
+      if (getFirestoreErrorCode(error) === 'not-found') {
+        // Document was deleted remotely on another device; recreate it cleanly.
+        await setDoc(ref, {
+          ...fields,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return OperationType.CREATE;
+      }
+      throw error;
+    }
+  }
+
+  try {
+    await setDoc(ref, {
+      ...fields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return OperationType.CREATE;
+  } catch (error) {
+    if (getFirestoreErrorCode(error) === 'permission-denied') {
+      // If another device/tab created this document after our last pull, setDoc hits
+      // the immutable createdAt guard on `allow update`. Check existence once and update.
+      let existingSnap;
+      try {
+        existingSnap = await getDoc(ref);
+      } catch {
+        throw error;
+      }
+      if (existingSnap.exists()) {
+        await updateDoc(ref, {
+          ...updatePayload,
+          updatedAt: serverTimestamp(),
+        });
+        return OperationType.UPDATE;
+      }
+    }
+    throw error;
+  }
+}
+
 export async function pushWorkspaceDiffToFirestore(
   uid: string,
   store: WorkspaceStoreData,
@@ -807,21 +914,8 @@ export async function pushWorkspaceDiffToFirestore(
   const settingsFields = buildSettingsFields(uid, store.settings);
   const nextSettingsHash = stableHash(settingsFields);
   if (!remoteIndex.hasSettings || remoteIndex.settingsHash !== nextSettingsHash) {
-    const ref = doc(db, 'users', uid);
     try {
-      if (remoteIndex.hasSettings) {
-        const { userId: _omit, ...updatePayload } = settingsFields;
-        await updateDoc(ref, {
-          ...updatePayload,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(ref, {
-          ...settingsFields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await upsertFirestoreDoc('users', uid, settingsFields, remoteIndex.hasSettings);
       remoteIndex.hasSettings = true;
       remoteIndex.settingsHash = nextSettingsHash;
       writtenCount += 1;
@@ -845,18 +939,8 @@ export async function pushWorkspaceDiffToFirestore(
     const prevHash = remoteIndex.clients.get(client.id);
     if (prevHash === hash) continue;
 
-    const ref = doc(db, 'clients', client.id);
     try {
-      if (prevHash !== undefined) {
-        const { userId: _omit, ...updatePayload } = fields;
-        await updateDoc(ref, { ...updatePayload, updatedAt: serverTimestamp() });
-      } else {
-        await setDoc(ref, {
-          ...fields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await upsertFirestoreDoc('clients', client.id, fields, prevHash !== undefined);
       remoteIndex.clients.set(client.id, hash);
       writtenCount += 1;
     } catch (error) {
@@ -879,18 +963,8 @@ export async function pushWorkspaceDiffToFirestore(
     const prevHash = remoteIndex.projects.get(project.id);
     if (prevHash === hash) continue;
 
-    const ref = doc(db, 'projects', project.id);
     try {
-      if (prevHash !== undefined) {
-        const { userId: _omit, ...updatePayload } = fields;
-        await updateDoc(ref, { ...updatePayload, updatedAt: serverTimestamp() });
-      } else {
-        await setDoc(ref, {
-          ...fields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await upsertFirestoreDoc('projects', project.id, fields, prevHash !== undefined);
       remoteIndex.projects.set(project.id, hash);
       writtenCount += 1;
     } catch (error) {
@@ -913,18 +987,8 @@ export async function pushWorkspaceDiffToFirestore(
     const prevHash = remoteIndex.tasks.get(task.id);
     if (prevHash === hash) continue;
 
-    const ref = doc(db, 'tasks', task.id);
     try {
-      if (prevHash !== undefined) {
-        const { userId: _omit, ...updatePayload } = fields;
-        await updateDoc(ref, { ...updatePayload, updatedAt: serverTimestamp() });
-      } else {
-        await setDoc(ref, {
-          ...fields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await upsertFirestoreDoc('tasks', task.id, fields, prevHash !== undefined);
       remoteIndex.tasks.set(task.id, hash);
       writtenCount += 1;
     } catch (error) {
@@ -947,18 +1011,8 @@ export async function pushWorkspaceDiffToFirestore(
     const prevHash = remoteIndex.timeEntries.get(entry.id);
     if (prevHash === hash) continue;
 
-    const ref = doc(db, 'timeEntries', entry.id);
     try {
-      if (prevHash !== undefined) {
-        const { userId: _omit, ...updatePayload } = fields;
-        await updateDoc(ref, { ...updatePayload, updatedAt: serverTimestamp() });
-      } else {
-        await setDoc(ref, {
-          ...fields,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      await upsertFirestoreDoc('timeEntries', entry.id, fields, prevHash !== undefined);
       remoteIndex.timeEntries.set(entry.id, hash);
       writtenCount += 1;
     } catch (error) {
@@ -972,30 +1026,80 @@ export async function pushWorkspaceDiffToFirestore(
 
   // 6. Active Timer (/activeTimers/{uid})
   if (store.activeTimer) {
-    const fields = buildActiveTimerFields(uid, store.activeTimer, localProjectIds, localTaskIds);
+    let fields = buildActiveTimerFields(uid, store.activeTimer, localProjectIds, localTaskIds);
     const hash = stableHash(fields);
     if (!remoteIndex.hasActiveTimer || remoteIndex.activeTimerHash !== hash) {
-      const ref = doc(db, 'activeTimers', uid);
       try {
-        if (remoteIndex.hasActiveTimer) {
-          const { userId: _omit, ...updatePayload } = fields;
-          await updateDoc(ref, { ...updatePayload, updatedAt: serverTimestamp() });
-        } else {
-          await setDoc(ref, {
-            ...fields,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
+        await upsertFirestoreDoc('activeTimers', uid, fields, remoteIndex.hasActiveTimer);
         remoteIndex.hasActiveTimer = true;
         remoteIndex.activeTimerHash = hash;
         writtenCount += 1;
       } catch (error) {
-        handleFirestoreError(
-          error,
-          remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
-          `activeTimers/${uid}`
-        );
+        // Recovery path if referenced project/task was deleted remotely on another device
+        if (
+          getFirestoreErrorCode(error) === 'permission-denied' &&
+          (Boolean(fields.projectId) || Boolean(fields.taskId))
+        ) {
+          let adjusted = false;
+          const patched = { ...fields };
+          if (typeof patched.projectId === 'string' && patched.projectId) {
+            try {
+              const pSnap = await getDoc(doc(db, 'projects', patched.projectId));
+              if (!pSnap.exists()) {
+                patched.projectId = '';
+                patched.taskId = '';
+                patched.subTaskId = '';
+                adjusted = true;
+              }
+            } catch {
+              patched.projectId = '';
+              patched.taskId = '';
+              patched.subTaskId = '';
+              adjusted = true;
+            }
+          }
+          if (typeof patched.taskId === 'string' && patched.taskId) {
+            try {
+              const tSnap = await getDoc(doc(db, 'tasks', patched.taskId));
+              if (!tSnap.exists()) {
+                patched.taskId = '';
+                patched.subTaskId = '';
+                adjusted = true;
+              }
+            } catch {
+              patched.taskId = '';
+              patched.subTaskId = '';
+              adjusted = true;
+            }
+          }
+          if (adjusted) {
+            try {
+              fields = patched;
+              await upsertFirestoreDoc('activeTimers', uid, fields, remoteIndex.hasActiveTimer);
+              remoteIndex.hasActiveTimer = true;
+              remoteIndex.activeTimerHash = stableHash(fields);
+              writtenCount += 1;
+            } catch (retryError) {
+              handleFirestoreError(
+                retryError,
+                remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
+                `activeTimers/${uid}`
+              );
+            }
+          } else {
+            handleFirestoreError(
+              error,
+              remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
+              `activeTimers/${uid}`
+            );
+          }
+        } else {
+          handleFirestoreError(
+            error,
+            remoteIndex.hasActiveTimer ? OperationType.UPDATE : OperationType.CREATE,
+            `activeTimers/${uid}`
+          );
+        }
       }
     }
   } else if (remoteIndex.hasActiveTimer) {
@@ -1005,7 +1109,12 @@ export async function pushWorkspaceDiffToFirestore(
       remoteIndex.activeTimerHash = '';
       deletedCount += 1;
     } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `activeTimers/${uid}`);
+      if (getFirestoreErrorCode(error) === 'not-found') {
+        remoteIndex.hasActiveTimer = false;
+        remoteIndex.activeTimerHash = '';
+      } else {
+        handleFirestoreError(error, OperationType.DELETE, `activeTimers/${uid}`);
+      }
     }
   }
 
@@ -1024,6 +1133,18 @@ export async function pushWorkspaceDiffToFirestore(
       remoteIndex.weeklyReports.set(report.id, stableHash(fields));
       writtenCount += 1;
     } catch (error) {
+      if (getFirestoreErrorCode(error) === 'permission-denied') {
+        try {
+          const existingReport = await getDoc(doc(db, 'weeklyReports', report.id));
+          if (existingReport.exists()) {
+            // Immutable snapshot already created on another device
+            remoteIndex.weeklyReports.set(report.id, stableHash(fields));
+            continue;
+          }
+        } catch {
+          // Fall through to structured error handler
+        }
+      }
       handleFirestoreError(error, OperationType.CREATE, `weeklyReports/${report.id}`);
     }
   }
@@ -1041,7 +1162,11 @@ export async function pushWorkspaceDiffToFirestore(
         remoteMap.delete(remoteId);
         deletedCount += 1;
       } catch (error) {
-        handleFirestoreError(error, OperationType.DELETE, `${colName}/${remoteId}`);
+        if (getFirestoreErrorCode(error) === 'not-found') {
+          remoteMap.delete(remoteId);
+        } else {
+          handleFirestoreError(error, OperationType.DELETE, `${colName}/${remoteId}`);
+        }
       }
     }
   };
