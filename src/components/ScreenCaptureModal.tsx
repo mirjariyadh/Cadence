@@ -362,9 +362,13 @@ export function ScreenCaptureModal({
         : browserCursor.y + 16
       : 16;
 
+    const greenshotCursor =
+      'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'25\' height=\'25\' viewBox=\'0 0 25 25\'%3E%3Cpath d=\'M12.5 1v9M12.5 15v9M1 12.5h9M15 12.5h9\' stroke=\'%23000000\' stroke-width=\'3\' stroke-linecap=\'square\'/%3E%3Cpath d=\'M12.5 1v9M12.5 15v9M1 12.5h9M15 12.5h9\' stroke=\'%23ffffff\' stroke-width=\'1.5\' stroke-linecap=\'square\'/%3E%3Ccircle cx=\'12.5\' cy=\'12.5\' r=\'1.2\' fill=\'%2342D5F5\' stroke=\'%23000000\' stroke-width=\'0.75\'/%3E%3C/svg%3E") 12 12, crosshair';
+
     return createPortal(
       <div
-        className="fixed inset-0 z-[90] cursor-crosshair select-none overflow-hidden bg-slate-950"
+        className="fixed inset-0 z-[90] select-none overflow-hidden"
+        style={{ cursor: greenshotCursor }}
         onMouseDown={handleBrowserMouseDown}
         onMouseMove={handleBrowserMouseMove}
         onMouseUp={(e) => void handleBrowserMouseUp(e)}
@@ -382,79 +386,28 @@ export function ScreenCaptureModal({
           className="fixed inset-0 w-full h-full object-fill pointer-events-none"
         />
 
-        {/* Dim overlay (rgba(15, 23, 42, 0.38)) outside selection */}
-        {!hasSel ? (
-          <div className="fixed inset-0 pointer-events-none bg-[rgba(15,23,42,0.38)]" />
-        ) : (
-          browserSelBox && (
-            <>
-              <div
-                className="fixed left-0 right-0 top-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
-                style={{ height: browserSelBox.y }}
-              />
-              <div
-                className="fixed left-0 right-0 bottom-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
-                style={{ top: browserSelBox.y + browserSelBox.height }}
-              />
-              <div
-                className="fixed left-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
-                style={{
-                  top: browserSelBox.y,
-                  height: browserSelBox.height,
-                  width: browserSelBox.x,
-                }}
-              />
-              <div
-                className="fixed right-0 pointer-events-none bg-[rgba(15,23,42,0.38)]"
-                style={{
-                  top: browserSelBox.y,
-                  height: browserSelBox.height,
-                  left: browserSelBox.x + browserSelBox.width,
-                }}
-              />
-
-              {/* Crisp #38BDF8 2px border + 4 corner handles */}
-              <div
-                className="fixed pointer-events-none border-2 border-[#38BDF8] shadow-[0_0_0_1px_rgba(15,23,42,0.55)]"
-                style={{
-                  left: browserSelBox.x,
-                  top: browserSelBox.y,
-                  width: browserSelBox.width,
-                  height: browserSelBox.height,
-                }}
-              >
-                <span className="absolute -top-[5px] -left-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
-                <span className="absolute -top-[5px] -right-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
-                <span className="absolute -bottom-[5px] -left-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
-                <span className="absolute -bottom-[5px] -right-[5px] w-2 h-2 bg-[#38BDF8] border border-white" />
-              </div>
-            </>
-          )
+        {/* Crisp Greenshot-style selection box ONLY while dragging (no screen dim, no banners) */}
+        {hasSel && browserSelBox && (
+          <div
+            className="fixed pointer-events-none border-2 border-[#42D5F5] bg-[#42D5F5]/12 shadow-[0_0_0_1px_rgba(15,23,42,0.7)]"
+            style={{
+              left: browserSelBox.x,
+              top: browserSelBox.y,
+              width: browserSelBox.width,
+              height: browserSelBox.height,
+            }}
+          >
+            <span className="absolute -top-[4px] -left-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+            <span className="absolute -top-[4px] -right-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+            <span className="absolute -bottom-[4px] -left-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+            <span className="absolute -bottom-[4px] -right-[4px] w-[7px] h-[7px] bg-[#42D5F5] border border-white" />
+          </div>
         )}
 
-        {/* Crosshair guide lines before dragging */}
-        {!browserDragging && browserCursor && (
-          <>
-            <div
-              className="fixed left-0 right-0 h-px pointer-events-none bg-[#38BDF8]/45"
-              style={{ top: browserCursor.y }}
-            />
-            <div
-              className="fixed top-0 bottom-0 w-px pointer-events-none bg-[#38BDF8]/45"
-              style={{ left: browserCursor.x }}
-            />
-          </>
-        )}
-
-        {/* Top floating hint */}
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 pointer-events-none px-3.5 py-1.5 rounded-lg bg-slate-900/85 border border-slate-500/35 text-slate-100 text-[12.5px] font-medium shadow-lg whitespace-nowrap">
-          Drag to select area · Press ESC to cancel
-        </div>
-
-        {/* Live floating dimension badge near cursor */}
+        {/* Live floating dimension badge near cursor while dragging */}
         {hasSel && browserCursor && (
           <div
-            className="fixed pointer-events-none px-2.5 py-1 rounded-md bg-slate-900/92 border border-[#38BDF8]/75 text-slate-50 font-mono tabular-nums text-[12px] font-semibold shadow-lg whitespace-nowrap"
+            className="fixed pointer-events-none px-2 py-0.5 rounded-[4px] bg-[#0B0F14]/92 border border-[#42D5F5]/75 text-slate-50 font-mono tabular-nums text-[12px] font-semibold shadow-lg whitespace-nowrap"
             style={{ left: badgeLeft, top: badgeTop }}
           >
             {livePxW} × {livePxH} px

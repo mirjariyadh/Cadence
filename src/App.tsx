@@ -9,6 +9,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  BottomTelemetryBar,
+  type BottomCaptureLaunchRequest,
+} from './components/BottomTelemetryBar';
 import type { CreateEntityModalState } from './components/CreateClientProjectModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
@@ -65,6 +69,9 @@ const DailyWrapUpModal = lazy(() =>
 );
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const ScreenCaptureModal = lazy(() =>
+  import('./components/ScreenCaptureModal').then((m) => ({ default: m.ScreenCaptureModal }))
 );
 
 function ViewLoadingFallback() {
@@ -168,6 +175,9 @@ function WorkspaceShell() {
   const [inspectedItem, setInspectedItem] = useState<InspectableEntity | null>(null);
   const [createModal, setCreateModal] = useState<CreateEntityModalState>(null);
   const [popoutTriggerNonce, setPopoutTriggerNonce] = useState(0);
+  const [quickAddFocusNonce, setQuickAddFocusNonce] = useState(0);
+  const [bottomCaptureRequest, setBottomCaptureRequest] =
+    useState<BottomCaptureLaunchRequest | null>(null);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
@@ -249,7 +259,8 @@ function WorkspaceShell() {
         wrapUpOpen ||
         manualModalOpen ||
         Boolean(inspectedItem) ||
-        Boolean(createModal))
+        Boolean(createModal) ||
+        Boolean(bottomCaptureRequest))
     ) {
       closeInboxHub();
     }
@@ -260,6 +271,7 @@ function WorkspaceShell() {
     manualModalOpen,
     inspectedItem,
     createModal,
+    bottomCaptureRequest,
     closeInboxHub,
   ]);
 
@@ -458,10 +470,20 @@ function WorkspaceShell() {
   // Unused export reference guard (keeps PRIMARY_NAV_ITEMS tree-shake clean if needed)
   void PRIMARY_NAV_ITEMS;
 
+  const handleQuickAddTask = () => {
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setActiveTab('focus');
+    window.setTimeout(() => {
+      setQuickAddFocusNonce((n) => n + 1);
+    }, 30);
+  };
+
   return (
     <div
       className={`${
-        isFullHeightView ? 'h-screen overflow-hidden' : 'min-h-screen overflow-x-clip'
+        isFullHeightView ? 'h-[calc(100vh-32px)] overflow-hidden' : 'min-h-screen pb-8 overflow-x-clip'
       } flex bg-slate-50 text-slate-900 dark:bg-cadence-bg dark:text-cadence-text transition-colors`}
     >
       <Sidebar
@@ -854,6 +876,7 @@ function WorkspaceShell() {
                   onOpenWrapUp={() => setWrapUpOpen(true)}
                   onDraftCheckIn={handleDraftCheckIn}
                   onInspectItem={setInspectedItem}
+                  quickAddFocusNonce={quickAddFocusNonce}
                 />
               )}
 
@@ -1153,6 +1176,35 @@ function WorkspaceShell() {
           <DailyWrapUpModal open={wrapUpOpen} onClose={() => setWrapUpOpen(false)} />
         </Suspense>
       )}
+
+      {bottomCaptureRequest && (
+        <Suspense fallback={null}>
+          <ScreenCaptureModal
+            open
+            task={bottomCaptureRequest.task}
+            subTask={bottomCaptureRequest.subTask}
+            slot={bottomCaptureRequest.slot}
+            onClose={() => setBottomCaptureRequest(null)}
+          />
+        </Suspense>
+      )}
+
+      {/* Persistent 32px CAD-Style Bottom Telemetry & Command Bar */}
+      <BottomTelemetryBar
+        selectedProjectId={selectedProjectId}
+        syncFeedback={syncFeedback}
+        onQuickSync={() => void handleQuickSync()}
+        onOpenManualEntry={() => handleOpenManualEntry(null)}
+        onQuickAddTask={handleQuickAddTask}
+        onLaunchRegionCapture={(req) => {
+          if (hubOpen) {
+            closeInboxHub();
+          }
+          setBottomCaptureRequest(req);
+        }}
+        onJumpToFocus={() => handleSelectWorkspaceTab('focus')}
+        onOpenPowerSettings={() => handleOpenSettings('device_power')}
+      />
     </div>
   );
 }

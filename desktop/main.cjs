@@ -1450,21 +1450,98 @@ function startLocalRendererServer() {
   });
 }
 
-function isAllowedAuthPopup(url) {
+function getCleanDesktopChromeUserAgent(rawUa) {
+  const standardUa =
+    typeof getStandardChromeUserAgent === 'function'
+      ? getStandardChromeUserAgent()
+      : '';
+  if (standardUa && !/\bElectron\/[^\s]+/i.test(standardUa)) {
+    return standardUa;
+  }
+  const stripped = String(rawUa || '')
+    .replace(/\s*Electron\/[^\s]+/gi, '')
+    .replace(/\s*Cadence\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return (
+    stripped ||
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36'
+  );
+}
+
+function isGoogleOrFirebaseAuthUrl(url) {
   if (!url || url === 'about:blank') return true;
   try {
     const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
     return (
-      parsed.hostname.endsWith('.google.com') ||
-      parsed.hostname === 'accounts.google.com' ||
-      parsed.hostname.endsWith('.firebaseapp.com') ||
-      parsed.hostname.endsWith('.web.app') ||
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1'
+      host === 'accounts.google.com' ||
+      host.endsWith('.accounts.google.com') ||
+      host === 'google.com' ||
+      host.endsWith('.google.com') ||
+      host === 'firebaseapp.com' ||
+      host.endsWith('.firebaseapp.com') ||
+      host === 'googleapis.com' ||
+      host.endsWith('.googleapis.com') ||
+      host === 'web.app' ||
+      host.endsWith('.web.app')
     );
   } catch {
     return false;
   }
+}
+
+function isAllowedAuthPopup(url) {
+  if (!url || url === 'about:blank') return true;
+  if (isGoogleOrFirebaseAuthUrl(url)) return true;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
+
+function attachAuthPopupHandlers(targetWebContents) {
+  if (!targetWebContents || targetWebContents.isDestroyed()) return;
+
+  targetWebContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedAuthPopup(url)) {
+      const targetSession = targetWebContents.session || session.defaultSession;
+      if (targetSession) {
+        configureSessionForGoogleAuth(targetSession);
+      }
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          autoHideMenuBar: true,
+          webPreferences: {
+            session: targetSession,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      };
+    }
+    void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  targetWebContents.on('did-create-window', (childWindow) => {
+    if (!childWindow || childWindow.isDestroyed()) return;
+    const cleanUa = getCleanDesktopChromeUserAgent(
+      childWindow.webContents.getUserAgent()
+    );
+    childWindow.webContents.setUserAgent(cleanUa);
+    if (childWindow.webContents.session) {
+      configureSessionForGoogleAuth(childWindow.webContents.session);
+    }
+    attachAuthPopupHandlers(childWindow.webContents);
+  });
 }
 
 function showMainWindow() {
@@ -1682,31 +1759,14 @@ function createMainWindow() {
     mainWindow.setMenuBarVisibility(false);
   }
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedAuthPopup(url)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 520,
-          height: 680,
-          autoHideMenuBar: true,
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-          },
-        },
-      };
-    }
-    void shell.openExternal(url);
-    return { action: 'deny' };
-  });
+  mainWindow.webContents.setUserAgent(
+    getCleanDesktopChromeUserAgent(mainWindow.webContents.getUserAgent())
+  );
+  if (mainWindow.webContents.session) {
+    configureSessionForGoogleAuth(mainWindow.webContents.session);
+  }
 
-  mainWindow.webContents.on('did-create-window', (childWindow) => {
-    if (childWindow && !childWindow.isDestroyed()) {
-      childWindow.webContents.setUserAgent(getStandardChromeUserAgent());
-    }
-  });
+  attachAuthPopupHandlers(mainWindow.webContents);
 
   mainWindow.on('close', (event) => {
     // Keep running in system tray while a timer is actively recording so hours aren't lost
@@ -4569,6 +4629,19 @@ if (app?.commandLine?.appendSwitch) {
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 }
 
+// Strip Electron/ token from fallback UA early before Chromium creates any webContents
+app.userAgentFallback = getCleanDesktopChromeUserAgent(app.userAgentFallback);
+
+// Ensure every created webContents (including Google/Firebase OAuth popups and persist:cadence-agent views)
+// immediately strips Electron/x.x.x from its User-Agent before the first request fires.
+app.on('web-contents-created', (_event, contents) => {
+  if (!contents || contents.isDestroyed()) return;
+  contents.setUserAgent(getCleanDesktopChromeUserAgent(contents.getUserAgent()));
+  if (contents.session) {
+    configureSessionForGoogleAuth(contents.session);
+  }
+});
+
 // Single-instance lock so double-clicking Cadence focuses the existing app
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -4580,9 +4653,18 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     // Use standard desktop Chrome UA + aligned Client Hints so Google Sign-In & OAuth popups work cleanly
-    app.userAgentFallback = getStandardChromeUserAgent();
+    const cleanChromeUa = getCleanDesktopChromeUserAgent(app.userAgentFallback);
+    app.userAgentFallback = cleanChromeUa;
     if (session?.defaultSession) {
       configureSessionForGoogleAuth(session.defaultSession);
+      session.defaultSession.setUserAgent(cleanChromeUa);
+    }
+    if (typeof session?.fromPartition === 'function') {
+      const agentSession = session.fromPartition('persist:cadence-agent');
+      if (agentSession) {
+        configureSessionForGoogleAuth(agentSession);
+        agentSession.setUserAgent(cleanChromeUa);
+      }
     }
 
     // Auto-grant microphone / audio capture permissions for hands-free Meeting Minutes

@@ -77,6 +77,7 @@ import {
   type TimerMode,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
+import { SplitFlapClock } from './SplitFlapClock';
 import { TaskCaptureControls } from './TaskCaptureControls';
 
 const FOCUS_FOLDER_PAGE_SIZE = 20;
@@ -150,6 +151,7 @@ interface FocusWorkspaceViewProps {
   onOpenWrapUp: () => void;
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  quickAddFocusNonce?: number;
 }
 
 const ESTIMATE_OPTIONS = [
@@ -172,6 +174,7 @@ export function FocusWorkspaceView({
   onOpenWrapUp,
   onDraftCheckIn,
   onInspectItem,
+  quickAddFocusNonce = 0,
 }: FocusWorkspaceViewProps) {
   const {
     settings,
@@ -211,6 +214,15 @@ export function FocusWorkspaceView({
   const [newTaskHours, setNewTaskHours] = useState('1');
   const [newTaskStatus, setNewTaskStatus] = useState<ActiveTaskGroupStatus>('todo');
   const [newTaskBillable, setNewTaskBillable] = useState(true);
+  const quickAddTaskInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!quickAddFocusNonce) return;
+    const el = quickAddTaskInputRef.current;
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.focus();
+  }, [quickAddFocusNonce]);
 
   const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
 
@@ -1172,11 +1184,6 @@ export function FocusWorkspaceView({
     return formatTimerClock(activeTimer ? elapsedSeconds : 0);
   }, [currentMode, activeTimer, elapsedSeconds]);
 
-  const focusProgressPercent = useMemo(() => {
-    if (currentMode !== 'focus_25' || !activeTimer) return 0;
-    return Math.min(100, (elapsedSeconds / FOCUS_25_SECONDS) * 100);
-  }, [currentMode, activeTimer, elapsedSeconds]);
-
   const handleModeSelect = async (mode: 'stopwatch' | 'focus_25') => {
     setDraftMode(mode);
     if (activeTimer) {
@@ -1378,7 +1385,7 @@ export function FocusWorkspaceView({
 
   // Right Sticky Focus Panel: Precision BIM/CAD Telemetry Instrument + Session Log
   const rightPanel = (
-    <aside className="w-full xl:w-[344px] 2xl:w-[364px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel flex flex-col xl:sticky xl:top-[52px] xl:h-[calc(100vh-52px)] xl:overflow-hidden">
+    <aside className="w-full xl:w-[344px] 2xl:w-[364px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel flex flex-col xl:sticky xl:top-[52px] xl:h-[calc(100vh-84px)] xl:overflow-hidden">
       {/* Precision BIM/CAD Telemetry Instrument Housing */}
       <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-cadence-border shrink-0">
         <div
@@ -1519,132 +1526,17 @@ export function FocusWorkspaceView({
             </div>
           </div>
 
-          {/* Recessed Digital Readout Bezel */}
+          {/* Recessed Mechanical Split-Flap Readout Bezel */}
           <div className="mt-3.5 mb-3.5">
-            <div
-              className={`relative rounded-[4px] border overflow-hidden transition-colors px-3 pt-4 pb-3.5 ${
-                timerState === 'running'
-                  ? 'bg-slate-100/95 dark:bg-[#080C10] border-sky-400/55 dark:border-[#1E293B] shadow-[inset_0_2px_10px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_2px_12px_rgba(0,0,0,0.72),0_0_18px_-10px_rgba(66,213,245,0.45)]'
-                  : timerState === 'paused'
-                    ? 'bg-slate-100/95 dark:bg-[#080C10] border-amber-400/50 dark:border-[#1E293B] shadow-[inset_0_2px_10px_rgba(0,0,0,0.06)] dark:shadow-[inset_0_2px_12px_rgba(0,0,0,0.72)]'
-                    : 'bg-slate-100/90 dark:bg-[#080C10] border-slate-300/80 dark:border-[#1E293B] shadow-[inset_0_2px_8px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_2px_12px_rgba(0,0,0,0.7)]'
-              }`}
-            >
-              {/* Faint Technical Graduation Scale Ticks along Top Inner Edge */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute top-0 inset-x-2.5 flex items-start justify-between"
-              >
-                {Array.from({ length: 25 }).map((_, idx) => {
-                  const isMajor = idx % 6 === 0;
-                  const isMid = !isMajor && idx % 3 === 0;
-                  return (
-                    <span
-                      key={idx}
-                      className={`w-px ${
-                        isMajor
-                          ? 'h-2 bg-slate-400/45 dark:bg-[#42D5F5]/28'
-                          : isMid
-                            ? 'h-1.5 bg-slate-400/30 dark:bg-[#64748B]/30'
-                            : 'h-1 bg-slate-400/20 dark:bg-[#64748B]/20'
-                      }`}
-                    />
-                  );
-                })}
-              </div>
-
-              {/* Aligned HH : MM : SS Telemetry Digits + Micro-Labels */}
-              <div
-                className="mt-1.5 flex items-start justify-center select-none"
-                aria-label={`Timer readout ${displayedClock}`}
-              >
-                <div className="flex flex-col items-center">
-                  <span
-                    className={`font-mono tabular-nums text-[38px] sm:text-[42px] font-semibold tracking-tight leading-none transition-colors ${
-                      timerState === 'running'
-                        ? 'text-sky-600 dark:text-[#42D5F5] dark:drop-shadow-[0_0_12px_rgba(66,213,245,0.45)]'
-                        : timerState === 'paused'
-                          ? 'text-amber-600 dark:text-[#F5B942] dark:drop-shadow-[0_0_10px_rgba(245,185,66,0.28)]'
-                          : 'text-slate-800 dark:text-[#F0F5FA]'
-                    }`}
-                  >
-                    {clockHrs}
-                  </span>
-                  <span className="mt-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-[#64748B]">
-                    HRS
-                  </span>
-                </div>
-
-                <span
-                  aria-hidden="true"
-                  className={`font-mono text-[34px] sm:text-[38px] font-semibold leading-none mx-1 pt-[1px] transition-colors ${
-                    timerState === 'running'
-                      ? 'text-sky-500/75 dark:text-[#42D5F5]/70'
-                      : timerState === 'paused'
-                        ? 'text-amber-500/75 dark:text-[#F5B942]/70'
-                        : 'text-slate-400 dark:text-[#64748B]/70'
-                  }`}
-                >
-                  :
-                </span>
-
-                <div className="flex flex-col items-center">
-                  <span
-                    className={`font-mono tabular-nums text-[38px] sm:text-[42px] font-semibold tracking-tight leading-none transition-colors ${
-                      timerState === 'running'
-                        ? 'text-sky-600 dark:text-[#42D5F5] dark:drop-shadow-[0_0_12px_rgba(66,213,245,0.45)]'
-                        : timerState === 'paused'
-                          ? 'text-amber-600 dark:text-[#F5B942] dark:drop-shadow-[0_0_10px_rgba(245,185,66,0.28)]'
-                          : 'text-slate-800 dark:text-[#F0F5FA]'
-                    }`}
-                  >
-                    {clockMin}
-                  </span>
-                  <span className="mt-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-[#64748B]">
-                    MIN
-                  </span>
-                </div>
-
-                <span
-                  aria-hidden="true"
-                  className={`font-mono text-[34px] sm:text-[38px] font-semibold leading-none mx-1 pt-[1px] transition-colors ${
-                    timerState === 'running'
-                      ? 'text-sky-500/75 dark:text-[#42D5F5]/70'
-                      : timerState === 'paused'
-                        ? 'text-amber-500/75 dark:text-[#F5B942]/70'
-                        : 'text-slate-400 dark:text-[#64748B]/70'
-                  }`}
-                >
-                  :
-                </span>
-
-                <div className="flex flex-col items-center">
-                  <span
-                    className={`font-mono tabular-nums text-[38px] sm:text-[42px] font-semibold tracking-tight leading-none transition-colors ${
-                      timerState === 'running'
-                        ? 'text-sky-600 dark:text-[#42D5F5] dark:drop-shadow-[0_0_12px_rgba(66,213,245,0.45)]'
-                        : timerState === 'paused'
-                          ? 'text-amber-600 dark:text-[#F5B942] dark:drop-shadow-[0_0_10px_rgba(245,185,66,0.28)]'
-                          : 'text-slate-800 dark:text-[#F0F5FA]'
-                    }`}
-                  >
-                    {clockSec}
-                  </span>
-                  <span className="mt-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-[#64748B]">
-                    SEC
-                  </span>
-                </div>
-              </div>
-
-              {currentMode === 'focus_25' && activeTimer && (
-                <div className="mt-3 h-1 w-full bg-slate-200/80 dark:bg-[#1E293B] rounded-[2px] overflow-hidden">
-                  <div
-                    className="h-full bg-sky-500 dark:bg-[#42D5F5] transition-all duration-500"
-                    style={{ width: `${focusProgressPercent}%` }}
-                  />
-                </div>
-              )}
-            </div>
+            <SplitFlapClock
+              hours={clockHrs}
+              minutes={clockMin}
+              seconds={clockSec}
+              mode={currentMode}
+              timerState={timerState}
+              elapsedSeconds={activeTimer ? elapsedSeconds : 0}
+              focusTotalSeconds={FOCUS_25_SECONDS}
+            />
 
             {/* Structured Technical Target Telemetry Strip */}
             <div className="mt-2.5 px-2.5 py-1.5 rounded-[4px] bg-slate-100/80 dark:bg-[#090E14] border border-slate-200/80 dark:border-[#1E293B] flex flex-col gap-0.5">
@@ -1874,7 +1766,7 @@ export function FocusWorkspaceView({
   // First-run minimal onboarding when no projects exist at all
   if (projects.length === 0) {
     return (
-      <div className="flex flex-col xl:flex-row min-h-[calc(100vh-52px)]">
+      <div className="flex flex-col xl:flex-row min-h-[calc(100vh-84px)]">
         <div className="flex-1 min-w-0 px-6 sm:px-10 lg:px-14 py-10 lg:py-16">
           <div className="max-w-md mx-auto rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border p-6 sm:p-7">
             <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-sky-600 dark:text-cadence-cyan mb-1.5">
@@ -2043,7 +1935,7 @@ export function FocusWorkspaceView({
           : 'cyan';
 
   return (
-    <div className="flex flex-col xl:flex-row min-h-[calc(100vh-52px)]">
+    <div className="flex flex-col xl:flex-row min-h-[calc(100vh-84px)]">
       {/* Center Priority Queue */}
       <div className="flex-1 min-w-0 px-5 sm:px-8 lg:px-10 py-6 lg:py-8">
         <div className="max-w-[840px] mx-auto">
@@ -2485,6 +2377,7 @@ export function FocusWorkspaceView({
               )}
 
               <input
+                ref={quickAddTaskInputRef}
                 type="text"
                 maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
                 value={newTaskTitle}

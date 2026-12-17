@@ -98,12 +98,15 @@ function configureSessionForGoogleAuth(ses) {
       setHeaderCaseInsensitive(requestHeaders, 'Sec-CH-UA-Platform', secChPlatform);
 
       // Update high-entropy Client Hints only if Chromium is already sending them
+      // and strip X-Requested-With if present so Google never flags an embedded webview.
       for (const key of Object.keys(requestHeaders)) {
         const lk = key.toLowerCase();
         if (lk === 'sec-ch-ua-full-version-list') {
           requestHeaders[key] = secChUaFullList;
         } else if (lk === 'sec-ch-ua-full-version') {
           requestHeaders[key] = `"${full}"`;
+        } else if (lk === 'x-requested-with') {
+          delete requestHeaders[key];
         }
       }
 
@@ -661,7 +664,14 @@ function isAuthPopupUrl(rawUrl) {
     return (
       host === 'accounts.google.com' ||
       host.endsWith('.accounts.google.com') ||
+      host === 'google.com' ||
       host.endsWith('.google.com') ||
+      host === 'firebaseapp.com' ||
+      host.endsWith('.firebaseapp.com') ||
+      host === 'googleapis.com' ||
+      host.endsWith('.googleapis.com') ||
+      host === 'web.app' ||
+      host.endsWith('.web.app') ||
       host.endsWith('.youtube.com') ||
       host.endsWith('.zoho.com') ||
       host.endsWith('.zoho.in') ||
