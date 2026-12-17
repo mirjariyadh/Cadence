@@ -71,6 +71,9 @@ export function BottomTelemetryBar({
     livePowerTelemetry,
     syncingJson,
     toggleAutoDisplayTracking,
+    firebaseUser,
+    firestoreSyncStatus,
+    firestorePendingSync,
   } = useWorkspace();
 
   const { hubOpen, unreadAlertCount, openInboxHub, closeInboxHub } = useAgentInbox();
@@ -252,26 +255,45 @@ export function BottomTelemetryBar({
     }
   };
 
-  // Sync status pill state: Saving... (cyan) / Offline (amber) / Synced (emerald)
-  const syncState: 'saving' | 'offline' | 'synced' = syncingJson
-    ? 'saving'
-    : !isOnline || syncFeedback?.type === 'err'
-      ? 'offline'
-      : 'synced';
+  // Sync status pill state: Saving.../Syncing... (cyan) / Offline / Pending (amber) / Synced (emerald)
+  const cloudSyncing = Boolean(firebaseUser && firestoreSyncStatus === 'syncing');
+  const cloudPendingOrOffline = Boolean(
+    firebaseUser && (firestoreSyncStatus === 'offline' || firestorePendingSync)
+  );
+  const syncState: 'saving' | 'offline' | 'synced' =
+    syncingJson || cloudSyncing
+      ? 'saving'
+      : !isOnline || cloudPendingOrOffline || syncFeedback?.type === 'err'
+        ? 'offline'
+        : 'synced';
 
   const syncTooltip = useMemo(() => {
     const fileName = resolveBackupFileName(settings.jsonBackupFileName);
     const dir = (settings.jsonBackupPath || '').trim().replace(/[\\/]+$/, '');
+    if (cloudSyncing) return 'Syncing workspace changes to Firebase Firestore...';
     if (syncState === 'saving') return `Saving CadenceData backup (${fileName})...`;
     if (syncState === 'offline') {
-      return syncFeedback?.type === 'err'
-        ? `Sync issue: ${syncFeedback.text} — Click to retry`
-        : 'Offline — Working from local storage. Click to sync local folder.';
+      if (syncFeedback?.type === 'err') {
+        return `Sync issue: ${syncFeedback.text} — Click to retry`;
+      }
+      if (cloudPendingOrOffline) {
+        return 'Offline / Pending — Changes saved locally and queued for Firestore sync on reconnect.';
+      }
+      return 'Offline — Working from local storage. Click to sync local folder.';
     }
+    const cloudSuffix = firebaseUser ? ' · Cloud Sync ON' : '';
     return dir
-      ? `CadenceData synced (${dir}/${fileName}) — Click to sync now`
-      : `Local workspace synced (${fileName}) — Click to sync or pick CadenceData folder`;
-  }, [settings.jsonBackupFileName, settings.jsonBackupPath, syncState, syncFeedback]);
+      ? `CadenceData synced (${dir}/${fileName})${cloudSuffix} — Click to sync now`
+      : `Local workspace synced (${fileName})${cloudSuffix} — Click to sync or pick CadenceData folder`;
+  }, [
+    settings.jsonBackupFileName,
+    settings.jsonBackupPath,
+    syncState,
+    syncFeedback,
+    cloudSyncing,
+    cloudPendingOrOffline,
+    firebaseUser,
+  ]);
 
   const activeLabelTitle = activeTimer
     ? activeTask
@@ -561,9 +583,13 @@ export function BottomTelemetryBar({
           )}
           <span className="hidden sm:inline">
             {syncState === 'saving'
-              ? 'Saving...'
+              ? cloudSyncing
+                ? 'Syncing...'
+                : 'Saving...'
               : syncState === 'offline'
-                ? 'Offline'
+                ? cloudPendingOrOffline
+                  ? 'Offline / Pending'
+                  : 'Offline'
                 : 'Synced'}
           </span>
         </button>

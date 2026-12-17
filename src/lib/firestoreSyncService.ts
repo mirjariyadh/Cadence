@@ -181,7 +181,7 @@ function sanitizeSubTasksForFirestore(subTasks?: TaskSubItem[]): TaskSubItem[] {
 function buildSettingsFields(uid: string, s: UserSettings): Record<string, unknown> {
   return {
     userId: uid,
-    displayName: cleanText(s.displayName, FIELD_LIMITS.DISPLAY_NAME_MAX),
+    displayName: cleanText(safeStr(s.displayName), FIELD_LIMITS.DISPLAY_NAME_MAX),
     weeklyTargetHours: clampNumber(
       s.weeklyTargetHours,
       FIELD_LIMITS.MIN_WEEKLY_HOURS,
@@ -205,7 +205,6 @@ function buildSettingsFields(uid: string, s: UserSettings): Record<string, unkno
     notificationVolume: Math.round(clampNumber(s.notificationVolume ?? 65, 0, 100)),
     reminderIntervalMinutes: Math.round(clampNumber(s.reminderIntervalMinutes ?? 0, 0, 480)),
     autoPauseIdleEnabled: s.autoPauseIdleEnabled !== false,
-    autoDisplayTrackingEnabled: s.autoDisplayTrackingEnabled !== false,
     autoMeetingMinutesEnabled: s.autoMeetingMinutesEnabled !== false,
     workweekDays: cleanWorkweekDays(s.workweekDays),
     autoTrackIdleThresholdSeconds: Math.round(
@@ -497,10 +496,8 @@ function mapDocToSettings(
       typeof data.autoPauseIdleEnabled === 'boolean'
         ? data.autoPauseIdleEnabled
         : localSettings.autoPauseIdleEnabled,
-    autoDisplayTrackingEnabled:
-      typeof data.autoDisplayTrackingEnabled === 'boolean'
-        ? data.autoDisplayTrackingEnabled
-        : localSettings.autoDisplayTrackingEnabled,
+    // Always preserve machine-local preferences (backup folder, wattage profile, auto-track toggle)
+    autoDisplayTrackingEnabled: localSettings.autoDisplayTrackingEnabled,
     autoMeetingMinutesEnabled:
       typeof data.autoMeetingMinutesEnabled === 'boolean'
         ? data.autoMeetingMinutesEnabled
@@ -1180,6 +1177,270 @@ export async function pushWorkspaceDiffToFirestore(
   return { writtenCount, deletedCount };
 }
 
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code = getFirestoreErrorCode(error);
+  if (code === 'unavailable' || code === 'failed-precondition' || code === 'deadline-exceeded') {
+    return true;
+  }
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('network') ||
+    msg.includes('unavailable') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('internet') ||
+    msg.includes('backend didn\'t respond')
+  );
+}
+
+/**
+ * Deterministic fingerprint of ONLY cloud-synced meaningful workspace fields.
+ * Excludes 1-second timer ticks, activeTimer.activity mouse/keyboard telemetry,
+ * and machine-local settings (backup folder paths, PC/Laptop wattage profiles, Auto-Track).
+ */
+export function computeCloudSyncFingerprint(uid: string, store: WorkspaceStoreData): string {
+  const settingsHash = stableHash(buildSettingsFields(uid, store.settings));
+
+  const validClientIds = new Set<string>();
+  const clientParts: string[] = [];
+  for (const c of store.clients) {
+    if (!isValidDocId(c.id)) continue;
+    const fields = buildClientFields(uid, c);
+    if (!fields) continue;
+    validClientIds.add(c.id);
+    clientParts.push(`${c.id}:${stableHash(fields)}`);
+  }
+  clientParts.sort();
+
+  const validProjectIds = new Set<string>();
+  const projectParts: string[] = [];
+  for (const p of store.projects) {
+    if (!isValidDocId(p.id)) continue;
+    const fields = buildProjectFields(uid, p, validClientIds);
+    if (!fields) continue;
+    validProjectIds.add(p.id);
+    projectParts.push(`${p.id}:${stableHash(fields)}`);
+  }
+  projectParts.sort();
+
+  const validTaskIds = new Set<string>();
+  const taskParts: string[] = [];
+  for (const t of store.tasks) {
+    if (!isValidDocId(t.id)) continue;
+    const fields = buildTaskFields(uid, t, validProjectIds);
+    if (!fields) continue;
+    validTaskIds.add(t.id);
+    taskParts.push(`${t.id}:${stableHash(fields)}`);
+  }
+  taskParts.sort();
+
+  const entryParts: string[] = [];
+  for (const e of store.timeEntries) {
+    if (!isValidDocId(e.id)) continue;
+    const fields = buildTimeEntryFields(uid, e, validProjectIds, validTaskIds);
+    if (!fields) continue;
+    entryParts.push(`${e.id}:${stableHash(fields)}`);
+  }
+  entryParts.sort();
+
+  const reportParts: string[] = [];
+  for (const r of store.weeklySnapshots) {
+    if (!isValidDocId(r.id)) continue;
+    reportParts.push(`${r.id}:${stableHash(buildWeeklyReportFields(uid, r))}`);
+  }
+  reportParts.sort();
+
+  const timerHash = store.activeTimer
+    ? stableHash(buildActiveTimerFields(uid, store.activeTimer, validProjectIds, validTaskIds))
+    : 'none';
+
+  return JSON.stringify([
+    settingsHash,
+    timerHash,
+    clientParts,
+    projectParts,
+    taskParts,
+    entryParts,
+    reportParts,
+  ]);
+}
+
+export type SyncableCollectionKey =
+  | 'clients'
+  | 'projects'
+  | 'tasks'
+  | 'timeEntries'
+  | 'weeklyReports';
+
+export interface WorkspaceRealtimeHandlers {
+  onSettings: (data: DocumentData) => void;
+  onActiveTimer: (timer: ActiveTimer | null) => void;
+  onCollectionDelta: (delta: {
+    collection: SyncableCollectionKey;
+    upserts: Array<{ id: string; data: DocumentData }>;
+    removedIds: string[];
+  }) => void;
+  onError?: (err: Error) => void;
+}
+
+export function mapRemoteDocByCollection(
+  colName: SyncableCollectionKey,
+  id: string,
+  uid: string,
+  data: DocumentData
+): Client | Project | Task | TimeEntry | WeeklyReportSnapshot {
+  switch (colName) {
+    case 'clients':
+      return mapDocToClient(id, uid, data);
+    case 'projects':
+      return mapDocToProject(id, uid, data);
+    case 'tasks':
+      return mapDocToTask(id, uid, data);
+    case 'timeEntries':
+      return mapDocToTimeEntry(id, uid, data);
+    case 'weeklyReports':
+      return mapDocToWeeklyReport(id, uid, data);
+  }
+}
+
+export function mapRemoteSettingsDoc(
+  uid: string,
+  data: DocumentData,
+  localSettings: UserSettings
+): { settings: UserSettings; hash: string } {
+  const mapped = mapDocToSettings(uid, data, localSettings);
+  return {
+    settings: mapped,
+    hash: stableHash(buildSettingsFields(uid, mapped)),
+  };
+}
+
+export function computeEntityRemoteHash(
+  colName: SyncableCollectionKey,
+  uid: string,
+  entity: Client | Project | Task | TimeEntry | WeeklyReportSnapshot,
+  store: WorkspaceStoreData
+): string | null {
+  if (colName === 'clients') {
+    const fields = buildClientFields(uid, entity as Client);
+    return fields ? stableHash(fields) : null;
+  }
+  if (colName === 'projects') {
+    const validClientIds = new Set(store.clients.map((c) => c.id));
+    const fields = buildProjectFields(uid, entity as Project, validClientIds);
+    return fields ? stableHash(fields) : null;
+  }
+  if (colName === 'tasks') {
+    const validProjectIds = new Set(store.projects.map((p) => p.id));
+    const fields = buildTaskFields(uid, entity as Task, validProjectIds);
+    return fields ? stableHash(fields) : null;
+  }
+  if (colName === 'timeEntries') {
+    const validProjectIds = new Set(store.projects.map((p) => p.id));
+    const validTaskIds = new Set(store.tasks.map((t) => t.id));
+    const fields = buildTimeEntryFields(uid, entity as TimeEntry, validProjectIds, validTaskIds);
+    return fields ? stableHash(fields) : null;
+  }
+  return stableHash(buildWeeklyReportFields(uid, entity as WeeklyReportSnapshot));
+}
+
+export function subscribeWorkspaceSnapshots(
+  uid: string,
+  handlers: WorkspaceRealtimeHandlers
+): () => void {
+  const unsubscribers: Array<() => void> = [];
+
+  const handleListenerError = (error: unknown, op: OperationType, path: string) => {
+    try {
+      handleFirestoreError(error, op, path);
+    } catch (wrapped) {
+      if (handlers.onError && wrapped instanceof Error) {
+        handlers.onError(wrapped);
+      }
+    }
+  };
+
+  // 1. User Settings (/users/{uid})
+  unsubscribers.push(
+    onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (snap.metadata.hasPendingWrites) return;
+        if (!snap.exists()) return;
+        handlers.onSettings(snap.data());
+      },
+      (error) => handleListenerError(error, OperationType.GET, `users/${uid}`)
+    )
+  );
+
+  // 2. Live Active Timer (/activeTimers/{uid})
+  unsubscribers.push(
+    onSnapshot(
+      doc(db, 'activeTimers', uid),
+      (snap) => {
+        if (snap.metadata.hasPendingWrites) return;
+        if (!snap.exists()) {
+          handlers.onActiveTimer(null);
+          return;
+        }
+        handlers.onActiveTimer(mapDocToActiveTimer(uid, snap.data()));
+      },
+      (error) => handleListenerError(error, OperationType.GET, `activeTimers/${uid}`)
+    )
+  );
+
+  // 3–7. Bounded User-Owned Collections (docChanges delta stream for conflict-safe ID+updatedAt merge)
+  const collections: SyncableCollectionKey[] = [
+    'clients',
+    'projects',
+    'tasks',
+    'timeEntries',
+    'weeklyReports',
+  ];
+
+  for (const colName of collections) {
+    const q = query(
+      collection(db, colName),
+      where('userId', '==', uid),
+      limit(COLLECTION_QUERY_LIMIT)
+    );
+    unsubscribers.push(
+      onSnapshot(
+        q,
+        (snap) => {
+          if (snap.metadata.hasPendingWrites) return;
+          const upserts: Array<{ id: string; data: DocumentData }> = [];
+          const removedIds: string[] = [];
+          for (const change of snap.docChanges()) {
+            if (change.type === 'removed') {
+              removedIds.push(change.doc.id);
+            } else {
+              upserts.push({ id: change.doc.id, data: change.doc.data() });
+            }
+          }
+          if (upserts.length === 0 && removedIds.length === 0) return;
+          handlers.onCollectionDelta({
+            collection: colName,
+            upserts,
+            removedIds,
+          });
+        },
+        (error) => handleListenerError(error, OperationType.LIST, colName)
+      )
+    );
+  }
+
+  return () => {
+    for (const unsub of unsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // Ignore listener teardown errors
+      }
+    }
+  };
+}
+
 export function subscribeActiveTimerSnapshot(
   uid: string,
   onRemoteTimer: (timer: ActiveTimer | null) => void,
@@ -1190,6 +1451,7 @@ export function subscribeActiveTimerSnapshot(
   return onSnapshot(
     ref,
     (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
       if (!snap.exists()) {
         onRemoteTimer(null);
         return;

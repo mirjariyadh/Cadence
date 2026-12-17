@@ -19,6 +19,8 @@ export const AGENT_AUTO_SCAN_INTERVAL_STORAGE_KEY = 'cadence_agent_auto_scan_int
 export const AGENT_AUTO_SCAN_JITTER_STORAGE_KEY = 'cadence_agent_auto_scan_jitter_sec_v1';
 export const COMPACTION_30D_ENABLED_STORAGE_KEY = 'cadence_compaction_30d_enabled_v1';
 export const COMPACTION_LAST_RUN_STORAGE_KEY = 'cadence_compaction_last_run_v1';
+export const FIRESTORE_AUTO_SYNC_ENABLED_STORAGE_KEY = 'cadence_firestore_auto_sync_enabled_v1';
+export const FIRESTORE_PENDING_SYNC_STORAGE_KEY = 'cadence_firestore_pending_sync_v1';
 export const DEVICE_PREFS_UPDATED_EVENT = 'cadence:device-prefs-updated';
 
 export const DEFAULT_UI_DENSITY: UiDensity = 'comfortable';
@@ -210,6 +212,46 @@ export function saveStoredLastCompactionAt(iso: string): void {
   try {
     window.localStorage.setItem(COMPACTION_LAST_RUN_STORAGE_KEY, iso);
     window.dispatchEvent(new Event(DEVICE_PREFS_UPDATED_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getStoredFirestoreAutoSyncEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(FIRESTORE_AUTO_SYNC_ENABLED_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // Ignore storage errors
+  }
+  return true; // Default ON for event-driven cloud sync when signed in
+}
+
+export function saveStoredFirestoreAutoSyncEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(FIRESTORE_AUTO_SYNC_ENABLED_STORAGE_KEY, enabled ? '1' : '0');
+    window.dispatchEvent(new Event(DEVICE_PREFS_UPDATED_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getStoredFirestorePendingSync(): boolean {
+  try {
+    return window.localStorage.getItem(FIRESTORE_PENDING_SYNC_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveStoredFirestorePendingSync(pending: boolean): void {
+  try {
+    if (pending) {
+      window.localStorage.setItem(FIRESTORE_PENDING_SYNC_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.removeItem(FIRESTORE_PENDING_SYNC_STORAGE_KEY);
+    }
   } catch {
     // Ignore storage errors
   }

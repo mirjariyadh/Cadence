@@ -851,7 +851,19 @@ export function mergeWorkspaceStores(
     autoDisplayTrackingEnabled: local.settings.autoDisplayTrackingEnabled,
     desktopIdleWatts: local.settings.desktopIdleWatts,
     desktopMaxWatts: local.settings.desktopMaxWatts,
+    electricityRateBdtPerKwh: local.settings.electricityRateBdtPerKwh,
   };
+
+  let mergedActiveTimer = local.activeTimer;
+  if (!local.activeTimer && remote.activeTimer) {
+    mergedActiveTimer = remote.activeTimer;
+  } else if (local.activeTimer && remote.activeTimer) {
+    const localTimerTs = local.activeTimer.updatedAt || local.activeTimer.createdAt || '';
+    const remoteTimerTs = remote.activeTimer.updatedAt || remote.activeTimer.createdAt || '';
+    if (remoteTimerTs > localTimerTs) {
+      mergedActiveTimer = remote.activeTimer;
+    }
+  }
 
   const merged = normalizeWorkspaceData({
     version: 2,
@@ -860,7 +872,7 @@ export function mergeWorkspaceStores(
     projects: sortProjects(mergedProjects.items),
     tasks: mergedTasks.items,
     timeEntries: mergedEntries.items,
-    activeTimer: local.activeTimer,
+    activeTimer: mergedActiveTimer,
     weeklySnapshots: mergedSnapshots.items,
     deletedIds: mergedDeletedIds,
   });

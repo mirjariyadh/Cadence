@@ -442,6 +442,9 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
     firestoreSyncStatus,
     firestoreLastSyncedAt,
     firestoreSyncError,
+    firestoreAutoSyncEnabled,
+    firestorePendingSync,
+    setFirestoreAutoSyncEnabled,
     signInFirestore,
     signOutFirestore,
     syncFirestoreNow,
@@ -2687,7 +2690,11 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                             ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400'
                             : firestoreSyncStatus === 'syncing'
                               ? 'border-sky-500/40 dark:border-cadence-cyan/40 bg-sky-500/10 text-sky-700 dark:text-cadence-cyan'
-                              : 'border-emerald-500/40 dark:border-cadence-success/40 bg-emerald-500/10 text-emerald-700 dark:text-cadence-success'
+                              : firestoreSyncStatus === 'offline' || firestorePendingSync
+                                ? 'border-amber-500/45 dark:border-amber-400/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                : !firestoreAutoSyncEnabled
+                                  ? 'border-slate-300 dark:border-cadence-border bg-slate-100 dark:bg-cadence-bg text-slate-600 dark:text-cadence-muted'
+                                  : 'border-emerald-500/40 dark:border-cadence-success/40 bg-emerald-500/10 text-emerald-700 dark:text-cadence-success'
                           : 'border-slate-300 dark:border-cadence-border bg-slate-100 dark:bg-cadence-bg text-slate-500 dark:text-cadence-muted'
                       }`}
                     >
@@ -2698,7 +2705,11 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                               ? 'bg-rose-500'
                               : firestoreSyncStatus === 'syncing'
                                 ? 'bg-sky-500 dark:bg-cadence-cyan animate-pulse'
-                                : 'bg-emerald-500 dark:bg-cadence-success'
+                                : firestoreSyncStatus === 'offline' || firestorePendingSync
+                                  ? 'bg-amber-500 dark:bg-amber-400'
+                                  : !firestoreAutoSyncEnabled
+                                    ? 'bg-slate-400 dark:bg-cadence-muted'
+                                    : 'bg-emerald-500 dark:bg-cadence-success'
                             : 'bg-slate-400 dark:bg-cadence-muted'
                         }`}
                       />
@@ -2711,7 +2722,11 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                               ? 'Syncing...'
                               : firestoreSyncStatus === 'error'
                                 ? 'Sync Error'
-                                : 'Synced'}
+                                : firestoreSyncStatus === 'offline' || firestorePendingSync
+                                  ? 'Offline / Pending'
+                                  : !firestoreAutoSyncEnabled
+                                    ? 'Manual Only'
+                                    : 'Synced'}
                       </span>
                     </span>
                   </div>
@@ -2839,6 +2854,41 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                             <span>Sign Out</span>
                           </button>
                         </div>
+                      </div>
+
+                      {/* Auto Cloud Sync toggle (Default ON — event-driven writes & real-time pull) */}
+                      <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200/80 dark:border-cadence-border bg-slate-50/60 dark:bg-cadence-panel/70 px-3.5 py-2.5">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[12.5px] font-medium text-slate-900 dark:text-cadence-text">
+                              Auto Cloud Sync
+                            </span>
+                            <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded border border-slate-200 dark:border-cadence-border text-slate-500 dark:text-cadence-muted">
+                              Event-Driven
+                            </span>
+                          </div>
+                          <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted mt-0.5 leading-snug">
+                            Automatically syncs tasks, projects, clients, timer lifecycle events, manual logs, and global settings across your Workstation PC and Laptop. Skips 1s timer ticks, raw images, and device-local wattage/folder settings.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={firestoreAutoSyncEnabled}
+                          aria-label="Toggle Auto Cloud Sync"
+                          onClick={() => setFirestoreAutoSyncEnabled(!firestoreAutoSyncEnabled)}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                            firestoreAutoSyncEnabled
+                              ? 'bg-sky-500 dark:bg-cadence-cyan'
+                              : 'bg-slate-300 dark:bg-slate-700'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                              firestoreAutoSyncEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
                       </div>
                     </div>
                   )}

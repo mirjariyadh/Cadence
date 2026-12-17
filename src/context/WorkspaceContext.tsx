@@ -8,13 +8,24 @@ import {
   signOutFirebase,
 } from '../lib/firebase';
 import {
+  computeCloudSyncFingerprint,
+  computeEntityRemoteHash,
   createEmptyRemoteIndex,
+  isFirestoreOfflineError,
+  mapRemoteDocByCollection,
+  mapRemoteSettingsDoc,
   pullWorkspaceFromFirestore,
   pushWorkspaceDiffToFirestore,
-  subscribeActiveTimerSnapshot,
+  subscribeWorkspaceSnapshots,
   syncRemoteIndexActiveTimer,
   type FirestoreRemoteIndex,
 } from '../lib/firestoreSyncService';
+import {
+  getStoredFirestoreAutoSyncEnabled,
+  getStoredFirestorePendingSync,
+  saveStoredFirestoreAutoSyncEnabled,
+  saveStoredFirestorePendingSync,
+} from '../lib/devicePrefsService';
 import {
   areBackupJsonContentsEquivalent,
   buildWorkspaceBackupJson,
@@ -320,9 +331,12 @@ interface WorkspaceContextValue {
   migratedLegacyFileName: string | null;
   firebaseUser: User | null;
   firebaseAuthReady: boolean;
-  firestoreSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
+  firestoreSyncStatus: 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
   firestoreLastSyncedAt: string | null;
   firestoreSyncError: string | null;
+  firestoreAutoSyncEnabled: boolean;
+  firestorePendingSync: boolean;
+  setFirestoreAutoSyncEnabled: (enabled: boolean) => void;
   signInFirestore: () => Promise<void>;
   signOutFirestore: () => Promise<void>;
   syncFirestoreNow: () => Promise<{ ok: boolean; message: string }>;
@@ -414,14 +428,36 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const [firestoreSyncStatus, setFirestoreSyncStatus] = useState<
-    'idle' | 'syncing' | 'synced' | 'error'
+    'idle' | 'syncing' | 'synced' | 'offline' | 'error'
   >('idle');
   const [firestoreLastSyncedAt, setFirestoreLastSyncedAt] = useState<string | null>(null);
   const [firestoreSyncError, setFirestoreSyncError] = useState<string | null>(null);
+  const [firestoreAutoSyncEnabled, setFirestoreAutoSyncEnabledState] = useState<boolean>(() =>
+    getStoredFirestoreAutoSyncEnabled()
+  );
+  const [firestorePendingSync, setFirestorePendingSyncState] = useState<boolean>(() =>
+    getStoredFirestorePendingSync()
+  );
+  const [isBrowserOnline, setIsBrowserOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [firestoreHydratedUid, setFirestoreHydratedUid] = useState<string | null>(null);
   const firestoreRemoteIndexRef = useRef<FirestoreRemoteIndex>(createEmptyRemoteIndex());
   const firestoreHydratedUidRef = useRef<string | null>(null);
   const firestoreSyncInFlightRef = useRef(false);
-  const applyingRemoteTimerRef = useRef(false);
+  const applyingRemoteFirestoreRef = useRef(false);
+  const lastPushedCloudFingerprintRef = useRef<string>('');
+  const pendingCloudPushRetryRef = useRef(false);
+  const firestorePendingSyncRef = useRef<boolean>(firestorePendingSync);
+  firestorePendingSyncRef.current = firestorePendingSync;
+  const isBrowserOnlineRef = useRef<boolean>(isBrowserOnline);
+  isBrowserOnlineRef.current = isBrowserOnline;
+
+  const setFirestorePendingSync = useCallback((pending: boolean) => {
+    firestorePendingSyncRef.current = pending;
+    setFirestorePendingSyncState(pending);
+    saveStoredFirestorePendingSync(pending);
+  }, []);
 
   const formatFirestoreErrorMessage = useCallback((err: unknown): string => {
     const raw = err instanceof Error ? err.message : String(err);
@@ -4347,6 +4383,25 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     syncJsonBackup,
   ]);
 
+  // Track browser/OS online connectivity for automatic offline queueing & reconnect flush
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsBrowserOnline(true);
+    };
+    const handleOffline = () => {
+      setIsBrowserOnline(false);
+      if (auth.currentUser?.emailVerified) {
+        setFirestoreSyncStatus('offline');
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
   // --- Firebase Firestore Cloud Sync Handlers & Effects ---
   const syncFirestoreNow = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
     const user = auth.currentUser;
@@ -4354,6 +4409,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return {
         ok: false,
         message: 'Sign in with a verified Google account to sync with Firestore.',
+      };
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setFirestorePendingSync(true);
+      setFirestoreSyncStatus('offline');
+      setFirestoreSyncError(null);
+      return {
+        ok: false,
+        message: 'Offline — changes are saved locally and queued to sync automatically on reconnect.',
       };
     }
     if (firestoreSyncInFlightRef.current) {
@@ -4374,11 +4438,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (hasAnyRemoteData) {
         const merged = mergeWorkspaceStores(storeRef.current, remoteStore);
         effectiveStore = merged.merged;
+        applyingRemoteFirestoreRef.current = true;
         suppressAutoSyncRef.current = true;
         setStore(effectiveStore);
         window.setTimeout(() => {
+          applyingRemoteFirestoreRef.current = false;
           suppressAutoSyncRef.current = false;
-        }, 0);
+        }, 50);
       }
 
       const { writtenCount, deletedCount } = await pushWorkspaceDiffToFirestore(
@@ -4387,6 +4453,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         firestoreRemoteIndexRef.current
       );
       firestoreHydratedUidRef.current = uid;
+      setFirestoreHydratedUid(uid);
+      lastPushedCloudFingerprintRef.current = computeCloudSyncFingerprint(uid, effectiveStore);
+      setFirestorePendingSync(false);
       const nowIso = new Date().toISOString();
       setFirestoreLastSyncedAt(nowIso);
       setFirestoreSyncStatus('synced');
@@ -4399,6 +4468,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             : 'Workspace is up to date with Firestore.',
       };
     } catch (err) {
+      if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setFirestorePendingSync(true);
+        setFirestoreSyncStatus('offline');
+        setFirestoreSyncError(null);
+        return {
+          ok: false,
+          message: 'Offline — pending changes saved locally and queued for automatic sync.',
+        };
+      }
       const msg = formatFirestoreErrorMessage(err);
       setFirestoreSyncError(msg);
       setFirestoreSyncStatus('error');
@@ -4406,7 +4484,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } finally {
       firestoreSyncInFlightRef.current = false;
     }
-  }, [formatFirestoreErrorMessage]);
+  }, [formatFirestoreErrorMessage, setFirestorePendingSync]);
+
+  const setFirestoreAutoSyncEnabled = useCallback(
+    (enabled: boolean) => {
+      setFirestoreAutoSyncEnabledState(enabled);
+      saveStoredFirestoreAutoSyncEnabled(enabled);
+      if (enabled && auth.currentUser?.emailVerified) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setFirestoreSyncStatus('offline');
+        } else {
+          void syncFirestoreNow();
+        }
+      }
+    },
+    [syncFirestoreNow]
+  );
 
   const signInFirestore = useCallback(async () => {
     setFirestoreSyncError(null);
@@ -4423,29 +4516,108 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const signOutFirestore = useCallback(async () => {
     await signOutFirebase();
     firestoreHydratedUidRef.current = null;
+    setFirestoreHydratedUid(null);
+    lastPushedCloudFingerprintRef.current = '';
     firestoreRemoteIndexRef.current = createEmptyRemoteIndex();
+    setFirestorePendingSync(false);
     setFirestoreSyncStatus('idle');
     setFirestoreLastSyncedAt(null);
     setFirestoreSyncError(null);
-  }, []);
+  }, [setFirestorePendingSync]);
 
-  // Initial pull/merge on verified sign-in + single live activeTimer listener for cross-device timer sync
+  // Verified signed-in UID gate
   const verifiedFirebaseUid =
     firebaseAuthReady && firebaseUser && firebaseUser.emailVerified ? firebaseUser.uid : null;
 
+  // Deterministic fingerprint of ONLY meaningful cloud-synced fields (excludes 1s timer ticks,
+  // activeTimer.activity mouse/keyboard telemetry, and machine-local wattage/folder settings)
+  const cloudSyncFingerprint = useMemo(() => {
+    if (!verifiedFirebaseUid) return '';
+    return computeCloudSyncFingerprint(verifiedFirebaseUid, store);
+  }, [verifiedFirebaseUid, store]);
+
+  // Initial pull/merge on verified sign-in (and automatic flush when connectivity returns)
   useEffect(() => {
     if (!verifiedFirebaseUid) return;
-    if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) {
+    if (!firestoreAutoSyncEnabled) {
+      if (!isBrowserOnline || firestorePendingSync) {
+        setFirestoreSyncStatus('offline');
+      }
+      return;
+    }
+    if (!isBrowserOnline) {
+      setFirestoreSyncStatus('offline');
+      return;
+    }
+    if (
+      firestoreHydratedUidRef.current !== verifiedFirebaseUid ||
+      firestorePendingSync ||
+      firestoreSyncStatus === 'offline'
+    ) {
       void syncFirestoreNow();
     }
+  }, [
+    verifiedFirebaseUid,
+    firestoreAutoSyncEnabled,
+    isBrowserOnline,
+    firestorePendingSync,
+    firestoreSyncStatus,
+    syncFirestoreNow,
+  ]);
 
-    const unsubscribe = subscribeActiveTimerSnapshot(
-      verifiedFirebaseUid,
-      (remoteTimer) => {
+  // Real-time Firestore onSnapshot listeners across all workspace collections when signed in & Auto Cloud Sync is ON
+  useEffect(() => {
+    if (!verifiedFirebaseUid || !firestoreAutoSyncEnabled) return;
+    if (firestoreHydratedUid !== verifiedFirebaseUid) return;
+
+    const unsubscribe = subscribeWorkspaceSnapshots(verifiedFirebaseUid, {
+      onSettings: (data) => {
+        if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) return;
+        const { settings: mappedSettings, hash } = mapRemoteSettingsDoc(
+          verifiedFirebaseUid,
+          data,
+          storeRef.current.settings
+        );
+        firestoreRemoteIndexRef.current.hasSettings = true;
+        firestoreRemoteIndexRef.current.settingsHash = hash;
+
+        const localTs =
+          storeRef.current.settings.updatedAt || storeRef.current.settings.createdAt || '';
+        const remoteTs = mappedSettings.updatedAt || mappedSettings.createdAt || '';
+        if (localTs && remoteTs && localTs >= remoteTs) {
+          return;
+        }
+
+        applyingRemoteFirestoreRef.current = true;
+        setStore((prev) => {
+          const nextSettings: UserSettings = {
+            ...mappedSettings,
+            // Never overwrite machine-local preferences
+            jsonBackupPath: prev.settings.jsonBackupPath,
+            jsonBackupFileName: prev.settings.jsonBackupFileName,
+            jsonAutoSyncEnabled: prev.settings.jsonAutoSyncEnabled,
+            autoDisplayTrackingEnabled: prev.settings.autoDisplayTrackingEnabled,
+            desktopIdleWatts: prev.settings.desktopIdleWatts,
+            desktopMaxWatts: prev.settings.desktopMaxWatts,
+            electricityRateBdtPerKwh: prev.settings.electricityRateBdtPerKwh,
+          };
+          const nextStore = { ...prev, settings: nextSettings };
+          lastPushedCloudFingerprintRef.current = computeCloudSyncFingerprint(
+            verifiedFirebaseUid,
+            nextStore
+          );
+          return nextStore;
+        });
+        setFirestoreLastSyncedAt(new Date().toISOString());
+        window.setTimeout(() => {
+          applyingRemoteFirestoreRef.current = false;
+        }, 60);
+      },
+
+      onActiveTimer: (remoteTimer) => {
         if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) return;
 
-        // Always keep remoteIndex in sync with live server existence/hash so pushes never
-        // attempt `setDoc` (with a fresh createdAt) on an already-existing activeTimers doc.
+        // Always keep remoteIndex in sync with live server existence/hash
         syncRemoteIndexActiveTimer(
           firestoreRemoteIndexRef.current,
           verifiedFirebaseUid,
@@ -4456,46 +4628,208 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
         const localTimer = storeRef.current.activeTimer;
         const localSig = localTimer
-          ? `${localTimer.projectId}|${localTimer.taskId}|${localTimer.subTaskId || ''}|${localTimer.isPaused}|${localTimer.startedAtMs}|${localTimer.accumulatedSeconds}|${localTimer.mode}`
+          ? `${localTimer.projectId}|${localTimer.taskId}|${localTimer.subTaskId || ''}|${localTimer.isPaused}|${localTimer.startedAtMs}|${localTimer.accumulatedSeconds}|${localTimer.mode}|${localTimer.description}`
           : 'none';
         const remoteSig = remoteTimer
-          ? `${remoteTimer.projectId}|${remoteTimer.taskId}|${remoteTimer.subTaskId || ''}|${remoteTimer.isPaused}|${remoteTimer.startedAtMs}|${remoteTimer.accumulatedSeconds}|${remoteTimer.mode}`
+          ? `${remoteTimer.projectId}|${remoteTimer.taskId}|${remoteTimer.subTaskId || ''}|${remoteTimer.isPaused}|${remoteTimer.startedAtMs}|${remoteTimer.accumulatedSeconds}|${remoteTimer.mode}|${remoteTimer.description}`
           : 'none';
         if (localSig === remoteSig) return;
 
-        // Only apply if remote timestamp is strictly newer (or one side is null after hydration)
         const localUpdated = localTimer?.updatedAt ? Date.parse(localTimer.updatedAt) : 0;
         const remoteUpdated = remoteTimer?.updatedAt ? Date.parse(remoteTimer.updatedAt) : 0;
         if (remoteTimer && localTimer && remoteUpdated > 0 && localUpdated > remoteUpdated) {
           return;
         }
 
-        applyingRemoteTimerRef.current = true;
-        setStore((prev) => ({
-          ...prev,
-          activeTimer: remoteTimer,
-        }));
+        applyingRemoteFirestoreRef.current = true;
+        setStore((prev) => {
+          const nextStore = { ...prev, activeTimer: remoteTimer };
+          lastPushedCloudFingerprintRef.current = computeCloudSyncFingerprint(
+            verifiedFirebaseUid,
+            nextStore
+          );
+          return nextStore;
+        });
+        setFirestoreLastSyncedAt(new Date().toISOString());
         window.setTimeout(() => {
-          applyingRemoteTimerRef.current = false;
-        }, 50);
+          applyingRemoteFirestoreRef.current = false;
+        }, 60);
       },
-      (err) => {
+
+      onCollectionDelta: ({ collection: colName, upserts, removedIds }) => {
+        if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) return;
+
+        const remoteMap =
+          colName === 'clients'
+            ? firestoreRemoteIndexRef.current.clients
+            : colName === 'projects'
+              ? firestoreRemoteIndexRef.current.projects
+              : colName === 'tasks'
+                ? firestoreRemoteIndexRef.current.tasks
+                : colName === 'timeEntries'
+                  ? firestoreRemoteIndexRef.current.timeEntries
+                  : firestoreRemoteIndexRef.current.weeklyReports;
+
+        const mappedUpserts = upserts.map(({ id, data }) =>
+          mapRemoteDocByCollection(colName, id, verifiedFirebaseUid, data)
+        );
+
+        // Update remoteIndex hashes for incoming server state
+        for (const item of mappedUpserts) {
+          const entityHash = computeEntityRemoteHash(
+            colName,
+            verifiedFirebaseUid,
+            item,
+            storeRef.current
+          );
+          if (entityHash) {
+            remoteMap.set(item.id, entityHash);
+          }
+        }
+
+        // Only treat removals as genuine remote deletions if the doc was known to exist remotely
+        const confirmedRemovals: string[] = [];
+        for (const removedId of removedIds) {
+          if (remoteMap.has(removedId)) {
+            remoteMap.delete(removedId);
+            confirmedRemovals.push(removedId);
+          }
+        }
+
+        if (mappedUpserts.length === 0 && confirmedRemovals.length === 0) return;
+
+        let didMutateStore = false;
+        applyingRemoteFirestoreRef.current = true;
+        setStore((prev) => {
+          type AnyEntity = { id: string; createdAt?: string; updatedAt?: string };
+          const storeKey =
+            colName === 'weeklyReports' ? 'weeklySnapshots' : colName;
+          const prevList = prev[storeKey] as unknown as AnyEntity[];
+          const byId = new Map<string, AnyEntity>(prevList.map((item) => [item.id, item]));
+          let nextDeletedIds = prev.deletedIds || {};
+          let changed = false;
+
+          for (const remoteItem of mappedUpserts as unknown as AnyEntity[]) {
+            const remoteTs = remoteItem.updatedAt || remoteItem.createdAt || '';
+            const deletedAt = nextDeletedIds[remoteItem.id] || '';
+            if (deletedAt && (!remoteTs || deletedAt >= remoteTs)) {
+              // Local deletion is newer than incoming remote doc
+              continue;
+            }
+            const localItem = byId.get(remoteItem.id);
+            if (!localItem) {
+              byId.set(remoteItem.id, remoteItem);
+              changed = true;
+            } else {
+              const localTs = localItem.updatedAt || localItem.createdAt || '';
+              if (remoteTs > localTs && JSON.stringify(localItem) !== JSON.stringify(remoteItem)) {
+                byId.set(remoteItem.id, remoteItem);
+                changed = true;
+              }
+            }
+          }
+
+          const nowIso = new Date().toISOString();
+          for (const removedId of confirmedRemovals) {
+            if (byId.has(removedId)) {
+              byId.delete(removedId);
+              nextDeletedIds = recordDeletedId(nextDeletedIds, removedId, nowIso);
+              changed = true;
+            }
+          }
+
+          if (!changed) return prev;
+          didMutateStore = true;
+
+          const mergedArray = Array.from(byId.values());
+          const nextStore: WorkspaceStoreData = {
+            ...prev,
+            deletedIds: nextDeletedIds,
+            ...(colName === 'clients'
+              ? { clients: sortClients(mergedArray as Client[]) }
+              : colName === 'projects'
+                ? { projects: sortProjects(mergedArray as Project[]) }
+                : colName === 'tasks'
+                  ? { tasks: mergedArray as Task[] }
+                  : colName === 'timeEntries'
+                    ? { timeEntries: mergedArray as TimeEntry[] }
+                    : { weeklySnapshots: mergedArray as WeeklyReportSnapshot[] }),
+          };
+
+          if (!firestorePendingSyncRef.current) {
+            lastPushedCloudFingerprintRef.current = computeCloudSyncFingerprint(
+              verifiedFirebaseUid,
+              nextStore
+            );
+          }
+          return nextStore;
+        });
+
+        if (didMutateStore) {
+          setFirestoreLastSyncedAt(new Date().toISOString());
+          if (isBrowserOnlineRef.current) {
+            setFirestoreSyncStatus('synced');
+          }
+        }
+        window.setTimeout(() => {
+          applyingRemoteFirestoreRef.current = false;
+        }, 60);
+      },
+
+      onError: (err) => {
+        if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          setFirestoreSyncStatus('offline');
+          return;
+        }
         setFirestoreSyncError(formatFirestoreErrorMessage(err));
         setFirestoreSyncStatus('error');
-      }
-    );
+      },
+    });
 
     return unsubscribe;
-  }, [verifiedFirebaseUid, syncFirestoreNow, formatFirestoreErrorMessage]);
+  }, [
+    verifiedFirebaseUid,
+    firestoreAutoSyncEnabled,
+    firestoreHydratedUid,
+    formatFirestoreErrorMessage,
+  ]);
 
-  // Debounced incremental diff push to Firestore (>= 1.5s, skips no-op writes)
+  // Event-driven debounced incremental push to Firestore (1.8s debounce, ONLY on meaningful cloud changes)
   useEffect(() => {
-    if (!verifiedFirebaseUid) return;
+    if (!verifiedFirebaseUid || !cloudSyncFingerprint) return;
     if (firestoreHydratedUidRef.current !== verifiedFirebaseUid) return;
-    if (applyingRemoteTimerRef.current) return;
+    if (applyingRemoteFirestoreRef.current) return;
+    if (cloudSyncFingerprint === lastPushedCloudFingerprintRef.current) return;
 
-    const timeout = window.setTimeout(() => {
-      if (firestoreSyncInFlightRef.current) return;
+    // If Auto Cloud Sync is OFF or browser is offline, queue locally for later/reconnect flush
+    if (!firestoreAutoSyncEnabled || !isBrowserOnline) {
+      setFirestorePendingSync(true);
+      if (!isBrowserOnline) {
+        setFirestoreSyncStatus('offline');
+      }
+      return;
+    }
+
+    const schedulePush = () => {
+      if (firestoreSyncInFlightRef.current) {
+        pendingCloudPushRetryRef.current = true;
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setFirestorePendingSync(true);
+        setFirestoreSyncStatus('offline');
+        return;
+      }
+
+      const targetFingerprint = computeCloudSyncFingerprint(
+        verifiedFirebaseUid,
+        storeRef.current
+      );
+      if (targetFingerprint === lastPushedCloudFingerprintRef.current) {
+        setFirestorePendingSync(false);
+        return;
+      }
+
       firestoreSyncInFlightRef.current = true;
       setFirestoreSyncStatus('syncing');
       void pushWorkspaceDiffToFirestore(
@@ -4504,6 +4838,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         firestoreRemoteIndexRef.current
       )
         .then(({ writtenCount, deletedCount }) => {
+          lastPushedCloudFingerprintRef.current = targetFingerprint;
+          setFirestorePendingSync(false);
           if (writtenCount > 0 || deletedCount > 0) {
             setFirestoreLastSyncedAt(new Date().toISOString());
           }
@@ -4511,16 +4847,45 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setFirestoreSyncStatus('synced');
         })
         .catch((err) => {
-          setFirestoreSyncError(formatFirestoreErrorMessage(err));
-          setFirestoreSyncStatus('error');
+          if (
+            isFirestoreOfflineError(err) ||
+            (typeof navigator !== 'undefined' && !navigator.onLine)
+          ) {
+            setFirestorePendingSync(true);
+            setFirestoreSyncStatus('offline');
+            setFirestoreSyncError(null);
+          } else {
+            setFirestoreSyncError(formatFirestoreErrorMessage(err));
+            setFirestoreSyncStatus('error');
+          }
         })
         .finally(() => {
           firestoreSyncInFlightRef.current = false;
+          if (pendingCloudPushRetryRef.current) {
+            pendingCloudPushRetryRef.current = false;
+            window.setTimeout(() => {
+              if (
+                auth.currentUser?.uid === verifiedFirebaseUid &&
+                firestoreAutoSyncEnabled &&
+                (typeof navigator === 'undefined' || navigator.onLine)
+              ) {
+                schedulePush();
+              }
+            }, 1500);
+          }
         });
-    }, 1500);
+    };
 
+    const timeout = window.setTimeout(schedulePush, 1800);
     return () => window.clearTimeout(timeout);
-  }, [verifiedFirebaseUid, store, formatFirestoreErrorMessage]);
+  }, [
+    verifiedFirebaseUid,
+    cloudSyncFingerprint,
+    firestoreAutoSyncEnabled,
+    isBrowserOnline,
+    formatFirestoreErrorMessage,
+    setFirestorePendingSync,
+  ]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -4607,6 +4972,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       firestoreSyncStatus,
       firestoreLastSyncedAt,
       firestoreSyncError,
+      firestoreAutoSyncEnabled,
+      firestorePendingSync,
+      setFirestoreAutoSyncEnabled,
       signInFirestore,
       signOutFirestore,
       syncFirestoreNow,
@@ -4688,6 +5056,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       firestoreSyncStatus,
       firestoreLastSyncedAt,
       firestoreSyncError,
+      firestoreAutoSyncEnabled,
+      firestorePendingSync,
+      setFirestoreAutoSyncEnabled,
       signInFirestore,
       signOutFirestore,
       syncFirestoreNow,
