@@ -16,6 +16,7 @@ export const UI_DENSITY_STORAGE_KEY = 'cadence_ui_density_v1';
 export const DRAFTING_GRID_INTENSITY_STORAGE_KEY = 'cadence_drafting_grid_intensity_v1';
 export const DESKTOP_NOTIFICATIONS_STORAGE_KEY = 'cadence_desktop_notifications_v1';
 export const AGENT_AUTO_SCAN_INTERVAL_STORAGE_KEY = 'cadence_agent_auto_scan_interval_min_v1';
+export const AGENT_AUTO_SCAN_JITTER_STORAGE_KEY = 'cadence_agent_auto_scan_jitter_sec_v1';
 export const COMPACTION_30D_ENABLED_STORAGE_KEY = 'cadence_compaction_30d_enabled_v1';
 export const COMPACTION_LAST_RUN_STORAGE_KEY = 'cadence_compaction_last_run_v1';
 export const DEVICE_PREFS_UPDATED_EVENT = 'cadence:device-prefs-updated';
@@ -23,6 +24,7 @@ export const DEVICE_PREFS_UPDATED_EVENT = 'cadence:device-prefs-updated';
 export const DEFAULT_UI_DENSITY: UiDensity = 'comfortable';
 export const DEFAULT_DRAFTING_GRID_INTENSITY = 50; // 0..100 (50 => 0.03 dark / 0.032 light)
 export const DEFAULT_AGENT_AUTO_SCAN_INTERVAL_MIN = 7; // 5..10 min
+export const DEFAULT_AGENT_AUTO_SCAN_JITTER_SEC = 30; // 0..180 sec (+/- 0s to +/- 3m)
 export const DEFAULT_DESKTOP_NOTIFICATION_PREFS: DesktopNotificationPrefs = {
   autoTrackSwitch: true,
   inboxAgentSummary: true,
@@ -37,6 +39,11 @@ export function clampGridIntensity(value: number): number {
 export function clampAgentScanIntervalMinutes(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_AGENT_AUTO_SCAN_INTERVAL_MIN;
   return Math.max(5, Math.min(10, Math.round(value)));
+}
+
+export function clampAgentScanJitterSeconds(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_AGENT_AUTO_SCAN_JITTER_SEC;
+  return Math.max(0, Math.min(180, Math.round(value)));
 }
 
 export function getStoredUiDensity(): UiDensity {
@@ -143,6 +150,28 @@ export function saveStoredAgentAutoScanIntervalMinutes(minutes: number): void {
   const safe = clampAgentScanIntervalMinutes(minutes);
   try {
     window.localStorage.setItem(AGENT_AUTO_SCAN_INTERVAL_STORAGE_KEY, String(safe));
+    window.dispatchEvent(new Event(DEVICE_PREFS_UPDATED_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getStoredAgentAutoScanJitterSeconds(): number {
+  try {
+    const raw = window.localStorage.getItem(AGENT_AUTO_SCAN_JITTER_STORAGE_KEY);
+    if (raw !== null) {
+      return clampAgentScanJitterSeconds(Number(raw));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_AGENT_AUTO_SCAN_JITTER_SEC;
+}
+
+export function saveStoredAgentAutoScanJitterSeconds(seconds: number): void {
+  const safe = clampAgentScanJitterSeconds(seconds);
+  try {
+    window.localStorage.setItem(AGENT_AUTO_SCAN_JITTER_STORAGE_KEY, String(safe));
     window.dispatchEvent(new Event(DEVICE_PREFS_UPDATED_EVENT));
   } catch {
     // Ignore storage errors

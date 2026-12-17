@@ -20,9 +20,12 @@ import {
 } from '../lib/agentInboxService';
 import {
   clampAgentScanIntervalMinutes,
+  clampAgentScanJitterSeconds,
   DEVICE_PREFS_UPDATED_EVENT,
   getStoredAgentAutoScanIntervalMinutes,
+  getStoredAgentAutoScanJitterSeconds,
   saveStoredAgentAutoScanIntervalMinutes,
+  saveStoredAgentAutoScanJitterSeconds,
 } from '../lib/devicePrefsService';
 import type {
   CadenceGmailImapConfig,
@@ -49,6 +52,7 @@ interface AgentInboxContextValue {
   readyReplyRequest: AgentReadyReplyRequest | null;
   autoScanEnabled: boolean;
   autoScanIntervalMinutes: number;
+  autoScanJitterSeconds: number;
   isBackgroundChecking: boolean;
   lastBackgroundCheckAt: string | null;
   unreadAlerts: InboxNewMessageAlert[];
@@ -57,6 +61,7 @@ interface AgentInboxContextValue {
   activePopupAlert: InboxNewMessageAlert | null;
   setAutoScanEnabled: (enabled: boolean) => void;
   setAutoScanIntervalMinutes: (minutes: number) => void;
+  setAutoScanJitterSeconds: (seconds: number) => void;
   runBackgroundInboxCheck: () => Promise<{ newCount: number; loggedInCount: number; error?: string }>;
   openInboxHub: (platform?: AgentPlatform) => void;
   openAlertInInboxHub: (alert: InboxNewMessageAlert) => void;
@@ -73,13 +78,12 @@ interface AgentInboxContextValue {
 
 const AgentInboxContext = createContext<AgentInboxContextValue | null>(null);
 
-// Random jitter around user-configured 5–10 minute interval (+/- 30s)
-const AUTO_SCAN_JITTER_MS = 30 * 1000;
 const POPUP_AUTO_DISMISS_MS = 14000;
 
-function computeNextAutoScanDelayMs(intervalMinutes: number): number {
+function computeNextAutoScanDelayMs(intervalMinutes: number, jitterSeconds: number): number {
   const baseMs = clampAgentScanIntervalMinutes(intervalMinutes) * 60 * 1000;
-  const offset = Math.round((Math.random() * 2 - 1) * AUTO_SCAN_JITTER_MS);
+  const jitterMs = clampAgentScanJitterSeconds(jitterSeconds) * 1000;
+  const offset = jitterMs > 0 ? Math.round((Math.random() * 2 - 1) * jitterMs) : 0;
   return Math.max(60_000, baseMs + offset);
 }
 
@@ -101,6 +105,9 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
   );
   const [autoScanIntervalMinutes, setAutoScanIntervalMinutesState] = useState<number>(() =>
     getStoredAgentAutoScanIntervalMinutes()
+  );
+  const [autoScanJitterSeconds, setAutoScanJitterSecondsState] = useState<number>(() =>
+    getStoredAgentAutoScanJitterSeconds()
   );
   const [isBackgroundChecking, setIsBackgroundChecking] = useState(false);
   const [lastBackgroundCheckAt, setLastBackgroundCheckAt] = useState<string | null>(null);
@@ -134,11 +141,12 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     unreadAlertsRef.current = unreadAlerts;
   }, [unreadAlerts]);
 
-  // Keep autoScanEnabled & scan interval synced across events/storage
+  // Keep autoScanEnabled, scan interval & jitter synced across events/storage
   useEffect(() => {
     const sync = () => {
       setAutoScanEnabledState(getStoredAgentAutoScanEnabled());
       setAutoScanIntervalMinutesState(getStoredAgentAutoScanIntervalMinutes());
+      setAutoScanJitterSecondsState(getStoredAgentAutoScanJitterSeconds());
     };
     window.addEventListener(AGENT_INBOX_UPDATED_EVENT, sync);
     window.addEventListener(DEVICE_PREFS_UPDATED_EVENT, sync);
@@ -205,6 +213,12 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     saveStoredAgentAutoScanIntervalMinutes(safe);
   }, []);
 
+  const setAutoScanJitterSeconds = useCallback((seconds: number) => {
+    const safe = clampAgentScanJitterSeconds(seconds);
+    setAutoScanJitterSecondsState(safe);
+    saveStoredAgentAutoScanJitterSeconds(safe);
+  }, []);
+
   const runBackgroundInboxCheck = useCallback(async () => {
     if (isCheckingRef.current) {
       return { newCount: 0, loggedInCount: 0 };
@@ -261,7 +275,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
-  // Background check every 5–10 minutes (user-configurable) with +/- 30s jitter when enabled
+  // Background check every 5–10 minutes (user-configurable) with user-configurable random jitter when enabled
   useEffect(() => {
     if (!autoScanEnabled || !isDesktopHubAvailable) return;
     let cancelled = false;
@@ -269,7 +283,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
 
     const scheduleNext = () => {
       if (cancelled) return;
-      const delay = computeNextAutoScanDelayMs(autoScanIntervalMinutes);
+      const delay = computeNextAutoScanDelayMs(autoScanIntervalMinutes, autoScanJitterSeconds);
       timeoutId = window.setTimeout(() => {
         if (cancelled) return;
         void runBackgroundInboxCheck().finally(() => {
@@ -286,7 +300,13 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
         window.clearTimeout(timeoutId);
       }
     };
-  }, [autoScanEnabled, autoScanIntervalMinutes, isDesktopHubAvailable, runBackgroundInboxCheck]);
+  }, [
+    autoScanEnabled,
+    autoScanIntervalMinutes,
+    autoScanJitterSeconds,
+    isDesktopHubAvailable,
+    runBackgroundInboxCheck,
+  ]);
 
   const closeInboxHub = useCallback(() => {
     setHubOpen(false);
@@ -406,6 +426,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       readyReplyRequest,
       autoScanEnabled,
       autoScanIntervalMinutes,
+      autoScanJitterSeconds,
       isBackgroundChecking,
       lastBackgroundCheckAt,
       unreadAlerts,
@@ -414,6 +435,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       activePopupAlert,
       setAutoScanEnabled,
       setAutoScanIntervalMinutes,
+      setAutoScanJitterSeconds,
       runBackgroundInboxCheck,
       openInboxHub,
       openAlertInInboxHub,
@@ -436,6 +458,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       readyReplyRequest,
       autoScanEnabled,
       autoScanIntervalMinutes,
+      autoScanJitterSeconds,
       isBackgroundChecking,
       lastBackgroundCheckAt,
       unreadAlerts,
@@ -444,6 +467,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       activePopupAlert,
       setAutoScanEnabled,
       setAutoScanIntervalMinutes,
+      setAutoScanJitterSeconds,
       runBackgroundInboxCheck,
       openInboxHub,
       openAlertInInboxHub,

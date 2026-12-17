@@ -52,6 +52,7 @@ import {
 import {
   applyDeviceVisualPrefsToDom,
   clampAgentScanIntervalMinutes,
+  clampAgentScanJitterSeconds,
   clampGridIntensity,
   getStoredCompaction30dEnabled,
   getStoredDesktopNotificationPrefs,
@@ -227,6 +228,23 @@ const WEEKDAY_OPTIONS: Array<{ day: number; label: string }> = [
 ];
 
 const SCAN_INTERVAL_OPTIONS = [5, 6, 7, 8, 9, 10];
+const SCAN_JITTER_OPTIONS: ReadonlyArray<{ seconds: number; label: string }> = [
+  { seconds: 0, label: 'Off (±0s · Fixed)' },
+  { seconds: 15, label: '±15 seconds' },
+  { seconds: 30, label: '±30 seconds (Recommended)' },
+  { seconds: 45, label: '±45 seconds' },
+  { seconds: 60, label: '±60 seconds (1 min)' },
+  { seconds: 90, label: '±90 seconds (1.5 mins)' },
+  { seconds: 120, label: '±120 seconds (2 mins)' },
+  { seconds: 180, label: '±180 seconds (3 mins)' },
+];
+
+function formatSecondsAsMinSec(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return secs === 0 ? `${mins}m` : `${mins}m ${String(secs).padStart(2, '0')}s`;
+}
 
 interface SettingsDraft {
   // 01 Workspace
@@ -267,6 +285,7 @@ interface SettingsDraft {
   aiInsightsLanguage: AiInsightsLanguage;
   autoScanEnabled: boolean;
   autoScanIntervalMinutes: number;
+  autoScanJitterSeconds: number;
   // 07 Advanced
   compaction30dEnabled: boolean;
 }
@@ -388,11 +407,13 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
     isDesktopHubAvailable,
     autoScanEnabled,
     autoScanIntervalMinutes,
+    autoScanJitterSeconds,
     isBackgroundChecking,
     lastBackgroundCheckAt,
     gmailImapConfig,
     setAutoScanEnabled,
     setAutoScanIntervalMinutes,
+    setAutoScanJitterSeconds,
     runBackgroundInboxCheck,
     refreshGmailImapConfig,
     refreshHubStatus,
@@ -477,9 +498,10 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       aiInsightsLanguage: settings.aiInsightsLanguage || 'bilingual_bn_en',
       autoScanEnabled,
       autoScanIntervalMinutes,
+      autoScanJitterSeconds,
       compaction30dEnabled: getStoredCompaction30dEnabled(),
     };
-  }, [settings, theme, autoScanEnabled, autoScanIntervalMinutes]);
+  }, [settings, theme, autoScanEnabled, autoScanIntervalMinutes, autoScanJitterSeconds]);
 
   const [baseline, setBaseline] = useState<SettingsDraft>(() => buildBaselineDraft());
   const [draft, setDraft] = useState<SettingsDraft>(() => buildBaselineDraft());
@@ -552,7 +574,8 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       draft.emailSignature !== baseline.emailSignature ||
       draft.aiInsightsLanguage !== baseline.aiInsightsLanguage ||
       draft.autoScanEnabled !== baseline.autoScanEnabled ||
-      draft.autoScanIntervalMinutes !== baseline.autoScanIntervalMinutes
+      draft.autoScanIntervalMinutes !== baseline.autoScanIntervalMinutes ||
+      draft.autoScanJitterSeconds !== baseline.autoScanJitterSeconds
     ) {
       dirty.push('ai_integrations');
     }
@@ -857,6 +880,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       const cleanedTranscribe =
         cleanGeminiModelName(draft.geminiTranscribeModel) || DEFAULT_GEMINI_TRANSCRIBE_MODEL;
       const safeScanInterval = clampAgentScanIntervalMinutes(draft.autoScanIntervalMinutes);
+      const safeScanJitter = clampAgentScanJitterSeconds(draft.autoScanJitterSeconds);
       const safeGrid = clampGridIntensity(draft.draftingGridIntensity);
 
       // Persist Workspace & Syncable settings
@@ -879,6 +903,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       window.dispatchEvent(new Event('cadence:email-settings-updated'));
       setAutoScanEnabled(draft.autoScanEnabled);
       setAutoScanIntervalMinutes(safeScanInterval);
+      setAutoScanJitterSeconds(safeScanJitter);
 
       const normalizedSaved: SettingsDraft = {
         ...draft,
@@ -897,6 +922,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
         geminiModel: cleanedModel,
         geminiTranscribeModel: cleanedTranscribe,
         autoScanIntervalMinutes: safeScanInterval,
+        autoScanJitterSeconds: safeScanJitter,
       };
       setBaseline(normalizedSaved);
       setDraft(normalizedSaved);
@@ -3340,37 +3366,75 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end pt-2 border-t border-slate-200/80 dark:border-cadence-border">
-                    <div>
-                      <label
-                        htmlFor="settings-inbox-interval"
-                        className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
-                      >
-                        Background Check Interval (5–10 mins)
-                      </label>
-                      <select
-                        id="settings-inbox-interval"
-                        disabled={!draft.autoScanEnabled}
-                        value={draft.autoScanIntervalMinutes}
-                        onChange={(e) =>
-                          updateDraft('autoScanIntervalMinutes', Number(e.target.value))
-                        }
-                        className={`${MONO_INPUT_CLASS} disabled:opacity-50`}
-                      >
-                        {SCAN_INTERVAL_OPTIONS.map((mins) => (
-                          <option key={mins} value={mins}>
-                            Every {mins} minutes{mins === 7 ? ' (Recommended)' : ''}
-                          </option>
-                        ))}
-                      </select>
+                  <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-cadence-border">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                      <div>
+                        <label
+                          htmlFor="settings-inbox-interval"
+                          className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                        >
+                          Background Check Interval (5–10 mins)
+                        </label>
+                        <select
+                          id="settings-inbox-interval"
+                          disabled={!draft.autoScanEnabled}
+                          value={draft.autoScanIntervalMinutes}
+                          onChange={(e) =>
+                            updateDraft('autoScanIntervalMinutes', Number(e.target.value))
+                          }
+                          className={`${MONO_INPUT_CLASS} disabled:opacity-50`}
+                        >
+                          {SCAN_INTERVAL_OPTIONS.map((mins) => (
+                            <option key={mins} value={mins}>
+                              Every {mins} minutes{mins === 7 ? ' (Recommended)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="settings-inbox-jitter"
+                          className="block text-[12px] font-medium text-slate-700 dark:text-cadence-muted mb-1.5"
+                        >
+                          Random Jitter Window
+                        </label>
+                        <select
+                          id="settings-inbox-jitter"
+                          disabled={!draft.autoScanEnabled}
+                          value={draft.autoScanJitterSeconds}
+                          onChange={(e) =>
+                            updateDraft('autoScanJitterSeconds', Number(e.target.value))
+                          }
+                          className={`${MONO_INPUT_CLASS} disabled:opacity-50`}
+                        >
+                          {SCAN_JITTER_OPTIONS.map((opt) => (
+                            <option key={opt.seconds} value={opt.seconds}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
-                      {lastBackgroundCheckAt && (
-                        <span className="text-[11.5px] font-mono text-slate-500 dark:text-cadence-muted">
-                          Last check: {formatModifiedTime(lastBackgroundCheckAt)}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+                        <span>
+                          {draft.autoScanJitterSeconds > 0
+                            ? `Effective window: ${formatSecondsAsMinSec(
+                                Math.max(
+                                  60,
+                                  draft.autoScanIntervalMinutes * 60 - draft.autoScanJitterSeconds
+                                )
+                              )} – ${formatSecondsAsMinSec(
+                                draft.autoScanIntervalMinutes * 60 + draft.autoScanJitterSeconds
+                              )}`
+                            : `Effective window: Fixed every ${draft.autoScanIntervalMinutes}m`}
                         </span>
-                      )}
+                        {lastBackgroundCheckAt && (
+                          <span>· Last check: {formatModifiedTime(lastBackgroundCheckAt)}</span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         disabled={!isDesktopHubAvailable || isBackgroundChecking}
@@ -3390,7 +3454,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                             }
                           });
                         }}
-                        className="h-[38px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-slate-100 dark:bg-cadence-panel hover:bg-slate-200/80 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                        className="h-[36px] inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-700 dark:text-cadence-text bg-slate-100 dark:bg-cadence-panel hover:bg-slate-200/80 dark:hover:bg-cadence-bg border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
                       >
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${isBackgroundChecking ? 'animate-spin' : ''}`}
