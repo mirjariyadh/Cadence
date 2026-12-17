@@ -187,6 +187,23 @@ export interface TranscribeChunkParams {
   projectName?: string;
 }
 
+const FALLBACK_AUDIO_MODEL = 'gemini-4-hydrogen';
+
+function buildCandidateModels(primaryModels: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of primaryModels) {
+    const model = (raw || '').trim();
+    if (!model) continue;
+    // Never fall back to deprecated legacy models
+    if (/gemini-(1\.|2\.0|pro\b)/i.test(model)) continue;
+    if (seen.has(model)) continue;
+    seen.add(model);
+    result.push(model);
+  }
+  return result;
+}
+
 export async function transcribeAudioChunk(params: TranscribeChunkParams): Promise<string> {
   const apiKey = getStoredGeminiApiKey();
   if (!apiKey) {
@@ -224,28 +241,58 @@ export async function transcribeAudioChunk(params: TranscribeChunkParams): Promi
     );
   }
 
-  const activeTranscribeModel = getStoredGeminiTranscribeModel();
+  const promptText = promptLines.join('\n');
+  const candidateModels = buildCandidateModels([
+    getStoredGeminiTranscribeModel(),
+    getStoredGeminiModel(),
+    FALLBACK_AUDIO_MODEL,
+  ]);
 
-  const body: Record<string, unknown> = {
-    model: activeTranscribeModel,
-    store: false,
-    input: [
-      {
-        type: 'audio',
-        data: base64Audio,
-        mime_type: mimeType,
-      },
-      {
-        type: 'text',
-        text: promptLines.join('\n'),
-      },
-    ],
-  };
+  let rawText = '';
+  let lastApiError: GeminiEmailError | null = null;
 
-  // Drop reference immediately after constructing request object
-  base64Audio = null;
+  try {
+    for (let i = 0; i < candidateModels.length; i++) {
+      const model = candidateModels[i];
+      const body: Record<string, unknown> = {
+        model,
+        store: false,
+        input: [
+          {
+            type: 'audio',
+            data: base64Audio,
+            mime_type: mimeType,
+          },
+          {
+            type: 'text',
+            text: promptText,
+          },
+        ],
+      };
 
-  const rawText = await callInteractionsApi(body, apiKey);
+      try {
+        rawText = await callInteractionsApi(body, apiKey);
+        lastApiError = null;
+        break;
+      } catch (err) {
+        if (err instanceof GeminiEmailError && err.code === 'API_ERROR') {
+          lastApiError = err;
+          if (i < candidateModels.length - 1) {
+            continue;
+          }
+        }
+        throw err;
+      }
+    }
+  } finally {
+    // Strictly release temporary in-memory audio payload
+    base64Audio = null;
+  }
+
+  if (lastApiError) {
+    throw lastApiError;
+  }
+
   const cleaned = rawText
     .replace(/^```[a-z]*\s*/i, '')
     .replace(/```$/i, '')
@@ -342,15 +389,37 @@ export async function generateMeetingMinutes(
     .filter(Boolean)
     .join('\n\n');
 
-  const rawText = await callInteractionsApi(
-    {
-      model: activeModel,
-      system_instruction: systemInstruction,
-      input: userPrompt,
-      store: false,
-    },
-    apiKey
-  );
+  const candidateModels = buildCandidateModels([activeModel, FALLBACK_AUDIO_MODEL]);
+  let rawText = '';
+  let lastApiError: GeminiEmailError | null = null;
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    try {
+      rawText = await callInteractionsApi(
+        {
+          model: candidateModels[i],
+          system_instruction: systemInstruction,
+          input: userPrompt,
+          store: false,
+        },
+        apiKey
+      );
+      lastApiError = null;
+      break;
+    } catch (err) {
+      if (err instanceof GeminiEmailError && err.code === 'API_ERROR') {
+        lastApiError = err;
+        if (i < candidateModels.length - 1) {
+          continue;
+        }
+      }
+      throw err;
+    }
+  }
+
+  if (lastApiError) {
+    throw lastApiError;
+  }
 
   if (!rawText) {
     throw new GeminiEmailError(

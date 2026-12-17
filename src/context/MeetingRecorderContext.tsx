@@ -23,12 +23,34 @@ import {
   startLiveAudioCapture,
   type AudioCaptureSourceMode,
   type LiveAudioCaptureSession,
+  type LiveAudioDiagnostics,
 } from '../lib/liveAudioEngine';
 import { detectActiveMeetingCall, type DetectedMeetingCall } from '../lib/meetingDetector';
 import type { Project, SavedMeetingMinutesRecord } from '../types/models';
 import { useWorkspace } from './WorkspaceContext';
 
-export const MEETING_SLICE_SECONDS = 20;
+export const MEETING_SLICE_SECONDS = 12;
+
+function buildEmptyTranscriptMessage(diag: LiveAudioDiagnostics | null): string {
+  if (diag) {
+    if (diag.audioCtxState === 'suspended') {
+      return 'Audio capture was paused by the system before dialogue could be recorded. Click Start Listening again while the meeting audio is playing.';
+    }
+    if (diag.totalCallbacks === 0 || diag.maxPeakSeen < 0.001) {
+      if (diag.sourceMode === 'system_only') {
+        return 'No audio signal was detected on PC system audio (and microphone access is off). Make sure meeting audio is playing through your default speakers, or enable microphone access in Windows Privacy Settings → Microphone.';
+      }
+      if (diag.sourceMode === 'mic_only') {
+        return 'No audio signal was detected from your microphone. Check that your mic is unmuted and selected as the default input device.';
+      }
+      return 'No audio signal was detected from your speakers or microphone. Make sure meeting audio is playing or your microphone is unmuted.';
+    }
+    if (diag.slicesDispatched > 0) {
+      return 'Audio was captured, but no clear spoken dialogue was recognized yet. Speak or play meeting audio clearly for a few seconds and try again.';
+    }
+  }
+  return 'No spoken dialogue was captured yet. Speak or play meeting audio for a few seconds before generating minutes.';
+}
 
 export interface MeetingErrorBanner {
   message: string;
@@ -149,8 +171,10 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
   const missingKeyNotifiedSignatureRef = useRef<string | null>(null);
   const pendingConfirmRef = useRef<{ signature: string; count: number } | null>(null);
   const missedCallScansRef = useRef<number>(0);
+  const lastChunkErrorRef = useRef<MeetingErrorBanner | null>(null);
+  const lastDiagnosticsRef = useRef<LiveAudioDiagnostics | null>(null);
 
-  // Serialized transcription queue so 20s slices append strictly in chronological order
+  // Serialized transcription queue so audio slices append strictly in chronological order
   const transcribeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Clear manual dropdown selection if project is deleted
@@ -250,6 +274,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
         });
 
         if (text) {
+          lastChunkErrorRef.current = null;
+          setErrorBanner((prev) => (prev && !prev.needsApiKey ? null : prev));
           setTranscript((prev) => {
             const trimmedPrev = prev.trimEnd();
             const next = trimmedPrev ? `${trimmedPrev}\n${text}` : text;
@@ -258,17 +284,17 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
           });
         }
       } catch (err) {
-        if (err instanceof GeminiEmailError) {
-          setErrorBanner({
-            message: err.message,
-            needsApiKey: err.code === 'MISSING_API_KEY' || err.code === 'INVALID_KEY',
-          });
-        } else {
-          setErrorBanner({
-            message:
-              'A 20-second audio slice could not be transcribed. Live listening will continue.',
-          });
-        }
+        const banner: MeetingErrorBanner =
+          err instanceof GeminiEmailError
+            ? {
+                message: err.message,
+                needsApiKey: err.code === 'MISSING_API_KEY' || err.code === 'INVALID_KEY',
+              }
+            : {
+                message: `A ${MEETING_SLICE_SECONDS}-second audio slice could not be transcribed. Live listening will continue.`,
+              };
+        lastChunkErrorRef.current = banner;
+        setErrorBanner(banner);
       } finally {
         setInFlightChunks((n) => Math.max(0, n - 1));
       }
@@ -278,22 +304,38 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const generateMinutesFromTranscript = useCallback(async (silentIfEmpty = false) => {
-    const finalTranscript = transcriptRef.current.trim();
-    if (!finalTranscript) {
-      if (!silentIfEmpty) {
-        setErrorBanner({
-          message:
-            'No spoken dialogue was captured yet. Speak or play meeting audio for a few seconds before generating minutes.',
-        });
-      }
-      return;
-    }
+    if (generatingRef.current) return;
 
     setGeneratingMinutes(true);
     generatingRef.current = true;
-    setErrorBanner(null);
 
     try {
+      // Flush any live buffered audio and wait for in-flight transcription slices first
+      if (captureSessionRef.current) {
+        lastDiagnosticsRef.current = captureSessionRef.current.getDiagnostics();
+        captureSessionRef.current.flushNow();
+      }
+      await transcribeQueueRef.current;
+      if (captureSessionRef.current) {
+        lastDiagnosticsRef.current = captureSessionRef.current.getDiagnostics();
+      }
+
+      const finalTranscript = transcriptRef.current.trim();
+      if (!finalTranscript) {
+        if (!silentIfEmpty) {
+          if (lastChunkErrorRef.current) {
+            setErrorBanner(lastChunkErrorRef.current);
+          } else {
+            setErrorBanner({
+              message: buildEmptyTranscriptMessage(lastDiagnosticsRef.current),
+            });
+          }
+        }
+        return;
+      }
+
+      setErrorBanner(null);
+
       const proj = activeProjectRef.current;
       const clientName = activeClientNameRef.current;
 
@@ -341,6 +383,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       const autoDetected = options?.autoDetected ?? null;
 
       setErrorBanner(null);
+      lastChunkErrorRef.current = null;
+      lastDiagnosticsRef.current = null;
       if (!autoDetected) {
         setInfoNotice(null);
       }
@@ -380,6 +424,9 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
           },
           onAudioLevel: (lvl) => setAudioLevel(lvl),
           onSourceEnded: (reason) => {
+            if (captureSessionRef.current) {
+              lastDiagnosticsRef.current = captureSessionRef.current.getDiagnostics();
+            }
             setInfoNotice(reason);
             setIsListening(false);
             isListeningRef.current = false;
@@ -441,12 +488,12 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
         dismissedCallSignatureRef.current = detectedMeetingRef.current.signature;
       }
 
-      setErrorBanner(null);
       setStoppingAndSummarizing(true);
       stoppingRef.current = true;
 
       try {
         if (captureSessionRef.current) {
+          lastDiagnosticsRef.current = captureSessionRef.current.getDiagnostics();
           captureSessionRef.current.stopAndFlush();
           captureSessionRef.current = null;
         }
@@ -456,16 +503,20 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
         setAutoStartedMeeting(null);
         autoStartedMeetingRef.current = null;
 
-        // Wait for the final 20s / partial in-memory slice to finish transcribing
+        // Wait for the final partial in-memory slice to finish transcribing
         await transcribeQueueRef.current;
 
         const hasTranscript = transcriptRef.current.trim().length > 0;
         if (autoEnded && !hasTranscript) {
-          setInfoNotice(
-            endedMeeting
-              ? `${endedMeeting.platformLabel} call ended — no spoken dialogue was detected.`
-              : 'Call ended — no spoken dialogue was detected.'
-          );
+          if (lastChunkErrorRef.current) {
+            setErrorBanner(lastChunkErrorRef.current);
+          } else {
+            setInfoNotice(
+              endedMeeting
+                ? `${endedMeeting.platformLabel} call ended — no spoken dialogue was detected.`
+                : 'Call ended — no spoken dialogue was detected.'
+            );
+          }
           return;
         }
 
@@ -586,6 +637,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
     minutesRef.current = null;
     setActiveRecordId(null);
     setAddedActionIds({});
+    lastChunkErrorRef.current = null;
+    lastDiagnosticsRef.current = null;
     setErrorBanner(null);
     setInfoNotice(null);
   }, []);
@@ -606,6 +659,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       minutesRef.current = loaded;
       setActiveRecordId(record.id);
       setAddedActionIds({});
+      lastChunkErrorRef.current = null;
+      lastDiagnosticsRef.current = null;
       setErrorBanner(null);
       if (
         workspaceSelectedProjectId === 'all' &&

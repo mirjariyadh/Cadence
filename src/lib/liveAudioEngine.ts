@@ -1,12 +1,22 @@
 // Strictly in-memory Web Audio capture engine for Live Transcript.
 // Mixes PC system audio (loopback) + microphone input via AudioContext,
-// slices into temporary 20-second mono 16kHz WAV Blobs, and immediately clears
-// all PCM buffers from memory after handoff. Never writes audio to disk or storage.
+// slices into temporary mono 16kHz WAV Blobs with auto-gain normalization,
+// and immediately clears all PCM buffers from memory after handoff.
+// Never writes audio to disk or storage.
 
 export type AudioCaptureSourceMode = 'system_and_mic' | 'mic_only' | 'system_only';
 
+export interface LiveAudioDiagnostics {
+  sourceMode: AudioCaptureSourceMode;
+  audioCtxState: AudioContextState;
+  totalCallbacks: number;
+  slicesDispatched: number;
+  slicesSkippedSilent: number;
+  maxPeakSeen: number;
+}
+
 export interface LiveAudioCaptureOptions {
-  sliceDurationMs?: number; // Defaults to 20_000 ms (20 seconds)
+  sliceDurationMs?: number; // Defaults to 12_000 ms (12 seconds)
   includeSystemAudio?: boolean;
   includeMicrophone?: boolean;
   onAudioChunk: (blob: Blob, durationSec: number) => void;
@@ -17,18 +27,23 @@ export interface LiveAudioCaptureOptions {
 export interface LiveAudioCaptureSession {
   sourceMode: AudioCaptureSourceMode;
   warnings: string[];
+  flushNow: () => boolean;
+  getDiagnostics: () => LiveAudioDiagnostics;
   stopAndFlush: () => void;
 }
 
 const TARGET_SAMPLE_RATE = 16_000;
-const MIN_RMS_SPEECH_THRESHOLD = 0.0022;
-const MIN_FINAL_CHUNK_SECONDS = 1.2;
+const MIN_RMS_SPEECH_THRESHOLD = 0.00045;
+const MIN_PEAK_SPEECH_THRESHOLD = 0.0028;
+const MIN_FINAL_PEAK_THRESHOLD = 0.0012;
+const MIN_FINAL_CHUNK_SECONDS = 0.75;
 
-function downsampleFloat32(
+function downsampleAndNormalizeFloat32(
   chunks: Float32Array[],
   totalSamples: number,
   inputRate: number,
-  outputRate: number
+  outputRate: number,
+  slicePeak: number
 ): Int16Array {
   const merged = new Float32Array(totalSamples);
   let offset = 0;
@@ -37,10 +52,17 @@ function downsampleFloat32(
     offset += chunk.length;
   }
 
+  // Smoothly normalize quiet call/headset audio so Gemini hears quiet voices clearly
+  // without blowing up pure background hiss (cap gain at 10x).
+  let gain = 1.0;
+  if (slicePeak > 0.001 && slicePeak < 0.35) {
+    gain = Math.min(10.0, 0.72 / slicePeak);
+  }
+
   if (inputRate <= outputRate) {
     const out = new Int16Array(merged.length);
     for (let i = 0; i < merged.length; i++) {
-      const clamped = Math.max(-1, Math.min(1, merged[i]));
+      const clamped = Math.max(-1, Math.min(1, merged[i] * gain));
       out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
     }
     return out;
@@ -59,7 +81,7 @@ function downsampleFloat32(
       sum += merged[j];
       count++;
     }
-    const sample = count > 0 ? sum / count : merged[start] || 0;
+    const sample = (count > 0 ? sum / count : merged[start] || 0) * gain;
     const clamped = Math.max(-1, Math.min(1, sample));
     out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
   }
@@ -101,16 +123,71 @@ function encodeMonoWavBlob(pcm16: Int16Array, sampleRate: number): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-function computeChunkRms(chunks: Float32Array[], totalSamples: number): number {
-  if (totalSamples <= 0) return 0;
+function analyzeChunkSignal(
+  chunks: Float32Array[],
+  totalSamples: number
+): { rms: number; peak: number } {
+  if (totalSamples <= 0) return { rms: 0, peak: 0 };
   let sumSq = 0;
+  let peak = 0;
   for (const chunk of chunks) {
     for (let i = 0; i < chunk.length; i++) {
       const s = chunk[i];
+      const abs = s < 0 ? -s : s;
+      if (abs > peak) peak = abs;
       sumSq += s * s;
     }
   }
-  return Math.sqrt(sumSq / totalSamples);
+  return {
+    rms: Math.sqrt(sumSq / totalSamples),
+    peak,
+  };
+}
+
+function describeMicFailure(err: unknown): string {
+  const name =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name || '')
+      : '';
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No microphone detected — capturing PC system audio only.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Microphone is currently busy in another app — capturing PC system audio only.';
+  }
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Microphone access is blocked (check Windows Privacy → Microphone or browser site permissions) — capturing PC system audio only.';
+  }
+  return 'Microphone unavailable — capturing PC system audio only.';
+}
+
+async function requestMicrophoneStream(): Promise<{ stream: MediaStream | null; error: unknown }> {
+  if (typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    return { stream: null, error: new Error('getUserMedia unavailable') };
+  }
+  // 1) Try speech-optimized constraints first
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    });
+    return { stream, error: null };
+  } catch (firstErr) {
+    // 2) Retry with bare `{ audio: true }` in case Windows headset / Teams call rejected DSP constraints
+    try {
+      const fallbackStream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: false,
+      });
+      return { stream: fallbackStream, error: null };
+    } catch (secondErr) {
+      return { stream: null, error: secondErr || firstErr };
+    }
+  }
 }
 
 export async function startLiveAudioCapture(
@@ -120,61 +197,78 @@ export async function startLiveAudioCapture(
     throw new Error('Audio capture is not available in this browser environment.');
   }
 
-  const sliceDurationMs = options.sliceDurationMs ?? 20_000;
+  const sliceDurationMs = options.sliceDurationMs ?? 12_000;
   const wantSystem = options.includeSystemAudio !== false;
   const wantMic = options.includeMicrophone !== false;
   const warnings: string[] = [];
 
   let systemStream: MediaStream | null = null;
+  const retainedDisplayVideoTracks: MediaStreamTrack[] = [];
   let micStream: MediaStream | null = null;
 
-  // 1) Request PC system audio (loopback) via Display Media — discard video tracks immediately
+  // 1) Request PC system audio (loopback) via Display Media.
+  // CRITICAL: Do NOT call videoTrack.stop() immediately — in Chromium/Electron, stopping the
+  // paired display video track tears down or silences the WASAPI system audio loopback session!
+  // Instead, keep the track disabled (`enabled = false`, never rendered) until stopAndFlush().
   if (wantSystem && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+    let rawDisplayStream: MediaStream | null = null;
     try {
-      const rawDisplayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
+      rawDisplayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { max: 160 },
+          height: { max: 90 },
+          frameRate: { max: 1 },
+        },
         audio: true,
       });
-
-      // Immediately stop and discard any video track so we never capture video frames
-      for (const videoTrack of rawDisplayStream.getVideoTracks()) {
-        videoTrack.stop();
-        rawDisplayStream.removeTrack(videoTrack);
+    } catch {
+      try {
+        rawDisplayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true,
+        });
+      } catch {
+        warnings.push('System audio capture skipped — using microphone input only.');
       }
+    }
 
-      if (rawDisplayStream.getAudioTracks().length > 0) {
-        systemStream = rawDisplayStream;
+    if (rawDisplayStream) {
+      const audioTracks = rawDisplayStream.getAudioTracks();
+      const videoTracks = rawDisplayStream.getVideoTracks();
+      if (audioTracks.length > 0) {
+        for (const vt of videoTracks) {
+          // Disable video frame production without terminating the loopback audio session
+          vt.enabled = false;
+          retainedDisplayVideoTracks.push(vt);
+        }
+        systemStream = new MediaStream(audioTracks);
       } else {
+        for (const vt of videoTracks) {
+          vt.stop();
+        }
         warnings.push(
           'System audio was not shared — continuing with microphone input only. (Tip: check "Share system audio" when prompted.)'
         );
       }
-    } catch {
-      warnings.push('System audio capture skipped — using microphone input only.');
     }
   }
 
-  // 2) Request microphone input
-  if (wantMic && typeof navigator.mediaDevices.getUserMedia === 'function') {
-    try {
-      micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
-    } catch {
-      if (systemStream) {
-        warnings.push('Microphone permission denied — capturing PC system audio only.');
-      }
+  // 2) Request microphone input with automatic fallback to bare `{ audio: true }`
+  if (wantMic) {
+    const micRes = await requestMicrophoneStream();
+    if (micRes.stream) {
+      micStream = micRes.stream;
+    } else if (systemStream) {
+      warnings.push(describeMicFailure(micRes.error));
     }
   }
 
   if (!systemStream && !micStream) {
+    for (const vt of retainedDisplayVideoTracks) {
+      vt.stop();
+    }
     throw new Error(
-      'No audio source was granted. Allow microphone access or share system audio to start live transcription.'
+      'No audio source was granted. Allow microphone access (check Windows Privacy → Microphone or browser permissions) or share system audio to start live transcription.'
     );
   }
 
@@ -192,13 +286,14 @@ export async function startLiveAudioCapture(
 
   if (!AudioCtxCtor) {
     systemStream?.getTracks().forEach((t) => t.stop());
+    retainedDisplayVideoTracks.forEach((t) => t.stop());
     micStream?.getTracks().forEach((t) => t.stop());
     throw new Error('Web Audio API (AudioContext) is not supported in this browser.');
   }
 
   const audioCtx = new AudioCtxCtor();
   if (audioCtx.state === 'suspended') {
-    await audioCtx.resume();
+    await audioCtx.resume().catch(() => {});
   }
 
   const mixerGain = audioCtx.createGain();
@@ -209,7 +304,7 @@ export async function startLiveAudioCapture(
   if (systemStream) {
     const sysSource = audioCtx.createMediaStreamSource(systemStream);
     const sysGain = audioCtx.createGain();
-    sysGain.gain.value = micStream ? 0.85 : 1.0;
+    sysGain.gain.value = micStream ? 0.9 : 1.0;
     sysSource.connect(sysGain);
     sysGain.connect(mixerGain);
     connectedNodes.push(sysSource, sysGain);
@@ -237,11 +332,22 @@ export async function startLiveAudioCapture(
   let accumulatedSamples = 0;
   let stopped = false;
   let lastLevelEmitMs = 0;
+  let totalCallbacks = 0;
+  let slicesDispatched = 0;
+  let slicesSkippedSilent = 0;
+  let maxPeakSeen = 0;
 
   const targetSliceSamples = Math.round((sliceDurationMs / 1000) * audioCtx.sampleRate);
 
-  const flushMemoryBuffer = (isFinal: boolean) => {
-    if (accumulatedSamples === 0 || pcmChunks.length === 0) return;
+  // Keep AudioContext awake if OS/browser suspends it during an auto-detected background call
+  const resumeWatchdog = window.setInterval(() => {
+    if (!stopped && audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+  }, 1500);
+
+  const flushMemoryBuffer = (isFinal: boolean): boolean => {
+    if (accumulatedSamples === 0 || pcmChunks.length === 0) return false;
 
     // Take ownership of current buffer and immediately release references
     const batch = pcmChunks;
@@ -251,22 +357,34 @@ export async function startLiveAudioCapture(
 
     const durationSec = batchSamples / audioCtx.sampleRate;
     if (isFinal && durationSec < MIN_FINAL_CHUNK_SECONDS) {
-      return;
+      return false;
     }
 
-    const rms = computeChunkRms(batch, batchSamples);
-    if (rms < MIN_RMS_SPEECH_THRESHOLD) {
-      // Discard silent slices without sending to the API
-      return;
+    const { rms, peak } = analyzeChunkSignal(batch, batchSamples);
+    if (peak > maxPeakSeen) maxPeakSeen = peak;
+
+    const peakFloor = isFinal ? MIN_FINAL_PEAK_THRESHOLD : MIN_PEAK_SPEECH_THRESHOLD;
+    if (rms < MIN_RMS_SPEECH_THRESHOLD && peak < peakFloor) {
+      slicesSkippedSilent += 1;
+      return false;
     }
 
-    const pcm16 = downsampleFloat32(batch, batchSamples, audioCtx.sampleRate, TARGET_SAMPLE_RATE);
+    const pcm16 = downsampleAndNormalizeFloat32(
+      batch,
+      batchSamples,
+      audioCtx.sampleRate,
+      TARGET_SAMPLE_RATE,
+      peak
+    );
     const tempWavBlob = encodeMonoWavBlob(pcm16, TARGET_SAMPLE_RATE);
+    slicesDispatched += 1;
     options.onAudioChunk(tempWavBlob, durationSec);
+    return true;
   };
 
   processor.onaudioprocess = (event) => {
     if (stopped) return;
+    totalCallbacks += 1;
     const channelData = event.inputBuffer.getChannelData(0);
     // Copy frame into fresh buffer (AudioBuffer internals are reused by Web Audio)
     const copy = new Float32Array(channelData.length);
@@ -279,11 +397,16 @@ export async function startLiveAudioCapture(
       if (now - lastLevelEmitMs >= 110) {
         lastLevelEmitMs = now;
         let sumSq = 0;
+        let framePeak = 0;
         for (let i = 0; i < copy.length; i += 4) {
-          sumSq += copy[i] * copy[i];
+          const s = copy[i];
+          const abs = s < 0 ? -s : s;
+          if (abs > framePeak) framePeak = abs;
+          sumSq += s * s;
         }
+        if (framePeak > maxPeakSeen) maxPeakSeen = framePeak;
         const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(copy.length / 4)));
-        options.onAudioLevel(Math.min(1, rms * 6.5));
+        options.onAudioLevel(Math.min(1, Math.max(rms * 8.5, framePeak * 2.2)));
       }
     }
 
@@ -306,9 +429,24 @@ export async function startLiveAudioCapture(
   systemStream?.getAudioTracks().forEach((t) => t.addEventListener('ended', handleTrackEnded));
   micStream?.getAudioTracks().forEach((t) => t.addEventListener('ended', handleTrackEnded));
 
+  const flushNow = (): boolean => {
+    if (stopped) return false;
+    return flushMemoryBuffer(true);
+  };
+
+  const getDiagnostics = (): LiveAudioDiagnostics => ({
+    sourceMode,
+    audioCtxState: audioCtx.state,
+    totalCallbacks,
+    slicesDispatched,
+    slicesSkippedSilent,
+    maxPeakSeen,
+  });
+
   const stopAndFlush = () => {
     if (stopped) return;
     stopped = true;
+    window.clearInterval(resumeWatchdog);
 
     try {
       flushMemoryBuffer(true);
@@ -330,6 +468,13 @@ export async function startLiveAudioCapture(
         t.removeEventListener('ended', handleTrackEnded);
         t.stop();
       });
+      retainedDisplayVideoTracks.forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore track stop errors
+        }
+      });
       micStream?.getAudioTracks().forEach((t) => {
         t.removeEventListener('ended', handleTrackEnded);
         t.stop();
@@ -343,6 +488,8 @@ export async function startLiveAudioCapture(
   return {
     sourceMode,
     warnings,
+    flushNow,
+    getDiagnostics,
     stopAndFlush,
   };
 }

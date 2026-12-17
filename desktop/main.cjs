@@ -4861,12 +4861,27 @@ if (!gotLock) {
     }
 
     // Auto-grant microphone / audio capture permissions for hands-free Meeting Minutes
+    if (session?.defaultSession?.setPermissionCheckHandler) {
+      session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+        if (
+          permission === 'media' ||
+          permission === 'audioCapture' ||
+          permission === 'display-capture' ||
+          permission === 'microphone' ||
+          permission === 'notifications'
+        ) {
+          return true;
+        }
+        return true;
+      });
+    }
     if (session?.defaultSession?.setPermissionRequestHandler) {
       session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
         if (
           permission === 'media' ||
           permission === 'audioCapture' ||
-          permission === 'display-capture'
+          permission === 'display-capture' ||
+          permission === 'microphone'
         ) {
           callback(true);
           return;

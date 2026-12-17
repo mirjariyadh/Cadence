@@ -399,7 +399,7 @@ export function MeetingMinutesView({
           )}
         </div>
 
-        {/* Subtle 20-second slice progress bar while listening */}
+        {/* Subtle slice progress bar while listening */}
         {isListening && (
           <div className="space-y-1">
             <div className="h-1 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
@@ -410,7 +410,7 @@ export function MeetingMinutesView({
             </div>
             <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
               <span>
-                Next 20s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately
+                Next {MEETING_SLICE_SECONDS}s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately
                 after transcription
               </span>
               {inFlightChunks > 0 && (
@@ -505,7 +505,7 @@ export function MeetingMinutesView({
             onChange={(e) => setTranscriptText(e.target.value)}
             placeholder={
               isListening
-                ? 'Listening... Spoken dialogue with Speaker 1 / Speaker 2 labels will appear here every 20 seconds.'
+                ? `Listening... Spoken dialogue with Speaker 1 / Speaker 2 labels will appear here every ${MEETING_SLICE_SECONDS} seconds.`
                 : 'Starts automatically when a Microsoft Teams, Zoom, or Google Meet call begins — or click "Start Live Transcript" / paste a transcript here.'
             }
             className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors"
