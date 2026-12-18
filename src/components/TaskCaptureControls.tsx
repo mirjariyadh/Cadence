@@ -943,3 +943,65 @@ export function TaskCaptureControls({
     </div>
   );
 }
+
+interface TaskCaptureInspectorModalProps {
+  task: Task;
+  subTask?: TaskSubItem;
+  onClose: () => void;
+}
+
+export function TaskCaptureInspectorModal({
+  task,
+  subTask,
+  onClose,
+}: TaskCaptureInspectorModalProps) {
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const titleLabel = subTask ? `${task.title} › ${subTask.title}` : task.title;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#0B0F14]/80 backdrop-blur-xs p-4 no-print"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Inspect captures for ${titleLabel}`}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-[4px] border border-[#293746] bg-[#111821] text-[#F0F5FA] shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)]">
+        <div className="px-5 py-3.5 border-b border-[#293746] bg-[#151E28] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-mono font-semibold uppercase tracking-[0.14em] text-[#42D5F5]">
+              CAPTURE &amp; QA INSPECTOR
+            </p>
+            <h2 className="text-[14.5px] font-semibold text-[#F0F5FA] truncate mt-0.5">
+              {titleLabel}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close capture inspector"
+            className="w-7 h-7 inline-flex items-center justify-center rounded-[4px] border border-transparent text-[#9BB0C6] hover:text-[#F0F5FA] hover:border-[#293746] hover:bg-[#0B0F14]/70 transition-colors shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-5">
+          <TaskCaptureControls task={task} subTask={subTask} variant="modal" />
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+

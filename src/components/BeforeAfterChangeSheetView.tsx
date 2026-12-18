@@ -138,8 +138,16 @@ function parseDurationTextToSeconds(raw?: string): number | null {
   return null;
 }
 
+export interface ChangeSheetPreselectRequest {
+  nonce: number;
+  projectId: string;
+  taskId: string;
+  subTaskId?: string;
+}
+
 interface BeforeAfterChangeSheetViewProps {
   selectedProjectId: string | 'all';
+  preselectRequest?: ChangeSheetPreselectRequest | null;
 }
 
 function getTaskCaptureRank(task: Task): number {
@@ -193,6 +201,7 @@ function formatTaskLoggedTime(totalSeconds: number): string {
 
 export function BeforeAfterChangeSheetView({
   selectedProjectId,
+  preselectRequest = null,
 }: BeforeAfterChangeSheetViewProps) {
   const { clients, projects, tasks, timeEntries, settings } = useWorkspace();
   const backupDir = settings?.jsonBackupPath || '';
@@ -242,6 +251,8 @@ export function BeforeAfterChangeSheetView({
   );
   const lastClickedIdxRef = useRef<number | null>(null);
   const lastProjectRef = useRef<string>('');
+  const lastAppliedPreselectNonceRef = useRef<number>(0);
+  const pendingPreselectTargetIdRef = useRef<string | null>(null);
 
   const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
   const previewStageRef = useRef<HTMLDivElement | null>(null);
@@ -364,6 +375,27 @@ export function BeforeAfterChangeSheetView({
     subTask?: TaskSubItem | null;
     slot: CaptureSlot;
   } | null>(null);
+
+  // Apply explicit task/sub-task pre-selection when launched from the Quad Menu
+  useEffect(() => {
+    if (!preselectRequest || preselectRequest.nonce === lastAppliedPreselectNonceRef.current) {
+      return;
+    }
+    lastAppliedPreselectNonceRef.current = preselectRequest.nonce;
+    const proj = projectMap.get(preselectRequest.projectId);
+    if (proj) {
+      setSelectedClientId(proj.clientId || 'all');
+      setSelectedProjId(proj.id);
+    }
+    const targetId = preselectRequest.subTaskId
+      ? `${preselectRequest.taskId}::sub::${preselectRequest.subTaskId}`
+      : preselectRequest.taskId;
+    pendingPreselectTargetIdRef.current = targetId;
+    lastProjectRef.current = preselectRequest.projectId;
+    lastClickedIdxRef.current = null;
+    setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
+    setSelectedTaskIds([targetId]);
+  }, [preselectRequest, projectMap]);
 
   // Sync when sidebar project selection changes explicitly
   useEffect(() => {
@@ -629,6 +661,16 @@ export function BeforeAfterChangeSheetView({
 
   // Whenever a project is selected, select all parent tasks + captured sub-tasks by default and reset filters
   useEffect(() => {
+    const pendingTargetId = pendingPreselectTargetIdRef.current;
+    if (pendingTargetId) {
+      if (projectTasks.some((t) => t.id === pendingTargetId)) {
+        pendingPreselectTargetIdRef.current = null;
+        lastProjectRef.current = selectedProjId;
+        setSelectedTaskIds([pendingTargetId]);
+        return;
+      }
+    }
+
     if (selectedProjId !== lastProjectRef.current) {
       lastProjectRef.current = selectedProjId;
       lastClickedIdxRef.current = null;

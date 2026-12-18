@@ -9,6 +9,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import type { ChangeSheetPreselectRequest } from './components/BeforeAfterChangeSheetView';
 import {
   BottomTelemetryBar,
   type BottomCaptureLaunchRequest,
@@ -18,6 +19,12 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PRIMARY_NAV_ITEMS, Sidebar, TOOL_NAV_ITEMS } from './components/Sidebar';
+import {
+  TaskQuadMenu,
+  type TaskQuadChangeSheetPayload,
+  type TaskQuadManualLogPayload,
+  type TaskQuadMenuRequest,
+} from './components/TaskQuadMenu';
 import { AgentInboxProvider, useAgentInbox } from './context/AgentInboxContext';
 import { isProjectLockedForTracking } from './lib/autoTrackerUtils';
 
@@ -173,12 +180,17 @@ function WorkspaceShell() {
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
+  const [manualEntryDefaults, setManualEntryDefaults] =
+    useState<TaskQuadManualLogPayload | null>(null);
   const [inspectedItem, setInspectedItem] = useState<InspectableEntity | null>(null);
   const [createModal, setCreateModal] = useState<CreateEntityModalState>(null);
   const [popoutTriggerNonce, setPopoutTriggerNonce] = useState(0);
   const [quickAddFocusNonce, setQuickAddFocusNonce] = useState(0);
   const [bottomCaptureRequest, setBottomCaptureRequest] =
     useState<BottomCaptureLaunchRequest | null>(null);
+  const [quadMenuRequest, setQuadMenuRequest] = useState<TaskQuadMenuRequest | null>(null);
+  const [changeSheetRequest, setChangeSheetRequest] =
+    useState<ChangeSheetPreselectRequest | null>(null);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
@@ -404,8 +416,29 @@ function WorkspaceShell() {
   ]);
 
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
+    setManualEntryDefaults(null);
     setEditingEntry(entry);
     setManualModalOpen(true);
+  };
+
+  const handleOpenManualLogFromQuad = (payload: TaskQuadManualLogPayload) => {
+    setEditingEntry(null);
+    setManualEntryDefaults(payload);
+    setManualModalOpen(true);
+  };
+
+  const handleExportChangeSheetFromQuad = (payload: TaskQuadChangeSheetPayload) => {
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setSelectedProjectId(payload.projectId);
+    setChangeSheetRequest({
+      nonce: Date.now(),
+      projectId: payload.projectId,
+      taskId: payload.taskId,
+      subTaskId: payload.subTaskId,
+    });
+    setActiveTab('reports');
   };
 
   const handleStartTaskTimer = async (task: Task) => {
@@ -519,7 +552,10 @@ function WorkspaceShell() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Streamlined Top Telemetry Bar */}
-        <header className="sticky top-0 z-30 min-h-[52px] px-3 sm:px-5 lg:px-6 border-b border-slate-200/80 dark:border-cadence-border bg-white/65 dark:bg-cadence-panel backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 no-print">
+        <header
+          data-cadence-chrome="header"
+          className="sticky top-0 z-30 min-h-[52px] px-3 sm:px-5 lg:px-6 border-b border-slate-200/80 dark:border-cadence-border bg-white/65 dark:bg-cadence-panel backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 no-print"
+        >
           {/* Left Context: Mobile Menu + Current View / Project Breadcrumb + Client Local Time */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -890,6 +926,7 @@ function WorkspaceShell() {
                   onOpenWrapUp={() => setWrapUpOpen(true)}
                   onDraftCheckIn={handleDraftCheckIn}
                   onInspectItem={setInspectedItem}
+                  onOpenTaskQuadMenu={setQuadMenuRequest}
                   quickAddFocusNonce={quickAddFocusNonce}
                 />
               )}
@@ -982,10 +1019,14 @@ function WorkspaceShell() {
                         onOpenAddProject={(clientId) =>
                           setCreateModal({ kind: 'project', clientId: clientId ?? null })
                         }
+                        onOpenTaskQuadMenu={setQuadMenuRequest}
                       />
                     )}
                     {activeTab === 'reports' && (
-                      <WeeklyReportView selectedProjectId={selectedProjectId} />
+                      <WeeklyReportView
+                        selectedProjectId={selectedProjectId}
+                        changeSheetRequest={changeSheetRequest}
+                      />
                     )}
                     {activeTab === 'insights' && (
                       <AiInsightsView onOpenSettings={() => handleOpenSettings('ai_integrations')} />
@@ -1139,10 +1180,14 @@ function WorkspaceShell() {
           <ManualEntryModal
             open={manualModalOpen}
             editingEntry={editingEntry}
-            defaultProjectId={selectedProject?.id}
+            defaultProjectId={manualEntryDefaults?.projectId ?? selectedProject?.id}
+            defaultTaskId={manualEntryDefaults?.taskId}
+            defaultDescription={manualEntryDefaults?.description}
+            defaultBillable={manualEntryDefaults?.billable}
             onClose={() => {
               setManualModalOpen(false);
               setEditingEntry(null);
+              setManualEntryDefaults(null);
             }}
           />
         </Suspense>
@@ -1202,6 +1247,21 @@ function WorkspaceShell() {
           />
         </Suspense>
       )}
+
+      {/* 3ds Max-style 4-Quadrant CAD Context Menu for Tasks & Sub-tasks */}
+      <TaskQuadMenu
+        request={quadMenuRequest}
+        onClose={() => setQuadMenuRequest(null)}
+        onInspectItem={setInspectedItem}
+        onLaunchCapture={(req) => {
+          if (hubOpen) {
+            closeInboxHub();
+          }
+          setBottomCaptureRequest(req);
+        }}
+        onOpenManualLog={handleOpenManualLogFromQuad}
+        onExportChangeSheet={handleExportChangeSheetFromQuad}
+      />
 
       {/* Persistent 32px CAD-Style Bottom Telemetry & Command Bar */}
       <BottomTelemetryBar

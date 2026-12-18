@@ -13,6 +13,9 @@ interface ManualEntryModalProps {
   open: boolean;
   editingEntry: TimeEntry | null;
   defaultProjectId?: string;
+  defaultTaskId?: string;
+  defaultDescription?: string;
+  defaultBillable?: boolean;
   onClose: () => void;
 }
 
@@ -20,6 +23,9 @@ export function ManualEntryModal({
   open,
   editingEntry,
   defaultProjectId,
+  defaultTaskId,
+  defaultDescription,
+  defaultBillable,
   onClose,
 }: ManualEntryModalProps) {
   const { projects, tasks, createManualEntry, updateEntry } = useWorkspace();
@@ -62,19 +68,23 @@ export function ManualEntryModal({
       setDescription(editingEntry.description);
     } else {
       const defaultIsActive = activeProjects.some((p) => p.id === defaultProjectId);
+      const defaultExists = projects.some((p) => p.id === defaultProjectId);
       const initialProject =
-        (defaultIsActive ? defaultProjectId : '') || activeProjects[0]?.id || projects[0]?.id || '';
+        (defaultIsActive ? defaultProjectId : defaultTaskId && defaultExists ? defaultProjectId : '') ||
+        activeProjects[0]?.id ||
+        projects[0]?.id ||
+        '';
       setProjectId(initialProject);
-      setTaskId('');
+      setTaskId(defaultTaskId || '');
       setDateKey(toDateKey(new Date()));
       setStartTimeStr('09:00');
       setHours('1');
       setMinutes('0');
       setWorkType('deep_work');
-      setBillable(true);
-      setDescription('');
+      setBillable(defaultBillable !== undefined ? defaultBillable : true);
+      setDescription(defaultDescription || '');
     }
-  }, [open, editingEntry, defaultProjectId, projects]);
+  }, [open, editingEntry, defaultProjectId, defaultTaskId, defaultDescription, defaultBillable, projects]);
 
   if (!open) return null;
 

@@ -85,6 +85,7 @@ import { PaginationBar } from './PaginationBar';
 import { PriorityFilterBar, PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import { SplitFlapClock } from './SplitFlapClock';
 import { TaskCaptureControls } from './TaskCaptureControls';
+import { EXPAND_SUBTASKS_EVENT, type TaskQuadMenuRequest } from './TaskQuadMenu';
 
 const FOCUS_FOLDER_PAGE_SIZE = 20;
 const FOCUS_TASK_GROUP_MODE_KEY = 'cadence:focus-task-group-mode';
@@ -157,6 +158,7 @@ interface FocusWorkspaceViewProps {
   onOpenWrapUp: () => void;
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
   quickAddFocusNonce?: number;
 }
 
@@ -180,6 +182,7 @@ export function FocusWorkspaceView({
   onOpenWrapUp,
   onDraftCheckIn,
   onInspectItem,
+  onOpenTaskQuadMenu,
   quickAddFocusNonce = 0,
 }: FocusWorkspaceViewProps) {
   const {
@@ -296,6 +299,16 @@ export function FocusWorkspaceView({
       return { ...prev, [taskId]: nextOpen };
     });
   };
+
+  useEffect(() => {
+    const onExpandSubTasks = (e: Event) => {
+      const taskId = (e as CustomEvent<{ taskId?: string }>).detail?.taskId;
+      if (!taskId) return;
+      setExpandedSubTaskIds((prev) => (prev[taskId] ? prev : { ...prev, [taskId]: true }));
+    };
+    window.addEventListener(EXPAND_SUBTASKS_EVENT, onExpandSubTasks);
+    return () => window.removeEventListener(EXPAND_SUBTASKS_EVENT, onExpandSubTasks);
+  }, []);
 
   const handleAddSubTaskForTask = async (taskId: string) => {
     const draft = (subTaskDraftByTask[taskId] || '').trim();
@@ -544,6 +557,17 @@ export function FocusWorkspaceView({
                     e.stopPropagation();
                     if (isEditingThis) return;
                     onInspectItem?.({ kind: 'subTask', id: sub.id, taskId: task.id });
+                  }}
+                  onContextMenu={(e) => {
+                    if (!onOpenTaskQuadMenu) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onOpenTaskQuadMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      taskId: task.id,
+                      subTaskId: sub.id,
+                    });
                   }}
                   title="Click to inspect, edit, archive, or delete sub-task"
                   className={`rounded-md border px-2.5 py-2 cursor-pointer transition-colors backdrop-blur-md ${
@@ -1503,7 +1527,10 @@ export function FocusWorkspaceView({
 
   // Right Sticky Focus Panel: Precision BIM/CAD Telemetry Instrument + Session Log
   const rightPanel = (
-    <aside className="w-full xl:w-[344px] 2xl:w-[364px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel flex flex-col xl:sticky xl:top-[52px] xl:h-[calc(100vh-84px)] xl:overflow-hidden">
+    <aside
+      data-cadence-sidebar="right"
+      className="w-full xl:w-[344px] 2xl:w-[364px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel flex flex-col xl:sticky xl:top-[52px] xl:h-[calc(100vh-84px)] xl:overflow-hidden"
+    >
       {/* Precision BIM/CAD Telemetry Instrument Housing */}
       <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-cadence-border shrink-0">
         <div
@@ -2814,6 +2841,12 @@ export function FocusWorkspaceView({
                             if (justDraggedTaskRef.current) return;
                             onInspectItem?.({ kind: 'task', id: task.id });
                           }}
+                          onContextMenu={(e) => {
+                            if (!onOpenTaskQuadMenu) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onOpenTaskQuadMenu({ x: e.clientX, y: e.clientY, taskId: task.id });
+                          }}
                           title={
                             canDragThis
                               ? 'Click to inspect · Drag to reorder or move category'
@@ -3433,6 +3466,16 @@ export function FocusWorkspaceView({
                                   <li
                                     key={task.id}
                                     onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                                    onContextMenu={(e) => {
+                                      if (!onOpenTaskQuadMenu) return;
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      onOpenTaskQuadMenu({
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                        taskId: task.id,
+                                      });
+                                    }}
                                     title="Click to inspect, edit, archive, or delete task"
                                     className="group flex flex-col py-2.5 px-3 rounded-lg bg-[#F6F8FB] dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
                                   >
@@ -3552,6 +3595,16 @@ export function FocusWorkspaceView({
                                   <li
                                     key={task.id}
                                     onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                                    onContextMenu={(e) => {
+                                      if (!onOpenTaskQuadMenu) return;
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      onOpenTaskQuadMenu({
+                                        x: e.clientX,
+                                        y: e.clientY,
+                                        taskId: task.id,
+                                      });
+                                    }}
                                     title="Click to inspect, restore, or delete archived task"
                                     className="flex items-center gap-2.5 py-2.5 px-3 rounded-lg bg-white dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
                                   >

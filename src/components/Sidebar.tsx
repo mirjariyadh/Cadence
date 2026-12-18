@@ -1498,7 +1498,10 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <>
-      <aside className="hidden lg:block shrink-0 h-[calc(100vh-32px)] sticky top-0 no-print">
+      <aside
+        data-cadence-sidebar="left"
+        className="hidden lg:block shrink-0 h-[calc(100vh-32px)] sticky top-0 no-print"
+      >
         {renderSidebarContent(desktopCollapsed)}
       </aside>
 

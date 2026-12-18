@@ -48,7 +48,10 @@ import {
   formatShortDate,
 } from '../lib/formatters';
 import { WORK_TYPE_META, type TaskStatus, type WorkType } from '../types/models';
-import { BeforeAfterChangeSheetView } from './BeforeAfterChangeSheetView';
+import {
+  BeforeAfterChangeSheetView,
+  type ChangeSheetPreselectRequest,
+} from './BeforeAfterChangeSheetView';
 import { PaginationBar } from './PaginationBar';
 
 const REPORT_ENTRIES_PAGE_SIZE = 20;
@@ -75,9 +78,13 @@ type BreakdownTab = 'projects' | 'tasks' | 'entries' | 'completed' | 'snapshots'
 
 interface WeeklyReportViewProps {
   selectedProjectId: string | 'all';
+  changeSheetRequest?: ChangeSheetPreselectRequest | null;
 }
 
-export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
+export function WeeklyReportView({
+  selectedProjectId,
+  changeSheetRequest = null,
+}: WeeklyReportViewProps) {
   const { isDark } = useTheme();
   const {
     settings,
@@ -91,7 +98,15 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
   } = useWorkspace();
 
   const isAllScope = selectedProjectId === 'all';
-  const [reportSubTab, setReportSubTab] = useState<'productivity' | 'change_sheet'>('productivity');
+  const [reportSubTab, setReportSubTab] = useState<'productivity' | 'change_sheet'>(() =>
+    changeSheetRequest ? 'change_sheet' : 'productivity'
+  );
+
+  useEffect(() => {
+    if (changeSheetRequest) {
+      setReportSubTab('change_sheet');
+    }
+  }, [changeSheetRequest]);
 
   // Period & Core Filters
   const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
@@ -419,7 +434,10 @@ export function WeeklyReportView({ selectedProjectId }: WeeklyReportViewProps) {
       </div>
 
       {reportSubTab === 'change_sheet' ? (
-        <BeforeAfterChangeSheetView selectedProjectId={selectedProjectId} />
+        <BeforeAfterChangeSheetView
+          selectedProjectId={selectedProjectId}
+          preselectRequest={changeSheetRequest}
+        />
       ) : (
         <>
           {/* 1. Clean Header & Single-Row Filter Bar */}

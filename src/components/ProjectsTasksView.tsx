@@ -53,6 +53,7 @@ import {
 import { PaginationBar } from './PaginationBar';
 import { PriorityFilterBar, PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import { TaskCaptureControls } from './TaskCaptureControls';
+import type { TaskQuadMenuRequest } from './TaskQuadMenu';
 
 const MAIN_TASKS_PAGE_SIZE = 25;
 const FOLDER_TASKS_PAGE_SIZE = 20;
@@ -62,6 +63,7 @@ interface ProjectsTasksViewProps {
   onInspectItem?: (item: InspectableEntity) => void;
   onOpenAddClient?: () => void;
   onOpenAddProject?: (clientId?: string | null) => void;
+  onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
 }
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
@@ -83,6 +85,7 @@ export function ProjectsTasksView({
   onInspectItem,
   onOpenAddClient,
   onOpenAddProject,
+  onOpenTaskQuadMenu,
 }: ProjectsTasksViewProps) {
   const {
     settings,
@@ -1747,6 +1750,12 @@ export function ProjectsTasksView({
                   if (justDraggedRef.current) return;
                   onInspectItem?.({ kind: 'task', id: task.id });
                 }}
+                onContextMenu={(e) => {
+                  if (!onOpenTaskQuadMenu) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onOpenTaskQuadMenu({ x: e.clientX, y: e.clientY, taskId: task.id });
+                }}
                 title={
                   allowDrag
                     ? 'Drag up or down to reorder · Click to inspect, edit, archive, or delete task'
@@ -2083,6 +2092,12 @@ export function ProjectsTasksView({
                             <div
                               key={task.id}
                               onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
+                              onContextMenu={(e) => {
+                                if (!onOpenTaskQuadMenu) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onOpenTaskQuadMenu({ x: e.clientX, y: e.clientY, taskId: task.id });
+                              }}
                               title="Click to inspect, restore, or delete archived task"
                               className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-cadence-panel/60 transition-colors cursor-pointer"
                             >
