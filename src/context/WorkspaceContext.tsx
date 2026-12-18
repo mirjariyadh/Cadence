@@ -128,6 +128,7 @@ import {
   type BillingType,
   type Client,
   type NotificationSoundPreset,
+  type SubTaskSortMode,
   type Project,
   type ProjectStatus,
   type Task,
@@ -237,11 +238,12 @@ interface WorkspaceContextValue {
       afterCapturedAt?: string | null;
     }
   ) => Promise<void>;
-  addSubTask: (taskId: string, title: string) => Promise<string>;
+  addSubTask: (taskId: string, title: string, issueNumber?: string) => Promise<string>;
   updateSubTask: (
     taskId: string,
     subTaskId: string,
     updates: {
+      issueNumber?: string;
       title?: string;
       notes?: string;
       status?: TaskStatus;
@@ -256,6 +258,8 @@ interface WorkspaceContextValue {
   updateSubTaskPriority: (taskId: string, subTaskId: string, priority: TaskPriority) => Promise<void>;
   setSubTaskStatus: (taskId: string, subTaskId: string, status: TaskStatus) => Promise<void>;
   toggleSubTaskCompleted: (taskId: string, subTaskId: string, completed: boolean) => Promise<void>;
+  reorderSubTasks: (taskId: string, orderedSubTaskIds: string[]) => Promise<void>;
+  setTaskSubTaskSortMode: (taskId: string, mode: SubTaskSortMode) => Promise<void>;
   deleteSubTask: (taskId: string, subTaskId: string) => Promise<void>;
   updateSubTaskCapture: (
     taskId: string,
@@ -2764,10 +2768,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (!title) throw new Error('Task title is required.');
     const nowIso = new Date().toISOString();
 
+    const cleanedIssueNumber =
+      typeof input.issueNumber === 'string' && input.issueNumber.trim()
+        ? cleanText(input.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+        : undefined;
+
     const newTask: Task = {
       id,
       userId: LOCAL_USER_ID,
       projectId: input.projectId,
+      ...(cleanedIssueNumber ? { issueNumber: cleanedIssueNumber } : {}),
       title,
       notes: cleanText(input.notes, FIELD_LIMITS.TASK_NOTES_MAX),
       priority: input.priority,
@@ -2806,6 +2816,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const nowIso = new Date().toISOString();
       const completedAt =
         input.status === 'done' ? existingCompletedAt || nowIso : '';
+      const hasIssueNumberField = 'issueNumber' in input;
+      const cleanedIssueNumber = hasIssueNumberField
+        ? input.issueNumber?.trim()
+          ? cleanText(input.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+          : undefined
+        : undefined;
 
       setStore((prev) => ({
         ...prev,
@@ -2814,6 +2830,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...t,
                 projectId: input.projectId,
+                ...(hasIssueNumberField ? { issueNumber: cleanedIssueNumber } : {}),
                 title,
                 notes: cleanText(input.notes, FIELD_LIMITS.TASK_NOTES_MAX),
                 priority: input.priority,
@@ -2953,30 +2970,39 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const addSubTask = useCallback(async (taskId: string, title: string) => {
+  const addSubTask = useCallback(async (taskId: string, title: string, issueNumber?: string) => {
     const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
     if (!cleaned) return '';
+    const cleanedIssue = issueNumber?.trim()
+      ? cleanText(issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+      : undefined;
     const subId = createValidId('sub');
     const nowIso = new Date().toISOString();
-    const newSub: TaskSubItem = {
-      id: subId,
-      title: cleaned,
-      status: 'todo',
-      completed: false,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
     setStore((prev) => ({
       ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              subTasks: [...(t.subTasks ?? []), newSub],
-              updatedAt: nowIso,
-            }
-          : t
-      ),
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const existingSubs = t.subTasks ?? [];
+        const maxOrder = existingSubs.reduce(
+          (max, s, idx) => Math.max(max, typeof s.sortOrder === 'number' ? s.sortOrder : idx),
+          -1
+        );
+        const newSub: TaskSubItem = {
+          id: subId,
+          ...(cleanedIssue ? { issueNumber: cleanedIssue } : {}),
+          title: cleaned,
+          status: 'todo',
+          completed: false,
+          sortOrder: maxOrder + 1,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        return {
+          ...t,
+          subTasks: [...existingSubs, newSub],
+          updatedAt: nowIso,
+        };
+      }),
     }));
     return subId;
   }, []);
@@ -2986,6 +3012,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       taskId: string,
       subTaskId: string,
       updates: {
+        issueNumber?: string;
         title?: string;
         notes?: string;
         status?: TaskStatus;
@@ -3006,6 +3033,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             subTasks: t.subTasks.map((s) => {
               if (s.id !== subTaskId) return s;
               const next: TaskSubItem = { ...s, updatedAt: nowIso };
+              if ('issueNumber' in updates) {
+                const cleanedIssue = updates.issueNumber
+                  ? cleanText(updates.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+                  : '';
+                next.issueNumber = cleanedIssue || undefined;
+              }
               if (typeof updates.title === 'string') {
                 const cleaned = cleanText(updates.title, FIELD_LIMITS.TASK_TITLE_MAX);
                 if (cleaned) next.title = cleaned;
@@ -3213,6 +3246,50 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const reorderSubTasks = useCallback(async (taskId: string, orderedSubTaskIds: string[]) => {
+    if (!orderedSubTaskIds.length) return;
+    const orderById = new Map<string, number>();
+    orderedSubTaskIds.forEach((id, index) => {
+      orderById.set(id, index);
+    });
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId || !t.subTasks?.length) return t;
+        const nextSubs = [...t.subTasks]
+          .sort((a, b) => {
+            const aOrd = orderById.get(a.id) ?? Number.POSITIVE_INFINITY;
+            const bOrd = orderById.get(b.id) ?? Number.POSITIVE_INFINITY;
+            return aOrd - bOrd;
+          })
+          .map((s, idx) => ({
+            ...s,
+            sortOrder: idx,
+            updatedAt: nowIso,
+          }));
+        return {
+          ...t,
+          subTaskSortMode: 'manual' as SubTaskSortMode,
+          subTasks: nextSubs,
+          updatedAt: nowIso,
+        };
+      }),
+    }));
+  }, []);
+
+  const setTaskSubTaskSortMode = useCallback(async (taskId: string, mode: SubTaskSortMode) => {
+    const safeMode: SubTaskSortMode =
+      mode === 'number' || mode === 'time_desc' || mode === 'title_asc' ? mode : 'manual';
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, subTaskSortMode: safeMode, updatedAt: nowIso } : t
+      ),
+    }));
+  }, []);
 
   const setTaskStatus = useCallback(async (taskId: string, status: TaskStatus) => {
     const nowIso = new Date().toISOString();
@@ -5345,6 +5422,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateSubTaskPriority,
       setSubTaskStatus,
       toggleSubTaskCompleted,
+      reorderSubTasks,
+      setTaskSubTaskSortMode,
       deleteSubTask,
       updateSubTaskCapture,
       setTaskStatus,
@@ -5431,6 +5510,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateSubTaskPriority,
       setSubTaskStatus,
       toggleSubTaskCompleted,
+      reorderSubTasks,
+      setTaskSubTaskSortMode,
       deleteSubTask,
       updateSubTaskCapture,
       setTaskStatus,

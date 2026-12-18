@@ -1,13 +1,15 @@
-import type { Task, TaskPriority, TaskStatus } from '../types/models';
+import type { SubTaskSortMode, Task, TaskPriority, TaskStatus, TaskSubItem } from '../types/models';
 
 export type CurrentTaskSort =
   | 'manual'
+  | 'number_asc'
+  | 'time_desc'
+  | 'time_asc'
   | 'newest'
   | 'oldest'
   | 'priority_desc'
   | 'priority_asc'
   | 'due_asc'
-  | 'time_desc'
   | 'estimate_desc'
   | 'title_asc'
   | 'title_desc';
@@ -26,16 +28,41 @@ export const CURRENT_TASK_SORT_OPTIONS: ReadonlyArray<{
   value: CurrentTaskSort;
   label: string;
 }> = [
-  { value: 'manual', label: 'Manual Order' },
-  { value: 'newest', label: 'Newest Created' },
-  { value: 'oldest', label: 'Oldest Created' },
+  { value: 'manual', label: 'Manual Order (Drag & Drop)' },
+  { value: 'number_asc', label: 'Task Number' },
+  { value: 'time_desc', label: 'Most Time Tracked' },
+  { value: 'time_asc', label: 'Least Time Tracked' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'oldest', label: 'Oldest' },
   { value: 'priority_desc', label: 'Priority (High → Low)' },
   { value: 'priority_asc', label: 'Priority (Low → High)' },
   { value: 'due_asc', label: 'Due Date (Earliest)' },
-  { value: 'time_desc', label: 'Most Time Logged' },
   { value: 'estimate_desc', label: 'Highest Estimate' },
   { value: 'title_asc', label: 'Name (A → Z)' },
   { value: 'title_desc', label: 'Name (Z → A)' },
+];
+
+export const FOCUS_TASK_SORT_OPTIONS: ReadonlyArray<{
+  value: CurrentTaskSort;
+  label: string;
+}> = [
+  { value: 'manual', label: 'Manual Order (Drag & Drop)' },
+  { value: 'number_asc', label: 'Task Number' },
+  { value: 'time_desc', label: 'Most Time Tracked' },
+  { value: 'time_asc', label: 'Least Time Tracked' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'oldest', label: 'Oldest' },
+];
+
+export const SUBTASK_SORT_OPTIONS: ReadonlyArray<{
+  value: SubTaskSortMode;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'manual', label: 'Manual (Drag & Drop)', shortLabel: 'Manual' },
+  { value: 'number', label: 'By Number', shortLabel: 'By Number' },
+  { value: 'time_desc', label: 'By Time', shortLabel: 'By Time' },
+  { value: 'title_asc', label: 'A–Z', shortLabel: 'A–Z' },
 ];
 
 export const COMPLETED_TASK_SORT_OPTIONS: ReadonlyArray<{
@@ -111,6 +138,47 @@ const STATUS_RANK: Record<TaskStatus, number> = {
   done: 3,
 };
 
+function extractSortableNumberKey(issueNumber?: string, title?: string): {
+  hasKey: boolean;
+  numericValue: number | null;
+  raw: string;
+} {
+  const direct = (issueNumber || '').trim();
+  if (direct) {
+    const match = direct.match(/\d+(?:\.\d+)?/);
+    return {
+      hasKey: true,
+      numericValue: match ? Number(match[0]) : null,
+      raw: direct,
+    };
+  }
+  const titleLead = (title || '').trim().match(/^(?:#|task\s*#?)(\d+(?:\.\d+)?)\b/i);
+  if (titleLead) {
+    return {
+      hasKey: true,
+      numericValue: Number(titleLead[1]),
+      raw: `#${titleLead[1]}`,
+    };
+  }
+  return { hasKey: false, numericValue: null, raw: '' };
+}
+
+function compareIssueNumbers(
+  aIssue: string | undefined,
+  aTitle: string,
+  bIssue: string | undefined,
+  bTitle: string
+): number {
+  const aKey = extractSortableNumberKey(aIssue, aTitle);
+  const bKey = extractSortableNumberKey(bIssue, bTitle);
+  if (aKey.hasKey !== bKey.hasKey) return aKey.hasKey ? -1 : 1;
+  if (!aKey.hasKey) return 0;
+  if (aKey.numericValue !== null && bKey.numericValue !== null && aKey.numericValue !== bKey.numericValue) {
+    return aKey.numericValue - bKey.numericValue;
+  }
+  return aKey.raw.localeCompare(bKey.raw, undefined, { numeric: true, sensitivity: 'base' });
+}
+
 function compareManualFallback(a: Task, b: Task): number {
   const aOrder = typeof a.sortOrder === 'number' ? a.sortOrder : Number.POSITIVE_INFINITY;
   const bOrder = typeof b.sortOrder === 'number' ? b.sortOrder : Number.POSITIVE_INFINITY;
@@ -143,6 +211,10 @@ export function sortCurrentTasks(
         }
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       }
+      case 'number_asc': {
+        const cmp = compareIssueNumbers(a.issueNumber, a.title, b.issueNumber, b.title);
+        return cmp !== 0 ? cmp : compareManualFallback(a, b);
+      }
       case 'newest': {
         const cmp = (b.createdAt || '').localeCompare(a.createdAt || '');
         return cmp !== 0 ? cmp : compareManualFallback(a, b);
@@ -169,6 +241,10 @@ export function sortCurrentTasks(
         const diff = (secondsByTask.get(b.id) ?? 0) - (secondsByTask.get(a.id) ?? 0);
         return diff !== 0 ? diff : compareManualFallback(a, b);
       }
+      case 'time_asc': {
+        const diff = (secondsByTask.get(a.id) ?? 0) - (secondsByTask.get(b.id) ?? 0);
+        return diff !== 0 ? diff : compareManualFallback(a, b);
+      }
       case 'estimate_desc': {
         const diff = (b.estimatedMinutes || 0) - (a.estimatedMinutes || 0);
         return diff !== 0 ? diff : compareManualFallback(a, b);
@@ -180,6 +256,51 @@ export function sortCurrentTasks(
       case 'title_desc': {
         const cmp = b.title.localeCompare(a.title, undefined, { sensitivity: 'base' });
         return cmp !== 0 ? cmp : compareManualFallback(a, b);
+      }
+    }
+  });
+}
+
+export function sortSubTasks(
+  subTasks: TaskSubItem[],
+  mode: SubTaskSortMode = 'manual',
+  secondsBySubTaskKey?: Map<string, number>,
+  parentTaskId?: string
+): TaskSubItem[] {
+  const indexMap = new Map<string, number>();
+  subTasks.forEach((s, idx) => indexMap.set(s.id, idx));
+
+  const manualCompare = (a: TaskSubItem, b: TaskSubItem): number => {
+    const aOrder = typeof a.sortOrder === 'number' ? a.sortOrder : (indexMap.get(a.id) ?? 0);
+    const bOrder = typeof b.sortOrder === 'number' ? b.sortOrder : (indexMap.get(b.id) ?? 0);
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
+  };
+
+  const getSecs = (subId: string): number => {
+    if (!secondsBySubTaskKey) return 0;
+    if (parentTaskId) {
+      const composite = secondsBySubTaskKey.get(`${parentTaskId}:${subId}`);
+      if (composite !== undefined) return composite;
+    }
+    return secondsBySubTaskKey.get(subId) ?? 0;
+  };
+
+  return [...subTasks].sort((a, b) => {
+    switch (mode) {
+      case 'manual':
+        return manualCompare(a, b);
+      case 'number': {
+        const cmp = compareIssueNumbers(a.issueNumber, a.title, b.issueNumber, b.title);
+        return cmp !== 0 ? cmp : manualCompare(a, b);
+      }
+      case 'time_desc': {
+        const diff = getSecs(b.id) - getSecs(a.id);
+        return diff !== 0 ? diff : manualCompare(a, b);
+      }
+      case 'title_asc': {
+        const cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+        return cmp !== 0 ? cmp : manualCompare(a, b);
       }
     }
   });

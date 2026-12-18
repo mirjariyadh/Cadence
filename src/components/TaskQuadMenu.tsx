@@ -1,17 +1,17 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowUpDown,
   Camera,
   Check,
   ChevronRight,
   Clock,
   Copy,
   Crosshair,
-  DollarSign,
   Eye,
   FileDown,
-  FileText,
   FolderInput,
+  Info,
   ListPlus,
   Pause,
   Pencil,
@@ -22,10 +22,12 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getProjectTrackingLockReason } from '../lib/autoTrackerUtils';
 import { deleteTaskCaptureFile } from '../lib/captureService';
+import { SUBTASK_SORT_OPTIONS } from '../lib/taskSorting';
 import {
   FIELD_LIMITS,
   type CaptureSlot,
   type InspectableEntity,
+  type SubTaskSortMode,
   type Task,
   type TaskStatus,
   type TaskSubItem,
@@ -44,6 +46,7 @@ export interface TaskQuadMenuRequest {
 export interface TaskQuadManualLogPayload {
   projectId: string;
   taskId: string;
+  subTaskId?: string;
   description: string;
   billable: boolean;
 }
@@ -57,15 +60,15 @@ export interface TaskQuadChangeSheetPayload {
 interface TaskQuadMenuProps {
   request: TaskQuadMenuRequest | null;
   onClose: () => void;
-  onInspectItem: (item: InspectableEntity) => void;
+  onInspectItem?: (item: InspectableEntity) => void;
   onLaunchCapture: (payload: { task: Task; subTask?: TaskSubItem; slot: CaptureSlot }) => void;
   onOpenManualLog: (payload: TaskQuadManualLogPayload) => void;
   onExportChangeSheet: (payload: TaskQuadChangeSheetPayload) => void;
 }
 
 const VIEWPORT_PADDING = 10;
-const ESTIMATED_MENU_WIDTH = 472;
-const ESTIMATED_MENU_HEIGHT = 342;
+const ESTIMATED_MENU_WIDTH = 480;
+const ESTIMATED_MENU_HEIGHT = 360;
 
 const QUICK_STATUS_OPTIONS: ReadonlyArray<{
   status: TaskStatus;
@@ -162,10 +165,22 @@ function computeDimBounds(): { left: number; right: number; top: number; bottom:
 }
 
 type ActiveModalState =
-  | { kind: 'rename'; taskId: string; subTaskId?: string; initialTitle: string }
+  | {
+      kind: 'edit';
+      taskId: string;
+      subTaskId?: string;
+    }
   | { kind: 'addSubTask'; taskId: string; parentTitle: string }
   | { kind: 'inspectCaptures'; taskId: string; subTaskId?: string }
   | null;
+
+interface EditDraftState {
+  title: string;
+  issueNumber: string;
+  notes: string;
+  projectId: string;
+  billable: boolean;
+}
 
 export function TaskQuadMenu({
   request,
@@ -186,13 +201,11 @@ export function TaskQuadMenu({
     resumeTimer,
     createTask,
     updateTask,
-    updateTaskTitle,
-    updateTaskBillable,
     setTaskStatus,
+    setTaskSubTaskSortMode,
     deleteTask,
     addSubTask,
     updateSubTask,
-    updateSubTaskTitle,
     setSubTaskStatus,
     deleteSubTask,
   } = useWorkspace();
@@ -211,19 +224,29 @@ export function TaskQuadMenu({
     bottom: 0,
   });
   const [movePickerOpen, setMovePickerOpen] = useState(false);
+  const [sortSubPickerOpen, setSortSubPickerOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
 
-  // Follow-up inline modals (persisted independently after the Quad Menu itself closes)
+  // Follow-up pop-up modals (persisted independently after the Quad Menu itself closes)
   const [activeModal, setActiveModal] = useState<ActiveModalState>(null);
-  const [modalInputValue, setModalInputValue] = useState('');
+  const [editDraft, setEditDraft] = useState<EditDraftState>({
+    title: '',
+    issueNumber: '',
+    notes: '',
+    projectId: '',
+    billable: true,
+  });
+  const [subTaskDraftTitle, setSubTaskDraftTitle] = useState('');
+  const [subTaskDraftNumber, setSubTaskDraftNumber] = useState('');
   const [modalSaving, setModalSaving] = useState(false);
 
   // Reset transient submenu state whenever a new Quad Menu opens
   useEffect(() => {
     if (!request) return;
     setMovePickerOpen(false);
+    setSortSubPickerOpen(false);
     setProjectSearch('');
     setConfirmingDelete(false);
     setBusyAction(false);
@@ -245,7 +268,7 @@ export function TaskQuadMenu({
     recalc();
     window.addEventListener('resize', recalc);
     return () => window.removeEventListener('resize', recalc);
-  }, [request, movePickerOpen, confirmingDelete]);
+  }, [request, movePickerOpen, sortSubPickerOpen, confirmingDelete]);
 
   // Escape closes submenu/delete confirmation first, then the Quad Menu itself
   useEffect(() => {
@@ -258,6 +281,10 @@ export function TaskQuadMenu({
           setMovePickerOpen(false);
           return;
         }
+        if (sortSubPickerOpen) {
+          setSortSubPickerOpen(false);
+          return;
+        }
         if (confirmingDelete) {
           setConfirmingDelete(false);
           return;
@@ -267,7 +294,7 @@ export function TaskQuadMenu({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [request, movePickerOpen, confirmingDelete, onClose]);
+  }, [request, movePickerOpen, sortSubPickerOpen, confirmingDelete, onClose]);
 
   const liveTask = useMemo(
     () => (request ? tasks.find((t) => t.id === request.taskId) || null : null),
@@ -301,36 +328,61 @@ export function TaskQuadMenu({
     );
   }, [activeProjects, projectSearch]);
 
-  const handleRenameSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!activeModal || activeModal.kind !== 'rename') return;
-      const trimmed = modalInputValue.trim();
-      if (!trimmed) return;
+  const handleEditModalSubmit = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      if (!activeModal || activeModal.kind !== 'edit') return;
+      const trimmedTitle = editDraft.title.trim();
+      if (!trimmedTitle) return;
+      const targetTask = tasks.find((t) => t.id === activeModal.taskId);
+      if (!targetTask) {
+        setActiveModal(null);
+        return;
+      }
+
       setModalSaving(true);
       try {
         if (activeModal.subTaskId) {
-          await updateSubTaskTitle(activeModal.taskId, activeModal.subTaskId, trimmed);
+          await updateSubTask(activeModal.taskId, activeModal.subTaskId, {
+            title: trimmedTitle,
+            issueNumber: editDraft.issueNumber.trim(),
+            notes: editDraft.notes.trim(),
+            billable: editDraft.billable,
+          });
         } else {
-          await updateTaskTitle(activeModal.taskId, trimmed);
+          await updateTask(
+            targetTask.id,
+            {
+              projectId: editDraft.projectId || targetTask.projectId,
+              issueNumber: editDraft.issueNumber.trim(),
+              title: trimmedTitle,
+              notes: editDraft.notes.trim(),
+              priority: targetTask.priority,
+              status: targetTask.status,
+              estimatedMinutes: targetTask.estimatedMinutes,
+              billable: editDraft.billable,
+              dueDate: targetTask.dueDate,
+            },
+            targetTask.completedAt
+          );
         }
         setActiveModal(null);
       } finally {
         setModalSaving(false);
       }
     },
-    [activeModal, modalInputValue, updateSubTaskTitle, updateTaskTitle]
+    [activeModal, editDraft, tasks, updateSubTask, updateTask]
   );
 
   const handleAddSubTaskSubmit = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
       if (!activeModal || activeModal.kind !== 'addSubTask') return;
-      const trimmed = modalInputValue.trim();
+      const trimmed = subTaskDraftTitle.trim();
       if (!trimmed) return;
       setModalSaving(true);
       try {
-        await addSubTask(activeModal.taskId, trimmed);
+        await addSubTask(activeModal.taskId, trimmed, subTaskDraftNumber.trim() || undefined);
         window.dispatchEvent(
           new CustomEvent(EXPAND_SUBTASKS_EVENT, { detail: { taskId: activeModal.taskId } })
         );
@@ -339,10 +391,10 @@ export function TaskQuadMenu({
         setModalSaving(false);
       }
     },
-    [activeModal, modalInputValue, addSubTask]
+    [activeModal, subTaskDraftTitle, subTaskDraftNumber, addSubTask]
   );
 
-  // Follow-up modal Escape handler (for rename & addSubTask modals)
+  // Follow-up modal Escape handler (for edit & addSubTask modals)
   useEffect(() => {
     if (!activeModal || activeModal.kind === 'inspectCaptures') return;
     const onKey = (e: KeyboardEvent) => {
@@ -372,6 +424,8 @@ export function TaskQuadMenu({
   if (request && liveTask) {
     const isSubTask = Boolean(liveSubTask);
     const targetTitle = liveSubTask ? liveSubTask.title : liveTask.title;
+    const targetIssueNumber = liveSubTask ? liveSubTask.issueNumber : liveTask.issueNumber;
+    const targetNotes = liveSubTask ? liveSubTask.notes || '' : liveTask.notes || '';
     const targetBillable = liveSubTask
       ? (liveSubTask.billable ?? liveTask.billable) !== false
       : liveTask.billable !== false;
@@ -381,6 +435,9 @@ export function TaskQuadMenu({
     const hasBefore = Boolean(liveSubTask ? liveSubTask.beforeImagePath : liveTask.beforeImagePath);
     const hasAfter = Boolean(liveSubTask ? liveSubTask.afterImagePath : liveTask.afterImagePath);
     const hasAnyCapture = hasBefore || hasAfter;
+    const currentSubSortMode: SubTaskSortMode = liveTask.subTaskSortMode ?? 'manual';
+    const currentSubSortShortLabel =
+      SUBTASK_SORT_OPTIONS.find((opt) => opt.value === currentSubSortMode)?.shortLabel ?? 'Manual';
 
     const parentProject = projects.find((p) => p.id === liveTask.projectId);
     const projectLockReason = getProjectTrackingLockReason(parentProject, clients);
@@ -417,21 +474,6 @@ export function TaskQuadMenu({
       }
     };
 
-    const handleToggleBillable = async () => {
-      if (busyAction) return;
-      setBusyAction(true);
-      try {
-        if (liveSubTask) {
-          await updateSubTask(liveTask.id, liveSubTask.id, { billable: !targetBillable });
-        } else {
-          await updateTaskBillable(liveTask.id, !targetBillable);
-        }
-        onClose();
-      } finally {
-        setBusyAction(false);
-      }
-    };
-
     const handleMoveToProject = async (targetProjectId: string) => {
       if (isSubTask || targetProjectId === liveTask.projectId || busyAction) {
         onClose();
@@ -443,6 +485,7 @@ export function TaskQuadMenu({
           liveTask.id,
           {
             projectId: targetProjectId,
+            issueNumber: liveTask.issueNumber,
             title: liveTask.title,
             notes: liveTask.notes,
             priority: liveTask.priority,
@@ -474,13 +517,27 @@ export function TaskQuadMenu({
       }
     };
 
+    const handleSubTaskSortSelect = async (mode: SubTaskSortMode) => {
+      if (isSubTask || busyAction) return;
+      setBusyAction(true);
+      try {
+        await setTaskSubTaskSortMode(liveTask.id, mode);
+        window.dispatchEvent(
+          new CustomEvent(EXPAND_SUBTASKS_EVENT, { detail: { taskId: liveTask.id } })
+        );
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
     const handleDuplicate = async () => {
       if (busyAction) return;
       setBusyAction(true);
       try {
         if (liveSubTask) {
           const copyTitle = `${liveSubTask.title} (Copy)`.slice(0, FIELD_LIMITS.TASK_TITLE_MAX);
-          const createdId = await addSubTask(liveTask.id, copyTitle);
+          const createdId = await addSubTask(liveTask.id, copyTitle, liveSubTask.issueNumber);
           if (createdId) {
             await updateSubTask(liveTask.id, createdId, {
               notes: liveSubTask.notes || '',
@@ -495,6 +552,7 @@ export function TaskQuadMenu({
           const copyTitle = `${liveTask.title} (Copy)`.slice(0, FIELD_LIMITS.TASK_TITLE_MAX);
           await createTask({
             projectId: liveTask.projectId,
+            issueNumber: liveTask.issueNumber,
             title: copyTitle,
             notes: liveTask.notes,
             priority: liveTask.priority,
@@ -542,8 +600,8 @@ export function TaskQuadMenu({
       }
     };
 
-    const actionRowClass =
-      'w-full h-7 px-2 flex items-center justify-between gap-2 rounded-[4px] border border-transparent text-[12px] font-medium text-[#D8E3EE] hover:bg-[#151E28] hover:text-[#F0F5FA] hover:border-[#42D5F5]/40 transition-none text-left whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none';
+    const baseActionRowClass =
+      'w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border text-[12px] font-medium transition-none text-left whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none';
 
     quadMenuPortal = createPortal(
       <>
@@ -573,7 +631,7 @@ export function TaskQuadMenu({
           aria-hidden="true"
         />
 
-        {/* 3ds Max 4-Quadrant CAD Context Menu */}
+        {/* 3ds Max 4-Quadrant CAD Context Menu with dedicated non-overlapping center crosshair bar */}
         <div
           ref={menuRef}
           role="menu"
@@ -582,228 +640,234 @@ export function TaskQuadMenu({
           onContextMenu={(e) => e.preventDefault()}
           className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
         >
-          <div className="relative grid grid-cols-2 gap-[6px]">
-            {/* Precision CAD Crosshair Hairlines through the 6px center gap */}
+          <div className="relative flex flex-col gap-1.5">
+            {/* Vertical CAD Crosshair Hairline through the center column gap */}
             <div
-              className="pointer-events-none absolute left-2 right-2 top-1/2 -translate-y-1/2 h-px bg-gradient-to-r from-transparent via-[#42D5F5]/50 to-transparent z-10"
-              aria-hidden="true"
-            />
-            <div
-              className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/50 to-transparent z-10"
+              className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
               aria-hidden="true"
             />
 
-            {/* Center Crosshair Hub showing Task Tag & Snippet */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex items-center gap-1.5 h-[22px] max-w-[238px] px-2 rounded-[4px] bg-[#0B0F14]/96 border border-[#42D5F5]/65 shadow-[0_0_18px_rgba(66,213,245,0.28),0_4px_14px_rgba(0,0,0,0.85)]"
-            >
-              <Crosshair
-                className={`w-3 h-3 shrink-0 ${isSubTask ? 'text-[#F5B942]' : 'text-[#42D5F5]'}`}
-              />
-              <span
-                className={`text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] shrink-0 ${
-                  isSubTask ? 'text-[#F5B942]' : 'text-[#42D5F5]'
-                }`}
+            {/* TOP ROW: Q1 (EDIT) + Q2 (TIMER & STRUCTURE) */}
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* ================================================================
+                  TOP-LEFT QUADRANT — EDIT
+                 ================================================================ */}
+              <section
+                aria-label="Edit"
+                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col overflow-visible"
               >
-                {isSubTask ? 'SUB' : 'TASK'}
-              </span>
-              <span className="text-[#293746] text-[10px]">|</span>
-              <span className="text-[11px] font-mono text-[#F0F5FA] truncate">
-                {targetTitle}
-              </span>
-            </div>
-
-            {/* ================================================================
-                TOP-LEFT QUADRANT — TASK EDIT
-               ================================================================ */}
-            <section
-              aria-label="Task Edit"
-              className="group/quad relative w-[232px] max-w-[46vw] rounded-[4px] bg-[#111821]/95 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/65 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col overflow-visible"
-            >
-              {/* Subtle cyan corner tick (top-left) */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5]/60 group-hover/quad:border-[#42D5F5] rounded-tl-[4px]"
-              />
-              <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#9BB0C6] group-hover/quad:text-[#42D5F5]">
-                  TASK EDIT
-                </span>
-                <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
-              </header>
-
-              <div className="p-1.5 pb-3.5 space-y-0.5">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setModalInputValue(targetTitle);
-                    setActiveModal({
-                      kind: 'rename',
-                      taskId: liveTask.id,
-                      subTaskId: liveSubTask?.id,
-                      initialTitle: targetTitle,
-                    });
-                    onClose();
-                  }}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Pencil className="w-3.5 h-3.5 text-[#9BB0C6] shrink-0" />
-                    <span className="truncate">Rename Task</span>
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
                   </span>
-                </button>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onInspectItem(
-                      liveSubTask
-                        ? { kind: 'subTask', id: liveSubTask.id, taskId: liveTask.id }
-                        : { kind: 'task', id: liveTask.id }
-                    );
-                    onClose();
-                  }}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <FileText className="w-3.5 h-3.5 text-[#9BB0C6] shrink-0" />
-                    <span className="truncate">Edit Details &amp; Notes</span>
-                  </span>
-                </button>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                  <div className="space-y-1">
+                    {onInspectItem && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          if (liveSubTask) {
+                            onInspectItem({
+                              kind: 'subTask',
+                              id: liveSubTask.id,
+                              taskId: liveTask.id,
+                            });
+                          } else {
+                            onInspectItem({ kind: 'task', id: liveTask.id });
+                          }
+                          onClose();
+                        }}
+                        className={`${baseActionRowClass} bg-[#2DD4BF]/[0.11] border-[#2DD4BF]/35 text-[#CCFBF1] hover:bg-[#2DD4BF]/25 hover:border-[#2DD4BF]/85 hover:text-white`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Info className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+                          <span className="truncate">Details</span>
+                        </span>
+                      </button>
+                    )}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busyAction}
-                  onClick={() => void handleToggleBillable()}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <DollarSign
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        targetBillable ? 'text-[#34D399]' : 'text-[#9BB0C6]'
-                      }`}
-                    />
-                    <span className="truncate">
-                      {targetBillable ? 'Set Non-Billable' : 'Set Billable'}
-                    </span>
-                  </span>
-                  <span
-                    className={`text-[9.5px] font-mono uppercase px-1 py-0.2 rounded-[2px] border shrink-0 ${
-                      targetBillable
-                        ? 'text-[#34D399] border-[#34D399]/40 bg-[#34D399]/10'
-                        : 'text-[#9BB0C6] border-[#293746] bg-[#0B0F14]/60'
-                    }`}
-                  >
-                    {targetBillable ? 'BILL' : 'NON'}
-                  </span>
-                </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setEditDraft({
+                          title: targetTitle,
+                          issueNumber: targetIssueNumber || '',
+                          notes: targetNotes,
+                          projectId: liveTask.projectId,
+                          billable: targetBillable,
+                        });
+                        setActiveModal({
+                          kind: 'edit',
+                          taskId: liveTask.id,
+                          subTaskId: liveSubTask?.id,
+                        });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#42D5F5]/[0.09] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Pencil className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                        <span className="truncate">Edit Task / Notes</span>
+                      </span>
+                      <span
+                        className={`text-[9.5px] font-mono px-1 rounded-[2px] border shrink-0 ${
+                          targetBillable
+                            ? 'text-[#34D399] border-[#34D399]/45 bg-[#34D399]/12'
+                            : 'text-[#F5B942] border-[#F5B942]/45 bg-[#F5B942]/12'
+                        }`}
+                      >
+                        {targetBillable ? 'BILL' : 'NON'}
+                      </span>
+                    </button>
 
-                <div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={isSubTask || activeProjects.length === 0}
-                    title={
-                      isSubTask
-                        ? 'Sub-tasks belong to their parent task project'
-                        : 'Move this task to another project'
-                    }
-                    aria-expanded={movePickerOpen}
-                    onClick={() => setMovePickerOpen((open) => !open)}
-                    className={`${actionRowClass} ${
-                      movePickerOpen
-                        ? 'bg-[#151E28] border-[#42D5F5]/55 text-[#42D5F5]'
-                        : ''
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <FolderInput className="w-3.5 h-3.5 text-[#9BB0C6] shrink-0" />
-                      <span className="truncate">Move to Project...</span>
-                    </span>
-                    <ChevronRight
-                      className={`w-3.5 h-3.5 text-[#9BB0C6] shrink-0 transition-transform ${
-                        movePickerOpen ? 'rotate-90 text-[#42D5F5]' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {movePickerOpen && !isSubTask && (
-                    <div className="mt-1 p-1.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] space-y-1">
-                      {activeProjects.length > 5 && (
-                        <input
-                          type="text"
-                          value={projectSearch}
-                          onChange={(e) => setProjectSearch(e.target.value)}
-                          placeholder="Filter projects..."
-                          autoFocus
-                          className="w-full h-6 px-2 rounded-[3px] bg-[#111821] border border-[#293746] text-[11px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
+                    <div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isSubTask || activeProjects.length === 0}
+                        title={
+                          isSubTask
+                            ? 'Sub-tasks belong to their parent task project'
+                            : 'Move this task to another project'
+                        }
+                        aria-expanded={movePickerOpen}
+                        onClick={() => setMovePickerOpen((open) => !open)}
+                        className={`${baseActionRowClass} ${
+                          movePickerOpen
+                            ? 'bg-[#A78BFA]/22 border-[#A78BFA]/75 text-white'
+                            : 'bg-[#A78BFA]/[0.09] border-[#A78BFA]/25 text-[#EDE9FE] hover:bg-[#A78BFA]/22 hover:border-[#A78BFA]/75 hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <FolderInput className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                          <span className="truncate">Move to Project</span>
+                        </span>
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 text-[#C4B5FD] shrink-0 transition-transform ${
+                            movePickerOpen ? 'rotate-90' : ''
+                          }`}
                         />
+                      </button>
+
+                      {movePickerOpen && !isSubTask && (
+                        <div className="mt-1 p-1.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] space-y-1">
+                          {activeProjects.length > 5 && (
+                            <input
+                              type="text"
+                              value={projectSearch}
+                              onChange={(e) => setProjectSearch(e.target.value)}
+                              placeholder="Filter projects..."
+                              autoFocus
+                              className="w-full h-6 px-2 rounded-[3px] bg-[#111821] border border-[#293746] text-[11px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
+                            />
+                          )}
+                          <div className="max-h-32 overflow-y-auto cadence-thin-scroll space-y-0.5">
+                            {filteredMoveProjects.length === 0 ? (
+                              <p className="px-2 py-1 text-[11px] text-[#647B92]">
+                                No matching projects
+                              </p>
+                            ) : (
+                              filteredMoveProjects.map((proj) => {
+                                const isCurrent = proj.id === liveTask.projectId;
+                                return (
+                                  <button
+                                    key={proj.id}
+                                    type="button"
+                                    onClick={() => void handleMoveToProject(proj.id)}
+                                    className={`w-full h-6.5 px-1.5 rounded-[3px] flex items-center justify-between gap-1.5 text-[11.5px] text-left transition-none ${
+                                      isCurrent
+                                        ? 'bg-[#42D5F5]/18 text-[#42D5F5]'
+                                        : 'text-[#E2EAF3] hover:bg-[#151E28] hover:text-white'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="w-2 h-2 rounded-[2px] shrink-0"
+                                        style={{ backgroundColor: proj.color }}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="truncate">
+                                        {proj.client ? `${proj.client} · ` : ''}
+                                        {proj.name}
+                                      </span>
+                                    </span>
+                                    {isCurrent && <Check className="w-3 h-3 shrink-0 text-[#42D5F5]" />}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
                       )}
-                      <div className="max-h-32 overflow-y-auto cadence-thin-scroll space-y-0.5">
-                        {filteredMoveProjects.length === 0 ? (
-                          <p className="px-2 py-1 text-[11px] text-[#647B92]">No matching projects</p>
-                        ) : (
-                          filteredMoveProjects.map((proj) => {
-                            const isCurrent = proj.id === liveTask.projectId;
-                            return (
-                              <button
-                                key={proj.id}
-                                type="button"
-                                onClick={() => void handleMoveToProject(proj.id)}
-                                className={`w-full h-6.5 px-1.5 rounded-[3px] flex items-center justify-between gap-1.5 text-[11.5px] text-left transition-none ${
-                                  isCurrent
-                                    ? 'bg-[#42D5F5]/14 text-[#42D5F5]'
-                                    : 'text-[#D8E3EE] hover:bg-[#151E28] hover:text-[#F0F5FA]'
-                                }`}
-                              >
-                                <span className="flex items-center gap-1.5 min-w-0">
-                                  <span
-                                    className="w-2 h-2 rounded-[2px] shrink-0"
-                                    style={{ backgroundColor: proj.color }}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate">
-                                    {proj.client ? `${proj.client} · ` : ''}
-                                    {proj.name}
-                                  </span>
-                                </span>
-                                {isCurrent && <Check className="w-3 h-3 shrink-0 text-[#42D5F5]" />}
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
                     </div>
-                  )}
+                  </div>
+
+                  {/* Change Status Strip */}
+                  <div className="pt-1.5 border-t border-[#293746]/80">
+                    <div className="grid grid-cols-2 gap-1">
+                      {QUICK_STATUS_OPTIONS.map((opt) => {
+                        const isCurrent = targetStatus === opt.status;
+                        const idleToneClass =
+                          opt.status === 'in_progress'
+                            ? 'bg-[#42D5F5]/[0.07] border-[#42D5F5]/25 text-[#9EEAFD] hover:bg-[#42D5F5]/20 hover:border-[#42D5F5]/75 hover:text-white'
+                            : opt.status === 'review'
+                              ? 'bg-[#F5B942]/[0.07] border-[#F5B942]/25 text-[#FDE68A] hover:bg-[#F5B942]/20 hover:border-[#F5B942]/75 hover:text-white'
+                              : opt.status === 'done'
+                                ? 'bg-[#34D399]/[0.07] border-[#34D399]/25 text-[#A7F3D0] hover:bg-[#34D399]/20 hover:border-[#34D399]/75 hover:text-white'
+                                : 'bg-[#94A3B8]/[0.09] border-[#94A3B8]/25 text-[#CBD5E1] hover:bg-[#94A3B8]/22 hover:border-[#CBD5E1]/65 hover:text-white';
+                        return (
+                          <button
+                            key={opt.status}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isCurrent}
+                            disabled={busyAction}
+                            onClick={() => void handleQuickStatus(opt.status)}
+                            className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
+                              isCurrent ? opt.activeClass : idleToneClass
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
 
-            {/* ================================================================
-                TOP-RIGHT QUADRANT — TIMER & STATUS
-               ================================================================ */}
-            <section
-              aria-label="Timer and Status"
-              className="group/quad relative w-[232px] max-w-[46vw] rounded-[4px] bg-[#111821]/95 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/65 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
-            >
-              {/* Subtle cyan corner tick (top-right) */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#42D5F5]/60 group-hover/quad:border-[#42D5F5] rounded-tr-[4px]"
-              />
-              <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#9BB0C6] group-hover/quad:text-[#42D5F5]">
-                  TIMER &amp; STATUS
-                </span>
-                <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
-              </header>
+              {/* ================================================================
+                  TOP-RIGHT QUADRANT — TIMER & STRUCTURE
+                 ================================================================ */}
+              <section
+                aria-label="Timer and Structure"
+                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    TIMER &amp; STRUCTURE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
 
-              <div className="p-1.5 pb-3.5 space-y-1.5 flex-1 flex flex-col justify-between">
-                <div className="space-y-0.5">
+                <div className="p-1.5 space-y-1 flex-1">
                   <button
                     type="button"
                     role="menuitem"
@@ -820,15 +884,15 @@ export function TaskQuadMenu({
                     onClick={() => void handleTimerToggle()}
                     className={`w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border text-[12px] font-semibold transition-none whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none ${
                       isRunningTarget
-                        ? 'bg-[#F5B942]/15 border-[#F5B942]/65 text-[#F5B942] hover:bg-[#F5B942]/24'
-                        : 'bg-[#42D5F5]/14 border-[#42D5F5]/55 text-[#42D5F5] hover:bg-[#42D5F5]/24 hover:border-[#42D5F5]'
+                        ? 'bg-[#F5B942]/20 border-[#F5B942]/75 text-[#FDE68A] hover:bg-[#F5B942]/30 hover:text-white'
+                        : 'bg-[#42D5F5]/18 border-[#42D5F5]/70 text-[#7EE8FF] hover:bg-[#42D5F5]/30 hover:border-[#42D5F5] hover:text-white'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {isRunningTarget ? (
-                        <Pause className="w-3.5 h-3.5 shrink-0" />
+                        <Pause className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
                       ) : (
-                        <Play className="w-3.5 h-3.5 shrink-0" />
+                        <Play className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
                       )}
                       <span className="truncate">
                         {isRunningTarget
@@ -846,30 +910,112 @@ export function TaskQuadMenu({
                     />
                   </button>
 
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenManualLog({
+                        projectId: liveTask.projectId,
+                        taskId: liveTask.id,
+                        subTaskId: liveSubTask?.id,
+                        description: liveSubTask
+                          ? `${liveTask.title} › ${liveSubTask.title}`
+                          : liveTask.title,
+                        billable: targetBillable,
+                      });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#F5B942]/[0.11] border-[#F5B942]/35 text-[#FEF3C7] hover:bg-[#F5B942]/25 hover:border-[#F5B942]/80 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Clock className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                      <span className="truncate">Manual Time Log</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/18 text-[#FDE68A] border border-[#F5B942]/45 shrink-0">
+                      +LOG
+                    </span>
+                  </button>
+
                   {!isSubTask ? (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setModalInputValue('');
-                        setActiveModal({
-                          kind: 'addSubTask',
-                          taskId: liveTask.id,
-                          parentTitle: liveTask.title,
-                        });
-                        onClose();
-                      }}
-                      className={actionRowClass}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <ListPlus className="w-3.5 h-3.5 text-[#9BB0C6] shrink-0" />
-                        <span className="truncate">Add Sub-task</span>
-                      </span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setSubTaskDraftTitle('');
+                          setSubTaskDraftNumber('');
+                          setActiveModal({
+                            kind: 'addSubTask',
+                            taskId: liveTask.id,
+                            parentTitle: liveTask.title,
+                          });
+                          onClose();
+                        }}
+                        className={`${baseActionRowClass} bg-[#34D399]/[0.09] border-[#34D399]/25 text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <ListPlus className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                          <span className="truncate">Add Sub-task</span>
+                        </span>
+                      </button>
+
+                      <div>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          aria-expanded={sortSubPickerOpen}
+                          onClick={() => setSortSubPickerOpen((open) => !open)}
+                          className={`${baseActionRowClass} ${
+                            sortSubPickerOpen
+                              ? 'bg-[#38BDF8]/22 border-[#38BDF8]/75 text-white'
+                              : 'bg-[#38BDF8]/[0.09] border-[#38BDF8]/25 text-[#E0F2FE] hover:bg-[#38BDF8]/22 hover:border-[#38BDF8]/75 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <ArrowUpDown className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                            <span className="truncate">Sort Sub-tasks</span>
+                          </span>
+                          <span className="flex items-center gap-1 shrink-0">
+                            <span className="text-[9.5px] font-mono text-[#7DD3FC]">
+                              {currentSubSortShortLabel}
+                            </span>
+                            <ChevronRight
+                              className={`w-3 h-3 text-[#7DD3FC] transition-transform ${
+                                sortSubPickerOpen ? 'rotate-90' : ''
+                              }`}
+                            />
+                          </span>
+                        </button>
+
+                        {sortSubPickerOpen && (
+                          <div className="mt-1 p-1 rounded-[4px] bg-[#0B0F14] border border-[#293746] grid grid-cols-2 gap-1">
+                            {SUBTASK_SORT_OPTIONS.map((opt) => {
+                              const active = currentSubSortMode === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => void handleSubTaskSortSelect(opt.value)}
+                                  className={`h-6 px-1.5 rounded-[3px] border text-[11px] font-medium flex items-center justify-between gap-1 transition-none whitespace-nowrap ${
+                                    active
+                                      ? 'bg-[#42D5F5]/20 border-[#42D5F5]/75 text-[#42D5F5]'
+                                      : 'bg-[#111821] border-[#293746] text-[#E2EAF3] hover:bg-[#151E28] hover:border-[#42D5F5]/50'
+                                  }`}
+                                >
+                                  <span className="truncate">{opt.shortLabel}</span>
+                                  {active && <Check className="w-3 h-3 shrink-0 text-[#42D5F5]" />}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </>
                   ) : (
                     <div
-                      title="Only 1 level of sub-tasks is supported"
-                      className="w-full h-7 px-2 flex items-center justify-between gap-2 rounded-[4px] text-[11.5px] text-[#647B92] opacity-55 cursor-not-allowed"
+                      title="Sub-tasks support 1 nesting level"
+                      className="w-full h-7 px-2 flex items-center justify-between gap-2 rounded-[4px] border border-[#293746]/60 bg-[#0B0F14]/40 text-[11.5px] text-[#647B92] opacity-60 cursor-not-allowed"
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <ListPlus className="w-3.5 h-3.5 shrink-0" />
@@ -879,254 +1025,226 @@ export function TaskQuadMenu({
                     </div>
                   )}
                 </div>
+              </section>
+            </div>
 
-                {/* Quick Status Strip */}
-                <div className="pt-1 border-t border-[#293746]/80">
-                  <div className="grid grid-cols-2 gap-1">
-                    {QUICK_STATUS_OPTIONS.map((opt) => {
-                      const isCurrent = targetStatus === opt.status;
-                      return (
-                        <button
-                          key={opt.status}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={isCurrent}
-                          disabled={busyAction}
-                          onClick={() => void handleQuickStatus(opt.status)}
-                          className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
-                            isCurrent
-                              ? opt.activeClass
-                              : 'bg-[#0B0F14]/70 border-[#293746] text-[#9BB0C6] hover:bg-[#151E28] hover:text-[#F0F5FA] hover:border-[#42D5F5]/45'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* ================================================================
-                BOTTOM-LEFT QUADRANT — CAPTURE & QA
-               ================================================================ */}
-            <section
-              aria-label="Capture and QA"
-              className="group/quad relative w-[232px] max-w-[46vw] rounded-[4px] bg-[#111821]/95 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/65 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
-            >
-              {/* Subtle cyan corner tick (bottom-left) */}
-              <span
+            {/* DEDICATED CENTER CROSSHAIR BAR (Guaranteed zero overlap with Q1–Q4 options) */}
+            <div className="relative z-20 flex items-center justify-center py-0.5 pointer-events-none">
+              <div
+                className="absolute left-2 right-2 top-1/2 -translate-y-1/2 h-px bg-gradient-to-r from-transparent via-[#42D5F5]/65 to-transparent"
                 aria-hidden="true"
-                className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#42D5F5]/60 group-hover/quad:border-[#42D5F5] rounded-bl-[4px]"
               />
-              <div className="p-1.5 pt-3.5 space-y-0.5 flex-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'before' });
-                    onClose();
-                  }}
-                  className={actionRowClass}
+              <div
+                aria-hidden="true"
+                className="relative flex items-center gap-1.5 h-[24px] max-w-[340px] px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#42D5F5]/75 shadow-[0_0_16px_rgba(66,213,245,0.28),0_4px_12px_rgba(0,0,0,0.85)]"
+              >
+                <Crosshair
+                  className={`w-3 h-3 shrink-0 ${isSubTask ? 'text-[#F5B942]' : 'text-[#42D5F5]'}`}
+                />
+                <span
+                  className={`text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] shrink-0 ${
+                    isSubTask ? 'text-[#F5B942]' : 'text-[#42D5F5]'
+                  }`}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Camera className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
-                    <span className="truncate">Capture Before</span>
-                  </span>
-                  {hasBefore && (
-                    <span
-                      className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/15 text-[#F5B942] border border-[#F5B942]/40 shrink-0"
-                      title="Before capture exists — click to recapture"
-                    >
-                      SET
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'after' });
-                    onClose();
-                  }}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Camera className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                    <span className="truncate">Capture After</span>
-                  </span>
-                  {hasAfter && (
-                    <span
-                      className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/15 text-[#34D399] border border-[#34D399]/40 shrink-0"
-                      title="After capture exists — click to recapture"
-                    >
-                      SET
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!hasAnyCapture}
-                  title={
-                    hasAnyCapture
-                      ? 'Open full-resolution Before & After capture inspector'
-                      : 'Capture a Before or After image first'
-                  }
-                  onClick={() => {
-                    setActiveModal({
-                      kind: 'inspectCaptures',
-                      taskId: liveTask.id,
-                      subTaskId: liveSubTask?.id,
-                    });
-                    onClose();
-                  }}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Eye
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        hasAnyCapture ? 'text-[#42D5F5]' : 'text-[#647B92]'
-                      }`}
-                    />
-                    <span className="truncate">Inspect Captures</span>
-                  </span>
-                  {hasAnyCapture && (
-                    <span className="text-[9.5px] font-mono tabular-nums text-[#42D5F5] shrink-0">
-                      {(hasBefore ? 1 : 0) + (hasAfter ? 1 : 0)}/2
-                    </span>
-                  )}
-                </button>
-              </div>
-
-              <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#9BB0C6] group-hover/quad:text-[#42D5F5]">
-                  CAPTURE &amp; QA
+                  {targetIssueNumber ? targetIssueNumber : isSubTask ? 'SUB' : 'TASK'}
                 </span>
-                <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
-              </footer>
-            </section>
+                <span className="text-[#293746] text-[10px]">|</span>
+                <span className="text-[11px] font-mono text-[#F0F5FA] truncate">
+                  {targetTitle}
+                </span>
+              </div>
+            </div>
 
-            {/* ================================================================
-                BOTTOM-RIGHT QUADRANT — EXPORT & ACTIONS
-               ================================================================ */}
-            <section
-              aria-label="Export and Actions"
-              className="group/quad relative w-[232px] max-w-[46vw] rounded-[4px] bg-[#111821]/95 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/65 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
-            >
-              {/* Subtle cyan corner tick (bottom-right) */}
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#42D5F5]/60 group-hover/quad:border-[#42D5F5] rounded-br-[4px]"
-              />
-              <div className="p-1.5 pt-3.5 space-y-0.5 flex-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onExportChangeSheet({
-                      projectId: liveTask.projectId,
-                      taskId: liveTask.id,
-                      subTaskId: liveSubTask?.id,
-                    });
-                    onClose();
-                  }}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <FileDown className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
-                    <span className="truncate">Export Change Sheet PDF</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onOpenManualLog({
-                      projectId: liveTask.projectId,
-                      taskId: liveTask.id,
-                      description: liveSubTask
-                        ? `${liveTask.title} › ${liveSubTask.title}`
-                        : liveTask.title,
-                      billable: targetBillable,
-                    });
-                    onClose();
-                  }}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Clock className="w-3.5 h-3.5 text-[#9BB0C6] shrink-0" />
-                    <span className="truncate">Manual Time Log</span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={busyAction}
-                  onClick={() => void handleDuplicate()}
-                  className={actionRowClass}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Copy className="w-3.5 h-3.5 text-[#9BB0C6] shrink-0" />
-                    <span className="truncate">
-                      {isSubTask ? 'Duplicate Sub-task' : 'Duplicate Task'}
+            {/* BOTTOM ROW: Q3 (CAPTURE & QA) + Q4 (EXPORT & MANAGE) */}
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* ================================================================
+                  BOTTOM-LEFT QUADRANT — CAPTURE & QA
+                 ================================================================ */}
+              <section
+                aria-label="Capture and QA"
+                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'before' });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#F5B942]/[0.09] border-[#F5B942]/25 text-[#FEF3C7] hover:bg-[#F5B942]/22 hover:border-[#F5B942]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Camera className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                      <span className="truncate">Capture Before</span>
                     </span>
-                  </span>
-                </button>
+                    {hasBefore && (
+                      <span
+                        className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/20 text-[#FDE68A] border border-[#F5B942]/50 shrink-0"
+                        title="Before capture exists — click to recapture"
+                      >
+                        SET
+                      </span>
+                    )}
+                  </button>
 
-                {!confirmingDelete ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'after' });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#34D399]/[0.09] border-[#34D399]/25 text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Camera className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                      <span className="truncate">Capture After</span>
+                    </span>
+                    {hasAfter && (
+                      <span
+                        className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/20 text-[#A7F3D0] border border-[#34D399]/50 shrink-0"
+                        title="After capture exists — click to recapture"
+                      >
+                        SET
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!hasAnyCapture}
+                    title={
+                      hasAnyCapture
+                        ? 'Open capture preview and caption editor'
+                        : 'Capture a Before or After image first'
+                    }
+                    onClick={() => {
+                      setActiveModal({
+                        kind: 'inspectCaptures',
+                        taskId: liveTask.id,
+                        subTaskId: liveSubTask?.id,
+                      });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#42D5F5]/[0.09] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Eye
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          hasAnyCapture ? 'text-[#42D5F5]' : 'text-[#647B92]'
+                        }`}
+                      />
+                      <span className="truncate">View / Edit Captures</span>
+                    </span>
+                    {hasAnyCapture && (
+                      <span className="text-[9.5px] font-mono tabular-nums text-[#42D5F5] shrink-0">
+                        {(hasBefore ? 1 : 0) + (hasAfter ? 1 : 0)}/2
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    CAPTURE &amp; QA
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </footer>
+              </section>
+
+              {/* ================================================================
+                  BOTTOM-RIGHT QUADRANT — EXPORT & MANAGE
+                 ================================================================ */}
+              <section
+                aria-label="Export and Manage"
+                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onExportChangeSheet({
+                        projectId: liveTask.projectId,
+                        taskId: liveTask.id,
+                        subTaskId: liveSubTask?.id,
+                      });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#38BDF8]/[0.09] border-[#38BDF8]/25 text-[#E0F2FE] hover:bg-[#38BDF8]/22 hover:border-[#38BDF8]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <FileDown className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                      <span className="truncate">Export Change Sheet PDF</span>
+                    </span>
+                  </button>
+
                   <button
                     type="button"
                     role="menuitem"
                     disabled={busyAction}
-                    onClick={() => setConfirmingDelete(true)}
-                    className="w-full h-7 px-2 flex items-center justify-between gap-2 rounded-[4px] border border-transparent text-[12px] font-medium text-[#9BB0C6] hover:bg-[#EF4444]/14 hover:text-[#EF4444] hover:border-[#EF4444]/45 transition-none text-left whitespace-nowrap disabled:opacity-40"
+                    onClick={() => void handleDuplicate()}
+                    className={`${baseActionRowClass} bg-[#A78BFA]/[0.09] border-[#A78BFA]/25 text-[#EDE9FE] hover:bg-[#A78BFA]/22 hover:border-[#A78BFA]/75 hover:text-white`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">
-                        {isSubTask ? 'Delete Sub-task' : 'Delete Task'}
-                      </span>
+                      <Copy className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                      <span className="truncate">Duplicate</span>
                     </span>
                   </button>
-                ) : (
-                  <div className="flex items-center gap-1 pt-0.5">
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => void handleConfirmDelete()}
-                      className="flex-1 h-7 px-2 rounded-[4px] bg-[#EF4444]/20 border border-[#EF4444]/70 text-[#FCA5A5] hover:bg-[#EF4444] hover:text-white text-[11.5px] font-semibold transition-none whitespace-nowrap"
-                    >
-                      Confirm Delete
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyAction}
-                      onClick={() => setConfirmingDelete(false)}
-                      className="h-7 px-2 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[#9BB0C6] hover:text-[#F0F5FA] text-[11.5px] font-medium transition-none whitespace-nowrap"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-              </div>
 
-              <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#9BB0C6] group-hover/quad:text-[#42D5F5]">
-                  EXPORT &amp; ACTIONS
-                </span>
-                <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
-              </footer>
-            </section>
+                  {!confirmingDelete ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busyAction}
+                      onClick={() => setConfirmingDelete(true)}
+                      className={`${baseActionRowClass} bg-[#EF4444]/[0.10] border-[#EF4444]/30 text-[#FECACA] hover:bg-[#EF4444]/25 hover:text-white hover:border-[#EF4444]/80`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Trash2 className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
+                        <span className="truncate">Delete</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleConfirmDelete()}
+                        className="flex-1 h-7.5 px-2 rounded-[4px] bg-[#EF4444]/25 border border-[#EF4444]/80 text-[#FEE2E2] hover:bg-[#EF4444] hover:text-white text-[11.5px] font-semibold transition-none whitespace-nowrap"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => setConfirmingDelete(false)}
+                        className="h-7.5 px-2 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[#CBD5E1] hover:text-white text-[11.5px] font-medium transition-none whitespace-nowrap"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    EXPORT &amp; MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </footer>
+              </section>
+            </div>
           </div>
         </div>
       </>,
@@ -1134,62 +1252,181 @@ export function TaskQuadMenu({
     );
   }
 
-  // Render inline CAD modals for Rename / Add Sub-task / Inspect Captures
+  // Render focused keyboard-friendly pop-up modals for Edit / Add Sub-task / View & Edit Captures
   let followUpModal: React.ReactPortal | React.ReactNode = null;
-  if (activeModal?.kind === 'rename') {
+  if (activeModal?.kind === 'edit') {
+    const isSub = Boolean(activeModal.subTaskId);
+    const parentProjectName =
+      projects.find((p) => p.id === editDraft.projectId)?.name || 'Parent Project';
+
     followUpModal = createPortal(
       <div
         className="fixed inset-0 z-[96] flex items-center justify-center bg-[#0B0F14]/75 backdrop-blur-xs p-4 no-print"
         role="dialog"
         aria-modal="true"
-        aria-label="Rename task"
+        aria-label={isSub ? 'Edit sub-task and notes' : 'Edit task and notes'}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) setActiveModal(null);
         }}
       >
         <form
-          onSubmit={(e) => void handleRenameSubmit(e)}
+          onSubmit={(e) => void handleEditModalSubmit(e)}
           className="w-full max-w-md rounded-[4px] border border-[#293746] bg-[#111821] text-[#F0F5FA] shadow-[0_24px_60px_-14px_rgba(0,0,0,0.85)] overflow-hidden"
         >
           <div className="px-4 py-3 bg-[#151E28] border-b border-[#293746] flex items-center justify-between">
             <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-[#42D5F5]">
-              {activeModal.subTaskId ? 'RENAME SUB-TASK' : 'RENAME TASK'}
+              {isSub ? 'EDIT SUB-TASK & NOTES' : 'EDIT TASK & NOTES'}
             </span>
             <button
               type="button"
               onClick={() => setActiveModal(null)}
-              aria-label="Close rename dialog"
+              aria-label="Close edit dialog"
               className="p-1 rounded-[4px] text-[#9BB0C6] hover:text-[#F0F5FA] hover:bg-[#0B0F14]/70"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+
           <div className="p-4 space-y-3">
-            <input
-              type="text"
-              autoFocus
-              onFocus={(e) => e.currentTarget.select()}
-              value={modalInputValue}
-              maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
-              onChange={(e) => setModalInputValue(e.target.value)}
-              placeholder="Enter task title..."
-              className="w-full h-9 px-3 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[13.5px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="h-8 px-3 rounded-[4px] border border-[#293746] bg-[#151E28] text-[12px] font-medium text-[#9BB0C6] hover:text-[#F0F5FA]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={modalSaving || !modalInputValue.trim()}
-                className="h-8 px-3.5 rounded-[4px] bg-[#42D5F5]/20 border border-[#42D5F5]/70 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[12px] font-semibold disabled:opacity-40"
-              >
-                Save Name
-              </button>
+            {/* Issue Number + Title row */}
+            <div className="grid grid-cols-[110px_1fr] gap-2.5">
+              <div>
+                <label className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                  Issue / #
+                </label>
+                <input
+                  type="text"
+                  value={editDraft.issueNumber}
+                  maxLength={FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX}
+                  onChange={(e) =>
+                    setEditDraft((prev) => ({ ...prev, issueNumber: e.target.value }))
+                  }
+                  placeholder="#970"
+                  className="w-full h-9 px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] font-mono text-[12.5px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                  Title
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={editDraft.title}
+                  maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
+                  onChange={(e) =>
+                    setEditDraft((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                  placeholder="Task title..."
+                  className="w-full h-9 px-3 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[13.5px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
+                />
+              </div>
+            </div>
+
+            {/* Notes */}
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6]">
+                  Notes
+                </label>
+                <span className="text-[10px] font-mono text-[#647B92]">
+                  Ctrl+Enter to save
+                </span>
+              </div>
+              <textarea
+                rows={3}
+                value={editDraft.notes}
+                maxLength={FIELD_LIMITS.TASK_NOTES_MAX}
+                onChange={(e) =>
+                  setEditDraft((prev) => ({ ...prev, notes: e.target.value }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    void handleEditModalSubmit();
+                  }
+                }}
+                placeholder="Optional note preview shown beneath title..."
+                className="w-full px-3 py-2 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[12.5px] leading-relaxed text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5] resize-none"
+              />
+            </div>
+
+            {/* Project + Billable row */}
+            <div className="grid grid-cols-[1fr_auto] gap-2.5 items-end">
+              <div>
+                <label className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                  Project
+                </label>
+                {isSub ? (
+                  <div className="h-9 px-2.5 rounded-[4px] bg-[#0B0F14]/60 border border-[#293746]/80 flex items-center text-[12.5px] text-[#9BB0C6] truncate">
+                    {parentProjectName}
+                  </div>
+                ) : (
+                  <select
+                    aria-label="Task project"
+                    value={editDraft.projectId}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, projectId: e.target.value }))
+                    }
+                    className="w-full h-9 px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[12.5px] text-[#F0F5FA] focus:outline-none focus:border-[#42D5F5]"
+                  >
+                    {activeProjects.map((proj) => (
+                      <option key={proj.id} value={proj.id} className="bg-[#111821]">
+                        {proj.client ? `${proj.client} · ` : ''}
+                        {proj.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div>
+                <span className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                  Billing
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={editDraft.billable}
+                  onClick={() =>
+                    setEditDraft((prev) => ({ ...prev, billable: !prev.billable }))
+                  }
+                  className={`h-9 px-3 rounded-[4px] border font-mono text-[11.5px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition-none ${
+                    editDraft.billable
+                      ? 'bg-[#34D399]/14 border-[#34D399]/60 text-[#34D399]'
+                      : 'bg-[#0B0F14] border-[#293746] text-[#9BB0C6]'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      editDraft.billable ? 'bg-[#34D399]' : 'bg-[#647B92]'
+                    }`}
+                  />
+                  <span>{editDraft.billable ? 'Billable' : 'Non-Bill'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#293746]/80">
+              <span className="text-[10.5px] font-mono text-[#647B92]">
+                Enter Save · Esc Cancel
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="h-8 px-3 rounded-[4px] border border-[#293746] bg-[#151E28] text-[12px] font-medium text-[#9BB0C6] hover:text-[#F0F5FA]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={modalSaving || !editDraft.title.trim()}
+                  className="h-8 px-3.5 rounded-[4px] bg-[#42D5F5]/20 border border-[#42D5F5]/70 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[12px] font-semibold disabled:opacity-40"
+                >
+                  Save Changes
+                </button>
+              </div>
             </div>
           </div>
         </form>
@@ -1230,30 +1467,55 @@ export function TaskQuadMenu({
             </button>
           </div>
           <div className="p-4 space-y-3">
-            <input
-              type="text"
-              autoFocus
-              value={modalInputValue}
-              maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
-              onChange={(e) => setModalInputValue(e.target.value)}
-              placeholder="Sub-task title..."
-              className="w-full h-9 px-3 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[13.5px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
-            />
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="h-8 px-3 rounded-[4px] border border-[#293746] bg-[#151E28] text-[12px] font-medium text-[#9BB0C6] hover:text-[#F0F5FA]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={modalSaving || !modalInputValue.trim()}
-                className="h-8 px-3.5 rounded-[4px] bg-[#42D5F5]/20 border border-[#42D5F5]/70 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[12px] font-semibold disabled:opacity-40"
-              >
-                Add Sub-task
-              </button>
+            <div className="grid grid-cols-[100px_1fr] gap-2.5">
+              <div>
+                <label className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                  # Optional
+                </label>
+                <input
+                  type="text"
+                  value={subTaskDraftNumber}
+                  maxLength={FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX}
+                  onChange={(e) => setSubTaskDraftNumber(e.target.value)}
+                  placeholder="01.1"
+                  className="w-full h-9 px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] font-mono text-[12.5px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                  Sub-task Title
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={subTaskDraftTitle}
+                  maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
+                  onChange={(e) => setSubTaskDraftTitle(e.target.value)}
+                  placeholder="Sub-task title..."
+                  className="w-full h-9 px-3 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[13.5px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
+                />
+              </div>
+            </div>
+            <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#293746]/80">
+              <span className="text-[10.5px] font-mono text-[#647B92]">
+                Enter Add · Esc Cancel
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="h-8 px-3 rounded-[4px] border border-[#293746] bg-[#151E28] text-[12px] font-medium text-[#9BB0C6] hover:text-[#F0F5FA]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={modalSaving || !subTaskDraftTitle.trim()}
+                  className="h-8 px-3.5 rounded-[4px] bg-[#42D5F5]/20 border border-[#42D5F5]/70 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[12px] font-semibold disabled:opacity-40"
+                >
+                  Add Sub-task
+                </button>
+              </div>
             </div>
           </div>
         </form>

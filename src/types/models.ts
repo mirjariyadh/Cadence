@@ -1,6 +1,7 @@
 export type WorkType = 'deep_work' | 'meetings' | 'planning' | 'admin';
 export type TaskPriority = 'low' | 'medium' | 'high';
 export type TaskStatus = 'todo' | 'in_progress' | 'review' | 'done';
+export type SubTaskSortMode = 'manual' | 'number' | 'time_desc' | 'title_asc';
 export type ProjectStatus = 'active' | 'archived';
 export type BillingType = 'hourly' | 'fixed';
 export type TimerMode = 'stopwatch' | 'focus_25' | 'focus_50';
@@ -25,6 +26,7 @@ export const FIELD_LIMITS = {
   PROJECT_NAME_MAX: 80,
   PROJECT_CLIENT_MAX: 80,
   TASK_TITLE_MAX: 160,
+  TASK_ISSUE_NUMBER_MAX: 32,
   TASK_NOTES_MAX: 1000,
   ENTRY_DESCRIPTION_MAX: 240,
   REPORT_SUMMARY_MAX: 600,
@@ -161,6 +163,7 @@ export interface Project {
 
 export interface TaskSubItem {
   id: string;
+  issueNumber?: string;
   title: string;
   notes?: string;
   status?: TaskStatus;
@@ -171,6 +174,7 @@ export interface TaskSubItem {
   completed?: boolean;
   completedAt?: string;
   archived?: boolean;
+  sortOrder?: number;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;
@@ -185,6 +189,7 @@ export interface Task {
   id: string;
   userId: string;
   projectId: string;
+  issueNumber?: string;
   title: string;
   notes: string;
   priority: TaskPriority;
@@ -195,6 +200,7 @@ export interface Task {
   completedAt: string; // ISO string or ''
   archived?: boolean;
   sortOrder?: number;
+  subTaskSortMode?: SubTaskSortMode;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;

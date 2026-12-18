@@ -1182,6 +1182,7 @@ function WorkspaceShell() {
             editingEntry={editingEntry}
             defaultProjectId={manualEntryDefaults?.projectId ?? selectedProject?.id}
             defaultTaskId={manualEntryDefaults?.taskId}
+            defaultSubTaskId={manualEntryDefaults?.subTaskId}
             defaultDescription={manualEntryDefaults?.description}
             defaultBillable={manualEntryDefaults?.billable}
             onClose={() => {

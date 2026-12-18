@@ -119,6 +119,9 @@ function sanitizeSubTasksForFirestore(subTasks?: TaskSubItem[]): TaskSubItem[] {
       status,
       completed: status === 'done',
     };
+    if (typeof s.issueNumber === 'string' && s.issueNumber.trim()) {
+      cleanSub.issueNumber = cleanText(s.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX);
+    }
     if (typeof s.notes === 'string' && s.notes.trim()) {
       cleanSub.notes = cleanText(s.notes, FIELD_LIMITS.TASK_NOTES_MAX);
     }
@@ -136,6 +139,9 @@ function sanitizeSubTasksForFirestore(subTasks?: TaskSubItem[]): TaskSubItem[] {
       cleanSub.completedAt = s.completedAt.slice(0, 40);
     }
     if (typeof s.archived === 'boolean') cleanSub.archived = s.archived;
+    if (typeof s.sortOrder === 'number' && Number.isFinite(s.sortOrder)) {
+      cleanSub.sortOrder = Math.round(clampNumber(s.sortOrder, 0, 100000));
+    }
     if (typeof s.beforeImagePath === 'string' && s.beforeImagePath.trim()) {
       cleanSub.beforeImagePath = s.beforeImagePath.slice(0, FIELD_LIMITS.BACKUP_PATH_MAX);
     }
@@ -314,6 +320,17 @@ function buildTaskFields(
   };
   if (typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)) {
     fields.sortOrder = Math.round(clampNumber(t.sortOrder, 0, 100000));
+  }
+  if (typeof t.issueNumber === 'string' && t.issueNumber.trim()) {
+    fields.issueNumber = cleanText(t.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX);
+  }
+  if (
+    t.subTaskSortMode === 'manual' ||
+    t.subTaskSortMode === 'number' ||
+    t.subTaskSortMode === 'time_desc' ||
+    t.subTaskSortMode === 'title_asc'
+  ) {
+    fields.subTaskSortMode = t.subTaskSortMode;
   }
   return fields;
 }
@@ -508,6 +525,10 @@ function mapDocToTask(id: string, uid: string, data: DocumentData): Task {
     id,
     userId: uid,
     projectId: String(data.projectId || ''),
+    issueNumber:
+      typeof data.issueNumber === 'string' && data.issueNumber.trim()
+        ? cleanText(data.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+        : undefined,
     title: cleanText(data.title, FIELD_LIMITS.TASK_TITLE_MAX) || 'Untitled Task',
     notes: cleanText(data.notes, FIELD_LIMITS.TASK_NOTES_MAX),
     priority: cleanTaskPriority(data.priority),
@@ -520,6 +541,13 @@ function mapDocToTask(id: string, uid: string, data: DocumentData): Task {
     completedAt: typeof data.completedAt === 'string' ? data.completedAt : '',
     archived: Boolean(data.archived),
     sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : undefined,
+    subTaskSortMode:
+      data.subTaskSortMode === 'manual' ||
+      data.subTaskSortMode === 'number' ||
+      data.subTaskSortMode === 'time_desc' ||
+      data.subTaskSortMode === 'title_asc'
+        ? data.subTaskSortMode
+        : undefined,
     beforeImagePath:
       typeof data.beforeImagePath === 'string' && data.beforeImagePath
         ? data.beforeImagePath

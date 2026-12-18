@@ -9,6 +9,7 @@ import {
   type Client,
   type NotificationSoundPreset,
   type Project,
+  type SubTaskSortMode,
   type Task,
   type TaskPriority,
   type TaskStatus,
@@ -45,6 +46,7 @@ export interface ProjectInput {
 
 export interface TaskInput {
   projectId: string;
+  issueNumber?: string;
   title: string;
   notes: string;
   priority: TaskPriority;
@@ -632,8 +634,17 @@ export function normalizeWorkspaceData(
             typeof s.dueDate === 'string' && s.dueDate.trim()
               ? cleanOptionalDateKey(s.dueDate)
               : undefined;
+          const subIssueNumber =
+            typeof s.issueNumber === 'string' && s.issueNumber.trim()
+              ? cleanText(s.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+              : undefined;
+          const subSortOrder =
+            typeof s.sortOrder === 'number' && Number.isFinite(s.sortOrder)
+              ? Math.round(s.sortOrder)
+              : undefined;
           return {
             id: s.id.trim().slice(0, 120),
+            ...(subIssueNumber ? { issueNumber: subIssueNumber } : {}),
             title: cleanText(s.title, FIELD_LIMITS.TASK_TITLE_MAX),
             ...(subNotes ? { notes: subNotes } : {}),
             status: subStatus,
@@ -646,6 +657,7 @@ export function normalizeWorkspaceData(
               ? { completedAt: s.completedAt.trim().slice(0, 64) }
               : {}),
             ...(s.archived ? { archived: true } : {}),
+            ...(subSortOrder !== undefined ? { sortOrder: subSortOrder } : {}),
             beforeImagePath: subBeforePath,
             beforeCaption: subBeforePath ? subBeforeCaption : undefined,
             beforeCapturedAt: subBeforePath ? subBeforeAt : undefined,
@@ -660,13 +672,28 @@ export function normalizeWorkspaceData(
               : {}),
           };
         });
+      const taskIssueNumber =
+        typeof t.issueNumber === 'string' && t.issueNumber.trim()
+          ? cleanText(t.issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+          : undefined;
+      const taskSubTaskSortMode: SubTaskSortMode | undefined =
+        t.subTaskSortMode === 'manual' ||
+        t.subTaskSortMode === 'number' ||
+        t.subTaskSortMode === 'time_desc' ||
+        t.subTaskSortMode === 'title_asc'
+          ? t.subTaskSortMode
+          : undefined;
       return {
         ...t,
+        ...(taskIssueNumber ? { issueNumber: taskIssueNumber } : { issueNumber: undefined }),
         billable: t.billable !== false,
         ...(t.archived ? { archived: true } : { archived: undefined }),
         ...(typeof t.sortOrder === 'number' && Number.isFinite(t.sortOrder)
           ? { sortOrder: Math.round(t.sortOrder) }
           : {}),
+        ...(taskSubTaskSortMode
+          ? { subTaskSortMode: taskSubTaskSortMode }
+          : { subTaskSortMode: undefined }),
         beforeImagePath,
         beforeCaption: beforeImagePath ? beforeCaption : undefined,
         beforeCapturedAt: beforeImagePath ? beforeCapturedAt : undefined,

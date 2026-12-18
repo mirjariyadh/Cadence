@@ -1746,10 +1746,6 @@ export function ProjectsTasksView({
                   setTaskDropTarget(null);
                   markDragFinished();
                 }}
-                onClick={() => {
-                  if (justDraggedRef.current) return;
-                  onInspectItem?.({ kind: 'task', id: task.id });
-                }}
                 onContextMenu={(e) => {
                   if (!onOpenTaskQuadMenu) return;
                   e.preventDefault();
@@ -1758,11 +1754,11 @@ export function ProjectsTasksView({
                 }}
                 title={
                   allowDrag
-                    ? 'Drag up or down to reorder · Click to inspect, edit, archive, or delete task'
-                    : 'Click to inspect, edit, archive, or delete task'
+                    ? 'Right-click for options · Drag up or down to reorder'
+                    : 'Right-click for options'
                 }
                 className={`group relative px-4 sm:px-6 py-3.5 sm:py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all ${
-                  allowDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                  allowDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
                 } ${isDraggingTask ? 'opacity-40' : ''} ${
                   isRunning
                     ? 'bg-cyan-50/40 dark:bg-cadence-cyan/[0.06] border-l-2 border-l-cyan-500 dark:border-l-cadence-cyan'
@@ -2091,15 +2087,14 @@ export function ProjectsTasksView({
                           return (
                             <div
                               key={task.id}
-                              onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
                               onContextMenu={(e) => {
                                 if (!onOpenTaskQuadMenu) return;
                                 e.preventDefault();
                                 e.stopPropagation();
                                 onOpenTaskQuadMenu({ x: e.clientX, y: e.clientY, taskId: task.id });
                               }}
-                              title="Click to inspect, restore, or delete archived task"
-                              className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-cadence-panel/60 transition-colors cursor-pointer"
+                              title="Right-click for options"
+                              className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-cadence-panel/60 transition-colors cursor-default"
                             >
                               <div className="flex items-center gap-3 min-w-0">
                                 <span className="min-w-[22px] text-right font-mono tabular-nums text-[12px] font-semibold text-slate-400 dark:text-cadence-muted/80 shrink-0 select-none">
