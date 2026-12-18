@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  DollarSign,
   Folder,
   FolderOpen,
   GripVertical,
@@ -154,6 +155,8 @@ type TaskDateFilterPreset =
   | 'single'
   | 'custom';
 
+type TaskBillableFilter = 'all' | 'billable' | 'non_billable';
+
 function isoToLocalDateKey(value?: string): string {
   if (!value) return '';
   const trimmed = value.trim();
@@ -280,6 +283,7 @@ export function FocusWorkspaceView({
   const [archivedPage, setArchivedPage] = useState(1);
   const [taskCategoryFilter, setTaskCategoryFilter] = useState<'all' | TaskStatus>('all');
   const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>('all');
+  const [taskBillableFilter, setTaskBillableFilter] = useState<TaskBillableFilter>('all');
   const [taskDatePreset, setTaskDatePreset] = useState<TaskDateFilterPreset>('all');
   const [taskSingleDate, setTaskSingleDate] = useState<string>(todayKey);
   const [taskDateFrom, setTaskDateFrom] = useState<string>(todayKey);
@@ -917,6 +921,7 @@ export function FocusWorkspaceView({
 
   const resetAllTaskFilters = () => {
     setTaskDatePreset('all');
+    setTaskBillableFilter('all');
     setTaskPriorityFilter('all');
     setTaskCategoryFilter('all');
     setCompletedPage(1);
@@ -924,24 +929,45 @@ export function FocusWorkspaceView({
   };
 
   const hasActiveTaskFilter =
-    taskDatePreset !== 'all' || taskPriorityFilter !== 'all' || taskCategoryFilter !== 'all';
+    taskDatePreset !== 'all' ||
+    taskBillableFilter !== 'all' ||
+    taskPriorityFilter !== 'all' ||
+    taskCategoryFilter !== 'all';
 
-  // Priority counts across all date-filtered task groups (open, completed, archived)
+  // Billable vs Non-Billable counts across all date-filtered task groups
+  const allGroupBillableCounts = useMemo(() => {
+    let billable = 0;
+    let nonBillable = 0;
+    for (const task of dateFilteredProjectTasks) {
+      if (task.billable === false) nonBillable += 1;
+      else billable += 1;
+    }
+    return { all: dateFilteredProjectTasks.length, billable, nonBillable };
+  }, [dateFilteredProjectTasks]);
+
+  // Apply Billable / Non-Billable filter across ALL groups (In Progress, In Review, To Do, Completed, Archived)
+  const billableFilteredProjectTasks = useMemo(() => {
+    if (taskBillableFilter === 'all') return dateFilteredProjectTasks;
+    const wantBillable = taskBillableFilter === 'billable';
+    return dateFilteredProjectTasks.filter((t) => (t.billable !== false) === wantBillable);
+  }, [dateFilteredProjectTasks, taskBillableFilter]);
+
+  // Priority counts across all date + billable filtered task groups (open, completed, archived)
   const allGroupPriorityCounts = useMemo<Record<TaskPriority, number>>(() => {
     const counts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
-    for (const task of dateFilteredProjectTasks) {
+    for (const task of billableFilteredProjectTasks) {
       counts[task.priority] = (counts[task.priority] ?? 0) + 1;
     }
     return counts;
-  }, [dateFilteredProjectTasks]);
+  }, [billableFilteredProjectTasks]);
 
   // Apply Priority filter across ALL groups (In Progress, In Review, To Do, Completed, Archived)
   const fullyFilteredProjectTasks = useMemo(
     () =>
       taskPriorityFilter === 'all'
-        ? dateFilteredProjectTasks
-        : dateFilteredProjectTasks.filter((t) => t.priority === taskPriorityFilter),
-    [dateFilteredProjectTasks, taskPriorityFilter]
+        ? billableFilteredProjectTasks
+        : billableFilteredProjectTasks.filter((t) => t.priority === taskPriorityFilter),
+    [billableFilteredProjectTasks, taskPriorityFilter]
   );
 
   const openTasks = useMemo(
@@ -2502,8 +2528,8 @@ export function FocusWorkspaceView({
 
             {/* Task Queue */}
             <div className="mt-5">
-              {/* Date Selection Filter Bar (always accessible when tasks exist or a date filter is active) */}
-              {(projectTasks.length > 0 || taskDatePreset !== 'all') && (
+              {/* Date & Billing Filter Bar (always accessible when tasks exist or a filter is active) */}
+              {(projectTasks.length > 0 || hasActiveTaskFilter) && (
                 <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746]">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.11em] text-slate-500 dark:text-[#64748B] shrink-0">
@@ -2640,6 +2666,85 @@ export function FocusWorkspaceView({
                         />
                       </div>
                     )}
+
+                    <span
+                      aria-hidden="true"
+                      className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] mx-0.5 shrink-0"
+                    />
+
+                    {/* Billable / Non-Billable Filter */}
+                    <div className="inline-flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-mono uppercase tracking-[0.11em] text-slate-500 dark:text-[#64748B] shrink-0">
+                        <DollarSign
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            taskBillableFilter === 'billable'
+                              ? 'text-emerald-600 dark:text-[#34D399]'
+                              : taskBillableFilter === 'non_billable'
+                                ? 'text-amber-600 dark:text-[#F5B942]'
+                                : 'text-slate-400 dark:text-[#64748B]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Billing</span>
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Filter tasks by billable status"
+                        className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                      >
+                        {(
+                          [
+                            {
+                              value: 'all',
+                              label: 'All',
+                              count: null as number | null,
+                              activeClass:
+                                'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                            },
+                            {
+                              value: 'billable',
+                              label: 'Billable',
+                              count: allGroupBillableCounts.billable,
+                              activeClass:
+                                'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                            },
+                            {
+                              value: 'non_billable',
+                              label: 'Non-Billable',
+                              count: allGroupBillableCounts.nonBillable,
+                              activeClass:
+                                'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = taskBillableFilter === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                setTaskBillableFilter(opt.value);
+                                setCompletedPage(1);
+                                setArchivedPage(1);
+                              }}
+                              className={`h-6 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                                active
+                                  ? opt.activeClass
+                                  : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              {opt.count !== null && (
+                                <span className="font-mono tabular-nums text-[10.5px] opacity-80">
+                                  ({opt.count})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
 
                   {hasActiveTaskFilter && (
@@ -3106,15 +3211,25 @@ export function FocusWorkspaceView({
                           visibleGroups.length === 0 ? (
                             <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
                               <p className="text-[13px] text-slate-500 dark:text-cadence-muted">
-                                No {taskPriorityFilter !== 'all' ? `${taskPriorityFilter}-priority ` : ''}tasks match the current filter.
+                                No{' '}
+                                {taskBillableFilter === 'billable'
+                                  ? 'billable '
+                                  : taskBillableFilter === 'non_billable'
+                                    ? 'non-billable '
+                                    : ''}
+                                {taskPriorityFilter !== 'all' ? `${taskPriorityFilter}-priority ` : ''}
+                                tasks match the current filter.
                               </p>
-                              {taskPriorityFilter !== 'all' && (
+                              {(taskPriorityFilter !== 'all' || taskBillableFilter !== 'all') && (
                                 <button
                                   type="button"
-                                  onClick={() => setTaskPriorityFilter('all')}
+                                  onClick={() => {
+                                    setTaskPriorityFilter('all');
+                                    setTaskBillableFilter('all');
+                                  }}
                                   className="mt-2 text-[12px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline"
                                 >
-                                  Show all priorities
+                                  Clear task filters
                                 </button>
                               )}
                             </div>
@@ -3229,19 +3344,29 @@ export function FocusWorkspaceView({
                         ) : filteredOpenTasks.length === 0 ? (
                           <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
                             <p className="text-[13px] text-slate-500 dark:text-cadence-muted">
-                              No {taskPriorityFilter !== 'all' ? `${taskPriorityFilter}-priority ` : ''}tasks in{' '}
+                              No{' '}
+                              {taskBillableFilter === 'billable'
+                                ? 'billable '
+                                : taskBillableFilter === 'non_billable'
+                                  ? 'non-billable '
+                                  : ''}
+                              {taskPriorityFilter !== 'all' ? `${taskPriorityFilter}-priority ` : ''}
+                              tasks in{' '}
                               {taskCategoryFilter === 'all'
                                 ? 'this view'
                                 : GROUP_STYLE_MAP[taskCategoryFilter].label}{' '}
                               yet.
                             </p>
-                            {taskPriorityFilter !== 'all' && (
+                            {(taskPriorityFilter !== 'all' || taskBillableFilter !== 'all') && (
                               <button
                                 type="button"
-                                onClick={() => setTaskPriorityFilter('all')}
+                                onClick={() => {
+                                  setTaskPriorityFilter('all');
+                                  setTaskBillableFilter('all');
+                                }}
                                 className="mt-2 text-[12px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline"
                               >
-                                Show all priorities
+                                Clear task filters
                               </button>
                             )}
                           </div>
