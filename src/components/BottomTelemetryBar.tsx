@@ -336,7 +336,7 @@ export function BottomTelemetryBar({
     <footer
       role="contentinfo"
       aria-label="Workspace telemetry and command bar"
-      className="fixed bottom-0 left-0 right-0 z-40 h-8 px-2 sm:px-3 bg-slate-100/95 dark:bg-[#070A10] border-t border-slate-200/95 dark:border-[#293746] text-slate-600 dark:text-[#93A4B7] flex items-center justify-between gap-2 select-none backdrop-blur-xs no-print"
+      className="fixed bottom-0 left-0 right-0 z-40 h-8 px-2 sm:px-3 bg-white/65 dark:bg-[#0B121D]/70 border-t border-slate-200/80 dark:border-cadence-border text-slate-600 dark:text-[#93A4B7] flex items-center justify-between gap-2 select-none backdrop-blur-xl no-print"
     >
       {/* 1. Left Zone — Quick Action Icon Strip */}
       <div className="flex items-center gap-0.5 shrink-0">

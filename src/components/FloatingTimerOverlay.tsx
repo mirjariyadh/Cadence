@@ -550,7 +550,7 @@ export function FloatingTimerOverlay({
       style={stylePosition}
       role="region"
       aria-label="Always-on-top active timer overlay"
-      className={`fixed z-50 no-print select-none rounded-xl bg-slate-950/95 dark:bg-slate-900/95 text-white border border-slate-700/80 shadow-2xl backdrop-blur-md transition-shadow ${
+      className={`fixed z-50 no-print select-none rounded-xl bg-slate-950/72 dark:bg-slate-900/72 text-white border border-white/15 dark:border-cadence-border shadow-2xl backdrop-blur-xl transition-shadow ${
         dragging ? 'cursor-grabbing ring-2 ring-blue-500/60' : ''
       }`}
     >

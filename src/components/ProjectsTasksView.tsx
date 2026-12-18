@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { parseMatchKeywords } from '../lib/autoTrackerUtils';
+import { getProjectTrackingLockReason, parseMatchKeywords } from '../lib/autoTrackerUtils';
 import {
   COMPLETED_TASK_SORT_OPTIONS,
   CURRENT_TASK_SORT_OPTIONS,
@@ -51,6 +51,7 @@ import {
   type TaskStatus,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
+import { PriorityFilterBar, PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import { TaskCaptureControls } from './TaskCaptureControls';
 
 const MAIN_TASKS_PAGE_SIZE = 25;
@@ -77,12 +78,6 @@ const STATUS_BADGE_CLASSES: Record<TaskStatus, string> = {
   done: 'border-emerald-500/35 dark:border-cadence-success/45 bg-emerald-500/10 dark:bg-cadence-success/12 text-emerald-700 dark:text-cadence-success',
 };
 
-const PRIORITY_LABELS: Record<TaskPriority, string> = {
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-};
-
 export function ProjectsTasksView({
   onStartTaskTimer,
   onInspectItem,
@@ -105,6 +100,7 @@ export function ProjectsTasksView({
     createTask,
     reorderTasks,
     setTaskStatus,
+    updateTaskPriority,
   } = useWorkspace();
 
   const [selectedClientFilter, setSelectedClientFilter] = useState<string>('all');
@@ -196,6 +192,7 @@ export function ProjectsTasksView({
   // Quick-add task inline state
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
   const [quickTaskProjectId, setQuickTaskProjectId] = useState('');
+  const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>('medium');
 
   // Create-only Modals (editing/archiving/deleting handled via unified Details Modal)
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -573,7 +570,7 @@ export function ProjectsTasksView({
       projectId: targetProject,
       title: quickTaskTitle.trim(),
       notes: '',
-      priority: 'medium',
+      priority: quickTaskPriority,
       status: 'todo',
       estimatedMinutes: 60,
       dueDate: '',
@@ -581,7 +578,7 @@ export function ProjectsTasksView({
     setQuickTaskTitle('');
   };
 
-  const filteredTasks = useMemo(() => {
+  const scopedTasksBeforePriority = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
 
     return tasks.filter((t) => {
@@ -594,7 +591,6 @@ export function ProjectsTasksView({
         }
       }
       if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
       if (q) {
         const proj = projectMap.get(t.projectId);
         const pNameMatch = proj?.name.toLowerCase().includes(q) ?? false;
@@ -614,12 +610,27 @@ export function ProjectsTasksView({
     tasks,
     selectedClientFilter,
     selectedProjectFilter,
+    projectClientCategoryMap,
     statusFilter,
-    priorityFilter,
     taskSearch,
     projectMap,
-    projectClientCategoryMap,
   ]);
+
+  const priorityCounts = useMemo<Record<TaskPriority, number>>(() => {
+    const counts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
+    for (const t of scopedTasksBeforePriority) {
+      counts[t.priority] = (counts[t.priority] ?? 0) + 1;
+    }
+    return counts;
+  }, [scopedTasksBeforePriority]);
+
+  const filteredTasks = useMemo(
+    () =>
+      priorityFilter === 'all'
+        ? scopedTasksBeforePriority
+        : scopedTasksBeforePriority.filter((t) => t.priority === priorityFilter),
+    [scopedTasksBeforePriority, priorityFilter]
+  );
 
   const archivedTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -1476,8 +1487,8 @@ export function ProjectsTasksView({
       </section>
 
       {/* Tasks Workspace Section */}
-      <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/90 dark:border-cadence-border flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
+      <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl">
+        <div className="px-4 sm:px-6 py-4 rounded-t-xl bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/90 dark:border-cadence-border flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4">
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
             <h2 className="text-base font-semibold text-slate-900 dark:text-cadence-text break-words">
               Work Tasks
@@ -1526,17 +1537,15 @@ export function ProjectsTasksView({
               ))}
             </div>
 
-            <select
-              aria-label="Filter tasks by priority"
+            <PriorityFilterBar
               value={priorityFilter}
-              onChange={(e) => setPriorityFilter(e.target.value as 'all' | TaskPriority)}
-              className="min-h-[34px] w-full sm:w-auto max-w-full min-w-0 px-2.5 py-1 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-            >
-              <option value="all">All Priorities</option>
-              <option value="high">High Priority</option>
-              <option value="medium">Medium Priority</option>
-              <option value="low">Low Priority</option>
-            </select>
+              onChange={(next) => {
+                setPriorityFilter(next);
+                setMainTasksPage(1);
+                setCompletedTasksPage(1);
+              }}
+              counts={priorityCounts}
+            />
 
             <label className="relative inline-flex items-center w-full sm:w-auto max-w-full min-w-0">
               <ArrowUpDown
@@ -1634,6 +1643,14 @@ export function ProjectsTasksView({
                 ))}
               </select>
             )}
+            <PriorityFlagButton
+              priority={quickTaskPriority}
+              onChange={setQuickTaskPriority}
+              size="md"
+              showCaret
+              align="right"
+              ariaLabel="Priority for quick task"
+            />
             <button
               type="submit"
               className="min-h-[36px] px-4 py-1.5 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-card border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
@@ -1675,7 +1692,7 @@ export function ProjectsTasksView({
           const canDragMainTasks =
             statusFilter !== 'done' && currentTaskSort === 'manual' && mainTasks.length > 1;
 
-          const renderTaskRow = (task: Task, allowDrag = false) => {
+          const renderTaskRow = (task: Task, allowDrag = false, serialNumber?: number) => {
             const project = projectMap.get(task.projectId);
             const trackedSeconds = secondsByTask.get(task.id) ?? 0;
             const isRunning = activeTimer?.taskId === task.id;
@@ -1762,6 +1779,17 @@ export function ProjectsTasksView({
                       aria-hidden="true"
                     />
                   )}
+                  {serialNumber !== undefined && (
+                    <span
+                      className={`mt-0.5 min-w-[22px] text-right font-mono tabular-nums text-[12px] font-semibold shrink-0 select-none ${
+                        isRunning
+                          ? 'text-sky-600 dark:text-cadence-cyan'
+                          : 'text-slate-500 dark:text-cadence-muted'
+                      }`}
+                    >
+                      {serialNumber}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -1807,18 +1835,6 @@ export function ProjectsTasksView({
                           {project?.name ?? 'Project'}
                         </span>
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={
-                          task.priority === 'high'
-                            ? 'text-red-600 dark:text-red-400 font-medium'
-                            : task.priority === 'medium'
-                              ? 'text-amber-700 dark:text-cadence-warning'
-                              : 'text-slate-500 dark:text-cadence-muted'
-                        }
-                      >
-                        {PRIORITY_LABELS[task.priority]} priority
-                      </span>
                       {task.dueDate && (
                         <>
                           <span aria-hidden="true">·</span>
@@ -1850,6 +1866,13 @@ export function ProjectsTasksView({
                   className="flex flex-wrap items-center justify-between md:justify-end gap-2.5 sm:gap-3 md:shrink-0 pl-0 sm:pl-7 md:pl-0"
                   onClick={(e) => e.stopPropagation()}
                 >
+                  <PriorityFlagButton
+                    priority={task.priority}
+                    onChange={(next) => void updateTaskPriority(task.id, next)}
+                    size="sm"
+                    ariaLabel={`Priority for "${task.title}"`}
+                  />
+
                   <div className="inline-flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums text-slate-600 dark:text-cadence-text">
                     <Clock className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted" />
                     <span>{formatHoursMinutes(trackedSeconds)}</span>
@@ -1860,19 +1883,41 @@ export function ProjectsTasksView({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onStartTaskTimer(task)}
-                    disabled={isRunning}
-                    className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                      isRunning
-                        ? 'bg-cyan-50 dark:bg-cadence-cyan/15 text-cyan-700 dark:text-cadence-cyan border border-cyan-200 dark:border-cadence-cyan/40'
-                        : 'text-slate-700 dark:text-cadence-text hover:text-blue-700 dark:hover:text-cadence-cyan hover:bg-slate-100 dark:hover:bg-cadence-panel border border-slate-300 dark:border-cadence-border'
-                    }`}
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    {isRunning ? 'Tracking' : 'Track'}
-                  </button>
+                  {(() => {
+                    const projectLockReason = getProjectTrackingLockReason(project, clients);
+                    const isLocked = !isRunning && Boolean(projectLockReason);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isLocked) return;
+                          onStartTaskTimer(task);
+                        }}
+                        disabled={isRunning || isLocked}
+                        title={
+                          isRunning
+                            ? 'Timer running'
+                            : isLocked
+                              ? projectLockReason || 'Project locked for tracking'
+                              : 'Start tracking task'
+                        }
+                        className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
+                          isRunning
+                            ? 'bg-cyan-50 dark:bg-cadence-cyan/15 text-cyan-700 dark:text-cadence-cyan border border-cyan-200 dark:border-cadence-cyan/40'
+                            : isLocked
+                              ? 'bg-slate-100/80 dark:bg-cadence-panel/60 text-slate-400 dark:text-cadence-muted/60 border border-slate-200/80 dark:border-cadence-border/70 cursor-not-allowed'
+                              : 'text-slate-700 dark:text-cadence-text hover:text-blue-700 dark:hover:text-cadence-cyan hover:bg-slate-100 dark:hover:bg-cadence-panel border border-slate-300 dark:border-cadence-border'
+                        }`}
+                      >
+                        {isLocked ? (
+                          <Archive className="w-3.5 h-3.5" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                        )}
+                        {isRunning ? 'Tracking' : isLocked ? 'Locked' : 'Track'}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             );
@@ -1908,7 +1953,13 @@ export function ProjectsTasksView({
               {mainTasks.length > 0 && (
                 <div>
                   <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
-                    {pagedMainTasks.map((t) => renderTaskRow(t, canDragMainTasks))}
+                    {pagedMainTasks.map((t, idx) =>
+                      renderTaskRow(
+                        t,
+                        canDragMainTasks,
+                        (safeMainPage - 1) * MAIN_TASKS_PAGE_SIZE + idx + 1
+                      )
+                    )}
                   </div>
                   <PaginationBar
                     page={safeMainPage}
@@ -1973,7 +2024,13 @@ export function ProjectsTasksView({
                         </label>
                       </div>
                       <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
-                        {pagedCompletedTasks.map((t) => renderTaskRow(t, false))}
+                        {pagedCompletedTasks.map((t, idx) =>
+                          renderTaskRow(
+                            t,
+                            false,
+                            (safeCompletedPage - 1) * FOLDER_TASKS_PAGE_SIZE + idx + 1
+                          )
+                        )}
                       </div>
                       <PaginationBar
                         page={safeCompletedPage}
@@ -2018,7 +2075,9 @@ export function ProjectsTasksView({
                   {archivedTasksFolderOpen && (
                     <div className="border-t border-slate-200/70 dark:border-cadence-border">
                       <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
-                        {pagedArchivedTasks.map((task) => {
+                        {pagedArchivedTasks.map((task, idx) => {
+                          const archivedSerial =
+                            (safeArchivedTasksPage - 1) * FOLDER_TASKS_PAGE_SIZE + idx + 1;
                           const project = projectMap.get(task.projectId);
                           return (
                             <div
@@ -2028,6 +2087,9 @@ export function ProjectsTasksView({
                               className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-cadence-panel/60 transition-colors cursor-pointer"
                             >
                               <div className="flex items-center gap-3 min-w-0">
+                                <span className="min-w-[22px] text-right font-mono tabular-nums text-[12px] font-semibold text-slate-400 dark:text-cadence-muted/80 shrink-0 select-none">
+                                  {archivedSerial}
+                                </span>
                                 <Archive className="w-4 h-4 text-amber-500 dark:text-cadence-warning shrink-0" />
                                 <div className="min-w-0">
                                   <p className="text-sm text-slate-700 dark:text-cadence-text truncate">
@@ -2038,6 +2100,7 @@ export function ProjectsTasksView({
                                   </p>
                                 </div>
                               </div>
+                              <PriorityFlagLabel priority={task.priority} compact />
                             </div>
                           );
                         })}

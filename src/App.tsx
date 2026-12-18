@@ -19,6 +19,7 @@ import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PRIMARY_NAV_ITEMS, Sidebar, TOOL_NAV_ITEMS } from './components/Sidebar';
 import { AgentInboxProvider, useAgentInbox } from './context/AgentInboxContext';
+import { isProjectLockedForTracking } from './lib/autoTrackerUtils';
 
 // Lazy-loaded workspace tabs (loaded on demand when the user navigates to them)
 const OverviewView = lazy(() =>
@@ -371,8 +372,10 @@ function WorkspaceShell() {
           'border-sky-500/35 dark:border-cadence-cyan/40 bg-sky-500/10 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan',
         label: `Auto: ${miscTarget}`,
         tooltip: autoTrackerStatus.taskTitle
-          ? `No active project matched. Logging "${autoTrackerStatus.taskTitle}" under Misc (auto-completed & archived weekly).`
-          : 'No active project or keyword detected on screen. Logging active PC time under Misc.',
+          ? settings.autoCompleteArchiveMiscTasksEnabled !== false
+            ? `No active project matched. Logging "${autoTrackerStatus.taskTitle}" under System › Misc (auto-completed & archived when finished).`
+            : `No active project matched. Logging "${autoTrackerStatus.taskTitle}" under System › Misc.`
+          : 'No active project or keyword detected on screen. Logging active PC time under System › Misc.',
       };
     }
     if (autoTrackerStatus.mode === 'manual') {
@@ -393,7 +396,12 @@ function WorkspaceShell() {
       tooltip:
         'Scanning visible display windows every 4 seconds (foreground priority, 30s switch buffer, 1m idle guard).',
     };
-  }, [autoTrackerStatus, autoDisplayEnabled, activeTimer?.autoPausedIdle]);
+  }, [
+    autoTrackerStatus,
+    autoDisplayEnabled,
+    activeTimer?.autoPausedIdle,
+    settings.autoCompleteArchiveMiscTasksEnabled,
+  ]);
 
   const handleOpenManualEntry = (entry: TimeEntry | null = null) => {
     setEditingEntry(entry);
@@ -401,6 +409,12 @@ function WorkspaceShell() {
   };
 
   const handleStartTaskTimer = async (task: Task) => {
+    const targetProject = projects.find((p) => p.id === task.projectId);
+    if (targetProject && isProjectLockedForTracking(targetProject, clients)) {
+      setSelectedProjectId(task.projectId);
+      setActiveTab('focus');
+      return;
+    }
     setSelectedProjectId(task.projectId);
     await startTimer({
       projectId: task.projectId,
@@ -482,9 +496,9 @@ function WorkspaceShell() {
 
   return (
     <div
-      className={`${
+      className={`cadence-glass-app ${
         isFullHeightView ? 'h-[calc(100vh-32px)] overflow-hidden' : 'min-h-screen pb-8 overflow-x-clip'
-      } flex bg-slate-50 text-slate-900 dark:bg-cadence-bg dark:text-cadence-text transition-colors`}
+      } flex bg-transparent text-slate-900 dark:bg-transparent dark:text-cadence-text transition-colors`}
     >
       <Sidebar
         activeTab={activeTab}
@@ -505,7 +519,7 @@ function WorkspaceShell() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {/* Streamlined Top Telemetry Bar */}
-        <header className="sticky top-0 z-30 min-h-[52px] px-3 sm:px-5 lg:px-6 border-b border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel/95 backdrop-blur-sm flex items-center justify-between gap-3 shrink-0 no-print">
+        <header className="sticky top-0 z-30 min-h-[52px] px-3 sm:px-5 lg:px-6 border-b border-slate-200/80 dark:border-cadence-border bg-white/65 dark:bg-cadence-panel backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 no-print">
           {/* Left Context: Mobile Menu + Current View / Project Breadcrumb + Client Local Time */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -850,9 +864,9 @@ function WorkspaceShell() {
           </div>
         </header>
 
-        {/* Main Viewport Canvas (Subtle 28px Architectural Drafting Grid) */}
+        {/* Main Viewport Canvas (Subtle 28px Architectural Drafting Grid over Ambient Glass Backdrop) */}
         <main
-          className={`flex-1 min-w-0 cadence-drafting-grid bg-slate-50/70 dark:bg-cadence-bg ${
+          className={`flex-1 min-w-0 cadence-drafting-grid bg-transparent dark:bg-transparent ${
             isFullHeightView ? 'min-h-0 flex flex-col' : ''
           }`}
         >

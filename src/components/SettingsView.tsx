@@ -259,6 +259,7 @@ interface SettingsDraft {
   autoPauseIdleEnabled: boolean;
   autoDisplayTrackingEnabled: boolean;
   autoMeetingMinutesEnabled: boolean;
+  autoCompleteArchiveMiscTasksEnabled: boolean;
   // 02 Device & Power
   desktopIdleWatts: string;
   desktopMaxWatts: string;
@@ -478,6 +479,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       autoPauseIdleEnabled: settings.autoPauseIdleEnabled !== false,
       autoDisplayTrackingEnabled: settings.autoDisplayTrackingEnabled !== false,
       autoMeetingMinutesEnabled: settings.autoMeetingMinutesEnabled !== false,
+      autoCompleteArchiveMiscTasksEnabled: settings.autoCompleteArchiveMiscTasksEnabled !== false,
       desktopIdleWatts: String(settings.desktopIdleWatts ?? DEFAULT_DESKTOP_IDLE_WATTS),
       desktopMaxWatts: String(settings.desktopMaxWatts ?? DEFAULT_DESKTOP_MAX_WATTS),
       electricityRateBdtPerKwh: String(
@@ -528,7 +530,8 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       draft.autoTrackSwitchBufferSeconds !== baseline.autoTrackSwitchBufferSeconds ||
       draft.autoPauseIdleEnabled !== baseline.autoPauseIdleEnabled ||
       draft.autoDisplayTrackingEnabled !== baseline.autoDisplayTrackingEnabled ||
-      draft.autoMeetingMinutesEnabled !== baseline.autoMeetingMinutesEnabled
+      draft.autoMeetingMinutesEnabled !== baseline.autoMeetingMinutesEnabled ||
+      draft.autoCompleteArchiveMiscTasksEnabled !== baseline.autoCompleteArchiveMiscTasksEnabled
     ) {
       dirty.push('workspace');
     }
@@ -857,6 +860,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       autoPauseIdleEnabled: source.autoPauseIdleEnabled,
       autoDisplayTrackingEnabled: source.autoDisplayTrackingEnabled,
       autoMeetingMinutesEnabled: source.autoMeetingMinutesEnabled,
+      autoCompleteArchiveMiscTasksEnabled: source.autoCompleteArchiveMiscTasksEnabled,
       aiInsightsLanguage: source.aiInsightsLanguage,
       desktopIdleWatts: parsedIdle,
       desktopMaxWatts: parsedMax,
@@ -1851,7 +1855,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                       />
                     </div>
 
-                    <div className="pt-3 flex items-center justify-between gap-4">
+                    <div className="py-3 flex items-center justify-between gap-4">
                       <div className="min-w-0">
                         <p className="text-[13px] font-medium text-slate-900 dark:text-cadence-text">
                           Auto-Start Meeting Minutes on Active Calls
@@ -1864,6 +1868,25 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                         checked={draft.autoMeetingMinutesEnabled}
                         onChange={(v) => updateDraft('autoMeetingMinutesEnabled', v)}
                         label="Toggle automatic meeting minutes"
+                      />
+                    </div>
+
+                    <div className="pt-3 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-[13px] font-medium text-slate-900 dark:text-cadence-text">
+                            Auto-Complete &amp; Archive System › Misc Tasks
+                          </p>
+                          <ScopeBadge scope="synced" compact />
+                        </div>
+                        <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
+                          Automatically marks System › Misc tasks as completed and archived when tracking stops or switches away.
+                        </p>
+                      </div>
+                      <ToggleSwitch
+                        checked={draft.autoCompleteArchiveMiscTasksEnabled}
+                        onChange={(v) => updateDraft('autoCompleteArchiveMiscTasksEnabled', v)}
+                        label="Toggle auto-complete and archive for System Misc tasks"
                       />
                     </div>
                   </div>

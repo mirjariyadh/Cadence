@@ -399,7 +399,7 @@ export const Sidebar = memo(function Sidebar({
 
   const renderSidebarContent = (isCollapsed: boolean) => (
     <div
-      className={`flex flex-col h-full bg-white dark:bg-cadence-panel border-r border-slate-200/90 dark:border-cadence-border select-none transition-[width] duration-150 ${
+      className={`flex flex-col h-full bg-white/65 dark:bg-cadence-panel backdrop-blur-xl border-r border-slate-200/80 dark:border-cadence-border select-none transition-[width] duration-150 ${
         isCollapsed ? 'w-[68px]' : 'w-[260px]'
       }`}
     >

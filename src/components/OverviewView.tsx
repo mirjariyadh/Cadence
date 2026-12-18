@@ -23,6 +23,7 @@ import {
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { buildWeeklyReport, getWeekBounds, type ReportPeriodMode } from '../lib/analytics';
+import { getProjectTrackingLockReason } from '../lib/autoTrackerUtils';
 import {
   formatCurrency,
   formatDecimalHours,
@@ -44,6 +45,7 @@ import {
   type TimeEntry,
   type WorkspaceTab,
 } from '../types/models';
+import { PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 
 interface OverviewViewProps {
   selectedProjectId: string | 'all';
@@ -109,6 +111,7 @@ export function OverviewView({
     resumeTimer,
     stopAndSaveTimer,
     setTaskStatus,
+    updateTaskPriority,
     loadSampleWorkspace,
   } = useWorkspace();
 
@@ -919,8 +922,8 @@ export function OverviewView({
 
         {/* Right Column: Compact Recent Sessions & Priority Queue Panel + Deadlines */}
         <div className="lg:col-span-5 min-w-0 space-y-6">
-          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-3 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl">
+            <div className="px-4 sm:px-5 py-3 rounded-t-xl bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label="Queue and sessions switcher"
@@ -981,7 +984,7 @@ export function OverviewView({
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
-                  {openTasks.map((task) => {
+                  {openTasks.map((task, idx) => {
                     const project = projectMap.get(task.projectId);
                     const isRunning = activeTimer?.taskId === task.id;
                     return (
@@ -995,6 +998,15 @@ export function OverviewView({
                         }`}
                       >
                         <div className="flex items-start gap-2.5 min-w-0">
+                          <span
+                            className={`mt-0.5 min-w-[18px] text-right font-mono tabular-nums text-[12px] font-semibold shrink-0 select-none ${
+                              isRunning
+                                ? 'text-sky-600 dark:text-cadence-cyan'
+                                : 'text-slate-500 dark:text-cadence-muted'
+                            }`}
+                          >
+                            {idx + 1}
+                          </span>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1022,16 +1034,6 @@ export function OverviewView({
                             </p>
                             <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted truncate mt-0.5 font-mono">
                               <span>{project?.name ?? 'Project'}</span>
-                              {task.priority === 'high' && (
-                                <>
-                                  <span className="mx-1.5" aria-hidden="true">
-                                    ·
-                                  </span>
-                                  <span className="text-red-600 dark:text-red-400 font-semibold">
-                                    HIGH
-                                  </span>
-                                </>
-                              )}
                               {task.dueDate && (
                                 <>
                                   <span className="mx-1.5" aria-hidden="true">
@@ -1046,23 +1048,60 @@ export function OverviewView({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onStartTaskTimer(task);
-                          }}
-                          disabled={isRunning}
-                          aria-label={`Start timer for ${task.title}`}
-                          title={isRunning ? 'Timer running' : 'Start timer'}
-                          className={`w-7 h-7 inline-flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
-                            isRunning
-                              ? 'border-sky-500/40 dark:border-cadence-cyan/50 text-sky-600 dark:text-cadence-cyan bg-sky-500/10 dark:bg-cadence-cyan/15'
-                              : 'border-slate-200 dark:border-cadence-border text-slate-400 dark:text-cadence-muted hover:text-white hover:bg-cadence-action hover:border-cadence-action'
-                          }`}
+                        <div
+                          className="flex items-center gap-2 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Play className="w-3 h-3 fill-current" />
-                        </button>
+                          <PriorityFlagButton
+                            priority={task.priority}
+                            onChange={(next) => void updateTaskPriority(task.id, next)}
+                            size="sm"
+                            prominent
+                            align="right"
+                            tooltipAlign="right"
+                            ariaLabel={`Priority for "${task.title}": ${task.priority}`}
+                          />
+
+                          {(() => {
+                            const projectLockReason = getProjectTrackingLockReason(
+                              project,
+                              clients
+                            );
+                            const isLocked = !isRunning && Boolean(projectLockReason);
+                            return (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isLocked) return;
+                                  onStartTaskTimer(task);
+                                }}
+                                disabled={isRunning || isLocked}
+                                aria-label={
+                                  isLocked
+                                    ? projectLockReason || 'Tracking locked'
+                                    : `Start timer for ${task.title}`
+                                }
+                                title={
+                                  isRunning
+                                    ? 'Timer running'
+                                    : isLocked
+                                      ? projectLockReason || 'Project locked for tracking'
+                                      : 'Start timer'
+                                }
+                                className={`w-7 h-7 inline-flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
+                                  isRunning
+                                    ? 'border-sky-500/40 dark:border-cadence-cyan/50 text-sky-600 dark:text-cadence-cyan bg-sky-500/10 dark:bg-cadence-cyan/15'
+                                    : isLocked
+                                      ? 'border-slate-200/70 dark:border-cadence-border/60 text-slate-300 dark:text-cadence-muted/40 bg-slate-100/80 dark:bg-cadence-panel/60 cursor-not-allowed'
+                                      : 'border-slate-200 dark:border-cadence-border text-slate-400 dark:text-cadence-muted hover:text-white hover:bg-cadence-action hover:border-cadence-action'
+                                }`}
+                              >
+                                <Play className="w-3 h-3 fill-current" />
+                              </button>
+                            );
+                          })()}
+                        </div>
                       </div>
                     );
                   })}
@@ -1112,8 +1151,8 @@ export function OverviewView({
 
           {/* Compact Upcoming Deadlines (shown only when projects have deadlines or high priority) */}
           {priorityProjects.length > 0 && (
-            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
+            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl">
+              <div className="px-5 py-3.5 rounded-t-xl bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
                 <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-cadence-text">
                   Deadlines &amp; Priority
                 </h2>
@@ -1128,7 +1167,7 @@ export function OverviewView({
               </div>
 
               <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
-                {priorityProjects.map(({ project, deadlineMeta, isHigh }) => (
+                {priorityProjects.map(({ project, deadlineMeta }) => (
                   <div
                     key={project.id}
                     onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
@@ -1146,16 +1185,6 @@ export function OverviewView({
                         </p>
                         <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted truncate">
                           {project.client || 'Personal'}
-                          {isHigh && (
-                            <>
-                              <span className="mx-1.5" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="text-red-600 dark:text-red-400 font-medium">
-                                High priority
-                              </span>
-                            </>
-                          )}
                         </p>
                       </div>
                     </div>
@@ -1164,6 +1193,14 @@ export function OverviewView({
                       className="flex items-center gap-2 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      {project.priority && (
+                        <PriorityFlagLabel
+                          priority={project.priority}
+                          compact
+                          prominent
+                          tooltipAlign="right"
+                        />
+                      )}
                       {deadlineMeta && (
                         <span
                           className={`text-[11.5px] font-mono tabular-nums whitespace-nowrap ${

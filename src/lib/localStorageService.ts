@@ -249,6 +249,7 @@ export function createDefaultSettings(): UserSettings {
     autoPauseIdleEnabled: true,
     autoDisplayTrackingEnabled: true,
     autoMeetingMinutesEnabled: true,
+    autoCompleteArchiveMiscTasksEnabled: true,
     autoTrackIdleThresholdSeconds: 60,
     autoTrackSwitchBufferSeconds: 30,
     aiInsightsLanguage: 'bilingual_bn_en',
@@ -379,6 +380,10 @@ export function normalizeWorkspaceData(
     autoMeetingMinutesEnabled:
       typeof parsed.settings?.autoMeetingMinutesEnabled === 'boolean'
         ? parsed.settings.autoMeetingMinutesEnabled
+        : true,
+    autoCompleteArchiveMiscTasksEnabled:
+      typeof parsed.settings?.autoCompleteArchiveMiscTasksEnabled === 'boolean'
+        ? parsed.settings.autoCompleteArchiveMiscTasksEnabled
         : true,
     workweekDays: cleanWorkweekDays(parsed.settings?.workweekDays ?? defaults.workweekDays),
     autoTrackIdleThresholdSeconds: clampNumber(

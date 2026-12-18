@@ -20,8 +20,11 @@ import {
   type FirestoreRemoteIndex,
 } from '../lib/firestoreSyncService';
 import {
+  clearStoredActiveTimerHeartbeat,
+  getStoredActiveTimerHeartbeatMs,
   getStoredFirestoreAutoSyncEnabled,
   getStoredFirestorePendingSync,
+  saveStoredActiveTimerHeartbeatMs,
   saveStoredFirestoreAutoSyncEnabled,
   saveStoredFirestorePendingSync,
 } from '../lib/devicePrefsService';
@@ -105,8 +108,10 @@ import {
   type WeeklySnapshotInput,
 } from '../lib/localStorageService';
 import {
-  archivePreviousWeekMiscTasks,
+  completeAndArchiveMiscTasks,
+  completeAndArchiveSingleMiscTask,
   findFirstIncompleteTask,
+  isProjectLockedForTracking,
   matchDisplayToProject,
   parseMatchKeywords,
   resolveMiscTaskTitle,
@@ -220,6 +225,7 @@ interface WorkspaceContextValue {
   updateTaskBillable: (taskId: string, billable: boolean) => Promise<void>;
   updateTaskTitle: (taskId: string, title: string) => Promise<void>;
   updateTaskDueDate: (taskId: string, dueDate: string) => Promise<void>;
+  updateTaskPriority: (taskId: string, priority: TaskPriority) => Promise<void>;
   updateTaskCapture: (
     taskId: string,
     patch: {
@@ -247,6 +253,7 @@ interface WorkspaceContextValue {
     }
   ) => Promise<void>;
   updateSubTaskTitle: (taskId: string, subTaskId: string, title: string) => Promise<void>;
+  updateSubTaskPriority: (taskId: string, subTaskId: string, priority: TaskPriority) => Promise<void>;
   setSubTaskStatus: (taskId: string, subTaskId: string, status: TaskStatus) => Promise<void>;
   toggleSubTaskCompleted: (taskId: string, subTaskId: string, completed: boolean) => Promise<void>;
   deleteSubTask: (taskId: string, subTaskId: string) => Promise<void>;
@@ -297,6 +304,7 @@ interface WorkspaceContextValue {
           | 'autoPauseIdleEnabled'
           | 'autoDisplayTrackingEnabled'
           | 'autoMeetingMinutesEnabled'
+          | 'autoCompleteArchiveMiscTasksEnabled'
           | 'aiInsightsLanguage'
           | 'desktopIdleWatts'
           | 'desktopMaxWatts'
@@ -343,26 +351,204 @@ interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | undefined>(undefined);
 
-function computeElapsedSeconds(timer: ActiveTimer | null): number {
+function computeElapsedSecondsAt(timer: ActiveTimer | null, nowMs: number): number {
   if (!timer) return 0;
   if (timer.isPaused) return Math.max(0, Math.floor(timer.accumulatedSeconds));
-  const runningDelta = Math.max(0, Math.floor((Date.now() - timer.startedAtMs) / 1000));
+  const runningDelta = Math.max(0, Math.floor((nowMs - timer.startedAtMs) / 1000));
   return Math.max(0, Math.floor(timer.accumulatedSeconds) + runningDelta);
 }
 
+function computeElapsedSeconds(timer: ActiveTimer | null): number {
+  return computeElapsedSecondsAt(timer, Date.now());
+}
+
+function mergeActivityMetrics(
+  base: ActivityMetrics | undefined,
+  delta: ActivityMetrics | undefined
+): ActivityMetrics {
+  return {
+    mouseMoves: (base?.mouseMoves ?? 0) + (delta?.mouseMoves ?? 0),
+    mouseDistancePx: (base?.mouseDistancePx ?? 0) + (delta?.mouseDistancePx ?? 0),
+    mouseClicks: (base?.mouseClicks ?? 0) + (delta?.mouseClicks ?? 0),
+    keyPresses: (base?.keyPresses ?? 0) + (delta?.keyPresses ?? 0),
+    activeSeconds: (base?.activeSeconds ?? 0) + (delta?.activeSeconds ?? 0),
+  };
+}
+
+function finalizeActiveTimerInState(
+  prev: WorkspaceStoreData,
+  options?: {
+    overrideProjectId?: string;
+    flushedActivity?: ActivityMetrics;
+    endTimeMs?: number;
+    minSecondsToSave?: number;
+  }
+): WorkspaceStoreData {
+  if (!prev.activeTimer) return prev;
+  const endMs =
+    typeof options?.endTimeMs === 'number' && Number.isFinite(options.endTimeMs)
+      ? options.endTimeMs
+      : Date.now();
+  const nowIso = new Date(endMs).toISOString();
+  const rawSecs = computeElapsedSecondsAt(prev.activeTimer, endMs);
+  const minSecondsToSave = options?.minSecondsToSave ?? 1;
+
+  let nextProjects = prev.projects;
+  let nextClients = prev.clients;
+  let nextEntries = prev.timeEntries;
+
+  const shouldSaveEntry = rawSecs >= minSecondsToSave;
+
+  if (shouldSaveEntry) {
+    const totalSecs = Math.max(1, rawSecs);
+    let resolvedProjectId =
+      options?.overrideProjectId ||
+      prev.activeTimer.projectId ||
+      prev.projects.find((p) => !isProjectLockedForTracking(p, prev.clients))?.id ||
+      prev.projects[0]?.id ||
+      '';
+
+    if (!resolvedProjectId) {
+      resolvedProjectId = createValidId('proj');
+      let personalClient = prev.clients.find(
+        (c) => c.name.toLowerCase() === 'personal'
+      );
+      if (!personalClient) {
+        personalClient = {
+          id: createValidId('client'),
+          userId: LOCAL_USER_ID,
+          name: 'Personal',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        nextClients = sortClients([...prev.clients, personalClient]);
+      }
+      const defaultProj: Project = {
+        id: resolvedProjectId,
+        userId: LOCAL_USER_ID,
+        name: 'General Work',
+        client: personalClient.name,
+        clientId: personalClient.id,
+        color: '#2563EB',
+        billingType: 'hourly',
+        hourlyRate: prev.settings.defaultHourlyRate,
+        fixedAmount: 0,
+        budgetHours: 40,
+        deadline: '',
+        status: 'active',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      nextProjects = sortProjects([...prev.projects, defaultProj]);
+    }
+
+    const endDate = new Date(endMs);
+    const startDate = new Date(endMs - totalSecs * 1000);
+    const finalActivity = cleanActivityMetrics(
+      mergeActivityMetrics(prev.activeTimer.activity, options?.flushedActivity)
+    );
+
+    const newEntry: TimeEntry = {
+      id: createValidId('entry'),
+      userId: LOCAL_USER_ID,
+      projectId: resolvedProjectId,
+      taskId: prev.activeTimer.taskId || '',
+      ...(prev.activeTimer.subTaskId ? { subTaskId: prev.activeTimer.subTaskId } : {}),
+      description: prev.activeTimer.description || 'Focused work session',
+      workType: prev.activeTimer.workType,
+      billable: prev.activeTimer.billable,
+      dateKey: toDateKey(endDate),
+      startTime: startDate.toISOString(),
+      endTime: endDate.toISOString(),
+      durationSeconds: clampNumber(
+        Math.round(totalSecs),
+        FIELD_LIMITS.MIN_DURATION_SECONDS,
+        FIELD_LIMITS.MAX_DURATION_SECONDS
+      ),
+      deviceId: getCurrentDeviceId(),
+      activity: finalActivity
+        ? {
+            ...finalActivity,
+            activeSeconds: Math.min(Math.round(totalSecs), finalActivity.activeSeconds),
+          }
+        : undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    nextProjects = nextProjects.map((p) =>
+      p.id === resolvedProjectId ? { ...p, lastActivityAt: nowIso } : p
+    );
+    nextEntries = [newEntry, ...prev.timeEntries].sort((a, b) =>
+      b.startTime.localeCompare(a.startTime)
+    );
+  }
+
+  const nextTasks =
+    prev.settings.autoCompleteArchiveMiscTasksEnabled !== false && prev.activeTimer.taskId
+      ? completeAndArchiveSingleMiscTask(
+          prev.tasks,
+          nextProjects,
+          prev.activeTimer.taskId,
+          nowIso
+        )
+      : prev.tasks;
+
+  return {
+    ...prev,
+    clients: nextClients,
+    projects: nextProjects,
+    tasks: nextTasks,
+    timeEntries: nextEntries,
+    activeTimer: null,
+  };
+}
+
+function loadAndSanitizeInitialWorkspaceStore(): WorkspaceStoreData {
+  const initial = loadWorkspaceFromStorage();
+  if (!initial.activeTimer) {
+    clearStoredActiveTimerHeartbeat();
+    return initial;
+  }
+
+  // Device-local policy: any timer still open when the app starts must have been
+  // interrupted by an unexpected close/crash; stop & save it up to its last heartbeat.
+  const nowMs = Date.now();
+  const heartbeatMs = getStoredActiveTimerHeartbeatMs();
+  const recoveryEndMs = initial.activeTimer.isPaused
+    ? nowMs
+    : heartbeatMs && heartbeatMs >= initial.activeTimer.startedAtMs
+      ? Math.min(nowMs, heartbeatMs)
+      : Math.min(nowMs, initial.activeTimer.startedAtMs + 1000);
+
+  const recovered = finalizeActiveTimerInState(initial, {
+    endTimeMs: recoveryEndMs,
+    minSecondsToSave: 1,
+  });
+  saveWorkspaceToStorage(recovered);
+  clearStoredActiveTimerHeartbeat();
+  if (recovered.timeEntries.length > initial.timeEntries.length) {
+    saveStoredFirestorePendingSync(true);
+  }
+  return recovered;
+}
+
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [store, setStore] = useState<WorkspaceStoreData>(() => loadWorkspaceFromStorage());
+  const [store, setStore] = useState<WorkspaceStoreData>(() =>
+    loadAndSanitizeInitialWorkspaceStore()
+  );
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(() =>
-    computeElapsedSeconds(loadWorkspaceFromStorage().activeTimer)
+    computeElapsedSeconds(store.activeTimer)
   );
   const [liveActivity, setLiveActivity] = useState<ActivityMetrics>(
-    () => loadWorkspaceFromStorage().activeTimer?.activity ?? createEmptyActivityMetrics()
+    () => store.activeTimer?.activity ?? createEmptyActivityMetrics()
   );
   const pendingActivityRef = useRef<ActivityMetrics>(createEmptyActivityMetrics());
   const lastInputAtMsRef = useRef<number>(0);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const lastMoveSampleMsRef = useRef<number>(0);
   const desktopGlobalClicksKeysRef = useRef<boolean>(false);
+  const fastCloudPushRef = useRef<boolean>(false);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const [syncingJson, setSyncingJson] = useState(false);
   const [deviceId, setDeviceId] = useState<string>(() => getCurrentDeviceId());
@@ -374,9 +560,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     nonce: number;
   } | null>(null);
   const [autoTrackerStatus, setAutoTrackerStatus] = useState<AutoTrackerLiveStatus>(() => ({
-    enabled: loadWorkspaceFromStorage().settings.autoDisplayTrackingEnabled !== false,
+    enabled: store.settings.autoDisplayTrackingEnabled !== false,
     mode:
-      loadWorkspaceFromStorage().settings.autoDisplayTrackingEnabled !== false
+      store.settings.autoDisplayTrackingEnabled !== false
         ? 'waiting'
         : 'off',
     projectId: null,
@@ -556,16 +742,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return pending;
   }, []);
 
-  const mergeActivity = (
-    base: ActivityMetrics | undefined,
-    delta: ActivityMetrics
-  ): ActivityMetrics => ({
-    mouseMoves: (base?.mouseMoves ?? 0) + delta.mouseMoves,
-    mouseDistancePx: (base?.mouseDistancePx ?? 0) + delta.mouseDistancePx,
-    mouseClicks: (base?.mouseClicks ?? 0) + delta.mouseClicks,
-    keyPresses: (base?.keyPresses ?? 0) + delta.keyPresses,
-    activeSeconds: (base?.activeSeconds ?? 0) + delta.activeSeconds,
-  });
+  const mergeActivity = mergeActivityMetrics;
 
   const dismissReminder = useCallback(() => {
     setActiveReminder(null);
@@ -944,6 +1121,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 FIELD_LIMITS.MIN_DURATION_SECONDS,
                 FIELD_LIMITS.MAX_DURATION_SECONDS
               ),
+              deviceId: getCurrentDeviceId(),
               activity: finalActivity
                 ? {
                     ...finalActivity,
@@ -1015,8 +1193,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             );
           }
 
-          // Automatically create (or reuse an active) task named after the tracked tab/window
+          // Automatically create (or reuse an active / same-day) task named after the tracked tab/window
           const miscTaskTitle = resolveMiscTaskTitle(params.matchedWindowTitle);
+          const todayKey = toDateKey(new Date(nowMs));
           let chosenMiscTask = nextTasks.find(
             (t) =>
               t.projectId === SYSTEM_MISC_PROJECT_ID &&
@@ -1024,6 +1203,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               t.status !== 'done' &&
               t.title.trim().toLowerCase() === miscTaskTitle.toLowerCase()
           );
+
+          if (!chosenMiscTask && prev.settings.autoCompleteArchiveMiscTasksEnabled !== false) {
+            const sameDayArchivedMisc = nextTasks.find((t) => {
+              if (t.projectId !== SYSTEM_MISC_PROJECT_ID) return false;
+              if (t.title.trim().toLowerCase() !== miscTaskTitle.toLowerCase()) return false;
+              const ts = t.createdAt || t.updatedAt;
+              if (!ts) return false;
+              const d = new Date(ts);
+              return !Number.isNaN(d.getTime()) && toDateKey(d) === todayKey;
+            });
+            if (sameDayArchivedMisc) {
+              chosenMiscTask = {
+                ...sameDayArchivedMisc,
+                status: 'in_progress' as TaskStatus,
+                archived: false,
+                updatedAt: nowIso,
+              };
+              nextTasks = nextTasks.map((t) =>
+                t.id === sameDayArchivedMisc.id ? chosenMiscTask! : t
+              );
+            }
+          }
 
           if (!chosenMiscTask) {
             const existingOrders = nextTasks
@@ -1061,7 +1262,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           targetDescription = chosenMiscTask.title;
         } else {
           const matchedProj = nextProjects.find(
-            (p) => p.id === targetProjectId && p.status === 'active'
+            (p) => p.id === targetProjectId && !isProjectLockedForTracking(p, nextClients)
           );
           if (!matchedProj) return prev;
           resolvedProjectName = matchedProj.name;
@@ -1120,6 +1321,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
           nextProjects = nextProjects.map((p) =>
             p.id === matchedProj.id ? { ...p, lastActivityAt: nowIso, updatedAt: nowIso } : p
+          );
+        }
+
+        if (
+          prev.settings.autoCompleteArchiveMiscTasksEnabled !== false &&
+          prev.activeTimer?.taskId &&
+          prev.activeTimer.taskId !== targetTaskId
+        ) {
+          nextTasks = completeAndArchiveSingleMiscTask(
+            nextTasks,
+            nextProjects,
+            prev.activeTimer.taskId,
+            nowIso
           );
         }
 
@@ -1515,14 +1729,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [store.settings.autoDisplayTrackingEnabled, consumePendingActivity]);
 
-  // Weekly Auto-Complete & Archive for Misc project tasks (runs on startup and every 15 min)
+  // Auto-Complete & Archive for System > Misc tasks (runs on startup, toggle-on, and every 15 min when enabled)
   useEffect(() => {
-    const runWeeklyMiscSweep = () => {
+    if (store.settings.autoCompleteArchiveMiscTasksEnabled === false) return;
+
+    const runMiscAutoArchiveSweep = () => {
       setStore((prev) => {
-        const { tasks: nextTasks, archivedCount } = archivePreviousWeekMiscTasks(
+        if (prev.settings.autoCompleteArchiveMiscTasksEnabled === false) return prev;
+        const { tasks: nextTasks, archivedCount } = completeAndArchiveMiscTasks(
           prev.tasks,
           prev.projects,
-          prev.settings.workweekStart ?? 'monday',
           prev.activeTimer?.taskId
         );
         if (archivedCount === 0) return prev;
@@ -1533,10 +1749,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
-    runWeeklyMiscSweep();
-    const interval = window.setInterval(runWeeklyMiscSweep, 15 * 60 * 1000);
+    runMiscAutoArchiveSweep();
+    const interval = window.setInterval(runMiscAutoArchiveSweep, 15 * 60 * 1000);
     return () => window.clearInterval(interval);
-  }, [store.settings.workweekStart]);
+  }, [store.settings.autoCompleteArchiveMiscTasksEnabled]);
 
   // Reflect live recording time in browser tab title and dynamic favicon
   useEffect(() => {
@@ -1642,10 +1858,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   // Timer actions
   const startTimer = useCallback(async (input: StartTimerInput) => {
+    // Block tracking on completed, archived, or archived-client projects until reopened/unarchived
+    if (input.projectId) {
+      const targetProj = storeRef.current.projects.find((p) => p.id === input.projectId);
+      if (targetProj && isProjectLockedForTracking(targetProj, storeRef.current.clients)) {
+        return;
+      }
+    }
     const flushedDelta = consumePendingActivity();
     lastMousePosRef.current = null;
     lastInputAtMsRef.current = Date.now();
     setStore((prev) => {
+      if (input.projectId) {
+        const targetProj = prev.projects.find((p) => p.id === input.projectId);
+        if (targetProj && isProjectLockedForTracking(targetProj, prev.clients)) {
+          return prev;
+        }
+      }
+
       const nowIso = new Date().toISOString();
       let nextEntries = prev.timeEntries;
 
@@ -1654,7 +1884,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (currentSecs >= 30) {
           const targetProjectId =
             prev.activeTimer.projectId ||
-            prev.projects.find((p) => p.status === 'active')?.id ||
+            prev.projects.find((p) => !isProjectLockedForTracking(p, prev.clients))?.id ||
             prev.projects[0]?.id ||
             '';
           if (targetProjectId) {
@@ -1680,6 +1910,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 FIELD_LIMITS.MIN_DURATION_SECONDS,
                 FIELD_LIMITS.MAX_DURATION_SECONDS
               ),
+              deviceId: getCurrentDeviceId(),
               activity: finalActivity
                 ? {
                     ...finalActivity,
@@ -1692,6 +1923,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             nextEntries = [savedEntry, ...prev.timeEntries].sort((a, b) =>
               b.startTime.localeCompare(a.startTime)
             );
+            fastCloudPushRef.current = true;
           }
         }
       }
@@ -1715,7 +1947,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         updatedAt: nowIso,
       };
 
-      const nextTasks = input.taskId
+      let nextTasks = input.taskId
         ? prev.tasks.map((t) => {
             if (t.id !== input.taskId) return t;
             let changed = false;
@@ -1747,6 +1979,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               : t;
           })
         : prev.tasks;
+
+      if (
+        prev.settings.autoCompleteArchiveMiscTasksEnabled !== false &&
+        prev.activeTimer?.taskId &&
+        prev.activeTimer.taskId !== input.taskId
+      ) {
+        nextTasks = completeAndArchiveSingleMiscTask(
+          nextTasks,
+          prev.projects,
+          prev.activeTimer.taskId,
+          nowIso
+        );
+      }
 
       const nextProjects = input.projectId
         ? prev.projects.map((p) =>
@@ -1787,6 +2032,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     lastInputAtMsRef.current = Date.now();
     setStore((prev) => {
       if (!prev.activeTimer || !prev.activeTimer.isPaused) return prev;
+      if (prev.activeTimer.projectId) {
+        const proj = prev.projects.find((p) => p.id === prev.activeTimer!.projectId);
+        if (!proj || isProjectLockedForTracking(proj, prev.clients)) {
+          fastCloudPushRef.current = true;
+          return finalizeActiveTimerInState(prev, { minSecondsToSave: 1 });
+        }
+      }
       return {
         ...prev,
         activeTimer: {
@@ -1850,11 +2102,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ) => {
       setStore((prev) => {
         if (!prev.activeTimer) return prev;
+        let nextProjectId = meta.projectId || '';
+        if (nextProjectId) {
+          const targetProj = prev.projects.find((p) => p.id === nextProjectId);
+          if (targetProj && isProjectLockedForTracking(targetProj, prev.clients)) {
+            nextProjectId = prev.activeTimer.projectId;
+          }
+        }
         return {
           ...prev,
           activeTimer: {
             ...prev.activeTimer,
-            projectId: meta.projectId || '',
+            projectId: nextProjectId,
             taskId: meta.taskId || '',
             subTaskId:
               meta.taskId && meta.taskId === prev.activeTimer.taskId
@@ -1875,106 +2134,33 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const stopAndSaveTimer = useCallback(async (overrideProjectId?: string) => {
     const flushedDelta = consumePendingActivity();
     lastMousePosRef.current = null;
-    setStore((prev) => {
-      if (!prev.activeTimer) return prev;
-      const nowIso = new Date().toISOString();
-      const totalSecs = Math.max(1, computeElapsedSeconds(prev.activeTimer));
-
-      let nextProjects = prev.projects;
-      let resolvedProjectId =
-        overrideProjectId ||
-        prev.activeTimer.projectId ||
-        prev.projects.find((p) => p.status === 'active')?.id ||
-        prev.projects[0]?.id ||
-        '';
-
-      let nextClients = prev.clients;
-      if (!resolvedProjectId) {
-        resolvedProjectId = createValidId('proj');
-        let personalClient = prev.clients.find(
-          (c) => c.name.toLowerCase() === 'personal'
-        );
-        if (!personalClient) {
-          personalClient = {
-            id: createValidId('client'),
-            userId: LOCAL_USER_ID,
-            name: 'Personal',
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-          nextClients = sortClients([...prev.clients, personalClient]);
-        }
-        const defaultProj: Project = {
-          id: resolvedProjectId,
-          userId: LOCAL_USER_ID,
-          name: 'General Work',
-          client: personalClient.name,
-          clientId: personalClient.id,
-          color: '#2563EB',
-          billingType: 'hourly',
-          hourlyRate: prev.settings.defaultHourlyRate,
-          fixedAmount: 0,
-          budgetHours: 40,
-          deadline: '',
-          status: 'active',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        nextProjects = sortProjects([...prev.projects, defaultProj]);
-      }
-
-      const endDate = new Date();
-      const startDate = new Date(endDate.getTime() - totalSecs * 1000);
-      const finalActivity = cleanActivityMetrics(
-        mergeActivity(prev.activeTimer.activity, flushedDelta)
-      );
-
-      const newEntry: TimeEntry = {
-        id: createValidId('entry'),
-        userId: LOCAL_USER_ID,
-        projectId: resolvedProjectId,
-        taskId: prev.activeTimer.taskId || '',
-        ...(prev.activeTimer.subTaskId ? { subTaskId: prev.activeTimer.subTaskId } : {}),
-        description: prev.activeTimer.description || 'Focused work session',
-        workType: prev.activeTimer.workType,
-        billable: prev.activeTimer.billable,
-        dateKey: toDateKey(endDate),
-        startTime: startDate.toISOString(),
-        endTime: endDate.toISOString(),
-        durationSeconds: clampNumber(
-          Math.round(totalSecs),
-          FIELD_LIMITS.MIN_DURATION_SECONDS,
-          FIELD_LIMITS.MAX_DURATION_SECONDS
-        ),
-        deviceId: getCurrentDeviceId(),
-        activity: finalActivity
-          ? {
-              ...finalActivity,
-              activeSeconds: Math.min(Math.round(totalSecs), finalActivity.activeSeconds),
-            }
-          : undefined,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-
-      return {
-        ...prev,
-        clients: nextClients,
-        projects: nextProjects.map((p) =>
-          p.id === resolvedProjectId ? { ...p, lastActivityAt: nowIso } : p
-        ),
-        timeEntries: [newEntry, ...prev.timeEntries].sort((a, b) =>
-          b.startTime.localeCompare(a.startTime)
-        ),
-        activeTimer: null,
-      };
-    });
+    fastCloudPushRef.current = true;
+    setStore((prev) =>
+      finalizeActiveTimerInState(prev, {
+        overrideProjectId,
+        flushedActivity: flushedDelta,
+        minSecondsToSave: 1,
+      })
+    );
   }, [consumePendingActivity]);
 
   const discardTimer = useCallback(async () => {
     consumePendingActivity();
     lastMousePosRef.current = null;
-    setStore((prev) => ({ ...prev, activeTimer: null }));
+    setStore((prev) => {
+      if (!prev.activeTimer) return prev;
+      const nowIso = new Date().toISOString();
+      const nextTasks =
+        prev.settings.autoCompleteArchiveMiscTasksEnabled !== false && prev.activeTimer.taskId
+          ? completeAndArchiveSingleMiscTask(
+              prev.tasks,
+              prev.projects,
+              prev.activeTimer.taskId,
+              nowIso
+            )
+          : prev.tasks;
+      return { ...prev, tasks: nextTasks, activeTimer: null };
+    });
   }, [consumePendingActivity]);
 
   // Client actions
@@ -2113,19 +2299,43 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const toggleClientArchived = useCallback(async (clientId: string, archived: boolean) => {
-    const nowIso = new Date().toISOString();
-    setStore((prev) => ({
-      ...prev,
-      clients: prev.clients.map((c) => {
-        if (c.id !== clientId) return c;
-        const next: Client = { ...c, updatedAt: nowIso };
-        if (archived) next.archived = true;
-        else delete next.archived;
-        return next;
-      }),
-    }));
-  }, []);
+  const toggleClientArchived = useCallback(
+    async (clientId: string, archived: boolean) => {
+      const flushedDelta = archived ? consumePendingActivity() : undefined;
+      const nowIso = new Date().toISOString();
+      setStore((prev) => {
+        let base = prev;
+        if (archived && prev.activeTimer?.projectId) {
+          const targetClient = prev.clients.find((c) => c.id === clientId);
+          const trackedProj = prev.projects.find((p) => p.id === prev.activeTimer!.projectId);
+          const belongsToClient =
+            trackedProj &&
+            (trackedProj.clientId === clientId ||
+              (targetClient &&
+                trackedProj.client?.trim().toLowerCase() ===
+                  targetClient.name.trim().toLowerCase()));
+          if (belongsToClient) {
+            fastCloudPushRef.current = true;
+            base = finalizeActiveTimerInState(prev, {
+              flushedActivity: flushedDelta,
+              minSecondsToSave: 1,
+            });
+          }
+        }
+        return {
+          ...base,
+          clients: base.clients.map((c) => {
+            if (c.id !== clientId) return c;
+            const next: Client = { ...c, updatedAt: nowIso };
+            if (archived) next.archived = true;
+            else delete next.archived;
+            return next;
+          }),
+        };
+      });
+    },
+    [consumePendingActivity]
+  );
 
   const reorderClients = useCallback(async (orderedClientIds: string[]) => {
     if (!orderedClientIds.length) return;
@@ -2253,123 +2463,138 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return id;
   }, []);
 
-  const updateProject = useCallback(async (projectId: string, input: ProjectInput) => {
-    const name = cleanText(input.name, FIELD_LIMITS.PROJECT_NAME_MAX);
-    if (!name) throw new Error('Project name is required.');
-    const nowIso = new Date().toISOString();
-    const billingType: BillingType = input.billingType === 'fixed' ? 'fixed' : 'hourly';
+  const updateProject = useCallback(
+    async (projectId: string, input: ProjectInput) => {
+      const name = cleanText(input.name, FIELD_LIMITS.PROJECT_NAME_MAX);
+      if (!name) throw new Error('Project name is required.');
+      const flushedDelta = input.completed ? consumePendingActivity() : undefined;
+      const nowIso = new Date().toISOString();
+      const billingType: BillingType = input.billingType === 'fixed' ? 'fixed' : 'hourly';
 
-    setStore((prev) => {
-      let nextClients = prev.clients;
-      let resolvedClient = input.clientId
-        ? prev.clients.find((c) => c.id === input.clientId)
-        : undefined;
+      setStore((prev) => {
+        const base =
+          input.completed && prev.activeTimer?.projectId === projectId
+            ? (() => {
+                fastCloudPushRef.current = true;
+                return finalizeActiveTimerInState(prev, {
+                  flushedActivity: flushedDelta,
+                  minSecondsToSave: 1,
+                });
+              })()
+            : prev;
 
-      const requestedClientName =
-        cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX) ||
-        resolvedClient?.name ||
-        'Personal';
+        let nextClients = base.clients;
+        let resolvedClient = input.clientId
+          ? base.clients.find((c) => c.id === input.clientId)
+          : undefined;
 
-      if (!resolvedClient) {
-        resolvedClient = prev.clients.find(
-          (c) => c.name.toLowerCase() === requestedClientName.toLowerCase()
-        );
-      }
+        const requestedClientName =
+          cleanText(input.client, FIELD_LIMITS.PROJECT_CLIENT_MAX) ||
+          resolvedClient?.name ||
+          'Personal';
 
-      if (!resolvedClient) {
-        const existingOrders = prev.clients
-          .map((c) => c.sortOrder)
-          .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-        resolvedClient = {
-          id: createValidId('client'),
-          userId: LOCAL_USER_ID,
-          name: requestedClientName,
-          ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        nextClients = sortClients([...prev.clients, resolvedClient]);
-      }
+        if (!resolvedClient) {
+          resolvedClient = base.clients.find(
+            (c) => c.name.toLowerCase() === requestedClientName.toLowerCase()
+          );
+        }
 
-      const nextKeywords =
-        input.matchKeywords !== undefined ? parseMatchKeywords(input.matchKeywords) : undefined;
+        if (!resolvedClient) {
+          const existingOrders = base.clients
+            .map((c) => c.sortOrder)
+            .filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+          resolvedClient = {
+            id: createValidId('client'),
+            userId: LOCAL_USER_ID,
+            name: requestedClientName,
+            ...(existingOrders.length > 0 ? { sortOrder: Math.max(...existingOrders) + 1 } : {}),
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          nextClients = sortClients([...base.clients, resolvedClient]);
+        }
 
-      return {
-        ...prev,
-        clients: nextClients,
-        projects: sortProjects(
-          prev.projects.map((p) => {
-            if (p.id !== projectId) return p;
-            const updated: Project = {
-              ...p,
-              name,
-              client: resolvedClient!.name,
-              clientId: resolvedClient!.id,
-              color: cleanHexColor(input.color),
-              billingType,
-              hourlyRate:
-                billingType === 'hourly'
-                  ? clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE)
-                  : 0,
-              fixedAmount:
-                billingType === 'fixed'
-                  ? clampNumber(
-                      Number(input.fixedAmount ?? 0),
-                      0,
-                      FIELD_LIMITS.MAX_FIXED_AMOUNT
-                    )
-                  : 0,
-              budgetHours: clampNumber(
-                Number(input.budgetHours),
-                0,
-                FIELD_LIMITS.MAX_BUDGET_HOURS
-              ),
-              weeklyHourCap:
-                input.weeklyHourCap !== undefined
-                  ? Number.isFinite(Number(input.weeklyHourCap)) && Number(input.weeklyHourCap) > 0
+        const nextKeywords =
+          input.matchKeywords !== undefined ? parseMatchKeywords(input.matchKeywords) : undefined;
+
+        return {
+          ...base,
+          clients: nextClients,
+          projects: sortProjects(
+            base.projects.map((p) => {
+              if (p.id !== projectId) return p;
+              const updated: Project = {
+                ...p,
+                name,
+                client: resolvedClient!.name,
+                clientId: resolvedClient!.id,
+                color: cleanHexColor(input.color),
+                billingType,
+                hourlyRate:
+                  billingType === 'hourly'
+                    ? clampNumber(Number(input.hourlyRate), 0, FIELD_LIMITS.MAX_HOURLY_RATE)
+                    : 0,
+                fixedAmount:
+                  billingType === 'fixed'
                     ? clampNumber(
-                        Math.round(Number(input.weeklyHourCap) * 100) / 100,
-                        0.5,
-                        FIELD_LIMITS.MAX_WEEKLY_HOURS
+                        Number(input.fixedAmount ?? 0),
+                        0,
+                        FIELD_LIMITS.MAX_FIXED_AMOUNT
                       )
-                    : undefined
-                  : p.weeklyHourCap,
-              deadline:
-                input.deadline !== undefined
-                  ? cleanOptionalDateKey(input.deadline)
-                  : p.deadline || '',
-              updatedAt: nowIso,
-            };
-            if (input.priority !== undefined) {
-              if (
-                input.priority === 'high' ||
-                input.priority === 'medium' ||
-                input.priority === 'low'
-              ) {
-                updated.priority = input.priority;
-              } else {
-                delete updated.priority;
+                    : 0,
+                budgetHours: clampNumber(
+                  Number(input.budgetHours),
+                  0,
+                  FIELD_LIMITS.MAX_BUDGET_HOURS
+                ),
+                weeklyHourCap:
+                  input.weeklyHourCap !== undefined
+                    ? Number.isFinite(Number(input.weeklyHourCap)) && Number(input.weeklyHourCap) > 0
+                      ? clampNumber(
+                          Math.round(Number(input.weeklyHourCap) * 100) / 100,
+                          0.5,
+                          FIELD_LIMITS.MAX_WEEKLY_HOURS
+                        )
+                      : undefined
+                    : p.weeklyHourCap,
+                deadline:
+                  input.deadline !== undefined
+                    ? cleanOptionalDateKey(input.deadline)
+                    : p.deadline || '',
+                updatedAt: nowIso,
+              };
+              if (input.priority !== undefined) {
+                if (
+                  input.priority === 'high' ||
+                  input.priority === 'medium' ||
+                  input.priority === 'low'
+                ) {
+                  updated.priority = input.priority;
+                } else {
+                  delete updated.priority;
+                }
               }
-            }
-            if (input.completed !== undefined) {
-              if (input.completed) {
-                updated.completed = true;
-                updated.completedAt = p.completedAt || nowIso;
-              } else {
-                delete updated.completed;
-                delete updated.completedAt;
+              if (input.completed !== undefined) {
+                if (input.completed) {
+                  updated.completed = true;
+                  updated.completedAt = p.completedAt || nowIso;
+                } else {
+                  delete updated.completed;
+                  delete updated.completedAt;
+                }
               }
-            }
-            if (nextKeywords !== undefined) {
-              if (nextKeywords.length > 0) updated.matchKeywords = nextKeywords;
-              else delete updated.matchKeywords;
-            }
-            return updated;
-          })
-        ),
-      };
-    });
-  }, []);
+              if (nextKeywords !== undefined) {
+                if (nextKeywords.length > 0) updated.matchKeywords = nextKeywords;
+                else delete updated.matchKeywords;
+              }
+              return updated;
+            })
+          ),
+        };
+      });
+    },
+    [consumePendingActivity]
+  );
 
   const reorderProjects = useCallback(async (orderedProjectIds: string[]) => {
     if (!orderedProjectIds.length) return;
@@ -2436,34 +2661,66 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const toggleProjectStatus = useCallback(async (projectId: string, status: ProjectStatus) => {
-    const nowIso = new Date().toISOString();
-    setStore((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) =>
-        p.id === projectId ? { ...p, status, updatedAt: nowIso } : p
-      ),
-    }));
-  }, []);
+  const toggleProjectStatus = useCallback(
+    async (projectId: string, status: ProjectStatus) => {
+      const flushedDelta = status === 'archived' ? consumePendingActivity() : undefined;
+      const nowIso = new Date().toISOString();
+      setStore((prev) => {
+        const base =
+          status === 'archived' && prev.activeTimer?.projectId === projectId
+            ? (() => {
+                fastCloudPushRef.current = true;
+                return finalizeActiveTimerInState(prev, {
+                  flushedActivity: flushedDelta,
+                  minSecondsToSave: 1,
+                });
+              })()
+            : prev;
+        return {
+          ...base,
+          projects: base.projects.map((p) =>
+            p.id === projectId ? { ...p, status, updatedAt: nowIso } : p
+          ),
+        };
+      });
+    },
+    [consumePendingActivity]
+  );
 
-  const toggleProjectCompleted = useCallback(async (projectId: string, completed: boolean) => {
-    const nowIso = new Date().toISOString();
-    setStore((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) => {
-        if (p.id !== projectId) return p;
-        const next: Project = { ...p, updatedAt: nowIso };
-        if (completed) {
-          next.completed = true;
-          next.completedAt = nowIso;
-        } else {
-          delete next.completed;
-          delete next.completedAt;
-        }
-        return next;
-      }),
-    }));
-  }, []);
+  const toggleProjectCompleted = useCallback(
+    async (projectId: string, completed: boolean) => {
+      const flushedDelta = completed ? consumePendingActivity() : undefined;
+      const nowIso = new Date().toISOString();
+      setStore((prev) => {
+        const base =
+          completed && prev.activeTimer?.projectId === projectId
+            ? (() => {
+                fastCloudPushRef.current = true;
+                return finalizeActiveTimerInState(prev, {
+                  flushedActivity: flushedDelta,
+                  minSecondsToSave: 1,
+                });
+              })()
+            : prev;
+        return {
+          ...base,
+          projects: base.projects.map((p) => {
+            if (p.id !== projectId) return p;
+            const next: Project = { ...p, updatedAt: nowIso };
+            if (completed) {
+              next.completed = true;
+              next.completedAt = nowIso;
+            } else {
+              delete next.completed;
+              delete next.completedAt;
+            }
+            return next;
+          }),
+        };
+      });
+    },
+    [consumePendingActivity]
+  );
 
   const updateProjectPriority = useCallback(async (projectId: string, priority: TaskPriority) => {
     const nowIso = new Date().toISOString();
@@ -2475,14 +2732,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const deleteProject = useCallback(async (projectId: string) => {
-    const nowIso = new Date().toISOString();
-    setStore((prev) => ({
-      ...prev,
-      projects: prev.projects.filter((p) => p.id !== projectId),
-      deletedIds: recordDeletedId(prev.deletedIds, projectId, nowIso),
-    }));
-  }, []);
+  const deleteProject = useCallback(
+    async (projectId: string) => {
+      const flushedDelta = consumePendingActivity();
+      const nowIso = new Date().toISOString();
+      setStore((prev) => {
+        const base =
+          prev.activeTimer?.projectId === projectId
+            ? (() => {
+                fastCloudPushRef.current = true;
+                return finalizeActiveTimerInState(prev, {
+                  flushedActivity: flushedDelta,
+                  minSecondsToSave: 1,
+                });
+              })()
+            : prev;
+        return {
+          ...base,
+          projects: base.projects.filter((p) => p.id !== projectId),
+          deletedIds: recordDeletedId(base.deletedIds, projectId, nowIso),
+        };
+      });
+    },
+    [consumePendingActivity]
+  );
 
   // Task actions
   const createTask = useCallback(async (input: TaskInput) => {
@@ -2611,6 +2884,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       tasks: prev.tasks.map((t) =>
         t.id === taskId ? { ...t, dueDate: cleaned, updatedAt: nowIso } : t
+      ),
+    }));
+  }, []);
+
+  const updateTaskPriority = useCallback(async (taskId: string, priority: TaskPriority) => {
+    const safePriority: TaskPriority =
+      priority === 'high' || priority === 'low' ? priority : 'medium';
+    const nowIso = new Date().toISOString();
+    setStore((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? { ...t, priority: safePriority, updatedAt: nowIso } : t
       ),
     }));
   }, []);
@@ -2785,6 +3070,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             ...t,
             subTasks: t.subTasks.map((s) =>
               s.id === subTaskId ? { ...s, title: cleaned, updatedAt: nowIso } : s
+            ),
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+    },
+    []
+  );
+
+  const updateSubTaskPriority = useCallback(
+    async (taskId: string, subTaskId: string, priority: TaskPriority) => {
+      const safePriority: TaskPriority =
+        priority === 'high' || priority === 'low' ? priority : 'medium';
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId || !t.subTasks?.length) return t;
+          return {
+            ...t,
+            subTasks: t.subTasks.map((s) =>
+              s.id === subTaskId ? { ...s, priority: safePriority, updatedAt: nowIso } : s
             ),
             updatedAt: nowIso,
           };
@@ -3149,6 +3456,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             | 'autoPauseIdleEnabled'
             | 'autoDisplayTrackingEnabled'
             | 'autoMeetingMinutesEnabled'
+            | 'autoCompleteArchiveMiscTasksEnabled'
             | 'aiInsightsLanguage'
             | 'desktopIdleWatts'
             | 'desktopMaxWatts'
@@ -3271,6 +3579,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
               typeof updates.autoMeetingMinutesEnabled === 'boolean'
                 ? updates.autoMeetingMinutesEnabled
                 : prev.settings.autoMeetingMinutesEnabled ?? true,
+            autoCompleteArchiveMiscTasksEnabled:
+              typeof updates.autoCompleteArchiveMiscTasksEnabled === 'boolean'
+                ? updates.autoCompleteArchiveMiscTasksEnabled
+                : prev.settings.autoCompleteArchiveMiscTasksEnabled ?? true,
             autoTrackIdleThresholdSeconds: nextIdleThreshold,
             autoTrackSwitchBufferSeconds: nextSwitchBuffer,
             aiInsightsLanguage:
@@ -4834,7 +5146,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         });
     };
 
-    const timeout = window.setTimeout(schedulePush, 1800);
+    const delayMs = fastCloudPushRef.current ? 350 : 1800;
+    fastCloudPushRef.current = false;
+    const timeout = window.setTimeout(schedulePush, delayMs);
     return () => window.clearTimeout(timeout);
   }, [
     verifiedFirebaseUid,
@@ -4844,6 +5158,134 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     formatFirestoreErrorMessage,
     setFirestorePendingSync,
   ]);
+
+  // Safety guard: automatically stop & save any device timer whose project becomes
+  // completed, archived, deleted, or whose client becomes archived (including via remote sync)
+  useEffect(() => {
+    const activeProjectId = store.activeTimer?.projectId;
+    if (!activeProjectId) return;
+    const proj = store.projects.find((p) => p.id === activeProjectId);
+    if (!proj || isProjectLockedForTracking(proj, store.clients)) {
+      const flushedDelta = consumePendingActivity();
+      fastCloudPushRef.current = true;
+      setStore((prev) => {
+        if (!prev.activeTimer || prev.activeTimer.projectId !== activeProjectId) return prev;
+        const currentProj = prev.projects.find((p) => p.id === activeProjectId);
+        if (currentProj && !isProjectLockedForTracking(currentProj, prev.clients)) {
+          return prev;
+        }
+        return finalizeActiveTimerInState(prev, {
+          flushedActivity: flushedDelta,
+          minSecondsToSave: 1,
+        });
+      });
+    }
+  }, [store.activeTimer?.projectId, store.projects, store.clients, consumePendingActivity]);
+
+  // Device-local active timer heartbeat (never synced to cloud) so unexpected crashes/force-kills
+  // auto-stop at the last live tick on restart without phantom hours
+  useEffect(() => {
+    if (!store.activeTimer) {
+      clearStoredActiveTimerHeartbeat();
+      return;
+    }
+    saveStoredActiveTimerHeartbeatMs(Date.now());
+    const interval = window.setInterval(() => {
+      if (storeRef.current.activeTimer) {
+        saveStoredActiveTimerHeartbeatMs(Date.now());
+      }
+    }, 5000);
+    return () => window.clearInterval(interval);
+  }, [store.activeTimer]);
+
+  // Auto-stop any running device timer when closing the web tab or Electron desktop app,
+  // persist locally immediately, and push the finalized log to Firestore once stopped.
+  useEffect(() => {
+    const stopAndPersistForClose = (): WorkspaceStoreData | null => {
+      const current = storeRef.current;
+      if (!current.activeTimer) {
+        clearStoredActiveTimerHeartbeat();
+        return null;
+      }
+      const flushedDelta = consumePendingActivity();
+      const finalized = finalizeActiveTimerInState(current, {
+        flushedActivity: flushedDelta,
+        minSecondsToSave: 1,
+      });
+      storeRef.current = finalized;
+      saveWorkspaceToStorage(finalized);
+      clearStoredActiveTimerHeartbeat();
+      if (finalized.timeEntries.length > current.timeEntries.length) {
+        saveStoredFirestorePendingSync(true);
+      }
+      setStore(finalized);
+      return finalized;
+    };
+
+    const handleWebUnload = () => {
+      const finalized = stopAndPersistForClose();
+      if (!finalized) return;
+      if (
+        verifiedFirebaseUid &&
+        firestoreAutoSyncEnabled &&
+        firestoreHydratedUidRef.current === verifiedFirebaseUid &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        void pushWorkspaceDiffToFirestore(
+          verifiedFirebaseUid,
+          finalized,
+          firestoreRemoteIndexRef.current
+        )
+          .then(() => {
+            saveStoredFirestorePendingSync(false);
+          })
+          .catch(() => {
+            // Pending sync flag remains set so next launch pushes the stopped log
+          });
+      }
+    };
+
+    window.addEventListener('pagehide', handleWebUnload);
+    window.addEventListener('beforeunload', handleWebUnload);
+
+    const unsubscribeDesktopClose = window.cadenceDesktop?.onAppClosingStopTimer?.(() => {
+      void (async () => {
+        try {
+          const finalized = stopAndPersistForClose();
+          if (
+            finalized &&
+            verifiedFirebaseUid &&
+            firestoreAutoSyncEnabled &&
+            firestoreHydratedUidRef.current === verifiedFirebaseUid &&
+            (typeof navigator === 'undefined' || navigator.onLine)
+          ) {
+            await Promise.race([
+              pushWorkspaceDiffToFirestore(
+                verifiedFirebaseUid,
+                finalized,
+                firestoreRemoteIndexRef.current
+              )
+                .then(() => {
+                  saveStoredFirestorePendingSync(false);
+                })
+                .catch(() => {
+                  // Pending sync flag remains set for next startup
+                }),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 1800)),
+            ]);
+          }
+        } finally {
+          window.cadenceDesktop?.notifyAppClosingReady?.();
+        }
+      })();
+    });
+
+    return () => {
+      window.removeEventListener('pagehide', handleWebUnload);
+      window.removeEventListener('beforeunload', handleWebUnload);
+      unsubscribeDesktopClose?.();
+    };
+  }, [verifiedFirebaseUid, firestoreAutoSyncEnabled, consumePendingActivity]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -4895,10 +5337,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskBillable,
       updateTaskTitle,
       updateTaskDueDate,
+      updateTaskPriority,
       updateTaskCapture,
       addSubTask,
       updateSubTask,
       updateSubTaskTitle,
+      updateSubTaskPriority,
       setSubTaskStatus,
       toggleSubTaskCompleted,
       deleteSubTask,
@@ -4979,10 +5423,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateTaskBillable,
       updateTaskTitle,
       updateTaskDueDate,
+      updateTaskPriority,
       updateTaskCapture,
       addSubTask,
       updateSubTask,
       updateSubTaskTitle,
+      updateSubTaskPriority,
       setSubTaskStatus,
       toggleSubTaskCompleted,
       deleteSubTask,

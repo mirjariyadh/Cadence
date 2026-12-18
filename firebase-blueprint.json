@@ -62,6 +62,10 @@
           "type": "boolean",
           "description": "Auto-start meeting minutes on detected calls."
         },
+        "autoCompleteArchiveMiscTasksEnabled": {
+          "type": "boolean",
+          "description": "Automatically mark System > Misc tasks as completed and archived when tracking finishes."
+        },
         "workweekDays": {
           "type": "array",
           "description": "Active workweek weekday indices (0..6, max 7 items)."

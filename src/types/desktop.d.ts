@@ -408,6 +408,8 @@ export interface CadenceDesktopBridge {
   cancelExternalGoogleAuth?: () => Promise<{ ok: boolean }>;
   getMicAccessStatus?: () => Promise<{ status: string; platform: string }>;
   openMicPrivacySettings?: () => Promise<{ ok: boolean }>;
+  onAppClosingStopTimer?: (callback: () => void) => () => void;
+  notifyAppClosingReady?: () => void;
 }
 
 export interface CadenceExternalGoogleAuthResult {

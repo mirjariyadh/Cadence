@@ -33,6 +33,10 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  getProjectTrackingLockReason,
+  isProjectLockedForTracking,
+} from '../lib/autoTrackerUtils';
 import { deleteTaskCaptureFile } from '../lib/captureService';
 import { getWeekBounds, projectMatchesClient } from '../lib/analytics';
 import {
@@ -72,11 +76,13 @@ import {
   type CheckInDraftRequest,
   type InspectableEntity,
   type Task,
+  type TaskPriority,
   type TaskStatus,
   type TimeEntry,
   type TimerMode,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
+import { PriorityFilterBar, PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import { SplitFlapClock } from './SplitFlapClock';
 import { TaskCaptureControls } from './TaskCaptureControls';
 
@@ -193,13 +199,17 @@ export function FocusWorkspaceView({
     stopAndSaveTimer,
     discardTimer,
     createProject,
+    toggleClientArchived,
+    toggleProjectStatus,
     toggleProjectCompleted,
     createTask,
     setTaskStatus,
+    updateTaskPriority,
     reorderTasks,
     addSubTask,
     updateSubTaskTitle,
     setSubTaskStatus,
+    updateSubTaskPriority,
     toggleSubTaskCompleted,
     deleteSubTask,
     loadSampleWorkspace,
@@ -209,10 +219,11 @@ export function FocusWorkspaceView({
   const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
   const [activityTab, setActivityTab] = useState<'today' | 'recent'>('today');
 
-  // Task composer state (presets + custom hours + status category + billable toggle)
+  // Task composer state (presets + custom hours + status category + priority + billable toggle)
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskHours, setNewTaskHours] = useState('1');
   const [newTaskStatus, setNewTaskStatus] = useState<ActiveTaskGroupStatus>('todo');
+  const [newTaskPriority, setNewTaskPriority] = useState<TaskPriority>('medium');
   const [newTaskBillable, setNewTaskBillable] = useState(true);
   const quickAddTaskInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -245,6 +256,7 @@ export function FocusWorkspaceView({
   const [completedPage, setCompletedPage] = useState(1);
   const [archivedPage, setArchivedPage] = useState(1);
   const [taskCategoryFilter, setTaskCategoryFilter] = useState<'all' | ActiveTaskGroupStatus>('all');
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [taskGroupMode, setTaskGroupMode] = useState<'grouped' | 'flat'>(() =>
     loadFocusTaskGroupMode()
   );
@@ -376,6 +388,11 @@ export function FocusWorkspaceView({
       return;
     }
 
+    const taskProject = projects.find((p) => p.id === task.projectId);
+    if (taskProject && isProjectLockedForTracking(taskProject, clients)) {
+      return;
+    }
+
     await startTimer({
       projectId: task.projectId,
       taskId: task.id,
@@ -476,10 +493,17 @@ export function FocusWorkspaceView({
     );
   };
 
-  const renderSubTaskDrawer = (task: Task, isActiveTask = false) => {
+  const renderSubTaskDrawer = (
+    task: Task,
+    isActiveTask = false,
+    taskSerialNumber?: number
+  ) => {
     if (!expandedSubTaskIds[task.id]) return null;
     const subList = task.subTasks ?? [];
     const draft = subTaskDraftByTask[task.id] || '';
+    const subParentProject = projects.find((p) => p.id === task.projectId);
+    const subProjectLockReason = getProjectTrackingLockReason(subParentProject, clients);
+    const isSubProjectLocked = Boolean(subProjectLockReason);
 
     return (
       <div
@@ -489,7 +513,11 @@ export function FocusWorkspaceView({
       >
         {subList.length > 0 && (
           <div className="space-y-1.5">
-            {subList.map((sub) => {
+            {subList.map((sub, subIdx) => {
+              const subSerialLabel =
+                taskSerialNumber !== undefined
+                  ? `${taskSerialNumber}.${subIdx + 1}`
+                  : `${subIdx + 1}`;
               const isEditingThis =
                 editingSubTask?.taskId === task.id && editingSubTask?.subTaskId === sub.id;
               const subStatus: TaskStatus = sub.status ?? (sub.completed ? 'done' : 'todo');
@@ -518,12 +546,12 @@ export function FocusWorkspaceView({
                     onInspectItem?.({ kind: 'subTask', id: sub.id, taskId: task.id });
                   }}
                   title="Click to inspect, edit, archive, or delete sub-task"
-                  className={`rounded-md border px-2.5 py-2 cursor-pointer transition-colors ${
+                  className={`rounded-md border px-2.5 py-2 cursor-pointer transition-colors backdrop-blur-md ${
                     isSubRunning
-                      ? 'border-sky-300/90 dark:border-cadence-cyan/45 border-l-[3px] border-l-sky-500 dark:border-l-cadence-cyan bg-sky-50/45 dark:bg-[#131F2C] shadow-[inset_4px_0_12px_-6px_rgba(66,213,245,0.5)]'
+                      ? 'border-sky-300/90 dark:border-cadence-cyan/45 border-l-[3px] border-l-sky-500 dark:border-l-cadence-cyan bg-sky-50/65 dark:bg-[#1E354A]/65 shadow-[inset_4px_0_12px_-6px_rgba(66,213,245,0.5)]'
                       : isSubPaused
-                        ? 'border-amber-300/90 dark:border-cadence-warning/45 border-l-[3px] border-l-amber-500 dark:border-l-cadence-warning bg-amber-50/35 dark:bg-[#191B20]'
-                        : 'border-slate-200/85 dark:border-cadence-border/85 bg-slate-50/85 dark:bg-cadence-panel/90 hover:border-slate-300 dark:hover:border-cadence-cyan/40'
+                        ? 'border-amber-300/90 dark:border-cadence-warning/45 border-l-[3px] border-l-amber-500 dark:border-l-cadence-warning bg-amber-50/55 dark:bg-[#2B2D35]/65'
+                        : 'border-slate-200/90 dark:border-sky-200/20 bg-white/75 dark:bg-[#243448]/60 hover:border-slate-300 dark:hover:border-cadence-cyan/45'
                   }`}
                 >
                   <div className="flex items-start gap-2">
@@ -531,6 +559,15 @@ export function FocusWorkspaceView({
                       className="w-3.5 h-3.5 mt-0.5 text-slate-400 dark:text-cadence-muted/60 shrink-0"
                       aria-hidden="true"
                     />
+                    <span
+                      className={`mt-[1px] min-w-[26px] text-right font-mono tabular-nums text-[11.5px] font-semibold shrink-0 select-none ${
+                        isSubRunning
+                          ? 'text-sky-600 dark:text-cadence-cyan'
+                          : 'text-slate-500 dark:text-cadence-muted'
+                      }`}
+                    >
+                      {subSerialLabel}
+                    </span>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -601,6 +638,15 @@ export function FocusWorkspaceView({
                       ) : (
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <PriorityFlagButton
+                              priority={sub.priority ?? task.priority}
+                              onChange={(next) => void updateSubTaskPriority(task.id, sub.id, next)}
+                              size="xs"
+                              prominent
+                              align="left"
+                              tooltipAlign="left"
+                              ariaLabel={`Priority for sub-task "${sub.title}"`}
+                            />
                             <span
                               className={`text-[13px] leading-snug break-words ${
                                 isSubRunning
@@ -705,28 +751,36 @@ export function FocusWorkspaceView({
                             {/* Sub-task Play / Pause trigger */}
                             <button
                               type="button"
+                              disabled={!isSubRunning && !isSubPaused && isSubProjectLocked}
                               onClick={(e) => {
                                 e.stopPropagation();
+                                if (!isSubRunning && !isSubPaused && isSubProjectLocked) return;
                                 void handleToggleSubTaskTimer(task, sub);
                               }}
                               aria-label={
                                 isSubRunning
                                   ? `Pause sub-task "${sub.title}"`
-                                  : `Start tracking sub-task "${sub.title}"`
+                                  : isSubProjectLocked
+                                    ? subProjectLockReason || 'Tracking locked for this project'
+                                    : `Start tracking sub-task "${sub.title}"`
                               }
                               title={
                                 isSubRunning
                                   ? 'Pause timer'
                                   : isSubPaused
                                     ? 'Resume timer'
-                                    : 'Start tracking sub-task'
+                                    : isSubProjectLocked
+                                      ? subProjectLockReason || 'Project locked for tracking'
+                                      : 'Start tracking sub-task'
                               }
                               className={`w-7 h-7 inline-flex items-center justify-center rounded-md border transition-colors shrink-0 ${
                                 isSubRunning
                                   ? 'bg-sky-500/15 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-500/40 dark:border-cadence-cyan/50 hover:bg-sky-500/25 dark:hover:bg-cadence-cyan/25'
                                   : isSubPaused
                                     ? 'bg-amber-500/15 dark:bg-cadence-warning/15 text-amber-700 dark:text-cadence-warning border-amber-500/35 dark:border-cadence-warning/45 hover:bg-amber-500/25'
-                                    : 'bg-white dark:bg-cadence-card text-slate-500 dark:text-cadence-muted border-slate-200/80 dark:border-cadence-border hover:text-white hover:bg-cadence-action hover:border-cadence-action'
+                                    : isSubProjectLocked
+                                      ? 'bg-slate-100/80 dark:bg-cadence-panel/60 text-slate-300 dark:text-cadence-muted/40 border-slate-200/70 dark:border-cadence-border/60 cursor-not-allowed'
+                                      : 'bg-white dark:bg-cadence-card text-slate-500 dark:text-cadence-muted border-slate-200/80 dark:border-cadence-border hover:text-white hover:bg-cadence-action hover:border-cadence-action'
                               }`}
                             >
                               {isSubRunning ? (
@@ -766,6 +820,15 @@ export function FocusWorkspaceView({
                             </button>
                           </div>
                         </div>
+                      )}
+
+                      {!isEditingThis && sub.notes?.trim() && (
+                        <p
+                          title={sub.notes.trim()}
+                          className="mt-1 text-[12px] leading-relaxed text-slate-600 dark:text-cadence-muted whitespace-pre-line break-words line-clamp-3"
+                        >
+                          {sub.notes.trim()}
+                        </p>
                       )}
 
                       <TaskCaptureControls
@@ -1050,13 +1113,29 @@ export function FocusWorkspaceView({
     [projectTasks]
   );
 
+  const openPriorityCounts = useMemo<Record<TaskPriority, number>>(() => {
+    const counts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
+    for (const task of openTasks) {
+      counts[task.priority] = (counts[task.priority] ?? 0) + 1;
+    }
+    return counts;
+  }, [openTasks]);
+
+  const priorityFilteredOpenTasks = useMemo(
+    () =>
+      taskPriorityFilter === 'all'
+        ? openTasks
+        : openTasks.filter((t) => t.priority === taskPriorityFilter),
+    [openTasks, taskPriorityFilter]
+  );
+
   const tasksByGroup = useMemo(() => {
     const grouped: Record<ActiveTaskGroupStatus, Task[]> = {
       in_progress: [],
       review: [],
       todo: [],
     };
-    for (const task of openTasks) {
+    for (const task of priorityFilteredOpenTasks) {
       if (task.status === 'in_progress') {
         grouped.in_progress.push(task);
       } else if (task.status === 'review') {
@@ -1066,22 +1145,30 @@ export function FocusWorkspaceView({
       }
     }
     return grouped;
-  }, [openTasks]);
+  }, [priorityFilteredOpenTasks]);
 
   const filteredOpenTasks = useMemo(
-    () => (taskCategoryFilter === 'all' ? openTasks : tasksByGroup[taskCategoryFilter]),
-    [openTasks, taskCategoryFilter, tasksByGroup]
+    () =>
+      taskCategoryFilter === 'all'
+        ? priorityFilteredOpenTasks
+        : tasksByGroup[taskCategoryFilter],
+    [priorityFilteredOpenTasks, taskCategoryFilter, tasksByGroup]
   );
 
   const progressSummary = useMemo(() => {
-    const inProgress = tasksByGroup.in_progress.length;
-    const review = tasksByGroup.review.length;
-    const todo = tasksByGroup.todo.length;
+    let inProgress = 0;
+    let review = 0;
+    let todo = 0;
+    for (const task of openTasks) {
+      if (task.status === 'in_progress') inProgress += 1;
+      else if (task.status === 'review') review += 1;
+      else todo += 1;
+    }
     const done = completedTasks.length;
     const total = inProgress + review + todo + done;
     const donePct = total > 0 ? Math.round((done / total) * 100) : 0;
     return { inProgress, review, todo, done, total, donePct };
-  }, [tasksByGroup, completedTasks.length]);
+  }, [openTasks, completedTasks.length]);
 
   const taskTitleMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -1213,7 +1300,7 @@ export function FocusWorkspaceView({
       projectId: resolvedNewTaskProjectId,
       title,
       notes: '',
-      priority: 'medium',
+      priority: newTaskPriority,
       status: newTaskStatus,
       estimatedMinutes,
       billable: newTaskBillable,
@@ -1284,6 +1371,11 @@ export function FocusWorkspaceView({
       return;
     }
 
+    const targetProject = projectMap.get(task.projectId);
+    if (targetProject && isProjectLockedForTracking(targetProject, clients)) {
+      return;
+    }
+
     await startTimer({
       projectId: task.projectId,
       taskId: task.id,
@@ -1292,6 +1384,32 @@ export function FocusWorkspaceView({
       billable: task.billable !== false,
       mode: draftMode,
     });
+  };
+
+  const primaryWatchTargetProject = useMemo(() => {
+    if (selectedProject) return selectedProject;
+    return projectMap.get(resolvedNewTaskProjectId) || activeProjects[0] || null;
+  }, [selectedProject, projectMap, resolvedNewTaskProjectId, activeProjects]);
+
+  const primaryWatchLockReason = useMemo(
+    () => getProjectTrackingLockReason(primaryWatchTargetProject, clients),
+    [primaryWatchTargetProject, clients]
+  );
+
+  const isPrimaryWatchLocked = !activeTimer && Boolean(primaryWatchLockReason);
+
+  const handleUnlockPrimaryTargetProject = async () => {
+    if (!primaryWatchTargetProject) return;
+    if (primaryWatchTargetProject.status === 'archived') {
+      await toggleProjectStatus(primaryWatchTargetProject.id, 'active');
+    }
+    if (primaryWatchTargetProject.completed) {
+      await toggleProjectCompleted(primaryWatchTargetProject.id, false);
+    }
+    const parentClient = resolveClientForProject(primaryWatchTargetProject, clients);
+    if (parentClient?.archived) {
+      await toggleClientArchived(parentClient.id, false);
+    }
   };
 
   const handlePrimaryTimerButton = async () => {
@@ -1304,14 +1422,14 @@ export function FocusWorkspaceView({
       return;
     }
 
-    const targetProject =
-      selectedProject ||
-      projectMap.get(resolvedNewTaskProjectId) ||
-      activeProjects[0] ||
-      null;
+    const targetProject = primaryWatchTargetProject;
+    if (targetProject && isProjectLockedForTracking(targetProject, clients)) {
+      return;
+    }
     const nextTask = targetProject
       ? openTasks.find((t) => t.projectId === targetProject.id)
-      : openTasks[0] || null;
+      : openTasks.find((t) => !isProjectLockedForTracking(projectMap.get(t.projectId), clients)) ||
+        null;
 
     await startTimer({
       projectId: nextTask?.projectId || targetProject?.id || '',
@@ -1389,12 +1507,12 @@ export function FocusWorkspaceView({
       {/* Precision BIM/CAD Telemetry Instrument Housing */}
       <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-cadence-border shrink-0">
         <div
-          className={`relative rounded-[4px] border p-4 transition-colors ${
+          className={`relative rounded-[4px] border p-4 backdrop-blur-md transition-colors ${
             timerState === 'running'
-              ? 'bg-sky-50/35 dark:bg-[#0D141D] border-sky-400/70 dark:border-[#42D5F5]/55 shadow-[0_0_24px_-10px_rgba(66,213,245,0.35)]'
+              ? 'bg-sky-50/45 dark:bg-[#0D141D]/62 border-sky-400/70 dark:border-[#42D5F5]/55 shadow-[0_0_24px_-10px_rgba(66,213,245,0.35)]'
               : timerState === 'paused'
-                ? 'bg-amber-50/35 dark:bg-[#13141A] border-amber-400/70 dark:border-[#F5B942]/50 shadow-[0_0_20px_-12px_rgba(245,185,66,0.3)]'
-                : 'bg-slate-50/85 dark:bg-[#0E151E] border-slate-200/90 dark:border-cadence-border'
+                ? 'bg-amber-50/45 dark:bg-[#13141A]/64 border-amber-400/70 dark:border-[#F5B942]/50 shadow-[0_0_20px_-12px_rgba(245,185,66,0.3)]'
+                : 'bg-slate-50/65 dark:bg-[#0E151E]/60 border-slate-200/90 dark:border-cadence-border'
           }`}
         >
           {/* Crisp L-Shaped CAD Corner Reticles (#42D5F5 at 40% opacity when ready) */}
@@ -1565,16 +1683,29 @@ export function FocusWorkspaceView({
           {/* Precision Instrumentation Command Action Button (40px, 4px radius) */}
           <button
             type="button"
+            disabled={isPrimaryWatchLocked}
+            title={isPrimaryWatchLocked ? primaryWatchLockReason || 'Tracking locked' : undefined}
             onClick={() => void handlePrimaryTimerButton()}
             className={`w-full h-10 inline-flex items-center justify-center gap-2 rounded-[4px] border font-mono text-[12px] font-semibold uppercase tracking-[0.14em] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-500 dark:focus-visible:ring-[#42D5F5] dark:focus-visible:ring-offset-[#0E151E] ${
-              timerState === 'running'
-                ? 'cadence-running-cmd bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 border-sky-600 dark:bg-[rgba(66,213,245,0.14)] dark:hover:bg-[rgba(66,213,245,0.22)] dark:border-[#42D5F5] dark:text-[#42D5F5]'
-                : timerState === 'paused'
-                  ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-700 border-amber-500 dark:bg-[rgba(245,185,66,0.14)] dark:hover:bg-[rgba(245,185,66,0.24)] dark:border-[#F5B942] dark:text-[#F5B942]'
-                  : 'bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 border-sky-600 dark:bg-[rgba(66,213,245,0.14)] dark:hover:bg-[rgba(66,213,245,0.24)] dark:border-[#42D5F5] dark:text-[#42D5F5]'
+              isPrimaryWatchLocked
+                ? 'bg-slate-100/80 dark:bg-cadence-panel/60 text-slate-400 dark:text-cadence-muted border-slate-200 dark:border-cadence-border cursor-not-allowed opacity-75'
+                : timerState === 'running'
+                  ? 'cadence-running-cmd bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 border-sky-600 dark:bg-[rgba(66,213,245,0.14)] dark:hover:bg-[rgba(66,213,245,0.22)] dark:border-[#42D5F5] dark:text-[#42D5F5]'
+                  : timerState === 'paused'
+                    ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-700 border-amber-500 dark:bg-[rgba(245,185,66,0.14)] dark:hover:bg-[rgba(245,185,66,0.24)] dark:border-[#F5B942] dark:text-[#F5B942]'
+                    : 'bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 border-sky-600 dark:bg-[rgba(66,213,245,0.14)] dark:hover:bg-[rgba(66,213,245,0.24)] dark:border-[#42D5F5] dark:text-[#42D5F5]'
             }`}
           >
-            {timerState === 'running' ? (
+            {isPrimaryWatchLocked ? (
+              <>
+                <Archive className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {primaryWatchTargetProject?.status === 'archived'
+                    ? 'ARCHIVED · TRACKING LOCKED'
+                    : 'COMPLETED · TRACKING LOCKED'}
+                </span>
+              </>
+            ) : timerState === 'running' ? (
               <>
                 <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
                 <span>PAUSE FOCUS</span>
@@ -1591,6 +1722,21 @@ export function FocusWorkspaceView({
               </>
             )}
           </button>
+
+          {isPrimaryWatchLocked && primaryWatchTargetProject && (
+            <div className="mt-2.5 rounded-[4px] border border-amber-500/35 dark:border-cadence-warning/40 bg-amber-50/75 dark:bg-cadence-warning/10 px-2.5 py-2 flex items-center justify-between gap-2">
+              <p className="text-[11px] leading-snug text-amber-800 dark:text-amber-200/90">
+                {primaryWatchLockReason}
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleUnlockPrimaryTargetProject()}
+                className="shrink-0 h-7 px-2.5 rounded-[4px] border border-amber-500/50 dark:border-cadence-warning/50 bg-white/80 dark:bg-cadence-card hover:bg-amber-500/15 text-amber-800 dark:text-cadence-warning font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] transition-colors whitespace-nowrap"
+              >
+                {primaryWatchTargetProject.status === 'archived' ? 'Unarchive' : 'Reopen'}
+              </button>
+            </div>
+          )}
 
           {/* Quiet Finish / Discard Controls (Only visible while a session is active) */}
           {activeTimer && (
@@ -2458,6 +2604,15 @@ export function FocusWorkspaceView({
                   </option>
                 </select>
 
+                <PriorityFlagButton
+                  priority={newTaskPriority}
+                  onChange={setNewTaskPriority}
+                  size="md"
+                  showCaret
+                  align="left"
+                  ariaLabel="New task priority"
+                />
+
                 <label
                   className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[12px] font-medium cursor-pointer select-none transition-colors shrink-0 ${
                     newTaskBillable
@@ -2566,7 +2721,11 @@ export function FocusWorkspaceView({
 
                   {/* Open Tasks with Group Categories */}
                   {openTasks.length > 0 && (() => {
-                    const renderOpenTaskRow = (task: Task, allowGroupDrag: boolean) => {
+                    const renderOpenTaskRow = (
+                      task: Task,
+                      allowGroupDrag: boolean,
+                      serialNumber: number
+                    ) => {
                       const isRunningThis =
                         activeTimer?.taskId === task.id &&
                         !activeTimer.subTaskId &&
@@ -2660,7 +2819,7 @@ export function FocusWorkspaceView({
                               ? 'Click to inspect · Drag to reorder or move category'
                               : 'Click to inspect, edit, archive, or delete task'
                           }
-                          className={`relative group flex flex-col px-3 py-2.5 rounded-lg border transition-all bg-white dark:bg-cadence-card ${
+                          className={`relative group flex flex-col px-3 py-2.5 rounded-lg border transition-all bg-[#F6F8FB] dark:bg-cadence-card ${
                             canDragThis
                               ? 'cursor-grab active:cursor-grabbing'
                               : 'cursor-pointer'
@@ -2685,195 +2844,247 @@ export function FocusWorkspaceView({
                             />
                           )}
 
-                          <div className="flex items-center gap-2.5">
-                          {/* Drag Handle */}
-                          {canDragThis && (
-                            <GripVertical
-                              className="w-4 h-4 -mr-1 text-slate-300 dark:text-cadence-border group-hover:text-slate-500 dark:group-hover:text-cadence-muted shrink-0 transition-colors"
-                              aria-hidden="true"
-                            />
-                          )}
-
-                          {/* Checkbox */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void setTaskStatus(task.id, 'done');
-                            }}
-                            aria-label={`Mark "${task.title}" complete`}
-                            title="Mark complete"
-                            className="text-slate-300 dark:text-cadence-muted/70 hover:text-emerald-600 dark:hover:text-cadence-success transition-colors shrink-0"
-                          >
-                            <Circle className="w-[18px] h-[18px]" />
-                          </button>
-
-                          {/* Task Title, Client/Project Tag & Before/After Capture Controls */}
-                          <div className="flex-1 min-w-0 text-left py-0.5">
-                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span
-                                className={`text-[14px] truncate transition-colors ${
-                                  isRunningThis
-                                    ? 'text-sky-700 dark:text-cadence-cyan font-semibold'
-                                    : 'text-slate-800 dark:text-cadence-text font-medium group-hover:text-slate-950 dark:group-hover:text-white'
-                                }`}
-                              >
-                                {task.title}
-                              </span>
-                              {isRunningThis && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-sky-500/12 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border border-sky-500/30 dark:border-cadence-cyan/35 shrink-0">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-cadence-cyan animate-pulse" />
-                                  <span>Tracking</span>
-                                </span>
-                              )}
-                              {isPausedThis && (
-                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-amber-500/12 dark:bg-cadence-warning/15 text-amber-700 dark:text-cadence-warning border border-amber-500/30 dark:border-cadence-warning/35 shrink-0">
-                                  <span>Paused</span>
-                                </span>
-                              )}
-                            </div>
-
-                            {taskProject && (isAllScope || taskProject.client) && (
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-mono bg-slate-100/90 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted border border-slate-200/80 dark:border-cadence-border/80 max-w-full">
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                                    style={{ backgroundColor: taskProject.color }}
-                                    aria-hidden="true"
-                                  />
-                                  <span className="truncate">
-                                    {taskProject.client ? `${taskProject.client} · ` : ''}
-                                    {taskProject.name}
-                                  </span>
-                                </span>
-                                {!isTaskBillable && (
-                                  <span className="text-[11px] font-mono text-slate-400 dark:text-cadence-muted/80">
-                                    Non-billable
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                            {(!taskProject || (!isAllScope && !taskProject.client)) && !isTaskBillable && (
-                              <span className="mt-0.5 block text-[11px] font-mono text-slate-400 dark:text-cadence-muted/80">
-                                Non-billable
-                              </span>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-x-2">
-                              <TaskCaptureControls
-                                task={task}
-                                isActive={isRunningThis || isPausedThis}
+                          <div className="flex items-start gap-2">
+                            {/* Drag Handle */}
+                            {canDragThis && (
+                              <GripVertical
+                                className="w-4 h-4 mt-1.5 -mr-0.5 text-slate-300 dark:text-cadence-border group-hover:text-slate-500 dark:group-hover:text-cadence-muted shrink-0 transition-colors"
+                                aria-hidden="true"
                               />
-                              {renderSubTaskTriggerButton(task)}
-                            </div>
-                          </div>
+                            )}
 
-                          {/* Right Cluster: Status Pill/Select + Tracked Duration + Play/Pause */}
-                          <div className="flex items-center gap-2 shrink-0">
-                            <select
-                              aria-label={`Category for "${task.title}"`}
-                              title="Change progress category"
-                              value={task.status}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={(e) => {
-                                e.stopPropagation();
-                                void setTaskStatus(task.id, e.target.value as TaskStatus);
-                              }}
-                              className={`h-7 px-2 text-[11.5px] font-medium rounded-md border transition-colors focus:outline-none cursor-pointer shrink-0 ${statusMeta.selectClass}`}
-                            >
-                              <option
-                                value="todo"
-                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
-                              >
-                                To Do
-                              </option>
-                              <option
-                                value="in_progress"
-                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
-                              >
-                                In Progress
-                              </option>
-                              <option
-                                value="review"
-                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
-                              >
-                                In Review
-                              </option>
-                              <option
-                                value="done"
-                                className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
-                              >
-                                Done
-                              </option>
-                            </select>
-
-                            {/* Tracked / Estimate Duration */}
+                            {/* Serial Number */}
                             <span
-                              title={recordedBreakdownTooltip}
-                              className="font-mono tabular-nums text-[12px] text-slate-400 dark:text-cadence-muted shrink-0 min-w-[44px] text-right"
+                              className={`mt-[4px] min-w-[20px] text-right font-mono tabular-nums text-[12px] font-semibold shrink-0 select-none ${
+                                isRunningThis
+                                  ? 'text-sky-600 dark:text-cadence-cyan'
+                                  : 'text-slate-500 dark:text-cadence-muted'
+                              }`}
                             >
-                              {recordedSecs > 0 ? (
-                                <>
-                                  <span
-                                    className={
-                                      isRunningThis || isAnySubRunningThis
-                                        ? 'text-sky-600 dark:text-cadence-cyan font-semibold'
-                                        : 'text-slate-700 dark:text-cadence-text font-medium'
-                                    }
-                                  >
-                                    {formatHoursMinutes(recordedSecs)}
-                                  </span>
-                                  {task.estimatedMinutes > 0 && (
-                                    <span className="hidden sm:inline">
-                                      {' '}
-                                      / {formatMinutesAsDuration(task.estimatedMinutes)}
-                                    </span>
-                                  )}
-                                </>
-                              ) : task.estimatedMinutes > 0 ? (
-                                formatMinutesAsDuration(task.estimatedMinutes)
-                              ) : (
-                                <span className="text-slate-300 dark:text-cadence-border">0m</span>
-                              )}
+                              {serialNumber}
                             </span>
 
-                            {/* Play / Pause trigger */}
+                            {/* Checkbox */}
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void handleToggleTaskTimer(task);
+                                void setTaskStatus(task.id, 'done');
                               }}
-                              aria-label={
-                                isRunningThis
-                                  ? `Pause "${task.title}"`
-                                  : `Start tracking "${task.title}"`
-                              }
-                              title={
-                                isRunningThis
-                                  ? 'Pause timer'
-                                  : isPausedThis
-                                  ? 'Resume timer'
-                                  : 'Start tracking'
-                              }
-                              className={`w-8 h-8 inline-flex items-center justify-center rounded-lg border transition-colors shrink-0 ${
-                                isRunningThis
-                                  ? 'bg-sky-500/15 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-500/40 dark:border-cadence-cyan/50 hover:bg-sky-500/25 dark:hover:bg-cadence-cyan/25'
-                                  : isPausedThis
-                                  ? 'bg-amber-500/15 dark:bg-cadence-warning/15 text-amber-700 dark:text-cadence-warning border-amber-500/35 dark:border-cadence-warning/45 hover:bg-amber-500/25'
-                                  : 'bg-slate-50 dark:bg-cadence-panel text-slate-500 dark:text-cadence-muted border-slate-200/80 dark:border-cadence-border hover:text-white hover:bg-cadence-action hover:border-cadence-action'
-                              }`}
+                              aria-label={`Mark "${task.title}" complete`}
+                              title="Mark complete"
+                              className="mt-[5px] text-slate-300 dark:text-cadence-muted/70 hover:text-emerald-600 dark:hover:text-cadence-success transition-colors shrink-0"
                             >
-                              {isRunningThis ? (
-                                <Pause className="w-3.5 h-3.5" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5 fill-current" />
-                              )}
+                              <Circle className="w-[18px] h-[18px]" />
                             </button>
-                          </div>
+
+                            {/* Main Task Content (sub-task layout: header row + full-width metadata, notes & capture controls) */}
+                            <div className="flex-1 min-w-0 text-left">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                  <PriorityFlagButton
+                                    priority={task.priority}
+                                    onChange={(next) => void updateTaskPriority(task.id, next)}
+                                    size="sm"
+                                    prominent
+                                    align="left"
+                                    tooltipAlign="left"
+                                    ariaLabel={`Priority for "${task.title}"`}
+                                  />
+                                  <span
+                                    className={`text-[14px] leading-snug break-words transition-colors ${
+                                      isRunningThis
+                                        ? 'text-sky-700 dark:text-cadence-cyan font-semibold'
+                                        : 'text-slate-800 dark:text-cadence-text font-medium group-hover:text-slate-950 dark:group-hover:text-white'
+                                    }`}
+                                  >
+                                    {task.title}
+                                  </span>
+                                  {isRunningThis && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-sky-500/12 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border border-sky-500/30 dark:border-cadence-cyan/35 shrink-0">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-cadence-cyan animate-pulse" />
+                                      <span>Tracking</span>
+                                    </span>
+                                  )}
+                                  {isPausedThis && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold uppercase tracking-wider bg-amber-500/12 dark:bg-cadence-warning/15 text-amber-700 dark:text-cadence-warning border border-amber-500/30 dark:border-cadence-warning/35 shrink-0">
+                                      <span>Paused</span>
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Right Cluster: Status Select + Tracked Duration + Play/Pause */}
+                                <div
+                                  className="flex items-center gap-2 shrink-0"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <select
+                                    aria-label={`Category for "${task.title}"`}
+                                    title="Change progress category"
+                                    value={task.status}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onChange={(e) => {
+                                      e.stopPropagation();
+                                      void setTaskStatus(task.id, e.target.value as TaskStatus);
+                                    }}
+                                    className={`h-7 px-2 text-[11.5px] font-medium rounded-md border transition-colors focus:outline-none cursor-pointer shrink-0 ${statusMeta.selectClass}`}
+                                  >
+                                    <option
+                                      value="todo"
+                                      className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                                    >
+                                      To Do
+                                    </option>
+                                    <option
+                                      value="in_progress"
+                                      className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                                    >
+                                      In Progress
+                                    </option>
+                                    <option
+                                      value="review"
+                                      className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                                    >
+                                      In Review
+                                    </option>
+                                    <option
+                                      value="done"
+                                      className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text"
+                                    >
+                                      Done
+                                    </option>
+                                  </select>
+
+                                  {/* Tracked / Estimate Duration */}
+                                  <span
+                                    title={recordedBreakdownTooltip}
+                                    className="font-mono tabular-nums text-[12px] text-slate-400 dark:text-cadence-muted shrink-0 min-w-[44px] text-right"
+                                  >
+                                    {recordedSecs > 0 ? (
+                                      <>
+                                        <span
+                                          className={
+                                            isRunningThis || isAnySubRunningThis
+                                              ? 'text-sky-600 dark:text-cadence-cyan font-semibold'
+                                              : 'text-slate-700 dark:text-cadence-text font-medium'
+                                          }
+                                        >
+                                          {formatHoursMinutes(recordedSecs)}
+                                        </span>
+                                        {task.estimatedMinutes > 0 && (
+                                          <span className="hidden sm:inline">
+                                            {' '}
+                                            / {formatMinutesAsDuration(task.estimatedMinutes)}
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : task.estimatedMinutes > 0 ? (
+                                      formatMinutesAsDuration(task.estimatedMinutes)
+                                    ) : (
+                                      <span className="text-slate-300 dark:text-cadence-border">0m</span>
+                                    )}
+                                  </span>
+
+                                  {/* Play / Pause trigger */}
+                                  {(() => {
+                                    const taskLockReason = getProjectTrackingLockReason(
+                                      taskProject,
+                                      clients
+                                    );
+                                    const isTaskTrackingLocked =
+                                      !isRunningThis && !isPausedThis && Boolean(taskLockReason);
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled={isTaskTrackingLocked}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (isTaskTrackingLocked) return;
+                                          void handleToggleTaskTimer(task);
+                                        }}
+                                        aria-label={
+                                          isRunningThis
+                                            ? `Pause "${task.title}"`
+                                            : isTaskTrackingLocked
+                                              ? taskLockReason || 'Tracking locked for this project'
+                                              : `Start tracking "${task.title}"`
+                                        }
+                                        title={
+                                          isRunningThis
+                                            ? 'Pause timer'
+                                            : isPausedThis
+                                              ? 'Resume timer'
+                                              : isTaskTrackingLocked
+                                                ? taskLockReason || 'Project locked for tracking'
+                                                : 'Start tracking'
+                                        }
+                                        className={`w-7 h-7 inline-flex items-center justify-center rounded-md border transition-colors shrink-0 ${
+                                          isRunningThis
+                                            ? 'bg-sky-500/15 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-500/40 dark:border-cadence-cyan/50 hover:bg-sky-500/25 dark:hover:bg-cadence-cyan/25'
+                                            : isPausedThis
+                                              ? 'bg-amber-500/15 dark:bg-cadence-warning/15 text-amber-700 dark:text-cadence-warning border-amber-500/35 dark:border-cadence-warning/45 hover:bg-amber-500/25'
+                                              : isTaskTrackingLocked
+                                                ? 'bg-slate-100/80 dark:bg-cadence-panel/60 text-slate-300 dark:text-cadence-muted/40 border-slate-200/70 dark:border-cadence-border/60 cursor-not-allowed'
+                                                : 'bg-slate-50 dark:bg-cadence-panel text-slate-500 dark:text-cadence-muted border-slate-200/80 dark:border-cadence-border hover:text-white hover:bg-cadence-action hover:border-cadence-action'
+                                        }`}
+                                      >
+                                        {isRunningThis ? (
+                                          <Pause className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Play className="w-3.5 h-3.5 fill-current" />
+                                        )}
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                              </div>
+
+                              {taskProject && (isAllScope || taskProject.client) && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded text-[11px] font-mono bg-slate-100/90 dark:bg-cadence-panel text-slate-600 dark:text-cadence-muted border border-slate-200/80 dark:border-cadence-border/80 max-w-full">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: taskProject.color }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">
+                                      {taskProject.client ? `${taskProject.client} · ` : ''}
+                                      {taskProject.name}
+                                    </span>
+                                  </span>
+                                  {!isTaskBillable && (
+                                    <span className="text-[11px] font-mono text-slate-400 dark:text-cadence-muted/80">
+                                      Non-billable
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                              {(!taskProject || (!isAllScope && !taskProject.client)) && !isTaskBillable && (
+                                <span className="mt-1 block text-[11px] font-mono text-slate-400 dark:text-cadence-muted/80">
+                                  Non-billable
+                                </span>
+                              )}
+
+                              {task.notes?.trim() && (
+                                <p
+                                  title={task.notes.trim()}
+                                  className="mt-1 text-[12.5px] leading-relaxed text-slate-600 dark:text-cadence-muted whitespace-pre-line break-words line-clamp-3"
+                                >
+                                  {task.notes.trim()}
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-x-2">
+                                <TaskCaptureControls
+                                  task={task}
+                                  isActive={isRunningThis || isPausedThis}
+                                />
+                                {renderSubTaskTriggerButton(task)}
+                              </div>
+                            </div>
                           </div>
 
-                          {renderSubTaskDrawer(task, isRunningThis || isPausedThis)}
+                          {renderSubTaskDrawer(task, isRunningThis || isPausedThis, serialNumber)}
                         </li>
                       );
                     };
@@ -2904,7 +3115,7 @@ export function FocusWorkspaceView({
                                   : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
                               }`}
                             >
-                              All ({openTasks.length})
+                              All ({priorityFilteredOpenTasks.length})
                             </button>
                             {FOCUS_TASK_GROUPS.map((g) => {
                               const count = tasksByGroup[g.status].length;
@@ -2934,7 +3145,12 @@ export function FocusWorkspaceView({
                             })}
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <PriorityFilterBar
+                              value={taskPriorityFilter}
+                              onChange={setTaskPriorityFilter}
+                              counts={openPriorityCounts}
+                            />
                             {taskCategoryFilter === 'all' && (
                               <div
                                 role="group"
@@ -2996,8 +3212,26 @@ export function FocusWorkspaceView({
                         </div>
 
                         {showGroupedSections ? (
+                          visibleGroups.length === 0 ? (
+                            <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
+                              <p className="text-[13px] text-slate-500 dark:text-cadence-muted">
+                                No {taskPriorityFilter !== 'all' ? `${taskPriorityFilter}-priority ` : ''}tasks match the current filter.
+                              </p>
+                              {taskPriorityFilter !== 'all' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTaskPriorityFilter('all')}
+                                  className="mt-2 text-[12px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline"
+                                >
+                                  Show all priorities
+                                </button>
+                              )}
+                            </div>
+                          ) : (
                           <div className="space-y-3.5">
-                            {visibleGroups.map((group) => {
+                            {(() => {
+                              let openDisplaySerial = 0;
+                              return visibleGroups.map((group) => {
                               const groupTasks = tasksByGroup[group.status];
                               const isCollapsed = collapsedGroups[group.status];
                               const isDropTarget =
@@ -3027,7 +3261,7 @@ export function FocusWorkspaceView({
                                     markTaskDragFinished();
                                     void handleDropOnGroup(group.status);
                                   }}
-                                  className={`rounded-xl border transition-colors overflow-hidden ${
+                                  className={`rounded-xl border transition-colors ${
                                     isDropTarget
                                       ? 'border-sky-500 dark:border-cadence-cyan ring-1 ring-sky-500/40 dark:ring-cadence-cyan/40 bg-sky-50/30 dark:bg-cadence-cyan/[0.06]'
                                       : 'border-slate-200/90 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel/80'
@@ -3039,8 +3273,8 @@ export function FocusWorkspaceView({
                                     aria-expanded={!isCollapsed}
                                     className={`w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left border-b transition-colors ${
                                       isCollapsed
-                                        ? 'border-transparent'
-                                        : 'border-slate-200/70 dark:border-cadence-border/70'
+                                        ? 'rounded-xl border-transparent'
+                                        : 'rounded-t-xl border-slate-200/70 dark:border-cadence-border/70'
                                     } ${group.headerBgClass}`}
                                   >
                                     <span className="flex items-center gap-2 min-w-0">
@@ -3071,27 +3305,43 @@ export function FocusWorkspaceView({
                                       </div>
                                     ) : (
                                       <ul className="p-2 space-y-2">
-                                        {groupTasks.map((task) => renderOpenTaskRow(task, true))}
+                                        {groupTasks.map((task) => {
+                                          openDisplaySerial += 1;
+                                          return renderOpenTaskRow(task, true, openDisplaySerial);
+                                        })}
                                       </ul>
                                     )
                                   )}
                                 </div>
                               );
-                            })}
+                            });
+                            })()}
                           </div>
+                          )
                         ) : filteredOpenTasks.length === 0 ? (
                           <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
                             <p className="text-[13px] text-slate-500 dark:text-cadence-muted">
-                              No tasks in{' '}
+                              No {taskPriorityFilter !== 'all' ? `${taskPriorityFilter}-priority ` : ''}tasks in{' '}
                               {taskCategoryFilter === 'all'
                                 ? 'this view'
                                 : GROUP_STYLE_MAP[taskCategoryFilter].label}{' '}
                               yet.
                             </p>
+                            {taskPriorityFilter !== 'all' && (
+                              <button
+                                type="button"
+                                onClick={() => setTaskPriorityFilter('all')}
+                                className="mt-2 text-[12px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline"
+                              >
+                                Show all priorities
+                              </button>
+                            )}
                           </div>
                         ) : (
                           <ul className="space-y-2">
-                            {filteredOpenTasks.map((task) => renderOpenTaskRow(task, false))}
+                            {filteredOpenTasks.map((task, idx) =>
+                              renderOpenTaskRow(task, false, idx + 1)
+                            )}
                           </ul>
                         )}
                       </div>
@@ -3128,8 +3378,8 @@ export function FocusWorkspaceView({
                       </button>
 
                       {completedFolderOpen && (
-                        <div className="mt-2 rounded-xl border border-slate-200/90 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel overflow-hidden">
-                          <div className="px-3.5 py-2 border-b border-slate-200/80 dark:border-cadence-border bg-white/70 dark:bg-cadence-card/60 flex items-center justify-between gap-2">
+                        <div className="mt-2 rounded-xl border border-slate-200/90 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel">
+                          <div className="px-3.5 py-2 rounded-t-xl border-b border-slate-200/80 dark:border-cadence-border bg-white/70 dark:bg-cadence-card/60 flex items-center justify-between gap-2">
                             <span className="text-[12px] font-mono uppercase tracking-wider text-slate-500 dark:text-cadence-muted">
                               Sort completed
                             </span>
@@ -3163,7 +3413,9 @@ export function FocusWorkspaceView({
                                 (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE,
                                 completedPage * FOCUS_FOLDER_PAGE_SIZE
                               )
-                              .map((task) => {
+                              .map((task, idx) => {
+                                const completedSerial =
+                                  (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE + idx + 1;
                                 const taskBreakdown = taskTimeBreakdownMap.get(task.id);
                                 const recordedSecs = taskBreakdown?.totalSeconds || 0;
                                 const completedBreakdownTooltip =
@@ -3182,9 +3434,12 @@ export function FocusWorkspaceView({
                                     key={task.id}
                                     onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
                                     title="Click to inspect, edit, archive, or delete task"
-                                    className="group flex flex-col py-2.5 px-3 rounded-lg bg-white dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
+                                    className="group flex flex-col py-2.5 px-3 rounded-lg bg-[#F6F8FB] dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
                                   >
-                                    <div className="flex items-center gap-2.5">
+                                    <div className="flex items-start gap-2">
+                                      <span className="mt-[2px] min-w-[20px] text-right font-mono tabular-nums text-[12px] font-semibold text-slate-500 dark:text-cadence-muted shrink-0 select-none">
+                                        {completedSerial}
+                                      </span>
                                       <button
                                         type="button"
                                         onClick={(e) => {
@@ -3193,31 +3448,49 @@ export function FocusWorkspaceView({
                                         }}
                                         aria-label={`Reopen "${task.title}"`}
                                         title="Move back to open tasks"
-                                        className="text-emerald-600 dark:text-cadence-success hover:text-slate-500 dark:hover:text-cadence-muted transition-colors shrink-0"
+                                        className="mt-0.5 text-emerald-600 dark:text-cadence-success hover:text-slate-500 dark:hover:text-cadence-muted transition-colors shrink-0"
                                       >
                                         <CheckCircle2 className="w-[18px] h-[18px]" />
                                       </button>
                                       <div className="flex-1 min-w-0">
-                                        <span className="block text-sm text-slate-700 dark:text-cadence-text truncate">
-                                          {task.title}
-                                        </span>
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            <PriorityFlagLabel
+                                              priority={task.priority}
+                                              compact
+                                              prominent
+                                              tooltipAlign="left"
+                                            />
+                                            <span className="text-sm leading-snug text-slate-700 dark:text-cadence-text break-words">
+                                              {task.title}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted">
+                                            {completedDateLabel && completedDateLabel !== '—' && (
+                                              <span>{completedDateLabel}</span>
+                                            )}
+                                            {recordedSecs > 0 && (
+                                              <span title={completedBreakdownTooltip}>
+                                                {formatHoursMinutes(recordedSecs)}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        {task.notes?.trim() && (
+                                          <p
+                                            title={task.notes.trim()}
+                                            className="mt-1 text-[12px] leading-relaxed text-slate-500 dark:text-cadence-muted whitespace-pre-line break-words line-clamp-2"
+                                          >
+                                            {task.notes.trim()}
+                                          </p>
+                                        )}
                                         <div className="flex flex-wrap items-center gap-x-2">
                                           <TaskCaptureControls task={task} />
                                           {renderSubTaskTriggerButton(task)}
                                         </div>
                                       </div>
-                                      <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted">
-                                        {completedDateLabel && completedDateLabel !== '—' && (
-                                          <span>{completedDateLabel}</span>
-                                        )}
-                                        {recordedSecs > 0 && (
-                                          <span title={completedBreakdownTooltip}>
-                                            {formatHoursMinutes(recordedSecs)}
-                                          </span>
-                                        )}
-                                      </div>
                                     </div>
-                                    {renderSubTaskDrawer(task, false)}
+                                    {renderSubTaskDrawer(task, false, completedSerial)}
                                   </li>
                                 );
                               })}
@@ -3264,14 +3537,16 @@ export function FocusWorkspaceView({
                       </button>
 
                       {archivedFolderOpen && (
-                        <div className="mt-2 rounded-xl border border-slate-200/90 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel overflow-hidden">
+                        <div className="mt-2 rounded-xl border border-slate-200/90 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel">
                           <ul className="p-2 space-y-1.5">
                             {archivedTasks
                               .slice(
                                 (archivedPage - 1) * FOCUS_FOLDER_PAGE_SIZE,
                                 archivedPage * FOCUS_FOLDER_PAGE_SIZE
                               )
-                              .map((task) => {
+                              .map((task, idx) => {
+                                const archivedSerial =
+                                  (archivedPage - 1) * FOCUS_FOLDER_PAGE_SIZE + idx + 1;
                                 const recordedSecs = taskRecordedMap.get(task.id) || 0;
                                 return (
                                   <li
@@ -3280,10 +3555,29 @@ export function FocusWorkspaceView({
                                     title="Click to inspect, restore, or delete archived task"
                                     className="flex items-center gap-2.5 py-2.5 px-3 rounded-lg bg-white dark:bg-cadence-card border border-slate-200/80 dark:border-cadence-border/80 hover:border-slate-300 dark:hover:border-cadence-border transition-colors cursor-pointer"
                                   >
-                                    <Archive className="w-4 h-4 text-amber-500 dark:text-cadence-warning shrink-0" />
-                                    <span className="flex-1 min-w-0 text-sm text-slate-500 dark:text-cadence-muted truncate">
-                                      {task.title}
+                                    <span className="min-w-[20px] text-right font-mono tabular-nums text-[12px] font-semibold text-slate-400 dark:text-cadence-muted/80 shrink-0 select-none">
+                                      {archivedSerial}
                                     </span>
+                                    <Archive className="w-4 h-4 text-amber-500 dark:text-cadence-warning shrink-0" />
+                                    <PriorityFlagLabel
+                                      priority={task.priority}
+                                      compact
+                                      prominent
+                                      tooltipAlign="left"
+                                    />
+                                    <div className="flex-1 min-w-0">
+                                      <span className="block text-sm text-slate-500 dark:text-cadence-muted truncate">
+                                        {task.title}
+                                      </span>
+                                      {task.notes?.trim() && (
+                                        <p
+                                          title={task.notes.trim()}
+                                          className="mt-0.5 text-[12px] leading-relaxed text-slate-400 dark:text-cadence-muted/80 whitespace-pre-line break-words line-clamp-2"
+                                        >
+                                          {task.notes.trim()}
+                                        </p>
+                                      )}
+                                    </div>
                                     {recordedSecs > 0 && (
                                       <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-cadence-muted shrink-0">
                                         {formatHoursMinutes(recordedSecs)}

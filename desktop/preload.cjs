@@ -244,4 +244,14 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
   openMicPrivacySettings() {
     return ipcRenderer.invoke('cadence:open-mic-privacy-settings');
   },
+
+  onAppClosingStopTimer(callback) {
+    const listener = () => callback();
+    ipcRenderer.on('cadence:app-closing-stop-timer', listener);
+    return () => ipcRenderer.removeListener('cadence:app-closing-stop-timer', listener);
+  },
+
+  notifyAppClosingReady() {
+    ipcRenderer.send('cadence:app-closing-ready');
+  },
 });

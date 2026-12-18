@@ -67,7 +67,7 @@ service cloud.firestore {
           'workweekStart', 'defaultHourlyRate',
           'notificationSoundEnabled', 'notificationSoundPreset', 'notificationVolume',
           'reminderIntervalMinutes', 'autoPauseIdleEnabled', 'autoDisplayTrackingEnabled',
-          'autoMeetingMinutesEnabled', 'workweekDays', 'autoTrackIdleThresholdSeconds',
+          'autoMeetingMinutesEnabled', 'autoCompleteArchiveMiscTasksEnabled', 'workweekDays', 'autoTrackIdleThresholdSeconds',
           'autoTrackSwitchBufferSeconds', 'aiInsightsLanguage',
           'createdAt', 'updatedAt'
         ])
@@ -85,6 +85,7 @@ service cloud.firestore {
         && (!('autoPauseIdleEnabled' in data) || data.autoPauseIdleEnabled is bool)
         && (!('autoDisplayTrackingEnabled' in data) || data.autoDisplayTrackingEnabled is bool)
         && (!('autoMeetingMinutesEnabled' in data) || data.autoMeetingMinutesEnabled is bool)
+        && (!('autoCompleteArchiveMiscTasksEnabled' in data) || data.autoCompleteArchiveMiscTasksEnabled is bool)
         && (!('workweekDays' in data) || (
           data.workweekDays is list
           && data.workweekDays.size() <= 7
@@ -302,7 +303,7 @@ service cloud.firestore {
             'workweekStart', 'defaultHourlyRate',
             'notificationSoundEnabled', 'notificationSoundPreset', 'notificationVolume',
             'reminderIntervalMinutes', 'autoPauseIdleEnabled', 'autoDisplayTrackingEnabled',
-            'autoMeetingMinutesEnabled', 'workweekDays', 'autoTrackIdleThresholdSeconds',
+            'autoMeetingMinutesEnabled', 'autoCompleteArchiveMiscTasksEnabled', 'workweekDays', 'autoTrackIdleThresholdSeconds',
             'autoTrackSwitchBufferSeconds', 'aiInsightsLanguage', 'updatedAt'
           ])
         );

@@ -195,6 +195,7 @@ function buildSettingsFields(uid: string, s: UserSettings): Record<string, unkno
     notificationVolume: Math.round(clampNumber(s.notificationVolume ?? 65, 0, 100)),
     reminderIntervalMinutes: Math.round(clampNumber(s.reminderIntervalMinutes ?? 0, 0, 480)),
     autoMeetingMinutesEnabled: s.autoMeetingMinutesEnabled !== false,
+    autoCompleteArchiveMiscTasksEnabled: s.autoCompleteArchiveMiscTasksEnabled !== false,
     workweekDays: cleanWorkweekDays(s.workweekDays),
     autoTrackSwitchBufferSeconds: Math.round(
       clampNumber(s.autoTrackSwitchBufferSeconds ?? 30, 5, 600)
@@ -426,6 +427,10 @@ function mapDocToSettings(
       typeof data.autoMeetingMinutesEnabled === 'boolean'
         ? data.autoMeetingMinutesEnabled
         : localSettings.autoMeetingMinutesEnabled,
+    autoCompleteArchiveMiscTasksEnabled:
+      typeof data.autoCompleteArchiveMiscTasksEnabled === 'boolean'
+        ? data.autoCompleteArchiveMiscTasksEnabled
+        : localSettings.autoCompleteArchiveMiscTasksEnabled,
     workweekDays: Array.isArray(data.workweekDays)
       ? cleanWorkweekDays(data.workweekDays)
       : localSettings.workweekDays,

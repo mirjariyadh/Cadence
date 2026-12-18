@@ -109,6 +109,7 @@ export interface UserSettings {
   autoPauseIdleEnabled?: boolean; // System-wide idle auto-pause (default true)
   autoDisplayTrackingEnabled?: boolean; // Full-display window auto-time tracker (default true)
   autoMeetingMinutesEnabled?: boolean; // Auto-start Meeting Minutes on Teams/Zoom/Google Meet calls (default true)
+  autoCompleteArchiveMiscTasksEnabled?: boolean; // Automatically mark System > Misc tasks completed & archived (default true)
   workweekDays?: number[]; // Active workweek days (0=Sun..6=Sat, default [1,2,3,4,5])
   autoTrackIdleThresholdSeconds?: number; // Idle guard threshold in seconds (default 60)
   autoTrackSwitchBufferSeconds?: number; // Window switch confirmation buffer in seconds (default 30)

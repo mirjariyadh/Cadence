@@ -257,6 +257,36 @@ export function saveStoredFirestorePendingSync(pending: boolean): void {
   }
 }
 
+export const ACTIVE_TIMER_HEARTBEAT_STORAGE_KEY = 'cadence_active_timer_heartbeat_v1';
+
+export function getStoredActiveTimerHeartbeatMs(): number | null {
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_TIMER_HEARTBEAT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredActiveTimerHeartbeatMs(timestampMs: number): void {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return;
+  try {
+    window.localStorage.setItem(ACTIVE_TIMER_HEARTBEAT_STORAGE_KEY, String(Math.round(timestampMs)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearStoredActiveTimerHeartbeat(): void {
+  try {
+    window.localStorage.removeItem(ACTIVE_TIMER_HEARTBEAT_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function resetDeviceUiPreferences(): void {
   saveStoredUiDensity(DEFAULT_UI_DENSITY);
   saveStoredDraftingGridIntensity(DEFAULT_DRAFTING_GRID_INTENSITY);

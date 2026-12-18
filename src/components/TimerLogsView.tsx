@@ -14,6 +14,7 @@ import {
   getWeekBounds,
   projectMatchesClient,
 } from '../lib/analytics';
+import { getProjectTrackingLockReason } from '../lib/autoTrackerUtils';
 import {
   formatCompactCount,
   formatDayHeading,
@@ -190,7 +191,13 @@ export function TimerLogsView({
     }
   };
 
+  const currentProjectLockReason = useMemo(
+    () => getProjectTrackingLockReason(projectMap.get(currentProjectId), clients),
+    [projectMap, currentProjectId, clients]
+  );
+
   const handleStart = async () => {
+    if (currentProjectLockReason) return;
     await startTimer({
       projectId: currentProjectId,
       taskId: currentTaskId,
@@ -425,11 +432,26 @@ export function TimerLogsView({
             {!activeTimer ? (
               <button
                 type="button"
+                disabled={Boolean(currentProjectLockReason)}
+                title={currentProjectLockReason || 'Start tracking session'}
                 onClick={() => void handleStart()}
-                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-cadence-action hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap"
+                className={`min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  currentProjectLockReason
+                    ? 'bg-slate-200 dark:bg-cadence-card text-slate-400 dark:text-cadence-muted border border-slate-300/80 dark:border-cadence-border cursor-not-allowed'
+                    : 'text-white bg-cadence-action hover:bg-blue-500'
+                }`}
               >
-                <Play className="w-4 h-4 fill-current" />
-                Start Session
+                {currentProjectLockReason ? (
+                  <>
+                    <Archive className="w-4 h-4" />
+                    Project Locked
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 fill-current" />
+                    Start Session
+                  </>
+                )}
               </button>
             ) : (
               <>

@@ -215,6 +215,137 @@ export function resolveMiscTaskTitle(rawTitle: string | undefined | null): strin
   return cleaned.slice(0, FIELD_LIMITS.TASK_TITLE_MAX);
 }
 
+export function getSystemMiscProjectIds(projects: Project[]): Set<string> {
+  const miscProjectIds = new Set<string>([SYSTEM_MISC_PROJECT_ID]);
+  for (const project of projects) {
+    if (project.isSystemMisc) {
+      miscProjectIds.add(project.id);
+    }
+  }
+  return miscProjectIds;
+}
+
+export function isSystemMiscProject(
+  projectId: string | undefined | null,
+  projects: Project[]
+): boolean {
+  if (!projectId) return false;
+  return getSystemMiscProjectIds(projects).has(projectId);
+}
+
+/**
+ * Returns true when a project is completed, archived, or belongs to an archived client
+ * and therefore must NOT track hours until reopened/unarchived.
+ */
+export function isProjectLockedForTracking(
+  project: Project | null | undefined,
+  clients?: Client[]
+): boolean {
+  if (!project) return false;
+  if (project.status === 'archived' || Boolean(project.completed)) {
+    return true;
+  }
+  if (clients && clients.length > 0 && !project.isSystemMisc && project.id !== SYSTEM_MISC_PROJECT_ID) {
+    const parentClient = project.clientId
+      ? clients.find((c) => c.id === project.clientId)
+      : project.client
+        ? clients.find((c) => c.name.trim().toLowerCase() === project.client.trim().toLowerCase())
+        : undefined;
+    if (parentClient?.archived) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getProjectTrackingLockReason(
+  project: Project | null | undefined,
+  clients?: Client[]
+): string | null {
+  if (!project) return null;
+  if (project.status === 'archived' && project.completed) {
+    return 'Project is completed & archived — unarchive and reopen it to track hours again.';
+  }
+  if (project.status === 'archived') {
+    return 'Project is archived — unarchive it to track hours again.';
+  }
+  if (project.completed) {
+    return 'Project is marked completed — reopen it to track hours again.';
+  }
+  if (clients && clients.length > 0 && !project.isSystemMisc && project.id !== SYSTEM_MISC_PROJECT_ID) {
+    const parentClient = project.clientId
+      ? clients.find((c) => c.id === project.clientId)
+      : project.client
+        ? clients.find((c) => c.name.trim().toLowerCase() === project.client.trim().toLowerCase())
+        : undefined;
+    if (parentClient?.archived) {
+      return `Client "${parentClient.name}" is archived — unarchive it to track hours again.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Automatically marks a single finished System > Misc task as completed ('done')
+ * and archived so completed Misc activity never clutters active task lists.
+ */
+export function completeAndArchiveSingleMiscTask(
+  tasks: Task[],
+  projects: Project[],
+  taskId: string | undefined | null,
+  nowIso: string = new Date().toISOString()
+): Task[] {
+  if (!taskId) return tasks;
+  const miscProjectIds = getSystemMiscProjectIds(projects);
+  let changed = false;
+  const nextTasks = tasks.map((task) => {
+    if (task.id !== taskId) return task;
+    if (!miscProjectIds.has(task.projectId)) return task;
+    if (task.archived && task.status === 'done') return task;
+    changed = true;
+    return {
+      ...task,
+      status: 'done' as const,
+      completedAt: task.completedAt || nowIso,
+      archived: true,
+      updatedAt: nowIso,
+    };
+  });
+  return changed ? nextTasks : tasks;
+}
+
+/**
+ * Automatically marks all non-active System > Misc tasks as completed ('done')
+ * and archived (excluding the currently tracked activeTaskId, if any).
+ */
+export function completeAndArchiveMiscTasks(
+  tasks: Task[],
+  projects: Project[],
+  activeTaskId?: string | null,
+  now: Date = new Date()
+): { tasks: Task[]; archivedCount: number } {
+  const miscProjectIds = getSystemMiscProjectIds(projects);
+  const nowIso = now.toISOString();
+
+  let archivedCount = 0;
+  const nextTasks = tasks.map((task) => {
+    if (!miscProjectIds.has(task.projectId)) return task;
+    if (activeTaskId && task.id === activeTaskId) return task;
+    if (task.archived && task.status === 'done') return task;
+
+    archivedCount += 1;
+    return {
+      ...task,
+      status: 'done' as const,
+      completedAt: task.completedAt || nowIso,
+      archived: true,
+      updatedAt: nowIso,
+    };
+  });
+
+  return { tasks: archivedCount > 0 ? nextTasks : tasks, archivedCount };
+}
+
 /**
  * Automatically marks all previous-week tasks under the system Misc project
  * as completed ('done') and archived so each new workweek starts clean.
@@ -226,12 +357,7 @@ export function archivePreviousWeekMiscTasks(
   activeTaskId?: string | null,
   now: Date = new Date()
 ): { tasks: Task[]; archivedCount: number } {
-  const miscProjectIds = new Set<string>([SYSTEM_MISC_PROJECT_ID]);
-  for (const project of projects) {
-    if (project.isSystemMisc) {
-      miscProjectIds.add(project.id);
-    }
-  }
+  const miscProjectIds = getSystemMiscProjectIds(projects);
 
   const { start: currentWeekStart } = getWeekBounds(now, workweekStart);
   const currentWeekStartMs = currentWeekStart.getTime();

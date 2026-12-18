@@ -57,6 +57,8 @@ let trayPulseFrame = 0;
 let localServer = null;
 let appUrl = null;
 let isQuitting = false;
+let isStoppingTimerForClose = false;
+let allowCloseAfterTimerStop = false;
 let latestTimerState = {
   active: false,
   isPaused: false,
@@ -1830,6 +1832,10 @@ function refreshTrayMenu() {
       label: 'Quit Cadence',
       click: () => {
         isQuitting = true;
+        if (latestTimerState.active && mainWindow && !mainWindow.isDestroyed()) {
+          stopTimerAndFinalizeClose('quit');
+          return;
+        }
         app.quit();
       },
     }
@@ -1845,6 +1851,62 @@ function createTray() {
   tray.on('click', () => showMainWindow());
   updateTrayVisualState();
   refreshTrayMenu();
+}
+
+function stopTimerAndFinalizeClose(mode = 'close') {
+  const finishClose = () => {
+    isStoppingTimerForClose = false;
+    allowCloseAfterTimerStop = true;
+    latestTimerState = {
+      ...latestTimerState,
+      active: false,
+      isPaused: false,
+      elapsedSeconds: 0,
+    };
+    updateTrayVisualState();
+    refreshTrayMenu();
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      miniWindow.close();
+    }
+    if (mode === 'quit' || isQuitting) {
+      isQuitting = true;
+      app.quit();
+      return;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.close();
+    } else {
+      app.quit();
+    }
+  };
+
+  if (!latestTimerState.active || !mainWindow || mainWindow.isDestroyed()) {
+    finishClose();
+    return;
+  }
+
+  if (isStoppingTimerForClose) {
+    return;
+  }
+  isStoppingTimerForClose = true;
+
+  let settled = false;
+  const finalizeOnce = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeoutId);
+    ipcMain.removeListener('cadence:app-closing-ready', finalizeOnce);
+    finishClose();
+  };
+
+  const timeoutId = setTimeout(finalizeOnce, 2500);
+  ipcMain.once('cadence:app-closing-ready', finalizeOnce);
+
+  try {
+    mainWindow.webContents.send('cadence:app-closing-stop-timer');
+  } catch {
+    finalizeOnce();
+  }
 }
 
 function createMainWindow() {
@@ -1894,10 +1956,10 @@ function createMainWindow() {
   attachAuthPopupHandlers(mainWindow.webContents);
 
   mainWindow.on('close', (event) => {
-    // Keep running in system tray while a timer is actively recording so hours aren't lost
-    if (!isQuitting && latestTimerState.active) {
+    // Automatically stop and save any running device timer when the app is closed
+    if (!allowCloseAfterTimerStop && latestTimerState.active) {
       event.preventDefault();
-      mainWindow.hide();
+      stopTimerAndFinalizeClose(isQuitting ? 'quit' : 'close');
       return;
     }
     if (miniWindow && !miniWindow.isDestroyed()) {
@@ -5027,7 +5089,7 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' && !latestTimerState.active) {
+    if (process.platform !== 'darwin') {
       app.quit();
     }
   });
