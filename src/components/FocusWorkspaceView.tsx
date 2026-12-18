@@ -308,8 +308,8 @@ export function FocusWorkspaceView({
     loadCompletedTaskSort()
   );
 
-  // Sub-tasks collapse state (expanded by default when sub-tasks exist) & sibling drag-and-drop state
-  const [collapsedSubTaskIds, setCollapsedSubTaskIds] = useState<Record<string, boolean>>({});
+  // Sub-tasks expand state (closed by default when sub-tasks exist) & sibling drag-and-drop state
+  const [expandedSubTaskIds, setExpandedSubTaskIds] = useState<Record<string, boolean>>({});
   const [draggedSubTask, setDraggedSubTask] = useState<{
     taskId: string;
     subTaskId: string;
@@ -320,15 +320,15 @@ export function FocusWorkspaceView({
     position: 'before' | 'after';
   } | null>(null);
 
-  const toggleSubTaskCollapsed = (taskId: string) => {
-    setCollapsedSubTaskIds((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+  const toggleSubTaskExpanded = (taskId: string) => {
+    setExpandedSubTaskIds((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
   };
 
   useEffect(() => {
     const onExpandSubTasks = (e: Event) => {
       const taskId = (e as CustomEvent<{ taskId?: string }>).detail?.taskId;
       if (!taskId) return;
-      setCollapsedSubTaskIds((prev) => (prev[taskId] ? { ...prev, [taskId]: false } : prev));
+      setExpandedSubTaskIds((prev) => (prev[taskId] ? prev : { ...prev, [taskId]: true }));
     };
     window.addEventListener(EXPAND_SUBTASKS_EVENT, onExpandSubTasks);
     return () => window.removeEventListener(EXPAND_SUBTASKS_EVENT, onExpandSubTasks);
@@ -451,7 +451,7 @@ export function FocusWorkspaceView({
 
   const renderSubTaskList = (task: Task, parentSerialNumber: number) => {
     const rawSubs = task.subTasks ?? [];
-    if (rawSubs.length === 0 || collapsedSubTaskIds[task.id]) return null;
+    if (rawSubs.length === 0 || !expandedSubTaskIds[task.id]) return null;
 
     const sortedSubs = sortSubTasks(
       rawSubs,
@@ -3033,7 +3033,7 @@ export function FocusWorkspaceView({
                       const numberLabel =
                         task.issueNumber?.trim() || String(serialNumber).padStart(2, '0');
                       const subCount = (task.subTasks ?? []).length;
-                      const isSubsCollapsed = Boolean(collapsedSubTaskIds[task.id]);
+                      const isSubsExpanded = Boolean(expandedSubTaskIds[task.id]);
 
                       return (
                         <li
@@ -3085,14 +3085,25 @@ export function FocusWorkspaceView({
                             setTaskDropTarget(null);
                             setDragOverGroupStatus(null);
                           }}
+                          onClick={() => {
+                            if (subCount > 0) {
+                              toggleSubTaskExpanded(task.id);
+                            }
+                          }}
                           onContextMenu={(e) => {
                             if (!onOpenTaskQuadMenu) return;
                             e.preventDefault();
                             e.stopPropagation();
                             onOpenTaskQuadMenu({ x: e.clientX, y: e.clientY, taskId: task.id });
                           }}
-                          title="Right-click for options · Drag handle to reorder"
-                          className={`relative group flex flex-col px-3 py-2 rounded-[4px] border transition-colors bg-[#F6F8FB] dark:bg-[#151E28] cursor-default ${
+                          title={
+                            subCount > 0
+                              ? 'Click to toggle sub-tasks · Right-click for options · Drag handle to reorder'
+                              : 'Right-click for options · Drag handle to reorder'
+                          }
+                          className={`relative group flex flex-col px-3 py-2 rounded-[4px] border transition-colors bg-[#F6F8FB] dark:bg-[#151E28] ${
+                            subCount > 0 ? 'cursor-pointer' : 'cursor-default'
+                          } ${
                             isDraggingThis ? 'opacity-40' : ''
                           } ${
                             isRunningThis
@@ -3120,14 +3131,15 @@ export function FocusWorkspaceView({
                             {subCount > 0 ? (
                               <button
                                 type="button"
+                                aria-expanded={isSubsExpanded}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  toggleSubTaskCollapsed(task.id);
+                                  toggleSubTaskExpanded(task.id);
                                 }}
                                 title={
-                                  isSubsCollapsed
-                                    ? `Show ${subCount} sub-task${subCount === 1 ? '' : 's'}`
-                                    : `Hide ${subCount} sub-task${subCount === 1 ? '' : 's'}`
+                                  isSubsExpanded
+                                    ? `Hide ${subCount} sub-task${subCount === 1 ? '' : 's'}`
+                                    : `Show ${subCount} sub-task${subCount === 1 ? '' : 's'}`
                                 }
                                 className={`min-w-[36px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] shrink-0 select-none transition-colors ${
                                   isActiveTrackingRow
@@ -3135,10 +3147,10 @@ export function FocusWorkspaceView({
                                     : 'text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA]'
                                 }`}
                               >
-                                {isSubsCollapsed ? (
-                                  <ChevronRight className="w-3 h-3 shrink-0" />
-                                ) : (
+                                {isSubsExpanded ? (
                                   <ChevronDown className="w-3 h-3 shrink-0" />
+                                ) : (
+                                  <ChevronRight className="w-3 h-3 shrink-0" />
                                 )}
                                 <span>{numberLabel}</span>
                               </button>
@@ -3156,15 +3168,25 @@ export function FocusWorkspaceView({
 
                             {/* Primary Title & Subtle 1-Line Truncated Note Preview */}
                             <div className="flex-1 min-w-0 text-left">
-                              <p
-                                className={`text-[13.5px] leading-snug truncate transition-colors ${
-                                  isRunningThis
-                                    ? 'text-sky-700 dark:text-[#42D5F5] font-semibold'
-                                    : 'text-slate-800 dark:text-[#F0F5FA] font-medium'
-                                }`}
-                              >
-                                {task.title}
-                              </p>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <p
+                                  className={`text-[13.5px] leading-snug truncate transition-colors ${
+                                    isRunningThis
+                                      ? 'text-sky-700 dark:text-[#42D5F5] font-semibold'
+                                      : 'text-slate-800 dark:text-[#F0F5FA] font-medium'
+                                  }`}
+                                >
+                                  {task.title}
+                                </p>
+                                {subCount > 0 && (
+                                  <span
+                                    title={`${subCount} sub-task${subCount === 1 ? '' : 's'}`}
+                                    className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
+                                  >
+                                    ({subCount})
+                                  </span>
+                                )}
+                              </div>
                               {task.notes?.trim() && (
                                 <p
                                   title={task.notes.trim()}
@@ -3536,9 +3558,18 @@ export function FocusWorkspaceView({
                                 const completedNumberLabel =
                                   task.issueNumber?.trim() ||
                                   String(completedSerial).padStart(2, '0');
+                                const completedSubCount = (task.subTasks ?? []).length;
+                                const isCompletedSubsExpanded = Boolean(
+                                  expandedSubTaskIds[task.id]
+                                );
                                 return (
                                   <li
                                     key={task.id}
+                                    onClick={() => {
+                                      if (completedSubCount > 0) {
+                                        toggleSubTaskExpanded(task.id);
+                                      }
+                                    }}
                                     onContextMenu={(e) => {
                                       if (!onOpenTaskQuadMenu) return;
                                       e.preventDefault();
@@ -3549,17 +3580,57 @@ export function FocusWorkspaceView({
                                         taskId: task.id,
                                       });
                                     }}
-                                    title="Right-click for options"
-                                    className="group flex flex-col py-2 px-3 rounded-[4px] bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45 transition-colors cursor-default"
+                                    title={
+                                      completedSubCount > 0
+                                        ? 'Click to toggle sub-tasks · Right-click for options'
+                                        : 'Right-click for options'
+                                    }
+                                    className={`group flex flex-col py-2 px-3 rounded-[4px] bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45 transition-colors ${
+                                      completedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
+                                    }`}
                                   >
                                     <div className="flex items-center gap-3">
-                                      <span className="min-w-[36px] font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
-                                        {completedNumberLabel}
-                                      </span>
+                                      {completedSubCount > 0 ? (
+                                        <button
+                                          type="button"
+                                          aria-expanded={isCompletedSubsExpanded}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleSubTaskExpanded(task.id);
+                                          }}
+                                          title={
+                                            isCompletedSubsExpanded
+                                              ? `Hide ${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`
+                                              : `Show ${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`
+                                          }
+                                          className="min-w-[36px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
+                                        >
+                                          {isCompletedSubsExpanded ? (
+                                            <ChevronDown className="w-3 h-3 shrink-0" />
+                                          ) : (
+                                            <ChevronRight className="w-3 h-3 shrink-0" />
+                                          )}
+                                          <span>{completedNumberLabel}</span>
+                                        </button>
+                                      ) : (
+                                        <span className="min-w-[36px] font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
+                                          {completedNumberLabel}
+                                        </span>
+                                      )}
                                       <div className="flex-1 min-w-0">
-                                        <p className="text-[13.5px] leading-snug text-slate-600 dark:text-[#9BB0C6] truncate">
-                                          {task.title}
-                                        </p>
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <p className="text-[13.5px] leading-snug text-slate-600 dark:text-[#9BB0C6] truncate">
+                                            {task.title}
+                                          </p>
+                                          {completedSubCount > 0 && (
+                                            <span
+                                              title={`${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`}
+                                              className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
+                                            >
+                                              ({completedSubCount})
+                                            </span>
+                                          )}
+                                        </div>
                                         {task.notes?.trim() && (
                                           <p
                                             title={task.notes.trim()}
@@ -3655,9 +3726,18 @@ export function FocusWorkspaceView({
                                 const archivedNumberLabel =
                                   task.issueNumber?.trim() ||
                                   String(archivedSerial).padStart(2, '0');
+                                const archivedSubCount = (task.subTasks ?? []).length;
+                                const isArchivedSubsExpanded = Boolean(
+                                  expandedSubTaskIds[task.id]
+                                );
                                 return (
                                   <li
                                     key={task.id}
+                                    onClick={() => {
+                                      if (archivedSubCount > 0) {
+                                        toggleSubTaskExpanded(task.id);
+                                      }
+                                    }}
                                     onContextMenu={(e) => {
                                       if (!onOpenTaskQuadMenu) return;
                                       e.preventDefault();
@@ -3668,31 +3748,74 @@ export function FocusWorkspaceView({
                                         taskId: task.id,
                                       });
                                     }}
-                                    title="Right-click for options"
-                                    className="flex items-center gap-3 py-2 px-3 rounded-[4px] bg-white dark:bg-[#151E28] border border-slate-200/80 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40 transition-colors cursor-default"
+                                    title={
+                                      archivedSubCount > 0
+                                        ? 'Click to toggle sub-tasks · Right-click for options'
+                                        : 'Right-click for options'
+                                    }
+                                    className={`flex flex-col py-2 px-3 rounded-[4px] bg-white dark:bg-[#151E28] border border-slate-200/80 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40 transition-colors ${
+                                      archivedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
+                                    }`}
                                   >
-                                    <span className="min-w-[36px] font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
-                                      {archivedNumberLabel}
-                                    </span>
-                                    <div className="flex-1 min-w-0">
-                                      <p className="text-[13.5px] text-slate-500 dark:text-[#9BB0C6] truncate">
-                                        {task.title}
-                                      </p>
-                                      {task.notes?.trim() && (
-                                        <p
-                                          title={task.notes.trim()}
-                                          className="mt-0.5 text-[11.5px] leading-snug text-slate-400 dark:text-[#64748B] truncate"
+                                    <div className="flex items-center gap-3">
+                                      {archivedSubCount > 0 ? (
+                                        <button
+                                          type="button"
+                                          aria-expanded={isArchivedSubsExpanded}
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleSubTaskExpanded(task.id);
+                                          }}
+                                          title={
+                                            isArchivedSubsExpanded
+                                              ? `Hide ${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`
+                                              : `Show ${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`
+                                          }
+                                          className="min-w-[36px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
-                                          {task.notes.trim().replace(/\s+/g, ' ')}
-                                        </p>
+                                          {isArchivedSubsExpanded ? (
+                                            <ChevronDown className="w-3 h-3 shrink-0" />
+                                          ) : (
+                                            <ChevronRight className="w-3 h-3 shrink-0" />
+                                          )}
+                                          <span>{archivedNumberLabel}</span>
+                                        </button>
+                                      ) : (
+                                        <span className="min-w-[36px] font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
+                                          {archivedNumberLabel}
+                                        </span>
                                       )}
+                                      <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <p className="text-[13.5px] text-slate-500 dark:text-[#9BB0C6] truncate">
+                                            {task.title}
+                                          </p>
+                                          {archivedSubCount > 0 && (
+                                            <span
+                                              title={`${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`}
+                                              className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
+                                            >
+                                              ({archivedSubCount})
+                                            </span>
+                                          )}
+                                        </div>
+                                        {task.notes?.trim() && (
+                                          <p
+                                            title={task.notes.trim()}
+                                            className="mt-0.5 text-[11.5px] leading-snug text-slate-400 dark:text-[#64748B] truncate"
+                                          >
+                                            {task.notes.trim().replace(/\s+/g, ' ')}
+                                          </p>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <TaskRowCaptureThumbs task={task} />
+                                        <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#64748B] shrink-0 min-w-[50px] text-right">
+                                          {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
+                                        </span>
+                                      </div>
                                     </div>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      <TaskRowCaptureThumbs task={task} />
-                                      <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#64748B] shrink-0 min-w-[50px] text-right">
-                                        {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
-                                      </span>
-                                    </div>
+                                    {renderSubTaskList(task, archivedSerial)}
                                   </li>
                                 );
                               })}
