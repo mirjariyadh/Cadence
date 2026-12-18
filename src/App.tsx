@@ -1002,6 +1002,7 @@ function WorkspaceShell() {
                         onOpenWrapUp={() => setWrapUpOpen(true)}
                         onDraftCheckIn={handleDraftCheckIn}
                         onInspectItem={setInspectedItem}
+                        onOpenTaskQuadMenu={setQuadMenuRequest}
                       />
                     )}
                     {activeTab === 'timer' && (
@@ -1009,6 +1010,7 @@ function WorkspaceShell() {
                         selectedProjectId={selectedProjectId}
                         onOpenManualEntry={handleOpenManualEntry}
                         onInspectItem={setInspectedItem}
+                        onOpenTaskQuadMenu={setQuadMenuRequest}
                       />
                     )}
                     {activeTab === 'projects' && (
@@ -1249,7 +1251,7 @@ function WorkspaceShell() {
         </Suspense>
       )}
 
-      {/* 3ds Max-style 4-Quadrant CAD Context Menu for Tasks & Sub-tasks */}
+      {/* 3ds Max-style 4-Quadrant CAD Context Menu for Tasks, Sub-tasks, Projects, Clients & Time Logs */}
       <TaskQuadMenu
         request={quadMenuRequest}
         onClose={() => setQuadMenuRequest(null)}
@@ -1262,6 +1264,16 @@ function WorkspaceShell() {
         }}
         onOpenManualLog={handleOpenManualLogFromQuad}
         onExportChangeSheet={handleExportChangeSheetFromQuad}
+        onFocusProject={(projectId) => {
+          setSelectedProjectId(projectId);
+          setActiveTab('focus');
+        }}
+        onOpenProjectLogs={(projectId) => {
+          setSelectedProjectId(projectId);
+          setActiveTab('timer');
+        }}
+        onOpenAddProject={(clientId) => setCreateModal({ kind: 'project', clientId })}
+        onEditTimeEntry={(entry) => handleOpenManualEntry(entry)}
       />
 
       {/* Persistent 32px CAD-Style Bottom Telemetry & Command Bar */}

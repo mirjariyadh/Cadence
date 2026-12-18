@@ -51,8 +51,8 @@ export function ManualEntryModal({
   const [subTaskId, setSubTaskId] = useState('');
   const [dateKey, setDateKey] = useState(toDateKey(new Date()));
   const [startTimeStr, setStartTimeStr] = useState('09:00');
-  const [hours, setHours] = useState('1');
-  const [minutes, setMinutes] = useState('0');
+  const [hours, setHours] = useState('');
+  const [minutes, setMinutes] = useState('');
   const [workType, setWorkType] = useState<WorkType>('deep_work');
   const [billable, setBillable] = useState(true);
   const [description, setDescription] = useState('');
@@ -112,8 +112,8 @@ export function ManualEntryModal({
       setSubTaskId(defaultSubTaskId || '');
       setDateKey(toDateKey(new Date()));
       setStartTimeStr('09:00');
-      setHours('1');
-      setMinutes('0');
+      setHours('');
+      setMinutes('');
       setWorkType('deep_work');
       setBillable(defaultBillable !== undefined ? defaultBillable : true);
       setDescription('');
@@ -331,6 +331,8 @@ export function ManualEntryModal({
         await updateEntry(editingEntry.id, payload);
       } else {
         await createManualEntry(payload);
+        setHours('');
+        setMinutes('');
         setDescription('');
         setFeedback(
           `Added ${formatHoursMinutes(totalSeconds)} log (${formatShortDate(safeDateKey)}).`
@@ -354,6 +356,13 @@ export function ManualEntryModal({
     if (editingLoggedEntryId) {
       await handleSaveRowEdit();
       return;
+    }
+    if (!editingEntry) {
+      const draftTotalSeconds = Math.round((Number(hours) || 0) * 3600 + (Number(minutes) || 0) * 60);
+      if (draftTotalSeconds <= 0) {
+        onClose();
+        return;
+      }
     }
     const ok = await createCurrentLogEntry();
     if (ok) {

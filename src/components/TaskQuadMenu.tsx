@@ -6,18 +6,23 @@ import {
   ArrowUpDown,
   Camera,
   Check,
+  CheckCircle2,
   ChevronRight,
   Clock,
   Copy,
   Crosshair,
+  DollarSign,
   Eye,
   FileDown,
   FolderInput,
+  FolderPlus,
+  History,
   Info,
   ListPlus,
   Pause,
   Pencil,
   Play,
+  Target,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,23 +32,48 @@ import { deleteTaskCaptureFile } from '../lib/captureService';
 import { SUBTASK_SORT_OPTIONS } from '../lib/taskSorting';
 import {
   FIELD_LIMITS,
+  SYSTEM_MISC_CLIENT_ID,
+  WORK_TYPE_META,
   type CaptureSlot,
   type InspectableEntity,
   type SubTaskSortMode,
   type Task,
+  type TaskPriority,
   type TaskStatus,
   type TaskSubItem,
+  type TimeEntry,
+  type WorkType,
 } from '../types/models';
 import { TaskCaptureInspectorModal } from './TaskCaptureControls';
 
 export const EXPAND_SUBTASKS_EVENT = 'cadence:expand-task-subtasks';
 
-export interface TaskQuadMenuRequest {
-  x: number;
-  y: number;
-  taskId: string;
-  subTaskId?: string;
-}
+export type TaskQuadMenuRequest =
+  | {
+      kind?: 'task';
+      x: number;
+      y: number;
+      taskId: string;
+      subTaskId?: string;
+    }
+  | {
+      kind: 'project';
+      x: number;
+      y: number;
+      projectId: string;
+    }
+  | {
+      kind: 'client';
+      x: number;
+      y: number;
+      clientId: string;
+    }
+  | {
+      kind: 'timeEntry';
+      x: number;
+      y: number;
+      entryId: string;
+    };
 
 export interface TaskQuadManualLogPayload {
   projectId: string;
@@ -66,6 +96,10 @@ interface TaskQuadMenuProps {
   onLaunchCapture: (payload: { task: Task; subTask?: TaskSubItem; slot: CaptureSlot }) => void;
   onOpenManualLog: (payload: TaskQuadManualLogPayload) => void;
   onExportChangeSheet: (payload: TaskQuadChangeSheetPayload) => void;
+  onFocusProject?: (projectId: string) => void;
+  onOpenProjectLogs?: (projectId: string) => void;
+  onOpenAddProject?: (clientId: string) => void;
+  onEditTimeEntry?: (entry: TimeEntry) => void;
 }
 
 const VIEWPORT_PADDING = 10;
@@ -191,12 +225,17 @@ export function TaskQuadMenu({
   onLaunchCapture,
   onOpenManualLog,
   onExportChangeSheet,
+  onFocusProject,
+  onOpenProjectLogs,
+  onOpenAddProject,
+  onEditTimeEntry,
 }: TaskQuadMenuProps) {
   const {
     settings,
     clients,
     projects,
     tasks,
+    timeEntries,
     activeTimer,
     startTimer,
     pauseTimer,
@@ -211,6 +250,16 @@ export function TaskQuadMenu({
     updateSubTask,
     setSubTaskStatus,
     deleteSubTask,
+    toggleProjectStatus,
+    toggleProjectCompleted,
+    updateProjectPriority,
+    deleteProject,
+    toggleClientArchived,
+    deleteClient,
+    createManualEntry,
+    updateEntry,
+    toggleEntryArchived,
+    deleteEntry,
   } = useWorkspace();
 
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -299,22 +348,60 @@ export function TaskQuadMenu({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [request, movePickerOpen, sortSubPickerOpen, confirmingDelete, onClose]);
 
+  const isTaskRequest = Boolean(request && (!request.kind || request.kind === 'task'));
   const liveTask = useMemo(
-    () => (request ? tasks.find((t) => t.id === request.taskId) || null : null),
+    () =>
+      request && (!request.kind || request.kind === 'task')
+        ? tasks.find((t) => t.id === request.taskId) || null
+        : null,
     [request, tasks]
   );
 
   const liveSubTask = useMemo(() => {
-    if (!liveTask || !request?.subTaskId) return undefined;
+    if (!liveTask || !request || (request.kind && request.kind !== 'task') || !request.subTaskId) {
+      return undefined;
+    }
     return (liveTask.subTasks ?? []).find((s) => s.id === request.subTaskId);
-  }, [liveTask, request?.subTaskId]);
+  }, [liveTask, request]);
 
-  // Close automatically if the target task/sub-task disappears
+  const liveProject = useMemo(
+    () =>
+      request?.kind === 'project'
+        ? projects.find((p) => p.id === request.projectId) || null
+        : null,
+    [request, projects]
+  );
+
+  const liveClient = useMemo(
+    () =>
+      request?.kind === 'client'
+        ? clients.find((c) => c.id === request.clientId) || null
+        : null,
+    [request, clients]
+  );
+
+  const liveEntry = useMemo(
+    () =>
+      request?.kind === 'timeEntry'
+        ? timeEntries.find((e) => e.id === request.entryId) || null
+        : null,
+    [request, timeEntries]
+  );
+
+  // Close automatically if the target entity disappears
   useEffect(() => {
-    if (request && (!liveTask || (request.subTaskId && !liveSubTask))) {
+    if (!request) return;
+    if (isTaskRequest) {
+      const subId = !request.kind || request.kind === 'task' ? request.subTaskId : undefined;
+      if (!liveTask || (subId && !liveSubTask)) onClose();
+    } else if (request.kind === 'project' && !liveProject) {
+      onClose();
+    } else if (request.kind === 'client' && !liveClient) {
+      onClose();
+    } else if (request.kind === 'timeEntry' && !liveEntry) {
       onClose();
     }
-  }, [request, liveTask, liveSubTask, onClose]);
+  }, [request, isTaskRequest, liveTask, liveSubTask, liveProject, liveClient, liveEntry, onClose]);
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status === 'active'),
@@ -1289,6 +1376,1246 @@ export function TaskQuadMenu({
                 <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
                   <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
                     EXPORT &amp; MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </footer>
+              </section>
+            </div>
+          </div>
+        </div>
+      </>,
+      document.body
+    );
+  } else if (request?.kind === 'project' && liveProject) {
+    const isArchived = liveProject.status === 'archived';
+    const isCompleted = Boolean(liveProject.completed);
+    const isMisc = Boolean(liveProject.isSystemMisc);
+    const lockReason = getProjectTrackingLockReason(liveProject, clients);
+    const isTimerOnProject = activeTimer?.projectId === liveProject.id && !activeTimer?.taskId;
+    const isRunningProject = Boolean(isTimerOnProject && activeTimer && !activeTimer.isPaused);
+    const isPausedProject = Boolean(isTimerOnProject && activeTimer && activeTimer.isPaused);
+    const timerBlocked = !isTimerOnProject && Boolean(lockReason);
+    const baseActionRowClass =
+      'w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border text-[12px] font-medium transition-none text-left whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none';
+
+    const handleProjectTimerToggle = async () => {
+      if (timerBlocked || busyAction) return;
+      setBusyAction(true);
+      try {
+        if (isRunningProject) {
+          await pauseTimer();
+        } else if (isPausedProject) {
+          await resumeTimer();
+        } else {
+          await startTimer({
+            projectId: liveProject.id,
+            taskId: '',
+            description: liveProject.name,
+            workType: 'deep_work',
+            billable: !isMisc,
+            mode: 'stopwatch',
+          });
+        }
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleProjectPriority = async (priority: TaskPriority) => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        await updateProjectPriority(liveProject.id, priority);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleProjectCompleteToggle = async () => {
+      if (isMisc || busyAction) return;
+      setBusyAction(true);
+      try {
+        await toggleProjectCompleted(liveProject.id, !isCompleted);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleProjectArchiveToggle = async () => {
+      if (isMisc || busyAction) return;
+      setBusyAction(true);
+      try {
+        await toggleProjectStatus(liveProject.id, isArchived ? 'active' : 'archived');
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleProjectDelete = async () => {
+      if (isMisc || busyAction) return;
+      setBusyAction(true);
+      try {
+        await deleteProject(liveProject.id);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    quadMenuPortal = createPortal(
+      <>
+        <div
+          style={{
+            left: `${dimBounds.left}px`,
+            right: `${dimBounds.right}px`,
+            top: `${dimBounds.top}px`,
+            bottom: `${dimBounds.bottom}px`,
+          }}
+          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          aria-hidden="true"
+        />
+        <div
+          className="fixed inset-0 z-[94] bg-transparent no-print"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+          aria-hidden="true"
+        />
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`Quad menu for project ${liveProject.name}`}
+          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+        >
+          <div className="relative flex flex-col gap-1.5">
+            <div
+              className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
+              aria-hidden="true"
+            />
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* Q1: EDIT */}
+              <section
+                aria-label="Edit project"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                  <div className="space-y-1">
+                    {onInspectItem && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onInspectItem({ kind: 'project', id: liveProject.id });
+                          onClose();
+                        }}
+                        className={`${baseActionRowClass} bg-[#2DD4BF]/[0.11] border-[#2DD4BF]/35 text-[#CCFBF1] hover:bg-[#2DD4BF]/25 hover:border-[#2DD4BF]/85 hover:text-white`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Info className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+                          <span className="truncate">Details</span>
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={isMisc || busyAction}
+                      onClick={() => void handleProjectCompleteToggle()}
+                      className={`${baseActionRowClass} ${
+                        isCompleted
+                          ? 'bg-[#38BDF8]/[0.10] border-[#38BDF8]/30 text-[#E0F2FE] hover:bg-[#38BDF8]/24 hover:border-[#38BDF8]/80 hover:text-white'
+                          : 'bg-[#34D399]/[0.10] border-[#34D399]/30 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isCompleted ? 'text-[#38BDF8]' : 'text-[#34D399]'
+                          }`}
+                        />
+                        <span className="truncate">
+                          {isCompleted ? 'Reopen Project' : 'Mark Completed'}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                  <div className="pt-1.5 border-t border-[#293746]/80">
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          {
+                            value: 'high',
+                            label: 'High',
+                            dot: 'bg-[#F87171]',
+                            active: 'bg-[#EF4444]/20 border-[#EF4444]/75 text-[#FECACA]',
+                            idle: 'bg-[#EF4444]/[0.07] border-[#EF4444]/25 text-[#FCA5A5] hover:bg-[#EF4444]/20 hover:text-white',
+                          },
+                          {
+                            value: 'medium',
+                            label: 'Med',
+                            dot: 'bg-[#F5B942]',
+                            active: 'bg-[#F5B942]/20 border-[#F5B942]/75 text-[#FDE68A]',
+                            idle: 'bg-[#F5B942]/[0.07] border-[#F5B942]/25 text-[#FDE68A] hover:bg-[#F5B942]/20 hover:text-white',
+                          },
+                          {
+                            value: 'low',
+                            label: 'Low',
+                            dot: 'bg-[#94A3B8]',
+                            active: 'bg-[#94A3B8]/25 border-[#CBD5E1]/75 text-white',
+                            idle: 'bg-[#94A3B8]/[0.08] border-[#94A3B8]/25 text-[#CBD5E1] hover:bg-[#94A3B8]/20 hover:text-white',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const isCurrent = (liveProject.priority ?? 'medium') === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isCurrent}
+                            disabled={busyAction}
+                            onClick={() => void handleProjectPriority(opt.value)}
+                            className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center justify-center gap-1 transition-none whitespace-nowrap ${
+                              isCurrent ? opt.active : opt.idle
+                            }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dot}`} />
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Q2: TIMER & FOCUS */}
+              <section
+                aria-label="Project timer and focus"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    TIMER &amp; FOCUS
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={timerBlocked || busyAction}
+                    title={timerBlocked ? lockReason || 'Tracking locked' : undefined}
+                    onClick={() => void handleProjectTimerToggle()}
+                    className={`w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border text-[12px] font-semibold transition-none whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none ${
+                      isRunningProject
+                        ? 'bg-[#F5B942]/20 border-[#F5B942]/75 text-[#FDE68A] hover:bg-[#F5B942]/30 hover:text-white'
+                        : 'bg-[#42D5F5]/18 border-[#42D5F5]/70 text-[#7EE8FF] hover:bg-[#42D5F5]/30 hover:border-[#42D5F5] hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {isRunningProject ? (
+                        <Pause className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {isRunningProject
+                          ? 'Pause Timer'
+                          : isPausedProject
+                            ? 'Resume Timer'
+                            : 'Start Quick Timer'}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onOpenManualLog({
+                        projectId: liveProject.id,
+                        taskId: '',
+                        description: liveProject.name,
+                        billable: !isMisc,
+                      });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#F5B942]/[0.11] border-[#F5B942]/35 text-[#FEF3C7] hover:bg-[#F5B942]/25 hover:border-[#F5B942]/80 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Clock className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                      <span className="truncate">Manual Time Log</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/18 text-[#FDE68A] border border-[#F5B942]/45 shrink-0">
+                      +LOG
+                    </span>
+                  </button>
+                  {onFocusProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onFocusProject(liveProject.id);
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#34D399]/[0.09] border-[#34D399]/25 text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Target className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                        <span className="truncate">Open in Focus</span>
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            {/* Center Crosshair Bar */}
+            <div className="relative z-20 flex items-center justify-center py-0.5 pointer-events-none">
+              <div
+                className="absolute left-2 right-2 top-1/2 -translate-y-1/2 h-px bg-gradient-to-r from-transparent via-[#42D5F5]/65 to-transparent"
+                aria-hidden="true"
+              />
+              <div
+                aria-hidden="true"
+                className="relative flex items-center gap-1.5 h-[24px] max-w-[340px] px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#42D5F5]/75 shadow-[0_0_16px_rgba(66,213,245,0.28),0_4px_12px_rgba(0,0,0,0.85)]"
+              >
+                <span
+                  className="w-2 h-2 rounded-[2px] shrink-0"
+                  style={{ backgroundColor: liveProject.color }}
+                />
+                <span className="text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] text-[#42D5F5] shrink-0">
+                  PROJ
+                </span>
+                <span className="text-[#293746] text-[10px]">|</span>
+                <span className="text-[11px] font-mono text-[#F0F5FA] truncate">
+                  {liveProject.name}
+                </span>
+              </div>
+            </div>
+
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* Q3: VIEWS & EXPORT */}
+              <section
+                aria-label="Project views and export"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  {onOpenProjectLogs && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onOpenProjectLogs(liveProject.id);
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#42D5F5]/[0.09] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <History className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                        <span className="truncate">View Time Logs</span>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onExportChangeSheet({ projectId: liveProject.id, taskId: '' });
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#38BDF8]/[0.09] border-[#38BDF8]/25 text-[#E0F2FE] hover:bg-[#38BDF8]/22 hover:border-[#38BDF8]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <FileDown className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                      <span className="truncate">Export Change Sheet PDF</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(liveProject.name);
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#A78BFA]/[0.09] border-[#A78BFA]/25 text-[#EDE9FE] hover:bg-[#A78BFA]/22 hover:border-[#A78BFA]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Copy className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                      <span className="truncate">Copy Project Name</span>
+                    </span>
+                  </button>
+                </div>
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    VIEWS &amp; EXPORT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </footer>
+              </section>
+
+              {/* Q4: MANAGE */}
+              <section
+                aria-label="Manage project"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isMisc || busyAction}
+                    onClick={() => void handleProjectArchiveToggle()}
+                    className={`${baseActionRowClass} ${
+                      isArchived
+                        ? 'bg-[#34D399]/[0.11] border-[#34D399]/35 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white'
+                        : 'bg-[#F97316]/[0.10] border-[#F97316]/30 text-[#FFEDD5] hover:bg-[#F97316]/24 hover:border-[#F97316]/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {isArchived ? (
+                        <ArchiveRestore className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                      ) : (
+                        <Archive className="w-3.5 h-3.5 text-[#FB923C] shrink-0" />
+                      )}
+                      <span className="truncate">{isArchived ? 'Unarchive' : 'Archive'}</span>
+                    </span>
+                    {isArchived && (
+                      <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/18 text-[#A7F3D0] border border-[#34D399]/45 shrink-0">
+                        RESTORE
+                      </span>
+                    )}
+                  </button>
+
+                  {!confirmingDelete ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={isMisc || busyAction}
+                      onClick={() => setConfirmingDelete(true)}
+                      className={`${baseActionRowClass} bg-[#EF4444]/[0.10] border-[#EF4444]/30 text-[#FECACA] hover:bg-[#EF4444]/25 hover:text-white hover:border-[#EF4444]/80`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Trash2 className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
+                        <span className="truncate">Delete Project</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleProjectDelete()}
+                        className="flex-1 h-7.5 px-2 rounded-[4px] bg-[#EF4444]/25 border border-[#EF4444]/80 text-[#FEE2E2] hover:bg-[#EF4444] hover:text-white text-[11.5px] font-semibold transition-none whitespace-nowrap"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => setConfirmingDelete(false)}
+                        className="h-7.5 px-2 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[#CBD5E1] hover:text-white text-[11.5px] font-medium transition-none whitespace-nowrap"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </footer>
+              </section>
+            </div>
+          </div>
+        </div>
+      </>,
+      document.body
+    );
+  } else if (request?.kind === 'client' && liveClient) {
+    const isArchived = Boolean(liveClient.archived);
+    const isMiscClient = liveClient.id === SYSTEM_MISC_CLIENT_ID;
+    const baseActionRowClass =
+      'w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border text-[12px] font-medium transition-none text-left whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none';
+
+    const handleClientArchiveToggle = async () => {
+      if (isMiscClient || busyAction) return;
+      setBusyAction(true);
+      try {
+        await toggleClientArchived(liveClient.id, !isArchived);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleClientDelete = async () => {
+      if (isMiscClient || busyAction) return;
+      setBusyAction(true);
+      try {
+        await deleteClient(liveClient.id);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    quadMenuPortal = createPortal(
+      <>
+        <div
+          style={{
+            left: `${dimBounds.left}px`,
+            right: `${dimBounds.right}px`,
+            top: `${dimBounds.top}px`,
+            bottom: `${dimBounds.bottom}px`,
+          }}
+          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          aria-hidden="true"
+        />
+        <div
+          className="fixed inset-0 z-[94] bg-transparent no-print"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+          aria-hidden="true"
+        />
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`Quad menu for client ${liveClient.name}`}
+          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+        >
+          <div className="relative flex flex-col gap-1.5">
+            <div
+              className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
+              aria-hidden="true"
+            />
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* Q1: EDIT */}
+              <section
+                aria-label="Edit client"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1">
+                  {onInspectItem && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onInspectItem({ kind: 'client', id: liveClient.id });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#2DD4BF]/[0.11] border-[#2DD4BF]/35 text-[#CCFBF1] hover:bg-[#2DD4BF]/25 hover:border-[#2DD4BF]/85 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Info className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+                        <span className="truncate">Details</span>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(liveClient.name);
+                      onClose();
+                    }}
+                    className={`${baseActionRowClass} bg-[#A78BFA]/[0.09] border-[#A78BFA]/25 text-[#EDE9FE] hover:bg-[#A78BFA]/22 hover:border-[#A78BFA]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Copy className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                      <span className="truncate">Copy Client Name</span>
+                    </span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Q2: STRUCTURE */}
+              <section
+                aria-label="Client structure"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    STRUCTURE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1">
+                  {onOpenAddProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={isArchived}
+                      onClick={() => {
+                        onOpenAddProject(liveClient.id);
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#34D399]/[0.10] border-[#34D399]/30 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <FolderPlus className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                        <span className="truncate">Add Project</span>
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            {/* Center Crosshair Bar */}
+            <div className="relative z-20 flex items-center justify-center py-0.5 pointer-events-none">
+              <div
+                className="absolute left-2 right-2 top-1/2 -translate-y-1/2 h-px bg-gradient-to-r from-transparent via-[#42D5F5]/65 to-transparent"
+                aria-hidden="true"
+              />
+              <div
+                aria-hidden="true"
+                className="relative flex items-center gap-1.5 h-[24px] max-w-[340px] px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#42D5F5]/75 shadow-[0_0_16px_rgba(66,213,245,0.28),0_4px_12px_rgba(0,0,0,0.85)]"
+              >
+                <Crosshair className="w-3 h-3 shrink-0 text-[#42D5F5]" />
+                <span className="text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] text-[#42D5F5] shrink-0">
+                  CLIENT
+                </span>
+                <span className="text-[#293746] text-[10px]">|</span>
+                <span className="text-[11px] font-mono text-[#F0F5FA] truncate">
+                  {liveClient.name}
+                </span>
+              </div>
+            </div>
+
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* Q3: ARCHIVE */}
+              <section
+                aria-label="Archive client"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isMiscClient || busyAction}
+                    onClick={() => void handleClientArchiveToggle()}
+                    className={`${baseActionRowClass} ${
+                      isArchived
+                        ? 'bg-[#34D399]/[0.11] border-[#34D399]/35 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white'
+                        : 'bg-[#F97316]/[0.10] border-[#F97316]/30 text-[#FFEDD5] hover:bg-[#F97316]/24 hover:border-[#F97316]/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {isArchived ? (
+                        <ArchiveRestore className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                      ) : (
+                        <Archive className="w-3.5 h-3.5 text-[#FB923C] shrink-0" />
+                      )}
+                      <span className="truncate">{isArchived ? 'Unarchive' : 'Archive'}</span>
+                    </span>
+                    {isArchived && (
+                      <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/18 text-[#A7F3D0] border border-[#34D399]/45 shrink-0">
+                        RESTORE
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    ARCHIVE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </footer>
+              </section>
+
+              {/* Q4: MANAGE */}
+              <section
+                aria-label="Manage client"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  {!confirmingDelete ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={isMiscClient || busyAction}
+                      onClick={() => setConfirmingDelete(true)}
+                      className={`${baseActionRowClass} bg-[#EF4444]/[0.10] border-[#EF4444]/30 text-[#FECACA] hover:bg-[#EF4444]/25 hover:text-white hover:border-[#EF4444]/80`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Trash2 className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
+                        <span className="truncate">Delete Client</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleClientDelete()}
+                        className="flex-1 h-7.5 px-2 rounded-[4px] bg-[#EF4444]/25 border border-[#EF4444]/80 text-[#FEE2E2] hover:bg-[#EF4444] hover:text-white text-[11.5px] font-semibold transition-none whitespace-nowrap"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => setConfirmingDelete(false)}
+                        className="h-7.5 px-2 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[#CBD5E1] hover:text-white text-[11.5px] font-medium transition-none whitespace-nowrap"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </footer>
+              </section>
+            </div>
+          </div>
+        </div>
+      </>,
+      document.body
+    );
+  } else if (request?.kind === 'timeEntry' && liveEntry) {
+    const isArchived = Boolean(liveEntry.archived);
+    const entryProject = projects.find((p) => p.id === liveEntry.projectId);
+    const entryTask = liveEntry.taskId ? tasks.find((t) => t.id === liveEntry.taskId) : undefined;
+    const lockReason = getProjectTrackingLockReason(entryProject, clients);
+    const entryLabel = liveEntry.description || entryTask?.title || 'Working session';
+    const baseActionRowClass =
+      'w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border text-[12px] font-medium transition-none text-left whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none';
+
+    const handleEntryBillableToggle = async () => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        await updateEntry(liveEntry.id, {
+          projectId: liveEntry.projectId,
+          taskId: liveEntry.taskId,
+          subTaskId: liveEntry.subTaskId,
+          description: liveEntry.description,
+          workType: liveEntry.workType,
+          billable: !liveEntry.billable,
+          dateKey: liveEntry.dateKey,
+          startTime: liveEntry.startTime,
+          endTime: liveEntry.endTime,
+          durationSeconds: liveEntry.durationSeconds,
+        });
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleEntryWorkType = async (nextType: WorkType) => {
+      if (busyAction || liveEntry.workType === nextType) {
+        onClose();
+        return;
+      }
+      setBusyAction(true);
+      try {
+        await updateEntry(liveEntry.id, {
+          projectId: liveEntry.projectId,
+          taskId: liveEntry.taskId,
+          subTaskId: liveEntry.subTaskId,
+          description: liveEntry.description,
+          workType: nextType,
+          billable: liveEntry.billable,
+          dateKey: liveEntry.dateKey,
+          startTime: liveEntry.startTime,
+          endTime: liveEntry.endTime,
+          durationSeconds: liveEntry.durationSeconds,
+        });
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleContinueSession = async () => {
+      if (lockReason || busyAction) return;
+      setBusyAction(true);
+      try {
+        await startTimer({
+          projectId: liveEntry.projectId,
+          taskId: liveEntry.taskId,
+          subTaskId: liveEntry.subTaskId,
+          description: liveEntry.description || entryTask?.title || 'Working session',
+          workType: liveEntry.workType,
+          billable: liveEntry.billable,
+          mode: 'stopwatch',
+        });
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleDuplicateEntry = async () => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        await createManualEntry({
+          projectId: liveEntry.projectId,
+          taskId: liveEntry.taskId,
+          subTaskId: liveEntry.subTaskId,
+          description: liveEntry.description,
+          workType: liveEntry.workType,
+          billable: liveEntry.billable,
+          dateKey: liveEntry.dateKey,
+          startTime: liveEntry.startTime,
+          endTime: liveEntry.endTime,
+          durationSeconds: liveEntry.durationSeconds,
+        });
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleEntryArchiveToggle = async () => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        await toggleEntryArchived(liveEntry.id, !isArchived);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleEntryDelete = async () => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        await deleteEntry(liveEntry.id);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    quadMenuPortal = createPortal(
+      <>
+        <div
+          style={{
+            left: `${dimBounds.left}px`,
+            right: `${dimBounds.right}px`,
+            top: `${dimBounds.top}px`,
+            bottom: `${dimBounds.bottom}px`,
+          }}
+          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          aria-hidden="true"
+        />
+        <div
+          className="fixed inset-0 z-[94] bg-transparent no-print"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+          aria-hidden="true"
+        />
+        <div
+          ref={menuRef}
+          role="menu"
+          aria-label={`Quad menu for time log ${entryLabel}`}
+          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+        >
+          <div className="relative flex flex-col gap-1.5">
+            <div
+              className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
+              aria-hidden="true"
+            />
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* Q1: EDIT */}
+              <section
+                aria-label="Edit time log"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1">
+                  {onInspectItem && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onInspectItem({ kind: 'timeEntry', id: liveEntry.id });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#2DD4BF]/[0.11] border-[#2DD4BF]/35 text-[#CCFBF1] hover:bg-[#2DD4BF]/25 hover:border-[#2DD4BF]/85 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Info className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+                        <span className="truncate">Details</span>
+                      </span>
+                    </button>
+                  )}
+                  {onEditTimeEntry && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onEditTimeEntry(liveEntry);
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#42D5F5]/[0.09] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Pencil className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                        <span className="truncate">Edit Time Log</span>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busyAction}
+                    onClick={() => void handleEntryBillableToggle()}
+                    className={`${baseActionRowClass} ${
+                      liveEntry.billable
+                        ? 'bg-[#34D399]/[0.10] border-[#34D399]/30 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white'
+                        : 'bg-[#F5B942]/[0.10] border-[#F5B942]/30 text-[#FEF3C7] hover:bg-[#F5B942]/24 hover:border-[#F5B942]/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <DollarSign
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          liveEntry.billable ? 'text-[#34D399]' : 'text-[#F5B942]'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {liveEntry.billable ? 'Mark Non-Billable' : 'Mark Billable'}
+                      </span>
+                    </span>
+                    <span
+                      className={`text-[9.5px] font-mono px-1 rounded-[2px] border shrink-0 ${
+                        liveEntry.billable
+                          ? 'text-[#34D399] border-[#34D399]/45 bg-[#34D399]/12'
+                          : 'text-[#F5B942] border-[#F5B942]/45 bg-[#F5B942]/12'
+                      }`}
+                    >
+                      {liveEntry.billable ? 'BILL' : 'NON'}
+                    </span>
+                  </button>
+                </div>
+              </section>
+
+              {/* Q2: TIMER & CATEGORY */}
+              <section
+                aria-label="Timer and category"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
+                />
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    TIMER &amp; CATEGORY
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(lockReason) || busyAction}
+                    title={lockReason || 'Start a new timer continuing this session'}
+                    onClick={() => void handleContinueSession()}
+                    className="w-full h-7.5 px-2 flex items-center justify-between gap-2 rounded-[4px] border bg-[#42D5F5]/18 border-[#42D5F5]/70 text-[#7EE8FF] hover:bg-[#42D5F5]/30 hover:border-[#42D5F5] hover:text-white text-[12px] font-semibold transition-none whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Play className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                      <span className="truncate">Continue Session</span>
+                    </span>
+                  </button>
+                  <div className="pt-1.5 border-t border-[#293746]/80">
+                    <div className="grid grid-cols-2 gap-1">
+                      {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => {
+                        const isCurrent = liveEntry.workType === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isCurrent}
+                            disabled={busyAction}
+                            onClick={() => void handleEntryWorkType(key)}
+                            className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
+                              isCurrent
+                                ? 'bg-[#42D5F5]/18 border-[#42D5F5]/75 text-[#42D5F5]'
+                                : 'bg-[#151E28] border-[#293746] text-[#CBD5E1] hover:border-[#42D5F5]/55 hover:text-white'
+                            }`}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: WORK_TYPE_META[key].color }}
+                            />
+                            <span className="truncate">{WORK_TYPE_META[key].shortLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            {/* Center Crosshair Bar */}
+            <div className="relative z-20 flex items-center justify-center py-0.5 pointer-events-none">
+              <div
+                className="absolute left-2 right-2 top-1/2 -translate-y-1/2 h-px bg-gradient-to-r from-transparent via-[#42D5F5]/65 to-transparent"
+                aria-hidden="true"
+              />
+              <div
+                aria-hidden="true"
+                className="relative flex items-center gap-1.5 h-[24px] max-w-[340px] px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#42D5F5]/75 shadow-[0_0_16px_rgba(66,213,245,0.28),0_4px_12px_rgba(0,0,0,0.85)]"
+              >
+                <Clock className="w-3 h-3 shrink-0 text-[#F5B942]" />
+                <span className="text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] text-[#F5B942] shrink-0">
+                  LOG
+                </span>
+                <span className="text-[#293746] text-[10px]">|</span>
+                <span className="text-[11px] font-mono text-[#F0F5FA] truncate">
+                  {entryLabel}
+                </span>
+              </div>
+            </div>
+
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+              {/* Q3: LINKS & CONTEXT */}
+              <section
+                aria-label="Linked context"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  {onFocusProject && entryProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onFocusProject(entryProject.id);
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#34D399]/[0.09] border-[#34D399]/25 text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Target className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                        <span className="truncate">Focus Project</span>
+                      </span>
+                    </button>
+                  )}
+                  {onInspectItem && entryProject && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onInspectItem({ kind: 'project', id: entryProject.id });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#38BDF8]/[0.09] border-[#38BDF8]/25 text-[#E0F2FE] hover:bg-[#38BDF8]/22 hover:border-[#38BDF8]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Eye className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+                        <span className="truncate">Project Details</span>
+                      </span>
+                    </button>
+                  )}
+                  {onInspectItem && entryTask && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onInspectItem({ kind: 'task', id: entryTask.id });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} bg-[#A78BFA]/[0.09] border-[#A78BFA]/25 text-[#EDE9FE] hover:bg-[#A78BFA]/22 hover:border-[#A78BFA]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Info className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                        <span className="truncate">Task Details</span>
+                      </span>
+                    </button>
+                  )}
+                </div>
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    CONTEXT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </footer>
+              </section>
+
+              {/* Q4: MANAGE */}
+              <section
+                aria-label="Manage time log"
+                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
+                />
+                <div className="p-1.5 space-y-1 flex-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busyAction}
+                    onClick={() => void handleDuplicateEntry()}
+                    className={`${baseActionRowClass} bg-[#A78BFA]/[0.09] border-[#A78BFA]/25 text-[#EDE9FE] hover:bg-[#A78BFA]/22 hover:border-[#A78BFA]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Copy className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
+                      <span className="truncate">Duplicate Entry</span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busyAction}
+                    onClick={() => void handleEntryArchiveToggle()}
+                    className={`${baseActionRowClass} ${
+                      isArchived
+                        ? 'bg-[#34D399]/[0.11] border-[#34D399]/35 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white'
+                        : 'bg-[#F97316]/[0.10] border-[#F97316]/30 text-[#FFEDD5] hover:bg-[#F97316]/24 hover:border-[#F97316]/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {isArchived ? (
+                        <ArchiveRestore className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                      ) : (
+                        <Archive className="w-3.5 h-3.5 text-[#FB923C] shrink-0" />
+                      )}
+                      <span className="truncate">{isArchived ? 'Unarchive' : 'Archive'}</span>
+                    </span>
+                    {isArchived && (
+                      <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/18 text-[#A7F3D0] border border-[#34D399]/45 shrink-0">
+                        RESTORE
+                      </span>
+                    )}
+                  </button>
+
+                  {!confirmingDelete ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busyAction}
+                      onClick={() => setConfirmingDelete(true)}
+                      className={`${baseActionRowClass} bg-[#EF4444]/[0.10] border-[#EF4444]/30 text-[#FECACA] hover:bg-[#EF4444]/25 hover:text-white hover:border-[#EF4444]/80`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Trash2 className="w-3.5 h-3.5 text-[#F87171] shrink-0" />
+                        <span className="truncate">Delete Entry</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void handleEntryDelete()}
+                        className="flex-1 h-7.5 px-2 rounded-[4px] bg-[#EF4444]/25 border border-[#EF4444]/80 text-[#FEE2E2] hover:bg-[#EF4444] hover:text-white text-[11.5px] font-semibold transition-none whitespace-nowrap"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => setConfirmingDelete(false)}
+                        className="h-7.5 px-2 rounded-[4px] bg-[#0B0F14] border border-[#293746] text-[#CBD5E1] hover:text-white text-[11.5px] font-medium transition-none whitespace-nowrap"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    MANAGE
                   </span>
                   <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
                 </footer>

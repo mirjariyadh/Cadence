@@ -46,6 +46,7 @@ import {
   type WorkspaceTab,
 } from '../types/models';
 import { PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
+import type { TaskQuadMenuRequest } from './TaskQuadMenu';
 
 interface OverviewViewProps {
   selectedProjectId: string | 'all';
@@ -56,6 +57,7 @@ interface OverviewViewProps {
   onOpenWrapUp: () => void;
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
 }
 
 const PERIOD_SWITCH_OPTIONS: Array<{ value: ReportPeriodMode; label: string }> = [
@@ -96,6 +98,7 @@ export function OverviewView({
   onOpenWrapUp,
   onDraftCheckIn,
   onInspectItem,
+  onOpenTaskQuadMenu,
 }: OverviewViewProps) {
   const { isDark } = useTheme();
   const {
@@ -425,7 +428,18 @@ export function OverviewView({
             <button
               type="button"
               onClick={() => onInspectItem?.({ kind: 'project', id: scopedProject.id })}
-              title="Inspect project details"
+              onContextMenu={(e) => {
+                if (!onOpenTaskQuadMenu) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenTaskQuadMenu({
+                  kind: 'project',
+                  x: e.clientX,
+                  y: e.clientY,
+                  projectId: scopedProject.id,
+                });
+              }}
+              title="Click for details · Right-click for options"
               className="group inline-flex items-center gap-2.5 min-w-0 text-left"
             >
               <span
@@ -871,8 +885,19 @@ export function OverviewView({
                 {report.projectAllocations.slice(0, 6).map((row) => (
                   <div
                     key={row.projectId}
-                    onClick={() => onInspectItem?.({ kind: 'project', id: row.projectId })}
-                    className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-pointer"
+                    onContextMenu={(e) => {
+                      if (!onOpenTaskQuadMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenTaskQuadMenu({
+                        kind: 'project',
+                        x: e.clientX,
+                        y: e.clientY,
+                        projectId: row.projectId,
+                      });
+                    }}
+                    title="Right-click for project options"
+                    className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-default"
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <span
@@ -990,8 +1015,19 @@ export function OverviewView({
                     return (
                       <div
                         key={task.id}
-                        onClick={() => onInspectItem?.({ kind: 'task', id: task.id })}
-                        className={`px-4 sm:px-5 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                        onContextMenu={(e) => {
+                          if (!onOpenTaskQuadMenu) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenTaskQuadMenu({
+                            kind: 'task',
+                            x: e.clientX,
+                            y: e.clientY,
+                            taskId: task.id,
+                          });
+                        }}
+                        title="Right-click for task options"
+                        className={`px-4 sm:px-5 py-3 flex items-center justify-between gap-3 transition-colors cursor-default ${
                           isRunning
                             ? 'bg-sky-50/70 dark:bg-cadence-cyan/[0.08] border-l-2 border-l-sky-500 dark:border-l-cadence-cyan'
                             : 'hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60'
@@ -1119,8 +1155,19 @@ export function OverviewView({
                   return (
                     <div
                       key={entry.id}
-                      onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
-                      className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-pointer"
+                      onContextMenu={(e) => {
+                        if (!onOpenTaskQuadMenu) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenTaskQuadMenu({
+                          kind: 'timeEntry',
+                          x: e.clientX,
+                          y: e.clientY,
+                          entryId: entry.id,
+                        });
+                      }}
+                      title="Right-click for time log options"
+                      className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-default"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-slate-900 dark:text-cadence-text truncate">
@@ -1170,8 +1217,19 @@ export function OverviewView({
                 {priorityProjects.map(({ project, deadlineMeta }) => (
                   <div
                     key={project.id}
-                    onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
-                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-pointer"
+                    onContextMenu={(e) => {
+                      if (!onOpenTaskQuadMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenTaskQuadMenu({
+                        kind: 'project',
+                        x: e.clientX,
+                        y: e.clientY,
+                        projectId: project.id,
+                      });
+                    }}
+                    title="Right-click for project options"
+                    className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-default"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span

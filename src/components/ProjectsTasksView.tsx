@@ -878,7 +878,24 @@ export function ProjectsTasksView({
                       setClientDropTarget(null);
                       markDragFinished();
                     }}
-                    title={canReorderClient ? 'Drag up or down to reorder client' : undefined}
+                    onContextMenu={(e) => {
+                      if (!onOpenTaskQuadMenu || category.isUnassigned) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenTaskQuadMenu({
+                        kind: 'client',
+                        x: e.clientX,
+                        y: e.clientY,
+                        clientId: category.id,
+                      });
+                    }}
+                    title={
+                      !category.isUnassigned
+                        ? canReorderClient
+                          ? 'Right-click for client options · Drag up or down to reorder'
+                          : 'Right-click for client options'
+                        : undefined
+                    }
                     className={`px-3.5 sm:px-5 py-3 sm:py-3.5 bg-slate-50/80 dark:bg-cadence-panel border-b border-slate-200/90 dark:border-cadence-border rounded-t-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 ${
                       canReorderClient ? 'cursor-grab active:cursor-grabbing' : ''
                     } ${isCollapsed ? 'rounded-b-xl border-b-0' : ''}`}
@@ -909,13 +926,9 @@ export function ProjectsTasksView({
                         type="button"
                         onClick={() => {
                           if (justDraggedRef.current) return;
-                          if (!category.isUnassigned) {
-                            onInspectItem?.({ kind: 'client', id: category.id });
-                          } else {
-                            handleSelectClientCategory(category.id);
-                          }
+                          handleSelectClientCategory(category.id);
                         }}
-                        title={!category.isUnassigned ? 'Click to inspect, edit, archive, or delete client' : undefined}
+                        title={!category.isUnassigned ? 'Click to filter · Right-click for client options' : undefined}
                         className="text-left min-w-0 flex-1 group flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
                       >
                         <h3 className="text-sm font-semibold text-slate-900 dark:text-cadence-text group-hover:text-blue-600 dark:group-hover:text-cadence-cyan transition-colors break-words">
@@ -1086,19 +1099,26 @@ export function ProjectsTasksView({
                                 setProjectDropTarget(null);
                                 markDragFinished();
                               }}
-                              onClick={() => {
-                                if (justDraggedRef.current) return;
-                                onInspectItem?.({ kind: 'project', id: project.id });
+                              onContextMenu={(e) => {
+                                if (!onOpenTaskQuadMenu) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onOpenTaskQuadMenu({
+                                  kind: 'project',
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  projectId: project.id,
+                                });
                               }}
                               title={
                                 canReorderProject
-                                  ? 'Drag up or down to reorder · Click to inspect, edit, complete, archive, or delete'
-                                  : 'Click to inspect, edit, complete, archive, or delete project'
+                                  ? 'Right-click for project options · Drag up or down to reorder'
+                                  : 'Right-click for project options'
                               }
                               className={`group relative px-3.5 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 sm:gap-4 transition-all ${
                                 canReorderProject
                                   ? 'cursor-grab active:cursor-grabbing'
-                                  : 'cursor-pointer'
+                                  : 'cursor-default'
                               } ${isDraggingThisProject ? 'opacity-40' : ''} ${
                                 isSelected
                                   ? 'bg-blue-50/70 dark:bg-cadence-cyan/[0.07] border-l-2 border-l-blue-600 dark:border-l-cadence-cyan'
@@ -1381,9 +1401,19 @@ export function ProjectsTasksView({
                 {archivedClients.map((client) => (
                   <div
                     key={client.id}
-                    onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
-                    title="Click to inspect, restore, or delete archived client"
-                    className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                    onContextMenu={(e) => {
+                      if (!onOpenTaskQuadMenu) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenTaskQuadMenu({
+                        kind: 'client',
+                        x: e.clientX,
+                        y: e.clientY,
+                        clientId: client.id,
+                      });
+                    }}
+                    title="Right-click to inspect, unarchive, or delete archived client"
+                    className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 cursor-default hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <Briefcase className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
@@ -1392,7 +1422,7 @@ export function ProjectsTasksView({
                           {client.name}
                         </p>
                         <p className="text-[12.5px] text-slate-500 dark:text-[#94A3B8]">
-                          Archived Client · Click to inspect or restore
+                          Archived Client · Right-click to inspect or restore
                         </p>
                       </div>
                     </div>
@@ -1406,9 +1436,19 @@ export function ProjectsTasksView({
                   return (
                     <div
                       key={project.id}
-                      onClick={() => onInspectItem?.({ kind: 'project', id: project.id })}
-                      title="Click to inspect, restore, or delete archived project"
-                      className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 cursor-pointer hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                      onContextMenu={(e) => {
+                        if (!onOpenTaskQuadMenu) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenTaskQuadMenu({
+                          kind: 'project',
+                          x: e.clientX,
+                          y: e.clientY,
+                          projectId: project.id,
+                        });
+                      }}
+                      title="Right-click to inspect, unarchive, or delete archived project"
+                      className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 cursor-default hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <div className="flex items-center gap-3 min-w-0 w-full sm:w-auto sm:flex-1">
                         {!project.isSystemMisc && (

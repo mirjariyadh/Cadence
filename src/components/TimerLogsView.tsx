@@ -32,6 +32,7 @@ import {
   type WorkType,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
+import type { TaskQuadMenuRequest } from './TaskQuadMenu';
 
 const LOGS_PAGE_SIZE = 30;
 
@@ -41,6 +42,7 @@ interface TimerLogsViewProps {
   selectedProjectId: string | 'all';
   onOpenManualEntry: (entry: TimeEntry | null) => void;
   onInspectItem?: (item: InspectableEntity) => void;
+  onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
 }
 
 const TIMER_MODES: Array<{ id: TimerMode; label: string; targetSeconds: number | null }> = [
@@ -52,7 +54,8 @@ const TIMER_MODES: Array<{ id: TimerMode; label: string; targetSeconds: number |
 export function TimerLogsView({
   selectedProjectId,
   onOpenManualEntry,
-  onInspectItem,
+  onInspectItem: _onInspectItem,
+  onOpenTaskQuadMenu,
 }: TimerLogsViewProps) {
   const {
     settings,
@@ -610,7 +613,7 @@ export function TimerLogsView({
             <span>Billable session</span>
           </label>
           <span className="text-[11.5px] font-mono text-slate-400 dark:text-cadence-muted">
-            Click any ledger row below to inspect, edit duration, or toggle billable status
+            Right-click any ledger row below for Details, Edit, Billable, Continue, Archive, or Delete
           </span>
         </div>
       </section>
@@ -830,16 +833,19 @@ export function TimerLogsView({
                     return (
                       <div
                         key={entry.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => onInspectItem?.({ kind: 'timeEntry', id: entry.id })}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onInspectItem?.({ kind: 'timeEntry', id: entry.id });
-                          }
+                        onContextMenu={(e) => {
+                          if (!onOpenTaskQuadMenu) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenTaskQuadMenu({
+                            kind: 'timeEntry',
+                            x: e.clientX,
+                            y: e.clientY,
+                            entryId: entry.id,
+                          });
                         }}
-                        className="px-3.5 sm:px-4 py-3 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border hover:border-blue-400/70 dark:hover:border-cadence-cyan/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 transition-colors cursor-pointer"
+                        title="Right-click for time log options"
+                        className="px-3.5 sm:px-4 py-3 bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border hover:border-blue-400/70 dark:hover:border-cadence-cyan/50 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 transition-colors cursor-default"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
