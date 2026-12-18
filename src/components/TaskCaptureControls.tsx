@@ -1005,3 +1005,180 @@ export function TaskCaptureInspectorModal({
   );
 }
 
+interface TaskRowCaptureThumbsProps {
+  task: Task;
+  subTask?: TaskSubItem;
+  compact?: boolean;
+}
+
+function TaskRowCaptureThumbsInner({
+  task,
+  subTask,
+  compact = false,
+}: TaskRowCaptureThumbsProps) {
+  const { settings, updateTaskCapture, updateSubTaskCapture } = useWorkspace();
+  const backupDir = settings?.jsonBackupPath || '';
+  const target = subTask ?? task;
+  const displayTitle = subTask ? `${task.title} › ${subTask.title}` : task.title;
+
+  const beforeThumb = useCaptureThumbnail(target.beforeImagePath, backupDir);
+  const afterThumb = useCaptureThumbnail(target.afterImagePath, backupDir);
+
+  const [lightboxSlot, setLightboxSlot] = useState<CaptureSlot | null>(null);
+  const [captureModalSlot, setCaptureModalSlot] = useState<CaptureSlot | null>(null);
+
+  const handleSaveCaption = async (slot: CaptureSlot, nextCaption: string) => {
+    const patch =
+      slot === 'before'
+        ? { beforeCaption: nextCaption || null }
+        : { afterCaption: nextCaption || null };
+    if (subTask) {
+      await updateSubTaskCapture(task.id, subTask.id, patch);
+    } else {
+      await updateTaskCapture(task.id, patch);
+    }
+  };
+
+  const handleRemoveCapture = async (slot: CaptureSlot) => {
+    const pathToDelete = slot === 'before' ? target.beforeImagePath : target.afterImagePath;
+    const patch =
+      slot === 'before'
+        ? {
+            beforeImagePath: null,
+            beforeCaption: null,
+            beforeCapturedAt: null,
+          }
+        : {
+            afterImagePath: null,
+            afterCaption: null,
+            afterCapturedAt: null,
+          };
+    if (subTask) {
+      await updateSubTaskCapture(task.id, subTask.id, patch);
+    } else {
+      await updateTaskCapture(task.id, patch);
+    }
+    if (pathToDelete) {
+      void deleteTaskCaptureFile(pathToDelete, backupDir);
+    }
+  };
+
+  const openCaptureModal = (slot: CaptureSlot) => {
+    setLightboxSlot(null);
+    setCaptureModalSlot(slot);
+  };
+
+  const thumbSizeClass = compact ? 'w-9 h-6' : 'w-11 h-7';
+
+  const renderThumbButton = (
+    slot: CaptureSlot,
+    thumb: { dataUrl: string | null; loading: boolean },
+    caption?: string
+  ) => {
+    const isBefore = slot === 'before';
+    const label = isBefore ? 'Before' : 'After';
+    const tooltip = caption
+      ? `${label}: ${caption} (Click to inspect full screenshot)`
+      : `View ${label} screenshot`;
+
+    return (
+      <button
+        type="button"
+        draggable={false}
+        onDragStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          setLightboxSlot(slot);
+        }}
+        title={tooltip}
+        aria-label={`${label} screenshot for ${displayTitle}`}
+        className={`group/thumb relative ${thumbSizeClass} rounded-[3px] overflow-hidden border bg-slate-900/95 dark:bg-[#0B0F14] flex items-center justify-center shrink-0 transition-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#42D5F5] ${
+          isBefore
+            ? 'border-amber-500/45 dark:border-[#F5B942]/45 hover:border-amber-500 dark:hover:border-[#F5B942]'
+            : 'border-emerald-500/45 dark:border-[#34D399]/45 hover:border-emerald-500 dark:hover:border-[#34D399]'
+        }`}
+      >
+        {thumb.dataUrl ? (
+          <img
+            src={thumb.dataUrl}
+            alt={`${label} screenshot for ${displayTitle}`}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-150"
+          />
+        ) : (
+          <ImageOff className="w-3 h-3 text-slate-500" aria-hidden="true" />
+        )}
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute bottom-0 left-0 px-1 py-[1px] text-[8px] font-mono font-bold leading-none bg-[#0B0F14]/85 rounded-tr-[2px] ${
+            isBefore ? 'text-amber-300 dark:text-[#F5B942]' : 'text-emerald-300 dark:text-[#34D399]'
+          }`}
+        >
+          {isBefore ? 'B' : 'A'}
+        </span>
+      </button>
+    );
+  };
+
+  return (
+    <>
+      <div
+        className="inline-flex items-center gap-1 shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {target.beforeImagePath &&
+          renderThumbButton('before', beforeThumb, target.beforeCaption)}
+        {target.afterImagePath &&
+          renderThumbButton('after', afterThumb, target.afterCaption)}
+      </div>
+
+      {captureModalSlot && (
+        <ScreenCaptureModal
+          open
+          task={task}
+          subTask={subTask}
+          slot={captureModalSlot}
+          onClose={() => setCaptureModalSlot(null)}
+        />
+      )}
+
+      {lightboxSlot && (
+        <CaptureLightbox
+          task={task}
+          titleOverride={displayTitle}
+          slot={lightboxSlot}
+          imagePath={
+            (lightboxSlot === 'before' ? target.beforeImagePath : target.afterImagePath) || ''
+          }
+          caption={lightboxSlot === 'before' ? target.beforeCaption : target.afterCaption}
+          capturedAt={
+            lightboxSlot === 'before' ? target.beforeCapturedAt : target.afterCapturedAt
+          }
+          dataUrl={lightboxSlot === 'before' ? beforeThumb.dataUrl : afterThumb.dataUrl}
+          onClose={() => setLightboxSlot(null)}
+          onRecapture={() => openCaptureModal(lightboxSlot)}
+          onSaveCaption={(next) => handleSaveCaption(lightboxSlot, next)}
+          onRemove={() => handleRemoveCapture(lightboxSlot)}
+        />
+      )}
+    </>
+  );
+}
+
+export function TaskRowCaptureThumbs({
+  task,
+  subTask,
+  compact = false,
+}: TaskRowCaptureThumbsProps) {
+  const target = subTask ?? task;
+  if (!target.beforeImagePath && !target.afterImagePath) {
+    return null;
+  }
+  return <TaskRowCaptureThumbsInner task={task} subTask={subTask} compact={compact} />;
+}
+
+

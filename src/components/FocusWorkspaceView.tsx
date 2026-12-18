@@ -83,6 +83,7 @@ import {
 import { PaginationBar } from './PaginationBar';
 import { PriorityFilterBar, PriorityFlagButton } from './PriorityFlag';
 import { SplitFlapClock } from './SplitFlapClock';
+import { TaskRowCaptureThumbs } from './TaskCaptureControls';
 import { EXPAND_SUBTASKS_EVENT, type TaskQuadMenuRequest } from './TaskQuadMenu';
 
 const FOCUS_FOLDER_PAGE_SIZE = 20;
@@ -627,25 +628,28 @@ export function FocusWorkspaceView({
                 )}
               </div>
 
-              {/* Right-aligned Tracked Time + Hover Drag Handle */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span
-                  className={`font-mono tabular-nums text-[12px] text-right min-w-[46px] ${
-                    isSubRunning
-                      ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
-                      : subRecordedSecs > 0
-                        ? 'text-slate-600 dark:text-[#CBD5E1]'
-                        : 'text-slate-400 dark:text-[#64748B]'
-                  }`}
-                >
-                  {subRecordedSecs > 0 ? formatHoursMinutes(subRecordedSecs) : '00:00'}
-                </span>
-                {canDragSub && (
-                  <GripVertical
-                    className="w-3.5 h-3.5 text-[#64748B] opacity-0 group-hover/sub:opacity-100 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
-                    aria-hidden="true"
-                  />
-                )}
+              {/* Right-aligned Screenshot Thumbnails + Tracked Time + Hover Drag Handle */}
+              <div className="flex items-center gap-2 shrink-0">
+                <TaskRowCaptureThumbs task={task} subTask={sub} compact />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className={`font-mono tabular-nums text-[12px] text-right min-w-[46px] ${
+                      isSubRunning
+                        ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
+                        : subRecordedSecs > 0
+                          ? 'text-slate-600 dark:text-[#CBD5E1]'
+                          : 'text-slate-400 dark:text-[#64748B]'
+                    }`}
+                  >
+                    {subRecordedSecs > 0 ? formatHoursMinutes(subRecordedSecs) : '00:00'}
+                  </span>
+                  {canDragSub && (
+                    <GripVertical
+                      className="w-3.5 h-3.5 text-[#64748B] opacity-0 group-hover/sub:opacity-100 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -3171,26 +3175,29 @@ export function FocusWorkspaceView({
                               )}
                             </div>
 
-                            {/* Right-Aligned Monospace Tracked Time + Subtle Hover Drag Handle */}
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span
-                                title={recordedBreakdownTooltip}
-                                className={`font-mono tabular-nums text-[12.5px] text-right min-w-[50px] ${
-                                  isActiveTrackingRow
-                                    ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
-                                    : recordedSecs > 0
-                                      ? 'text-slate-700 dark:text-[#CBD5E1] font-medium'
-                                      : 'text-slate-400 dark:text-[#64748B]'
-                                }`}
-                              >
-                                {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
-                              </span>
-                              {canDragThis && (
-                                <GripVertical
-                                  className="w-3.5 h-3.5 text-[#64748B] opacity-0 group-hover:opacity-100 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
-                                  aria-hidden="true"
-                                />
-                              )}
+                            {/* Right-Aligned Screenshot Thumbnails + Monospace Tracked Time + Subtle Hover Drag Handle */}
+                            <div className="flex items-center gap-2 shrink-0">
+                              <TaskRowCaptureThumbs task={task} />
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  title={recordedBreakdownTooltip}
+                                  className={`font-mono tabular-nums text-[12.5px] text-right min-w-[50px] ${
+                                    isActiveTrackingRow
+                                      ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
+                                      : recordedSecs > 0
+                                        ? 'text-slate-700 dark:text-[#CBD5E1] font-medium'
+                                        : 'text-slate-400 dark:text-[#64748B]'
+                                  }`}
+                                >
+                                  {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
+                                </span>
+                                {canDragThis && (
+                                  <GripVertical
+                                    className="w-3.5 h-3.5 text-[#64748B] opacity-0 group-hover:opacity-100 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -3562,12 +3569,15 @@ export function FocusWorkspaceView({
                                           </p>
                                         )}
                                       </div>
-                                      <span
-                                        title={completedBreakdownTooltip}
-                                        className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#9BB0C6] shrink-0 min-w-[50px] text-right"
-                                      >
-                                        {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
-                                      </span>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <TaskRowCaptureThumbs task={task} />
+                                        <span
+                                          title={completedBreakdownTooltip}
+                                          className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#9BB0C6] shrink-0 min-w-[50px] text-right"
+                                        >
+                                          {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
+                                        </span>
+                                      </div>
                                     </div>
                                     {renderSubTaskList(task, completedSerial)}
                                   </li>
@@ -3677,9 +3687,12 @@ export function FocusWorkspaceView({
                                         </p>
                                       )}
                                     </div>
-                                    <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#64748B] shrink-0 min-w-[50px] text-right">
-                                      {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
-                                    </span>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <TaskRowCaptureThumbs task={task} />
+                                      <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#64748B] shrink-0 min-w-[50px] text-right">
+                                        {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
+                                      </span>
+                                    </div>
                                   </li>
                                 );
                               })}

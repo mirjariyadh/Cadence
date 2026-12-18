@@ -2,12 +2,16 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Mail,
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Square,
 } from 'lucide-react';
 import {
@@ -66,6 +70,38 @@ const PERIOD_SWITCH_OPTIONS: Array<{ value: ReportPeriodMode; label: string }> =
   { value: 'month', label: 'Month' },
 ];
 
+type MonthSubFilterMode = 'full' | 'date' | 'range';
+
+function shiftOverviewDateKey(dateKey: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) {
+    const d = new Date();
+    d.setDate(d.getDate() + deltaDays);
+    return toDateKey(d);
+  }
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays);
+  return toDateKey(d);
+}
+
+function shiftOverviewMonthKey(monthKey: string, deltaMonths: number): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  const now = new Date();
+  const baseYear = match ? Number(match[1]) : now.getFullYear();
+  const baseMonth = match ? Number(match[2]) - 1 : now.getMonth();
+  const next = new Date(baseYear, baseMonth + deltaMonths, 1);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getOverviewMonthBounds(monthKey: string): { startKey: string; endKey: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getFullYear();
+  const monthIdx = match ? Number(match[2]) - 1 : now.getMonth();
+  const start = new Date(year, monthIdx, 1);
+  const end = new Date(year, monthIdx + 1, 0);
+  return { startKey: toDateKey(start), endKey: toDateKey(end) };
+}
+
 function KpiCornerReticles() {
   return (
     <>
@@ -118,7 +154,15 @@ export function OverviewView({
     loadSampleWorkspace,
   } = useWorkspace();
 
+  const todayKey = toDateKey(new Date());
+  const currentMonthKey = todayKey.slice(0, 7);
+
   const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
+  const [monthSubMode, setMonthSubMode] = useState<MonthSubFilterMode>('full');
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>(currentMonthKey);
+  const [monthSingleDate, setMonthSingleDate] = useState<string>(todayKey);
+  const [monthRangeStart, setMonthRangeStart] = useState<string>(`${currentMonthKey}-01`);
+  const [monthRangeEnd, setMonthRangeEnd] = useState<string>(todayKey);
   const [rightQueueTab, setRightQueueTab] = useState<'priority' | 'sessions'>('priority');
   const [seeding, setSeeding] = useState(false);
 
@@ -174,17 +218,58 @@ export function OverviewView({
     });
   }, [scopedProject, timeEntries, activeTimer, replyHistoryVersion]);
 
-  const report = useMemo(
-    () =>
-      buildWeeklyReport(new Date(), timeEntries, tasks, projects, settings, {
-        periodMode,
-        projectId: isAllScope ? 'all' : selectedProjectId,
-        clients,
-      }),
-    [timeEntries, tasks, projects, settings, periodMode, isAllScope, selectedProjectId, clients]
+  const selectedMonthBounds = useMemo(
+    () => getOverviewMonthBounds(selectedMonthKey),
+    [selectedMonthKey]
   );
 
-  const todayKey = toDateKey(new Date());
+  const report = useMemo(() => {
+    let effectiveMode: ReportPeriodMode = periodMode;
+    let customStart: string | undefined;
+    let customEnd: string | undefined;
+
+    if (periodMode === 'month') {
+      if (monthSubMode === 'date') {
+        const d = monthSingleDate || todayKey;
+        effectiveMode = 'custom';
+        customStart = d;
+        customEnd = d;
+      } else if (monthSubMode === 'range') {
+        effectiveMode = 'custom';
+        customStart = monthRangeStart || selectedMonthBounds.startKey;
+        customEnd = monthRangeEnd || selectedMonthBounds.endKey;
+      } else if (selectedMonthKey !== currentMonthKey) {
+        effectiveMode = 'custom';
+        customStart = selectedMonthBounds.startKey;
+        customEnd = selectedMonthBounds.endKey;
+      }
+    }
+
+    return buildWeeklyReport(new Date(), timeEntries, tasks, projects, settings, {
+      periodMode: effectiveMode,
+      customStart,
+      customEnd,
+      projectId: isAllScope ? 'all' : selectedProjectId,
+      clients,
+    });
+  }, [
+    timeEntries,
+    tasks,
+    projects,
+    settings,
+    periodMode,
+    monthSubMode,
+    selectedMonthKey,
+    currentMonthKey,
+    selectedMonthBounds,
+    monthSingleDate,
+    monthRangeStart,
+    monthRangeEnd,
+    todayKey,
+    isAllScope,
+    selectedProjectId,
+    clients,
+  ]);
 
   // KPI 1: Today's total hours in current scope (saved + live)
   const todayStats = useMemo(() => {
@@ -567,6 +652,173 @@ export function OverviewView({
         </div>
       </header>
 
+      {/* Month Date & Date Range Controls (shown when Month timeframe is active) */}
+      {periodMode === 'month' && (
+        <section
+          aria-label="Month date and range filter"
+          className="px-3.5 py-2.5 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] flex flex-wrap items-center justify-between gap-2.5 no-print"
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.11em] text-slate-500 dark:text-[#64748B] shrink-0">
+              <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0" />
+              <span>Month Scope</span>
+            </span>
+
+            <div
+              role="group"
+              aria-label="Month date selection mode"
+              className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+            >
+              {(
+                [
+                  { value: 'full', label: 'Full Month' },
+                  { value: 'date', label: 'Date' },
+                  { value: 'range', label: 'Date Range' },
+                ] as const
+              ).map((opt) => {
+                const active = monthSubMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setMonthSubMode(opt.value)}
+                    className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-50 dark:bg-[#42D5F5]/16 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                        : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {monthSubMode === 'full' && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMonthKey((m) => shiftOverviewMonthKey(m, -1))}
+                  title="Previous month"
+                  aria-label="Previous month"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="month"
+                  aria-label="Select month"
+                  value={selectedMonthKey}
+                  onChange={(e) => {
+                    if (e.target.value) setSelectedMonthKey(e.target.value);
+                  }}
+                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSelectedMonthKey((m) => shiftOverviewMonthKey(m, 1))}
+                  title="Next month"
+                  aria-label="Next month"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                {selectedMonthKey !== currentMonthKey && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMonthKey(currentMonthKey)}
+                    className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                  >
+                    This Month
+                  </button>
+                )}
+              </div>
+            )}
+
+            {monthSubMode === 'date' && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMonthSingleDate((d) => shiftOverviewDateKey(d || todayKey, -1))}
+                  title="Previous day"
+                  aria-label="Previous day"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <input
+                  type="date"
+                  aria-label="Select overview date"
+                  value={monthSingleDate}
+                  onChange={(e) => setMonthSingleDate(e.target.value)}
+                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMonthSingleDate((d) => shiftOverviewDateKey(d || todayKey, 1))}
+                  title="Next day"
+                  aria-label="Next day"
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                {monthSingleDate !== todayKey && (
+                  <button
+                    type="button"
+                    onClick={() => setMonthSingleDate(todayKey)}
+                    className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                  >
+                    Today
+                  </button>
+                )}
+              </div>
+            )}
+
+            {monthSubMode === 'range' && (
+              <div className="inline-flex flex-wrap items-center gap-1.5">
+                <input
+                  type="date"
+                  aria-label="Overview date range start"
+                  value={monthRangeStart}
+                  onChange={(e) => setMonthRangeStart(e.target.value)}
+                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                />
+                <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
+                  to
+                </span>
+                <input
+                  type="date"
+                  aria-label="Overview date range end"
+                  value={monthRangeEnd}
+                  onChange={(e) => setMonthRangeEnd(e.target.value)}
+                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMonthRangeStart(selectedMonthBounds.startKey);
+                    setMonthRangeEnd(selectedMonthBounds.endKey);
+                  }}
+                  title="Reset range to full month"
+                  className="h-7 px-2 inline-flex items-center gap-1 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Full Month</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6] shrink-0">
+            {report.weekLabel} ·{' '}
+            <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+              {report.totalSeconds > 0 ? formatHoursMinutes(report.totalSeconds) : '0h'}
+            </span>
+          </span>
+        </section>
+      )}
+
       {/* Active Timer Strip (only shown while tracking) */}
       {activeTimer && (
         <section className="bg-white dark:bg-cadence-card border border-sky-300/80 dark:border-cadence-cyan/45 border-l-[3px] border-l-sky-500 dark:border-l-cadence-cyan rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 no-print shadow-[0_0_20px_-8px_rgba(66,213,245,0.3)]">
@@ -751,7 +1003,14 @@ export function OverviewView({
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-[15px] font-semibold text-slate-900 dark:text-cadence-text">
-                  Hours Telemetry · {periodMode === 'today' ? 'Today' : periodMode === 'week' ? 'This Week' : 'This Month'}
+                  Hours Telemetry ·{' '}
+                  {periodMode === 'today'
+                    ? 'Today'
+                    : periodMode === 'week'
+                      ? 'This Week'
+                      : monthSubMode === 'full' && selectedMonthKey === currentMonthKey
+                        ? 'This Month'
+                        : report.weekLabel}
                 </h2>
                 <p className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted mt-0.5">
                   {formatHoursMinutes(report.totalSeconds)} total · {report.daysActive}{' '}
