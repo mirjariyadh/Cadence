@@ -68,6 +68,15 @@ export const TOOL_NAV_ITEMS: ReadonlyArray<{
   { id: 'finance', label: 'Finance', icon: Wallet },
 ];
 
+const SIDEBAR_TOOL_OPTIONS: ReadonlyArray<{
+  id: WorkspaceTab;
+  label: string;
+  icon: typeof Mail;
+}> = [
+  { id: 'insights', label: 'AI Insights', icon: Sparkles },
+  ...TOOL_NAV_ITEMS,
+];
+
 interface SidebarProps {
   activeTab: WorkspaceTab;
   hubOpen: boolean;
@@ -114,14 +123,22 @@ export const Sidebar = memo(function Sidebar({
 
   const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(() => loadSidebarCollapsed());
   const isToolTabActive =
-    !hubOpen && (activeTab === 'email' || activeTab === 'meetings' || activeTab === 'finance');
-  const [toolsExpanded, setToolsExpanded] = useState<boolean>(true);
+    !hubOpen &&
+    (activeTab === 'insights' ||
+      activeTab === 'email' ||
+      activeTab === 'meetings' ||
+      activeTab === 'finance');
+  const [navSectionTab, setNavSectionTab] = useState<'primary' | 'tools'>(() =>
+    isToolTabActive ? 'tools' : 'primary'
+  );
 
   useEffect(() => {
     if (isToolTabActive) {
-      setToolsExpanded(true);
+      setNavSectionTab('tools');
+    } else if (!hubOpen && PRIMARY_NAV_ITEMS.some((item) => item.id === activeTab)) {
+      setNavSectionTab('primary');
     }
-  }, [isToolTabActive]);
+  }, [activeTab, hubOpen, isToolTabActive]);
 
   const toggleDesktopCollapsed = () => {
     setDesktopCollapsed((prev) => {
@@ -458,280 +475,354 @@ export const Sidebar = memo(function Sidebar({
 
       {/* Scrollable Navigation + Client Quick-Filter Shortcuts */}
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-        {/* PRIMARY (01–05) */}
-        <nav aria-label="Primary workspace navigation">
-          {!isCollapsed && (
-            <div className="px-2 mb-1.5 text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80">
-              Primary
-            </div>
-          )}
-          <ul className="space-y-0.5">
-            {PRIMARY_NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = !hubOpen && activeTab === item.id;
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectNavTab(item.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    title={isCollapsed ? `${item.index} ${item.label}` : undefined}
-                    className={`w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
-                      isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
-                    } ${
-                      isActive
-                        ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                        : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
-                    }`}
-                  >
-                    {!isCollapsed && (
-                      <span
-                        className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
-                          isActive
-                            ? 'text-sky-600 dark:text-cadence-cyan'
-                            : 'text-slate-400 dark:text-cadence-muted/65'
-                        }`}
-                      >
-                        {item.index}
-                      </span>
-                    )}
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive
-                          ? 'text-sky-600 dark:text-cadence-cyan'
-                          : 'text-slate-400 dark:text-cadence-muted'
-                      }`}
-                    />
-                    {!isCollapsed && (
-                      <span className="text-[13.5px] font-medium truncate">{item.label}</span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
-
-        {/* TOOLS & SYSTEM */}
-        <nav aria-label="Tools and system navigation">
+        {/* PRIMARY & TOOLS — Left / Right Tab Switcher */}
+        <nav aria-label="Workspace navigation">
           {!isCollapsed ? (
-            <div className="px-2 mb-1.5 text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80">
-              Tools &amp; System
+            <div
+              role="tablist"
+              aria-label="Primary and Tools navigation"
+              className="grid grid-cols-2 gap-1 p-1 mb-2 rounded-lg bg-slate-100/80 dark:bg-cadence-bg/75 border border-slate-200/80 dark:border-cadence-border/80"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={navSectionTab === 'primary'}
+                onClick={() => setNavSectionTab('primary')}
+                className={`h-7 px-2 rounded-md text-[11px] font-mono font-semibold tracking-[0.1em] uppercase transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  navSectionTab === 'primary'
+                    ? 'bg-white/95 dark:bg-cadence-card text-slate-950 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
+                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                }`}
+              >
+                <span>Primary</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={navSectionTab === 'tools'}
+                onClick={() => setNavSectionTab('tools')}
+                className={`h-7 px-2 rounded-md text-[11px] font-mono font-semibold tracking-[0.1em] uppercase transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                  navSectionTab === 'tools'
+                    ? 'bg-white/95 dark:bg-cadence-card text-slate-950 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
+                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                }`}
+              >
+                <span>Tools</span>
+                {isMeetingListening && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                    title="Live Meeting Minutes recording active"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
             </div>
           ) : (
-            <div className="mx-2 mb-2 border-t border-slate-200/80 dark:border-cadence-border/70" />
+            <div
+              role="tablist"
+              aria-label="Primary and Tools navigation"
+              className="grid grid-cols-2 gap-0.5 p-0.5 mb-2 rounded-lg bg-slate-100/80 dark:bg-cadence-bg/75 border border-slate-200/80 dark:border-cadence-border/80"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={navSectionTab === 'primary'}
+                onClick={() => setNavSectionTab('primary')}
+                title="Primary"
+                aria-label="Primary"
+                className={`h-7 rounded-md flex items-center justify-center transition-colors ${
+                  navSectionTab === 'primary'
+                    ? 'bg-white/95 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
+                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                }`}
+              >
+                <Watch className="w-3.5 h-3.5 shrink-0" />
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={navSectionTab === 'tools'}
+                onClick={() => setNavSectionTab('tools')}
+                title="Tools"
+                aria-label="Tools"
+                className={`relative h-7 rounded-md flex items-center justify-center transition-colors ${
+                  navSectionTab === 'tools'
+                    ? 'bg-white/95 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
+                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5 shrink-0" />
+                {isMeetingListening && (
+                  <span
+                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </div>
           )}
 
-          <div className="space-y-0.5">
-            {/* AI Insights */}
-            <button
-              type="button"
-              onClick={() => handleSelectNavTab('insights')}
-              aria-current={!hubOpen && activeTab === 'insights' ? 'page' : undefined}
-              title={isCollapsed ? 'AI Insights' : undefined}
-              className={`w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
-                isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
-              } ${
-                !hubOpen && activeTab === 'insights'
-                  ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                  : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
-              }`}
-            >
-              <Sparkles
-                className={`w-4 h-4 shrink-0 ${
-                  !hubOpen && activeTab === 'insights'
-                    ? 'text-sky-600 dark:text-cadence-cyan'
-                    : 'text-slate-400 dark:text-cadence-muted'
-                }`}
-              />
-              {!isCollapsed && (
-                <span className="text-[13.5px] font-medium truncate">AI Insights</span>
-              )}
-            </button>
+          {navSectionTab === 'primary' ? (
+            <ul role="tabpanel" aria-label="Primary navigation" className="space-y-0.5">
+              {PRIMARY_NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = !hubOpen && activeTab === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNavTab(item.id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      title={isCollapsed ? `${item.index} ${item.label}` : undefined}
+                      className={`w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
+                        isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+                      } ${
+                        isActive
+                          ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                          : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                      }`}
+                    >
+                      {!isCollapsed && (
+                        <span
+                          className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
+                            isActive
+                              ? 'text-sky-600 dark:text-cadence-cyan'
+                              : 'text-slate-400 dark:text-cadence-muted/65'
+                          }`}
+                        >
+                          {item.index}
+                        </span>
+                      )}
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive
+                            ? 'text-sky-600 dark:text-cadence-cyan'
+                            : 'text-slate-400 dark:text-cadence-muted'
+                        }`}
+                      />
+                      {!isCollapsed && (
+                        <span className="text-[13.5px] font-medium truncate">{item.label}</span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <ul role="tabpanel" aria-label="Tools navigation" className="space-y-0.5">
+              {SIDEBAR_TOOL_OPTIONS.map((tool, idx) => {
+                const ToolIcon = tool.icon;
+                const isActive = !hubOpen && activeTab === tool.id;
+                const indexLabel = String(idx + 1).padStart(2, '0');
+                return (
+                  <li key={tool.id}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectNavTab(tool.id)}
+                      aria-current={isActive ? 'page' : undefined}
+                      title={isCollapsed ? `${indexLabel} ${tool.label}` : undefined}
+                      className={`relative w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
+                        isCollapsed ? 'justify-center px-0' : 'justify-between gap-2 px-2.5'
+                      } ${
+                        isActive
+                          ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                          : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                      }`}
+                    >
+                      <span
+                        className={`flex items-center min-w-0 ${
+                          isCollapsed ? 'justify-center' : 'gap-2.5'
+                        }`}
+                      >
+                        {!isCollapsed && (
+                          <span
+                            className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
+                              isActive
+                                ? 'text-sky-600 dark:text-cadence-cyan'
+                                : 'text-slate-400 dark:text-cadence-muted/65'
+                            }`}
+                          >
+                            {indexLabel}
+                          </span>
+                        )}
+                        <ToolIcon
+                          className={`w-4 h-4 shrink-0 ${
+                            isActive
+                              ? 'text-sky-600 dark:text-cadence-cyan'
+                              : 'text-slate-400 dark:text-cadence-muted'
+                          }`}
+                        />
+                        {!isCollapsed && (
+                          <span className="text-[13.5px] font-medium truncate">{tool.label}</span>
+                        )}
+                      </span>
+                      {tool.id === 'meetings' && isMeetingListening && (
+                        <span
+                          className={`${
+                            isCollapsed ? 'absolute top-1.5 right-2' : 'shrink-0'
+                          } w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse`}
+                          title="Live Meeting Minutes recording active"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </nav>
 
-            {/* Tools Quick Switcher / Sub-tabs */}
-            {!isCollapsed ? (
-              <div>
+        {/* Divider before Projects & Clients */}
+        <div className="mx-1 border-t border-slate-200/80 dark:border-cadence-border/75" />
+
+        {/* PROJECTS & CLIENTS */}
+        <section aria-label="Projects and clients navigation">
+          {!isCollapsed && (
+            <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80 truncate">
+                Projects &amp; Clients
+              </span>
+              {!viewingArchived && activeClientGroup === null && (
                 <button
                   type="button"
-                  onClick={() => setToolsExpanded((v) => !v)}
-                  aria-expanded={toolsExpanded}
-                  className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border transition-colors whitespace-nowrap ${
-                    isToolTabActive && !toolsExpanded
+                  onClick={() => onOpenAddClient?.()}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add</span>
+                </button>
+              )}
+              {!viewingArchived && activeClientGroup !== null && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenAddProject?.(
+                      activeClientGroup.id === '__unassigned__' ? null : activeClientGroup.id
+                    )
+                  }
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Project</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {isCollapsed ? (
+            <div className="space-y-1 flex flex-col items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectProject('all');
+                  setActiveClientId(null);
+                  setViewingArchived(false);
+                }}
+                title={
+                  activeClientGroup
+                    ? `${activeClientGroup.name} — Click for All Clients`
+                    : `All Clients (${clientGroups.length})`
+                }
+                aria-label={activeClientGroup ? activeClientGroup.name : 'All Clients'}
+                className={`w-full h-9 flex items-center justify-center rounded-lg border transition-colors ${
+                  selectedProjectId === 'all' && !activeClientId && !viewingArchived
+                    ? 'bg-sky-50/90 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan border-sky-200/90 dark:border-cadence-border'
+                    : 'border-transparent text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60'
+                }`}
+              >
+                <Layers className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={toggleDesktopCollapsed}
+                title="Expand sidebar to browse clients and projects"
+                aria-label="Expand sidebar for client filters"
+                className="w-full h-9 flex items-center justify-center rounded-lg text-slate-400 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+              >
+                <Folder className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {/* All Clients tab (default selected) — transforms into Selected Client Name when a client is clicked */}
+              {!viewingArchived && activeClientGroup !== null ? (
+                <div
+                  className={`group w-full h-9 flex items-center gap-0.5 rounded-lg border transition-colors ${
+                    selectedProjectId === 'all'
+                      ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                      : 'bg-sky-50/50 dark:bg-cadence-card/70 text-slate-900 dark:text-cadence-text border-sky-200/60 dark:border-cadence-border/80'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveClientId(null);
+                      onSelectProject('all');
+                      setViewingArchived(false);
+                    }}
+                    title="Back to All Clients"
+                    aria-label={`${activeClientGroup.name} — Back to All Clients`}
+                    className="flex-1 min-w-0 h-full flex items-center justify-between gap-2 px-2.5 text-[13.5px] font-medium whitespace-nowrap text-left"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-cadence-cyan" />
+                      <span className="truncate">{activeClientGroup.name}</span>
+                    </span>
+                    <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                      {activeClientGroup.projects.length}
+                    </span>
+                  </button>
+                  {activeClientGroup.id !== '__unassigned__' && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspectItem?.({ kind: 'client', id: activeClientGroup.id });
+                      }}
+                      aria-label={`Inspect client ${activeClientGroup.name}`}
+                      title={`Inspect ${activeClientGroup.name} details`}
+                      className="mr-1.5 w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-cadence-muted hover:text-sky-600 dark:hover:text-cadence-cyan hover:bg-slate-200/60 dark:hover:bg-cadence-panel transition-colors shrink-0"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectProject('all');
+                    setActiveClientId(null);
+                    setViewingArchived(false);
+                    onCloseMobile();
+                  }}
+                  aria-current={
+                    selectedProjectId === 'all' && !activeClientId && !viewingArchived
+                      ? 'true'
+                      : undefined
+                  }
+                  className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border text-[13.5px] font-medium transition-colors whitespace-nowrap ${
+                    selectedProjectId === 'all' && !activeClientId && !viewingArchived
                       ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
                       : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <Wrench
+                    <Layers
                       className={`w-4 h-4 shrink-0 ${
-                        isToolTabActive
+                        selectedProjectId === 'all' && !activeClientId && !viewingArchived
                           ? 'text-sky-600 dark:text-cadence-cyan'
                           : 'text-slate-400 dark:text-cadence-muted'
                       }`}
                     />
-                    <span className="text-[13.5px] font-medium truncate">Tools</span>
+                    <span className="truncate">All Clients</span>
                   </span>
-                  <span className="flex items-center gap-1.5 shrink-0">
-                    {isMeetingListening && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
-                        title="Live Meeting Minutes recording active"
-                        aria-hidden="true"
-                      />
-                    )}
-                    {toolsExpanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 opacity-70" />
-                    ) : (
-                      <ChevronRight className="w-3.5 h-3.5 opacity-70" />
-                    )}
+                  <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                    {clientGroups.length}
                   </span>
                 </button>
-
-                {toolsExpanded && (
-                  <ul className="mt-0.5 ml-3 pl-2.5 border-l border-slate-200/80 dark:border-cadence-border/80 space-y-0.5">
-                    {TOOL_NAV_ITEMS.map((tool) => {
-                      const ToolIcon = tool.icon;
-                      const isActive = !hubOpen && activeTab === tool.id;
-                      return (
-                        <li key={tool.id}>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectNavTab(tool.id)}
-                            aria-current={isActive ? 'page' : undefined}
-                            className={`w-full h-8 flex items-center justify-between gap-2 px-2 rounded-md border transition-colors whitespace-nowrap ${
-                              isActive
-                                ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                                : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <ToolIcon
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  isActive
-                                    ? 'text-sky-600 dark:text-cadence-cyan'
-                                    : 'text-slate-400 dark:text-cadence-muted'
-                                }`}
-                              />
-                              <span className="text-[13px] font-medium truncate">
-                                {tool.label}
-                              </span>
-                            </span>
-                            {tool.id === 'meetings' && isMeetingListening && (
-                              <span
-                                className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
-                                title="Live Meeting Minutes recording active"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            ) : (
-              TOOL_NAV_ITEMS.map((tool) => {
-                const ToolIcon = tool.icon;
-                const isActive = !hubOpen && activeTab === tool.id;
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => handleSelectNavTab(tool.id)}
-                    aria-current={isActive ? 'page' : undefined}
-                    title={tool.label}
-                    className={`relative w-full h-9 flex items-center justify-center rounded-lg border transition-colors ${
-                      isActive
-                        ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                        : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
-                    }`}
-                  >
-                    <ToolIcon
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive
-                          ? 'text-sky-600 dark:text-cadence-cyan'
-                          : 'text-slate-400 dark:text-cadence-muted'
-                      }`}
-                    />
-                    {tool.id === 'meetings' && isMeetingListening && (
-                      <span
-                        className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
-                );
-              })
-            )}
-          </div>
-        </nav>
-
-        {/* Divider before Client Quick-Filter Shortcuts */}
-        <div className="mx-1 border-t border-slate-200/80 dark:border-cadence-border/75" />
-
-        {/* CLIENT QUICK-FILTER SHORTCUTS */}
-        {isCollapsed ? (
-          <div className="space-y-1 flex flex-col items-center">
-            <button
-              type="button"
-              onClick={() => {
-                onSelectProject('all');
-                setActiveClientId(null);
-                setViewingArchived(false);
-              }}
-              title={`All Projects (${activeProjects.length})`}
-              aria-label="All Projects"
-              className={`w-full h-9 flex items-center justify-center rounded-lg border transition-colors ${
-                selectedProjectId === 'all' && !activeClientId
-                  ? 'bg-sky-50/90 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan border-sky-200/90 dark:border-cadence-border'
-                  : 'border-transparent text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60'
-              }`}
-            >
-              <Layers className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={toggleDesktopCollapsed}
-              title="Expand sidebar to filter by client or project"
-              aria-label="Expand sidebar for client filters"
-              className="w-full h-9 flex items-center justify-center rounded-lg text-slate-400 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
-            >
-              <Folder className="w-4 h-4" />
-            </button>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {/* All Projects Quick Scope */}
-            <button
-              type="button"
-              onClick={() => {
-                onSelectProject('all');
-                setActiveClientId(null);
-                setViewingArchived(false);
-                onCloseMobile();
-              }}
-              className={`w-full h-8 flex items-center justify-between gap-2 px-2.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap ${
-                selectedProjectId === 'all' && !activeClientId
-                  ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                  : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
-              }`}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Layers
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    selectedProjectId === 'all' && !activeClientId
-                      ? 'text-sky-600 dark:text-cadence-cyan'
-                      : 'text-slate-400 dark:text-cadence-muted'
-                  }`}
-                />
-                <span className="truncate">All Projects</span>
-              </span>
-              <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
-                {activeProjects.length}
-              </span>
-            </button>
+              )}
 
             {viewingArchived ? (
               /* GLOBAL ARCHIVED CLIENTS & PROJECTS DRILL-DOWN VIEW */
@@ -762,9 +853,9 @@ export const Sidebar = memo(function Sidebar({
                           <button
                             type="button"
                             onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
-                            className="w-full py-1.5 px-2 flex items-center justify-between gap-2 rounded-md text-left text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+                            className="w-full h-9 px-2.5 flex items-center justify-between gap-2 rounded-lg text-left text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
                           >
-                            <span className="text-[13px] font-medium truncate">{client.name}</span>
+                            <span className="text-[13.5px] font-medium truncate">{client.name}</span>
                             <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           </button>
                         </li>
@@ -846,20 +937,6 @@ export const Sidebar = memo(function Sidebar({
             ) : activeClientGroup === null ? (
               /* DEFAULT VIEW: Compact Client Quick-Filter List */
               <div>
-                <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80">
-                    Clients
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenAddClient?.()}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Add</span>
-                  </button>
-                </div>
-
                 {clientGroups.length === 0 ? (
                   <p className="px-2 py-2 text-[12px] text-slate-400 dark:text-cadence-muted leading-[1.55]">
                     No clients yet. Click + Add to organize projects.
@@ -948,10 +1025,10 @@ export const Sidebar = memo(function Sidebar({
                             />
                           )}
                           <div
-                            className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                            className={`group flex items-center gap-0.5 rounded-lg border transition-colors ${
                               hasSelectedProject
-                                ? 'text-slate-900 dark:text-cadence-text bg-slate-100 dark:bg-cadence-card'
-                                : 'text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                                ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                                : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
                             }`}
                           >
                             <div
@@ -972,13 +1049,13 @@ export const Sidebar = memo(function Sidebar({
                                   ? 'Click to filter & open projects · Drag to reorder'
                                   : 'Click to filter & open projects'
                               }
-                              className={`flex-1 min-w-0 h-8 flex items-center justify-between gap-1.5 pr-1 text-left ${
+                              className={`flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pr-1.5 text-left ${
                                 canReorderClients
-                                  ? 'pl-1.5 cursor-grab active:cursor-grabbing'
-                                  : 'pl-2 cursor-pointer'
+                                  ? 'pl-2 cursor-grab active:cursor-grabbing'
+                                  : 'pl-2.5 cursor-pointer'
                               }`}
                             >
-                              <span className="flex items-center gap-1.5 min-w-0">
+                              <span className="flex items-center gap-2 min-w-0">
                                 {canReorderClients && (
                                   <GripVertical
                                     className="w-3 h-3 text-slate-300 dark:text-cadence-border group-hover:text-slate-500 dark:group-hover:text-cadence-muted shrink-0 transition-colors"
@@ -1002,7 +1079,7 @@ export const Sidebar = memo(function Sidebar({
                                   }
                                   aria-hidden="true"
                                 />
-                                <span className="text-[13px] font-medium truncate">
+                                <span className="text-[13.5px] font-medium truncate">
                                   {group.name}
                                 </span>
                               </span>
@@ -1060,53 +1137,6 @@ export const Sidebar = memo(function Sidebar({
             ) : (
               /* ACTIVE CLIENT DRILL-DOWN VIEW: Client Projects */
               <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveClientId(null);
-                    onSelectProject('all');
-                  }}
-                  className="w-full mb-2 flex items-center gap-1.5 px-2 py-1 text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-                  <span>All Clients</span>
-                </button>
-
-                <div className="px-2 mb-2 flex items-center justify-between gap-1">
-                  <button
-                    type="button"
-                    disabled={activeClientGroup.id === '__unassigned__'}
-                    onClick={() => {
-                      if (activeClientGroup.id !== '__unassigned__') {
-                        onInspectItem?.({ kind: 'client', id: activeClientGroup.id });
-                      }
-                    }}
-                    title={
-                      activeClientGroup.id !== '__unassigned__'
-                        ? `Click to inspect ${activeClientGroup.name} details`
-                        : undefined
-                    }
-                    className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-900 dark:text-cadence-text hover:text-sky-600 dark:hover:text-cadence-cyan truncate disabled:hover:text-slate-900 dark:disabled:hover:text-cadence-text transition-colors"
-                  >
-                    <span className="truncate">{activeClientGroup.name}</span>
-                    {activeClientGroup.id !== '__unassigned__' && (
-                      <Info className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted shrink-0" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenAddProject?.(
-                        activeClientGroup.id === '__unassigned__' ? null : activeClientGroup.id
-                      )
-                    }
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Project</span>
-                  </button>
-                </div>
-
                 {activeClientGroup.projects.length === 0 &&
                 activeClientGroup.archivedProjects.length === 0 ? (
                   <p className="px-2 py-2 text-[12px] text-slate-400 dark:text-cadence-muted leading-[1.55]">
@@ -1236,13 +1266,13 @@ export const Sidebar = memo(function Sidebar({
                                       ? 'Click to select · Drag to reorder'
                                       : undefined
                                   }
-                                  className={`flex-1 min-w-0 flex items-center justify-between gap-2 pr-1 text-left ${
+                                  className={`flex-1 min-w-0 flex items-center justify-between gap-2 pr-1.5 text-left ${
                                     canReorderProjects
-                                      ? 'pl-1.5 cursor-grab active:cursor-grabbing'
-                                      : 'pl-2 cursor-pointer'
-                                  } ${deadlineMeta || isCompleted ? 'py-1.5' : 'h-8'}`}
+                                      ? 'pl-2 cursor-grab active:cursor-grabbing'
+                                      : 'pl-2.5 cursor-pointer'
+                                  } ${deadlineMeta || isCompleted ? 'py-1.5' : 'h-9'}`}
                                 >
-                                  <span className="flex items-center gap-1.5 min-w-0">
+                                  <span className="flex items-center gap-2 min-w-0">
                                     {canReorderProjects && (
                                       <GripVertical
                                         className="w-3 h-3 text-slate-300 dark:text-cadence-border group-hover:text-slate-500 dark:group-hover:text-cadence-muted shrink-0 transition-colors"
@@ -1264,7 +1294,7 @@ export const Sidebar = memo(function Sidebar({
                                     <span className="min-w-0">
                                       <span className="flex items-center gap-1.5 min-w-0">
                                         <span
-                                          className={`text-[13px] font-medium truncate ${
+                                          className={`text-[13.5px] font-medium truncate ${
                                             isCompleted
                                               ? 'text-slate-400 dark:text-cadence-muted'
                                               : ''
@@ -1420,6 +1450,7 @@ export const Sidebar = memo(function Sidebar({
             )}
           </div>
         )}
+        </section>
       </div>
 
       {/* Bottom-Pinned System Controls: Settings & Backup + Light/Dark Toggle */}
