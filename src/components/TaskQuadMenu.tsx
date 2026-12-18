@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowUpDown,
   Camera,
   Check,
@@ -203,6 +205,7 @@ export function TaskQuadMenu({
     updateTask,
     setTaskStatus,
     setTaskSubTaskSortMode,
+    toggleTaskArchived,
     deleteTask,
     addSubTask,
     updateSubTask,
@@ -432,6 +435,7 @@ export function TaskQuadMenu({
     const targetStatus: TaskStatus = liveSubTask
       ? (liveSubTask.status ?? (liveSubTask.completed ? 'done' : 'todo'))
       : liveTask.status;
+    const isTargetArchived = Boolean(liveSubTask ? liveSubTask.archived : liveTask.archived);
     const hasBefore = Boolean(liveSubTask ? liveSubTask.beforeImagePath : liveTask.beforeImagePath);
     const hasAfter = Boolean(liveSubTask ? liveSubTask.afterImagePath : liveTask.afterImagePath);
     const hasAnyCapture = hasBefore || hasAfter;
@@ -561,6 +565,23 @@ export function TaskQuadMenu({
             billable: liveTask.billable !== false,
             dueDate: liveTask.dueDate,
           });
+        }
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleToggleArchive = async () => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        if (liveSubTask) {
+          await updateSubTask(liveTask.id, liveSubTask.id, {
+            archived: !liveSubTask.archived,
+          });
+        } else {
+          await toggleTaskArchived(liveTask.id, !liveTask.archived);
         }
         onClose();
       } finally {
@@ -1200,6 +1221,34 @@ export function TaskQuadMenu({
                       <Copy className="w-3.5 h-3.5 text-[#C4B5FD] shrink-0" />
                       <span className="truncate">Duplicate</span>
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={busyAction}
+                    onClick={() => void handleToggleArchive()}
+                    className={`${baseActionRowClass} ${
+                      isTargetArchived
+                        ? 'bg-[#34D399]/[0.11] border-[#34D399]/35 text-[#D1FAE5] hover:bg-[#34D399]/24 hover:border-[#34D399]/80 hover:text-white'
+                        : 'bg-[#F97316]/[0.10] border-[#F97316]/30 text-[#FFEDD5] hover:bg-[#F97316]/24 hover:border-[#F97316]/80 hover:text-white'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {isTargetArchived ? (
+                        <ArchiveRestore className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                      ) : (
+                        <Archive className="w-3.5 h-3.5 text-[#FB923C] shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {isTargetArchived ? 'Unarchive' : 'Archive'}
+                      </span>
+                    </span>
+                    {isTargetArchived && (
+                      <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/18 text-[#A7F3D0] border border-[#34D399]/45 shrink-0">
+                        RESTORE
+                      </span>
+                    )}
                   </button>
 
                   {!confirmingDelete ? (

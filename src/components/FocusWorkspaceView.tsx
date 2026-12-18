@@ -560,7 +560,7 @@ export function FocusWorkspaceView({
               }}
               title="Right-click for options · Drag handle to reorder"
               className={`relative group/sub flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border transition-colors cursor-default ${
-                isDraggingSub ? 'opacity-40' : ''
+                isDraggingSub ? 'opacity-40' : sub.archived ? 'opacity-65' : ''
               } ${
                 isSubRunning
                   ? 'bg-sky-50/85 dark:bg-[#42D5F5]/[0.12] border-sky-300/90 dark:border-[#42D5F5]/55 border-l-[2.5px] border-l-sky-500 dark:border-l-[#42D5F5] shadow-[inset_3px_0_12px_-4px_rgba(66,213,245,0.65)]'
@@ -595,17 +595,24 @@ export function FocusWorkspaceView({
 
               {/* Sub-task Title & Optional 1-Line Truncated Note */}
               <div className="flex-1 min-w-0">
-                <p
-                  className={`text-[13px] leading-snug truncate ${
-                    isSubRunning
-                      ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
-                      : isSubDone
-                        ? 'text-slate-600 dark:text-[#CBD5E1] font-medium'
-                        : 'text-slate-700 dark:text-[#E2EAF3] font-medium'
-                  }`}
-                >
-                  {sub.title}
-                </p>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <p
+                    className={`text-[13px] leading-snug truncate ${
+                      isSubRunning
+                        ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
+                        : isSubDone
+                          ? 'text-slate-600 dark:text-[#CBD5E1] font-medium'
+                          : 'text-slate-700 dark:text-[#E2EAF3] font-medium'
+                    }`}
+                  >
+                    {sub.title}
+                  </p>
+                  {sub.archived && (
+                    <span className="text-[9px] font-mono uppercase px-1 rounded-[2px] border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 shrink-0">
+                      ARCH
+                    </span>
+                  )}
+                </div>
                 {sub.notes?.trim() && (
                   <p
                     title={sub.notes.trim()}
