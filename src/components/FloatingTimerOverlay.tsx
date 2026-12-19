@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   Square,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { formatTimerClock } from '../lib/formatters';
@@ -23,12 +24,16 @@ declare global {
 }
 
 interface FloatingTimerOverlayProps {
+  visible: boolean;
+  onHide: () => void;
   onOpenWatchView: () => void;
   popoutTriggerNonce: number;
   onPopoutStateChange: (isOpen: boolean) => void;
 }
 
 export function FloatingTimerOverlay({
+  visible,
+  onHide,
   onOpenWatchView,
   popoutTriggerNonce,
   onPopoutStateChange,
@@ -103,7 +108,7 @@ export function FloatingTimerOverlay({
     onPopoutStateChange(pipActive);
   }, [pipActive, onPopoutStateChange]);
 
-  // Keep dragged position inside viewport when window resizes
+  // Keep dragged position inside viewport above the 32px bottom bar when window resizes
   useEffect(() => {
     const handleResize = () => {
       setPosition((prev) => {
@@ -111,7 +116,7 @@ export function FloatingTimerOverlay({
         const rect = overlayRef.current.getBoundingClientRect();
         return {
           x: Math.max(12, Math.min(prev.x, window.innerWidth - rect.width - 12)),
-          y: Math.max(12, Math.min(prev.y, window.innerHeight - rect.height - 12)),
+          y: Math.max(12, Math.min(prev.y, window.innerHeight - rect.height - 44)),
         };
       });
     };
@@ -141,7 +146,7 @@ export function FloatingTimerOverlay({
     );
     const nextY = Math.max(
       12,
-      Math.min(e.clientY - dragOffsetRef.current.dy, window.innerHeight - rect.height - 12)
+      Math.min(e.clientY - dragOffsetRef.current.dy, window.innerHeight - rect.height - 44)
     );
     setPosition({ x: nextX, y: nextY });
   };
@@ -537,20 +542,20 @@ export function FloatingTimerOverlay({
     }
   }, [popoutTriggerNonce, openAlwaysOnTopPip]);
 
-  if (!activeTimer) return null;
+  if (!visible) return null;
 
-  const secondAngle = (elapsedSeconds % 60) * 6;
+  const secondAngle = activeTimer ? (elapsedSeconds % 60) * 6 : 0;
   const stylePosition: React.CSSProperties = position
     ? { left: `${position.x}px`, top: `${position.y}px` }
-    : { right: '20px', bottom: '20px' };
+    : { right: '16px', bottom: '44px' };
 
   return (
     <div
       ref={overlayRef}
       style={stylePosition}
       role="region"
-      aria-label="Always-on-top active timer overlay"
-      className={`fixed z-50 no-print select-none rounded-xl bg-slate-950/72 dark:bg-slate-900/72 text-white border border-white/15 dark:border-cadence-border shadow-2xl backdrop-blur-xl transition-shadow ${
+      aria-label="Pop-up recording log overlay"
+      className={`fixed z-50 no-print select-none rounded-xl bg-slate-950/78 dark:bg-slate-900/82 text-white border border-white/15 dark:border-cadence-border shadow-2xl backdrop-blur-xl transition-shadow ${
         dragging ? 'cursor-grabbing ring-2 ring-blue-500/60' : ''
       }`}
     >
@@ -583,7 +588,7 @@ export function FloatingTimerOverlay({
               cy="14"
               r="12"
               fill="#0F172A"
-              stroke={isRecording ? projectColor : '#F59E0B'}
+              stroke={!activeTimer ? '#475569' : isRecording ? projectColor : '#F59E0B'}
               strokeWidth="1.75"
             />
             <line
@@ -591,7 +596,7 @@ export function FloatingTimerOverlay({
               y1="14"
               x2="14"
               y2="5.5"
-              stroke={isRecording ? '#EF4444' : '#F59E0B'}
+              stroke={!activeTimer ? '#64748B' : isRecording ? '#EF4444' : '#F59E0B'}
               strokeWidth="1.75"
               strokeLinecap="round"
               transform={`rotate(${secondAngle} 14 14)`}
@@ -618,61 +623,76 @@ export function FloatingTimerOverlay({
         >
           <div className="flex items-center gap-2">
             <span className="font-mono tabular-nums text-sm font-semibold tracking-tight text-white whitespace-nowrap">
-              {formatTimerClock(elapsedSeconds)}
+              {activeTimer ? formatTimerClock(elapsedSeconds) : '00:00:00'}
             </span>
             {!compact && (
               <span className="text-[12.5px] font-medium text-slate-300 truncate max-w-[120px]">
-                {projectName}
+                {activeTimer ? projectName : 'Ready'}
               </span>
             )}
           </div>
           {!compact && (
             <p className="text-[12.5px] text-slate-400 truncate max-w-[180px] leading-tight mt-0.5">
-              {activeTimer.isPaused ? 'Paused · ' : ''}
-              {taskTitle}
+              {activeTimer
+                ? `${activeTimer.isPaused ? 'Paused · ' : ''}${taskTitle}`
+                : 'No active recording'}
             </p>
           )}
         </button>
 
         {/* Compact Controls */}
         <div className="flex items-center gap-1 pl-1 border-l border-slate-800 shrink-0">
-          <button
-            type="button"
-            onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-            className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-white transition-colors"
-            aria-label={activeTimer.isPaused ? 'Resume timer' : 'Pause timer'}
-            title={activeTimer.isPaused ? 'Resume' : 'Pause'}
-          >
-            {activeTimer.isPaused ? (
-              <Play className="w-3.5 h-3.5 fill-current" />
-            ) : (
-              <Pause className="w-3.5 h-3.5" />
-            )}
-          </button>
+          {activeTimer ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-white transition-colors"
+                aria-label={activeTimer.isPaused ? 'Resume timer' : 'Pause timer'}
+                title={activeTimer.isPaused ? 'Resume' : 'Pause'}
+              >
+                {activeTimer.isPaused ? (
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Pause className="w-3.5 h-3.5" />
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => void stopAndSaveTimer()}
-            className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors"
-            aria-label="Stop and save timer"
-            title="Stop & Save"
-          >
-            <Square className="w-3 h-3 fill-current" />
-          </button>
+              <button
+                type="button"
+                onClick={() => void stopAndSaveTimer()}
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors"
+                aria-label="Stop and save timer"
+                title="Stop & Save"
+              >
+                <Square className="w-3 h-3 fill-current" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => void openAlwaysOnTopPip()}
-            className={`hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg transition-colors ${
-              pipActive
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-400 hover:text-white hover:bg-slate-800'
-            }`}
-            aria-label="Float timer above all desktop windows"
-            title={pipActive ? 'Close floating desktop window' : 'Float above all apps'}
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => void openAlwaysOnTopPip()}
+                className={`hidden sm:inline-flex w-8 h-8 items-center justify-center rounded-lg transition-colors ${
+                  pipActive
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                }`}
+                aria-label="Float timer above all desktop windows"
+                title={pipActive ? 'Close floating desktop window' : 'Float above all apps'}
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenWatchView}
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11.5px] font-medium text-slate-200 transition-colors whitespace-nowrap"
+              title="Open Focus Watch to start recording"
+            >
+              <Play className="w-3 h-3 text-sky-400 fill-current" />
+              <span>Focus</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -686,6 +706,16 @@ export function FloatingTimerOverlay({
             ) : (
               <Minimize2 className="w-3.5 h-3.5" />
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onHide}
+            className="w-7 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            aria-label="Hide pop-up recording overlay"
+            title="Hide pop-up recording overlay"
+          >
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

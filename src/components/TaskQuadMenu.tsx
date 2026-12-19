@@ -14,6 +14,7 @@ import {
   DollarSign,
   Eye,
   FileDown,
+  Flag,
   FolderInput,
   FolderPlus,
   History,
@@ -104,7 +105,7 @@ interface TaskQuadMenuProps {
 
 const VIEWPORT_PADDING = 10;
 const ESTIMATED_MENU_WIDTH = 480;
-const ESTIMATED_MENU_HEIGHT = 360;
+const ESTIMATED_MENU_HEIGHT = 390;
 
 const QUICK_STATUS_OPTIONS: ReadonlyArray<{
   status: TaskStatus;
@@ -140,6 +141,43 @@ const QUICK_STATUS_OPTIONS: ReadonlyArray<{
     activeClass: 'bg-[#34D399]/18 border-[#34D399]/40 text-[#34D399] font-semibold',
     bracketClass: 'border-[#34D399]',
     dotClass: 'bg-[#34D399]',
+  },
+];
+
+const QUICK_PRIORITY_OPTIONS: ReadonlyArray<{
+  value: TaskPriority;
+  label: string;
+  flagClass: string;
+  activeClass: string;
+  bracketClass: string;
+  idleClass: string;
+}> = [
+  {
+    value: 'high',
+    label: 'High',
+    flagClass: 'text-[#F87171] fill-[#F87171]/35',
+    activeClass: 'bg-[#EF4444]/20 border-[#EF4444]/40 text-[#FECACA] font-semibold',
+    bracketClass: 'border-[#F87171]',
+    idleClass:
+      'bg-[#EF4444]/[0.07] border-[#EF4444]/25 text-[#FCA5A5] hover:bg-[#EF4444]/20 hover:border-[#EF4444]/70 hover:text-white',
+  },
+  {
+    value: 'medium',
+    label: 'Med',
+    flagClass: 'text-[#F5B942] fill-[#F5B942]/35',
+    activeClass: 'bg-[#F5B942]/20 border-[#F5B942]/40 text-[#FDE68A] font-semibold',
+    bracketClass: 'border-[#F5B942]',
+    idleClass:
+      'bg-[#F5B942]/[0.07] border-[#F5B942]/25 text-[#FDE68A] hover:bg-[#F5B942]/20 hover:border-[#F5B942]/70 hover:text-white',
+  },
+  {
+    value: 'low',
+    label: 'Low',
+    flagClass: 'text-[#38BDF8] fill-[#38BDF8]/30',
+    activeClass: 'bg-[#38BDF8]/18 border-[#38BDF8]/40 text-[#BAE6FD] font-semibold',
+    bracketClass: 'border-[#38BDF8]',
+    idleClass:
+      'bg-[#38BDF8]/[0.07] border-[#38BDF8]/25 text-[#93C5FD] hover:bg-[#38BDF8]/20 hover:border-[#38BDF8]/70 hover:text-white',
   },
 ];
 
@@ -280,12 +318,14 @@ export function TaskQuadMenu({
     resumeTimer,
     createTask,
     updateTask,
+    updateTaskPriority,
     setTaskStatus,
     setTaskSubTaskSortMode,
     toggleTaskArchived,
     deleteTask,
     addSubTask,
     updateSubTask,
+    updateSubTaskPriority,
     setSubTaskStatus,
     deleteSubTask,
     toggleProjectStatus,
@@ -606,6 +646,9 @@ export function TaskQuadMenu({
     const targetStatus: TaskStatus = liveSubTask
       ? (liveSubTask.status ?? (liveSubTask.completed ? 'done' : 'todo'))
       : liveTask.status;
+    const targetPriority: TaskPriority = liveSubTask
+      ? (liveSubTask.priority ?? liveTask.priority)
+      : liveTask.priority;
     const isTargetArchived = Boolean(liveSubTask ? liveSubTask.archived : liveTask.archived);
     const hasBefore = Boolean(liveSubTask ? liveSubTask.beforeImagePath : liveTask.beforeImagePath);
     const hasAfter = Boolean(liveSubTask ? liveSubTask.afterImagePath : liveTask.afterImagePath);
@@ -685,6 +728,21 @@ export function TaskQuadMenu({
           await setSubTaskStatus(liveTask.id, liveSubTask.id, nextStatus);
         } else {
           await setTaskStatus(liveTask.id, nextStatus);
+        }
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleQuickPriority = async (nextPriority: TaskPriority) => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        if (liveSubTask) {
+          await updateSubTaskPriority(liveTask.id, liveSubTask.id, nextPriority);
+        } else {
+          await updateTaskPriority(liveTask.id, nextPriority);
         }
         onClose();
       } finally {
@@ -1045,6 +1103,44 @@ export function TaskQuadMenu({
                               aria-hidden="true"
                             />
                             <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Change Priority Strip */}
+                    <div className="mt-1.5 pt-1.5 border-t border-[#293746]/70 grid grid-cols-3 gap-1">
+                      {QUICK_PRIORITY_OPTIONS.map((opt) => {
+                        const isCurrent = targetPriority === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={isCurrent}
+                            disabled={busyAction}
+                            onClick={() => void handleQuickPriority(opt.value)}
+                            className={`relative h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center justify-center gap-1 transition-none whitespace-nowrap ${
+                              isCurrent ? opt.activeClass : opt.idleClass
+                            }`}
+                          >
+                            {isCurrent && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -top-px -left-px w-2.5 h-2.5 border-t-2 border-l-2 rounded-tl-[4px] ${opt.bracketClass}`}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -bottom-px -right-px w-2.5 h-2.5 border-b-2 border-r-2 rounded-br-[4px] ${opt.bracketClass}`}
+                                />
+                              </>
+                            )}
+                            <Flag
+                              className={`w-3 h-3 shrink-0 ${opt.flagClass}`}
+                              aria-hidden="true"
+                            />
+                            <span>{opt.label}</span>
                           </button>
                         );
                       })}
@@ -1658,34 +1754,7 @@ export function TaskQuadMenu({
                   </div>
                   <div className="pt-1.5 border-t border-[#293746]/80">
                     <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          {
-                            value: 'high',
-                            label: 'High',
-                            dot: 'bg-[#F87171]',
-                            active: 'bg-[#EF4444]/20 border-[#EF4444]/40 text-[#FECACA] font-semibold',
-                            bracket: 'border-[#F87171]',
-                            idle: 'bg-[#EF4444]/[0.07] border-[#EF4444]/25 text-[#FCA5A5] hover:bg-[#EF4444]/20 hover:text-white',
-                          },
-                          {
-                            value: 'medium',
-                            label: 'Med',
-                            dot: 'bg-[#F5B942]',
-                            active: 'bg-[#F5B942]/20 border-[#F5B942]/40 text-[#FDE68A] font-semibold',
-                            bracket: 'border-[#F5B942]',
-                            idle: 'bg-[#F5B942]/[0.07] border-[#F5B942]/25 text-[#FDE68A] hover:bg-[#F5B942]/20 hover:text-white',
-                          },
-                          {
-                            value: 'low',
-                            label: 'Low',
-                            dot: 'bg-[#94A3B8]',
-                            active: 'bg-[#94A3B8]/25 border-[#CBD5E1]/40 text-white font-semibold',
-                            bracket: 'border-[#F0F5FA]',
-                            idle: 'bg-[#94A3B8]/[0.08] border-[#94A3B8]/25 text-[#CBD5E1] hover:bg-[#94A3B8]/20 hover:text-white',
-                          },
-                        ] as const
-                      ).map((opt) => {
+                      {QUICK_PRIORITY_OPTIONS.map((opt) => {
                         const isCurrent = (liveProject.priority ?? 'medium') === opt.value;
                         return (
                           <button
@@ -1696,22 +1765,25 @@ export function TaskQuadMenu({
                             disabled={busyAction}
                             onClick={() => void handleProjectPriority(opt.value)}
                             className={`relative h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center justify-center gap-1 transition-none whitespace-nowrap ${
-                              isCurrent ? opt.active : opt.idle
+                              isCurrent ? opt.activeClass : opt.idleClass
                             }`}
                           >
                             {isCurrent && (
                               <>
                                 <span
                                   aria-hidden="true"
-                                  className={`pointer-events-none absolute -top-px -left-px w-2.5 h-2.5 border-t-2 border-l-2 rounded-tl-[4px] ${opt.bracket}`}
+                                  className={`pointer-events-none absolute -top-px -left-px w-2.5 h-2.5 border-t-2 border-l-2 rounded-tl-[4px] ${opt.bracketClass}`}
                                 />
                                 <span
                                   aria-hidden="true"
-                                  className={`pointer-events-none absolute -bottom-px -right-px w-2.5 h-2.5 border-b-2 border-r-2 rounded-br-[4px] ${opt.bracket}`}
+                                  className={`pointer-events-none absolute -bottom-px -right-px w-2.5 h-2.5 border-b-2 border-r-2 rounded-br-[4px] ${opt.bracketClass}`}
                                 />
                               </>
                             )}
-                            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dot}`} />
+                            <Flag
+                              className={`w-3 h-3 shrink-0 ${opt.flagClass}`}
+                              aria-hidden="true"
+                            />
                             <span>{opt.label}</span>
                           </button>
                         );

@@ -84,7 +84,7 @@ import {
   type TimerMode,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
-import { PriorityFilterBar, PriorityFlagButton } from './PriorityFlag';
+import { PRIORITY_META, PriorityFilterBar, PriorityFlagButton } from './PriorityFlag';
 import { SplitFlapClock } from './SplitFlapClock';
 import { TaskRowCaptureThumbs } from './TaskCaptureControls';
 import { EXPAND_SUBTASKS_EVENT, type TaskQuadMenuRequest } from './TaskQuadMenu';
@@ -592,6 +592,20 @@ export function FocusWorkspaceView({
                   className="pointer-events-none absolute -bottom-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-sky-500 dark:bg-[#42D5F5] z-10"
                   aria-hidden="true"
                 />
+              )}
+
+              {/* Sub-task Priority Flag on left (shown when explicitly set via right-click) */}
+              {sub.priority && (
+                <span
+                  title={`${PRIORITY_META[sub.priority].tooltipTitle} · Right-click to change`}
+                  aria-label={PRIORITY_META[sub.priority].tooltipTitle}
+                  className="inline-flex items-center justify-center shrink-0"
+                >
+                  <Flag
+                    className={`w-3 h-3 ${PRIORITY_META[sub.priority].prominentIconClass}`}
+                    aria-hidden="true"
+                  />
+                </span>
               )}
 
               {/* Sub-task Number (left column, right-aligned) */}
@@ -3353,6 +3367,23 @@ export function FocusWorkspaceView({
                           )}
 
                           <div className="flex items-center gap-3 h-[38px]">
+                            {/* Left-Side Priority Flag */}
+                            {(() => {
+                              const pMeta = PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
+                              return (
+                                <span
+                                  title={`${pMeta.tooltipTitle} — ${pMeta.tooltipHint} · Right-click to change`}
+                                  aria-label={pMeta.tooltipTitle}
+                                  className="inline-flex items-center justify-center w-4 shrink-0"
+                                >
+                                  <Flag
+                                    className={`w-3.5 h-3.5 ${pMeta.prominentIconClass}`}
+                                    aria-hidden="true"
+                                  />
+                                </span>
+                              );
+                            })()}
+
                             {/* Task Index or Issue Tag (left column, right-aligned) */}
                             {subCount > 0 ? (
                               <button
@@ -3843,6 +3874,23 @@ export function FocusWorkspaceView({
                                     }`}
                                   >
                                     <div className="flex items-center gap-3 h-[38px]">
+                                      {/* Left-Side Priority Flag */}
+                                      {(() => {
+                                        const pMeta =
+                                          PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
+                                        return (
+                                          <span
+                                            title={`${pMeta.tooltipTitle} — ${pMeta.tooltipHint} · Right-click to change`}
+                                            aria-label={pMeta.tooltipTitle}
+                                            className="inline-flex items-center justify-center w-4 shrink-0 opacity-80"
+                                          >
+                                            <Flag
+                                              className={`w-3.5 h-3.5 ${pMeta.prominentIconClass}`}
+                                              aria-hidden="true"
+                                            />
+                                          </span>
+                                        );
+                                      })()}
                                       {completedSubCount > 0 ? (
                                         <button
                                           type="button"
@@ -4039,6 +4087,23 @@ export function FocusWorkspaceView({
                                     }`}
                                   >
                                     <div className="flex items-center gap-3 h-[38px]">
+                                      {/* Left-Side Priority Flag */}
+                                      {(() => {
+                                        const pMeta =
+                                          PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
+                                        return (
+                                          <span
+                                            title={`${pMeta.tooltipTitle} — ${pMeta.tooltipHint} · Right-click to change`}
+                                            aria-label={pMeta.tooltipTitle}
+                                            className="inline-flex items-center justify-center w-4 shrink-0 opacity-70"
+                                          >
+                                            <Flag
+                                              className={`w-3.5 h-3.5 ${pMeta.prominentIconClass}`}
+                                              aria-hidden="true"
+                                            />
+                                          </span>
+                                        );
+                                      })()}
                                       {archivedSubCount > 0 ? (
                                         <button
                                           type="button"

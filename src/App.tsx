@@ -192,6 +192,7 @@ function WorkspaceShell() {
   const [changeSheetRequest, setChangeSheetRequest] =
     useState<ChangeSheetPreselectRequest | null>(null);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
+  const [showFloatingTimerOverlay, setShowFloatingTimerOverlay] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
@@ -1062,10 +1063,12 @@ function WorkspaceShell() {
         </main>
       </div>
 
-      {/* Always-on-top compact floating overlay timer (only loaded when timer/popout active) */}
-      {(activeTimer || isPopoutOpen || popoutTriggerNonce > 0) && (
+      {/* Pop-up recording log overlay (hidden by default; toggled from bottom bar or desktop PiP) */}
+      {(showFloatingTimerOverlay || isPopoutOpen || popoutTriggerNonce > 0) && (
         <Suspense fallback={null}>
           <FloatingTimerOverlay
+            visible={showFloatingTimerOverlay}
+            onHide={() => setShowFloatingTimerOverlay(false)}
             onOpenWatchView={() => handleSelectWorkspaceTab('focus')}
             popoutTriggerNonce={popoutTriggerNonce}
             onPopoutStateChange={setIsPopoutOpen}
@@ -1280,6 +1283,8 @@ function WorkspaceShell() {
       <BottomTelemetryBar
         selectedProjectId={selectedProjectId}
         syncFeedback={syncFeedback}
+        showFloatingTimer={showFloatingTimerOverlay}
+        onToggleFloatingTimer={() => setShowFloatingTimerOverlay((v) => !v)}
         onQuickSync={() => void handleQuickSync()}
         onOpenManualEntry={() => handleOpenManualEntry(null)}
         onQuickAddTask={handleQuickAddTask}

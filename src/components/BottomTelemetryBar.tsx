@@ -9,6 +9,7 @@ import {
   Minimize2,
   Monitor,
   MonitorOff,
+  PictureInPicture2,
   RefreshCw,
   Zap,
 } from 'lucide-react';
@@ -34,6 +35,8 @@ export interface BottomCaptureLaunchRequest {
 interface BottomTelemetryBarProps {
   selectedProjectId: string | 'all';
   syncFeedback: { type: 'ok' | 'err'; text: string } | null;
+  showFloatingTimer: boolean;
+  onToggleFloatingTimer: () => void;
   onQuickSync: () => void;
   onOpenManualEntry: () => void;
   onQuickAddTask: () => void;
@@ -52,6 +55,8 @@ function formatHoursColonMinutes(totalSeconds: number): string {
 export function BottomTelemetryBar({
   selectedProjectId,
   syncFeedback,
+  showFloatingTimer,
+  onToggleFloatingTimer,
   onQuickSync,
   onOpenManualEntry,
   onQuickAddTask,
@@ -593,6 +598,40 @@ export function BottomTelemetryBar({
                   : 'Offline'
                 : 'Synced'}
           </span>
+        </button>
+
+        {/* Pop-up Recording Log Overlay Toggle Button */}
+        <button
+          type="button"
+          onClick={onToggleFloatingTimer}
+          aria-pressed={showFloatingTimer}
+          title={
+            showFloatingTimer
+              ? 'Pop-up Recording Log: SHOWN — Click to hide'
+              : activeTimer
+                ? 'Pop-up Recording Log: HIDDEN (timer active) — Click to show'
+                : 'Pop-up Recording Log: HIDDEN — Click to show'
+          }
+          aria-label={
+            showFloatingTimer ? 'Hide pop-up recording log' : 'Show pop-up recording log'
+          }
+          className={`${iconBtnBase} ${
+            showFloatingTimer
+              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'
+              : 'text-slate-500 dark:text-[#93A4B7]/75 hover:text-slate-800 dark:hover:text-[#F0F5FA] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+          }`}
+        >
+          <PictureInPicture2 className="w-3.5 h-3.5" />
+          {activeTimer && (
+            <span
+              aria-hidden="true"
+              className={`absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${
+                activeTimer.isPaused
+                  ? 'bg-amber-500 dark:bg-[#F5B942]'
+                  : 'bg-red-500 animate-pulse'
+              }`}
+            />
+          )}
         </button>
 
         {/* Drafting Grid Toggle Icon */}
