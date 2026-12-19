@@ -515,12 +515,12 @@ export function BottomTelemetryBar({
           |
         </span>
 
-        {/* WEEK: XX.Xh */}
+        {/* ALL WEEK: XX.Xh */}
         <span
-          title={`Current week total: ${formatDecimalHours(weekSeconds, 1)} of ${settings.weeklyTargetHours}h weekly target`}
+          title={`Workspace weekly total (all projects): ${formatDecimalHours(weekSeconds, 1)} of ${settings.weeklyTargetHours}h weekly target`}
           className="hidden md:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
         >
-          <span className="text-slate-400 dark:text-[#64748B]">WEEK:</span>
+          <span className="text-slate-400 dark:text-[#64748B]">ALL WEEK:</span>
           <span className="text-slate-800 dark:text-[#F0F5FA] font-medium">
             {formatDecimalHours(weekSeconds, 1)}
           </span>

@@ -397,6 +397,50 @@ export function OverviewView({
       .slice(0, 6);
   }, [tasks, projectMap, isAllScope, selectedProjectId]);
 
+  const scopedTaskBreakdown = useMemo(() => {
+    if (!scopedProject) {
+      return {
+        todo: 0,
+        inProgress: 0,
+        review: 0,
+        done: 0,
+        open: 0,
+        total: 0,
+        overdue: 0,
+      };
+    }
+    let todo = 0;
+    let inProgress = 0;
+    let review = 0;
+    let done = 0;
+    let overdue = 0;
+
+    for (const t of tasks) {
+      if (t.archived || t.projectId !== scopedProject.id) continue;
+      if (t.status === 'done') {
+        done += 1;
+      } else {
+        if (t.status === 'in_progress') inProgress += 1;
+        else if (t.status === 'review') review += 1;
+        else todo += 1;
+        if (t.dueDate && t.dueDate < todayKey) {
+          overdue += 1;
+        }
+      }
+    }
+
+    const open = todo + inProgress + review;
+    return {
+      todo,
+      inProgress,
+      review,
+      done,
+      open,
+      total: open + done,
+      overdue,
+    };
+  }, [scopedProject, tasks, todayKey]);
+
   // Compact list of active projects with deadlines or high priority (All Projects view only)
   const priorityProjects = useMemo(() => {
     if (!isAllScope) return [];
@@ -429,6 +473,14 @@ export function OverviewView({
   }, [isAllScope, projects]);
 
   const dailyGoalHours = settings?.dailyTargetHours ?? 8;
+
+  const chartYAxisMax = useMemo(() => {
+    const maxDailyHours = projectVsMiscChartData.reduce(
+      (max, d) => Math.max(max, d.projectHours + d.miscHours),
+      0
+    );
+    return Math.max(8, dailyGoalHours, Math.ceil(maxDailyHours / 2) * 2);
+  }, [projectVsMiscChartData, dailyGoalHours]);
 
   const scopedDeadlineMeta = scopedProject
     ? getDeadlineMeta(
@@ -975,23 +1027,64 @@ export function OverviewView({
           </p>
         </div>
 
-        {/* KPI 4: ACTIVE PROJECTS */}
+        {/* KPI 4: ACTIVE PROJECTS (All Projects) or OPEN TASKS (Single Project) */}
         <div className="relative rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border p-4 sm:p-5">
           <KpiCornerReticles />
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
-              Active Projects
-            </p>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
-              {report.completedTasks.length} done
-            </span>
-          </div>
-          <p className="mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
-            {activeRunningProjectsCount}
-          </p>
-          <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-            {openTasks.length} priority {openTasks.length === 1 ? 'task' : 'tasks'} open
-          </p>
+          {scopedProject ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
+                  Open Tasks
+                </p>
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    scopedTaskBreakdown.done > 0
+                      ? 'text-emerald-600 dark:text-cadence-success'
+                      : 'text-slate-400 dark:text-cadence-muted'
+                  }`}
+                >
+                  {scopedTaskBreakdown.done} done
+                </span>
+              </div>
+              <p className="mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
+                {scopedTaskBreakdown.open}
+              </p>
+              <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted truncate">
+                {scopedTaskBreakdown.total === 0 ? (
+                  'No tasks tracked yet'
+                ) : (
+                  <>
+                    {scopedTaskBreakdown.inProgress} active · {scopedTaskBreakdown.review} review
+                    {scopedTaskBreakdown.overdue > 0 && (
+                      <>
+                        {' · '}
+                        <span className="text-red-500 dark:text-[#F87171] font-medium">
+                          {scopedTaskBreakdown.overdue} overdue
+                        </span>
+                      </>
+                    )}
+                  </>
+                )}
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
+                  Active Projects
+                </p>
+                <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
+                  {report.completedTasks.length} done
+                </span>
+              </div>
+              <p className="mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
+                {activeRunningProjectsCount}
+              </p>
+              <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+                {openTasks.length} priority {openTasks.length === 1 ? 'task' : 'tasks'} open
+              </p>
+            </>
+          )}
         </div>
       </section>
 
@@ -1054,6 +1147,8 @@ export function OverviewView({
                       }}
                     />
                     <YAxis
+                      domain={[0, chartYAxisMax]}
+                      allowDataOverflow={false}
                       axisLine={false}
                       tickLine={false}
                       tick={{
@@ -1084,7 +1179,8 @@ export function OverviewView({
                     />
                     <ReferenceLine
                       y={dailyGoalHours}
-                      stroke={isDark ? '#93A4B7' : '#94a3b8'}
+                      stroke={isDark ? '#334155' : '#cbd5e1'}
+                      strokeWidth={1}
                       strokeDasharray="4 4"
                     />
                     <Bar
@@ -1119,87 +1215,210 @@ export function OverviewView({
             </div>
           </section>
 
-          {/* Project Allocation Breakdown */}
+          {/* Project Allocation Breakdown (All Projects) or Status Breakdown (Single Project) */}
           <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
-              <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-cadence-text">
-                Project Distribution ({report.projectAllocations.length})
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('projects')}
-                className="inline-flex items-center gap-1 text-[12.5px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline whitespace-nowrap"
-              >
-                <span>All Projects</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {report.projectAllocations.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-cadence-muted">
-                No project hours logged for this period.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
-                {report.projectAllocations.slice(0, 6).map((row) => (
-                  <div
-                    key={row.projectId}
-                    onContextMenu={(e) => {
-                      if (!onOpenTaskQuadMenu) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onOpenTaskQuadMenu({
-                        kind: 'project',
-                        x: e.clientX,
-                        y: e.clientY,
-                        projectId: row.projectId,
-                      });
-                    }}
-                    title="Right-click for project options"
-                    className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-default"
+            {scopedProject ? (
+              <>
+                <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
+                  <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-cadence-text">
+                    Status Breakdown ({scopedTaskBreakdown.total})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onFocusProject ? onFocusProject(scopedProject.id) : onNavigate('focus')
+                    }
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline whitespace-nowrap"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      <span
-                        className="w-2.5 h-2.5 rounded-[2px] shrink-0"
-                        style={{ backgroundColor: row.color }}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-slate-900 dark:text-cadence-text truncate">
-                          {row.name}
-                        </p>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="text-[11.5px] text-slate-500 dark:text-cadence-muted truncate">
-                            {row.client}
+                    <span>Open Focus</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {scopedTaskBreakdown.total === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-cadence-muted">
+                    No tasks created for this project yet.
+                  </div>
+                ) : (
+                  (() => {
+                    const segments = [
+                      {
+                        key: 'todo',
+                        label: 'To Do',
+                        count: scopedTaskBreakdown.todo,
+                        barClass: 'bg-slate-400 dark:bg-[#64748B]',
+                        dotClass: 'bg-slate-400 dark:bg-[#64748B]',
+                      },
+                      {
+                        key: 'in_progress',
+                        label: 'In Progress',
+                        count: scopedTaskBreakdown.inProgress,
+                        barClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                        dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                      },
+                      {
+                        key: 'review',
+                        label: 'In Review',
+                        count: scopedTaskBreakdown.review,
+                        barClass: 'bg-amber-500 dark:bg-[#F5B942]',
+                        dotClass: 'bg-amber-500 dark:bg-[#F5B942]',
+                      },
+                      {
+                        key: 'done',
+                        label: 'Done',
+                        count: scopedTaskBreakdown.done,
+                        barClass: 'bg-emerald-500 dark:bg-[#34D399]',
+                        dotClass: 'bg-emerald-500 dark:bg-[#34D399]',
+                      },
+                    ];
+                    const total = scopedTaskBreakdown.total;
+                    const donePct = Math.round((scopedTaskBreakdown.done / total) * 100);
+
+                    return (
+                      <div className="p-5">
+                        <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums mb-2.5">
+                          <span className="text-slate-600 dark:text-cadence-muted">
+                            {scopedTaskBreakdown.open} open · {scopedTaskBreakdown.done} done
                           </span>
-                          <span className="w-16 h-1 rounded-full bg-slate-200/80 dark:bg-cadence-border overflow-hidden shrink-0">
-                            <span
-                              className="block h-full rounded-full"
-                              style={{
-                                width: `${Math.min(100, row.sharePercent)}%`,
-                                backgroundColor: row.color,
-                              }}
-                            />
-                          </span>
-                          <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
-                            {row.sharePercent}%
+                          <span className="font-semibold text-slate-900 dark:text-cadence-text">
+                            {donePct}% complete
                           </span>
                         </div>
+
+                        <div
+                          className="h-3 w-full rounded-[4px] overflow-hidden flex bg-slate-100 dark:bg-cadence-bg border border-slate-200/80 dark:border-cadence-border"
+                          role="img"
+                          aria-label={`Task status breakdown: ${scopedTaskBreakdown.todo} To Do, ${scopedTaskBreakdown.inProgress} In Progress, ${scopedTaskBreakdown.review} In Review, ${scopedTaskBreakdown.done} Done`}
+                        >
+                          {segments.map((seg) => {
+                            if (seg.count === 0) return null;
+                            const pct = (seg.count / total) * 100;
+                            return (
+                              <div
+                                key={seg.key}
+                                style={{ width: `${pct}%` }}
+                                title={`${seg.label}: ${seg.count} (${Math.round(pct)}%)`}
+                                className={`h-full transition-all duration-300 ${seg.barClass}`}
+                              />
+                            );
+                          })}
+                        </div>
+
+                        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          {segments.map((seg) => {
+                            const pct = Math.round((seg.count / total) * 100);
+                            return (
+                              <div
+                                key={seg.key}
+                                className="rounded-lg px-3 py-2 bg-slate-50/80 dark:bg-cadence-panel/70 border border-slate-200/70 dark:border-cadence-border/70"
+                              >
+                                <div className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500 dark:text-cadence-muted">
+                                  <span
+                                    className={`w-2 h-2 rounded-[2px] shrink-0 ${seg.dotClass}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">{seg.label}</span>
+                                </div>
+                                <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
+                                  <span className="text-[15px] font-semibold text-slate-900 dark:text-cadence-text">
+                                    {seg.count}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 dark:text-cadence-muted">
+                                    {pct}%
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
-                    <div className="text-right shrink-0 font-mono tabular-nums">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
-                        {formatHoursMinutes(row.seconds)}
-                      </p>
-                      {row.billableAmount > 0 && (
-                        <p className="text-[11.5px] text-emerald-600 dark:text-cadence-success">
-                          {formatCurrency(row.billableAmount, 0)}
-                        </p>
-                      )}
-                    </div>
+                    );
+                  })()
+                )}
+              </>
+            ) : (
+              <>
+                <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
+                  <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-cadence-text">
+                    Project Distribution ({report.projectAllocations.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('projects')}
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline whitespace-nowrap"
+                  >
+                    <span>All Projects</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {report.projectAllocations.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-cadence-muted">
+                    No project hours logged for this period.
                   </div>
-                ))}
-              </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-cadence-border/70">
+                    {report.projectAllocations.slice(0, 6).map((row) => (
+                      <div
+                        key={row.projectId}
+                        onContextMenu={(e) => {
+                          if (!onOpenTaskQuadMenu) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onOpenTaskQuadMenu({
+                            kind: 'project',
+                            x: e.clientX,
+                            y: e.clientY,
+                            projectId: row.projectId,
+                          });
+                        }}
+                        title="Right-click for project options"
+                        className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50/80 dark:hover:bg-cadence-panel/60 transition-colors cursor-default"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <span
+                            className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                            style={{ backgroundColor: row.color }}
+                            aria-hidden="true"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-slate-900 dark:text-cadence-text truncate">
+                              {row.name}
+                            </p>
+                            <div className="mt-1 flex items-center gap-2">
+                              <span className="text-[11.5px] text-slate-500 dark:text-cadence-muted truncate">
+                                {row.client}
+                              </span>
+                              <span className="w-16 h-1 rounded-full bg-slate-200/80 dark:bg-cadence-border overflow-hidden shrink-0">
+                                <span
+                                  className="block h-full rounded-full"
+                                  style={{
+                                    width: `${Math.min(100, row.sharePercent)}%`,
+                                    backgroundColor: row.color,
+                                  }}
+                                />
+                              </span>
+                              <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
+                                {row.sharePercent}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 font-mono tabular-nums">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
+                            {formatHoursMinutes(row.seconds)}
+                          </p>
+                          {row.billableAmount > 0 && (
+                            <p className="text-[11.5px] text-emerald-600 dark:text-cadence-success">
+                              {formatCurrency(row.billableAmount, 0)}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </section>
         </div>
@@ -1329,16 +1548,26 @@ export function OverviewView({
                             </p>
                             <p className="text-[11.5px] text-slate-500 dark:text-cadence-muted truncate mt-0.5 font-mono">
                               <span>{project?.name ?? 'Project'}</span>
-                              {task.dueDate && (
-                                <>
-                                  <span className="mx-1.5" aria-hidden="true">
-                                    ·
-                                  </span>
-                                  <span className="tabular-nums">
-                                    Due {formatShortDate(task.dueDate)}
-                                  </span>
-                                </>
-                              )}
+                              {task.dueDate && (() => {
+                                const isOverdue = task.dueDate < todayKey;
+                                return (
+                                  <>
+                                    <span className="mx-1.5" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span
+                                      title={isOverdue ? 'Overdue' : undefined}
+                                      className={
+                                        isOverdue
+                                          ? 'tabular-nums text-red-500 dark:text-[#F87171] font-medium'
+                                          : 'tabular-nums'
+                                      }
+                                    >
+                                      Due {formatShortDate(task.dueDate)}
+                                    </span>
+                                  </>
+                                );
+                              })()}
                             </p>
                           </div>
                         </div>

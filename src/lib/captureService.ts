@@ -390,13 +390,13 @@ export const CHANGE_SHEET_ACCENT_THEMES: Record<
   blue: {
     id: 'blue',
     label: 'Classic Blue',
-    kickerColor: '#2563eb',
-    headerRuleColor: '#0f172a',
-    beforeBadgeBg: '#fef3c7',
-    beforeBadgeText: '#92400e',
-    afterBadgeBg: '#dcfce7',
-    afterBadgeText: '#166534',
-    swatchHex: '#2563eb',
+    kickerColor: '#0284C7',
+    headerRuleColor: '#CBD5E1',
+    beforeBadgeBg: '#FEF2F2',
+    beforeBadgeText: '#DC2626',
+    afterBadgeBg: '#ECFDF5',
+    afterBadgeText: '#059669',
+    swatchHex: '#0284C7',
   },
   monochrome: {
     id: 'monochrome',
@@ -413,22 +413,22 @@ export const CHANGE_SHEET_ACCENT_THEMES: Record<
     id: 'emerald',
     label: 'Engineering Green',
     kickerColor: '#059669',
-    headerRuleColor: '#064e3b',
-    beforeBadgeBg: '#fef3c7',
-    beforeBadgeText: '#92400e',
-    afterBadgeBg: '#d1fae5',
-    afterBadgeText: '#065f46',
+    headerRuleColor: '#CBD5E1',
+    beforeBadgeBg: '#FEF2F2',
+    beforeBadgeText: '#DC2626',
+    afterBadgeBg: '#ECFDF5',
+    afterBadgeText: '#059669',
     swatchHex: '#059669',
   },
   amber: {
     id: 'amber',
     label: 'Warm Graphite',
     kickerColor: '#b45309',
-    headerRuleColor: '#1e293b',
-    beforeBadgeBg: '#ffedd5',
-    beforeBadgeText: '#9a3412',
-    afterBadgeBg: '#e0f2fe',
-    afterBadgeText: '#075985',
+    headerRuleColor: '#CBD5E1',
+    beforeBadgeBg: '#FEF2F2',
+    beforeBadgeText: '#DC2626',
+    afterBadgeBg: '#ECFDF5',
+    afterBadgeText: '#059669',
     swatchHex: '#b45309',
   },
 };
@@ -849,15 +849,19 @@ export async function exportBeforeAfterChangeSheetPdf(
     const afterImg = safeDataUrl(item.afterDataUrl);
     const hasBefore = Boolean(beforeImg);
     const hasAfter = Boolean(afterImg);
+    const isTextOnlySummary = !hasBefore && !hasAfter;
     const isSingleShot =
       (hasBefore && !hasAfter && design.showBeforeFrame) ||
       (!hasBefore && hasAfter && design.showAfterFrame);
-    const renderBefore = isSingleShot ? hasBefore : design.showBeforeFrame;
-    const renderAfter = isSingleShot ? hasAfter : design.showAfterFrame;
+    const renderBefore = !isTextOnlySummary && (isSingleShot ? hasBefore : design.showBeforeFrame);
+    const renderAfter = !isTextOnlySummary && (isSingleShot ? hasAfter : design.showAfterFrame);
     const pageFrameCount = (renderBefore ? 1 : 0) + (renderAfter ? 1 : 0);
+    const isSideBySidePair =
+      !isTextOnlySummary && pageFrameCount === 2 && (isDualPage || !isPortrait);
 
-    const headerKickerText =
-      isSingleShot && isDefaultBeforeAfterLabel
+    const headerKickerText = isTextOnlySummary && isDefaultBeforeAfterLabel
+      ? 'Task Summary'
+      : isSingleShot && isDefaultBeforeAfterLabel
         ? 'Task Report'
         : rawHeaderLabel || 'Before & After Change Sheet';
 
@@ -869,6 +873,23 @@ export async function exportBeforeAfterChangeSheetPdf(
       design.showTimeSpent;
     const showHeader = showLeftHeader || (design.showExportDate && !isDualPage);
     const timeSpentText = (item.timeSpent || '').trim();
+    const summaryDateText = (item.completedAt || '').trim() || payload.exportDate;
+    const statusLabel =
+      item.status === 'done'
+        ? 'Done'
+        : item.status === 'in_progress'
+          ? 'In Progress'
+          : item.status === 'review'
+            ? 'In Review'
+            : 'To Do';
+    const statusClass =
+      item.status === 'done'
+        ? 'status-done'
+        : item.status === 'in_progress'
+          ? 'status-progress'
+          : item.status === 'review'
+            ? 'status-review'
+            : 'status-todo';
 
     const taskNoteText = (item.taskNotes || '').trim();
     const customNoteText = isDualPage ? '' : (payload.customNotes || '').trim();
@@ -876,7 +897,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       taskNoteText && customNoteText && taskNoteText !== customNoteText
     );
     const notesBoxHtml =
-      design.showNotes && (taskNoteText || customNoteText)
+      !isTextOnlySummary && design.showNotes && (taskNoteText || customNoteText)
         ? `<div class="notes-box">${
             taskNoteText
               ? `<div><div class="notes-title">Task Notes</div><div class="notes-body">${escapeHtmlSafe(taskNoteText)}</div></div>`
@@ -888,8 +909,45 @@ export async function exportBeforeAfterChangeSheetPdf(
           }</div>`
         : '';
 
+    const textSummaryBodyHtml = `
+      <div class="text-summary-card">
+        <div class="text-summary-eyebrow">
+          <span>Text Summary · No Visual Capture Attached</span>
+          <span class="status-pill ${statusClass}">${statusLabel}</span>
+        </div>
+        <div class="text-summary-grid">
+          <div class="text-summary-cell text-summary-cell-title">
+            <div class="text-summary-label">Task / Deliverable</div>
+            <div class="text-summary-val">${escapeHtmlSafe(item.taskTitle)}</div>
+          </div>
+          <div class="text-summary-cell">
+            <div class="text-summary-label">Time Spent</div>
+            <div class="text-summary-val mono">${escapeHtmlSafe(timeSpentText || '—')}</div>
+          </div>
+          <div class="text-summary-cell">
+            <div class="text-summary-label">${item.completedAt ? 'Completed Date' : 'Report Date'}</div>
+            <div class="text-summary-val mono">${escapeHtmlSafe(summaryDateText)}</div>
+          </div>
+        </div>
+        <div class="text-summary-notes">
+          <div class="notes-title">Notes &amp; Activity Summary</div>
+          ${
+            taskNoteText
+              ? `<div class="notes-body">${escapeHtmlSafe(taskNoteText)}</div>`
+              : !customNoteText
+                ? `<div class="text-summary-muted">No additional notes recorded for this item.</div>`
+                : ''
+          }
+          ${
+            customNoteText && (!taskNoteText || showBothNotes)
+              ? `<div${showBothNotes ? ' class="notes-divider"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(customNoteText)}</div></div>`
+              : ''
+          }
+        </div>
+      </div>`;
+
     return `
-    <div class="${isDualPage ? 'task-slot' : 'single-slot'}">
+    <div class="${isDualPage ? 'task-slot' : 'single-slot'}${isTextOnlySummary ? ' text-summary-slot' : ''}">
       ${
         showHeader
           ? `<div class="header${design.showHeaderDivider ? '' : ' no-rule'}">
@@ -925,7 +983,10 @@ export async function exportBeforeAfterChangeSheetPdf(
       </div>`
           : ''
       }
-      <div class="grid${pageFrameCount === 1 ? ' single-frame' : ''}">
+      ${
+        isTextOnlySummary
+          ? textSummaryBodyHtml
+          : `<div class="grid${pageFrameCount === 1 ? ' single-frame' : isSideBySidePair ? ' side-by-side' : ''}">
         ${
           renderBefore
             ? renderFrame(
@@ -937,6 +998,11 @@ export async function exportBeforeAfterChangeSheetPdf(
                 item.beforeCapturedAt,
                 isSingleShot
               )
+            : ''
+        }
+        ${
+          isSideBySidePair
+            ? `<div class="pair-arrow-divider" aria-hidden="true"><span class="pair-arrow-line"></span><span class="pair-arrow-glyph">&rarr;</span><span class="pair-arrow-line"></span></div>`
             : ''
         }
         ${
@@ -952,7 +1018,8 @@ export async function exportBeforeAfterChangeSheetPdf(
               )
             : ''
         }
-      </div>
+      </div>`
+      }
       ${notesBoxHtml}
     </div>`;
   };
@@ -1015,14 +1082,15 @@ export async function exportBeforeAfterChangeSheetPdf(
   .single-slot-wrap, .single-slot { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .dual-slots { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; gap: ${isCompact ? '8px' : '10px'}; overflow: hidden; }
   .task-slot { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-  .task-slot + .task-slot { padding-top: ${isCompact ? '8px' : '10px'}; border-top: 1.5px dashed #cbd5e1; }
-  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: ${isCompact ? '6px' : '8px'}; border-bottom: 2px solid ${theme.headerRuleColor}; flex-shrink: 0; }
-  .dual-sheet .header { padding-bottom: 4px; border-bottom-width: 1.5px; }
-  .header.no-rule { border-bottom: none; padding-bottom: ${isCompact ? '3px' : '4px'}; }
+  .task-slot.text-summary-slot { flex: 0 0 auto; }
+  .task-slot + .task-slot { padding-top: ${isCompact ? '8px' : '10px'}; border-top: 1px solid #cbd5e1; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; background: #f1f5f9; border-left: 3px solid #0284c7; border-top: 1px solid #e2e8f0; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #cbd5e1; border-radius: 0 5px 5px 0; padding: ${isCompact ? '6px 10px' : '8px 12px'}; flex-shrink: 0; }
+  .dual-sheet .header { padding: 5px 10px; }
+  .header.no-rule { border-bottom-color: #e2e8f0; }
   .header-left { min-width: 0; flex: 1; }
   .kicker { font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: ${theme.kickerColor}; margin-bottom: 2px; }
   .dual-sheet .kicker { font-size: 9px; margin-bottom: 1px; }
-  .title { font-size: ${isCompact ? '16px' : '19px'}; font-weight: 700; color: #0f172a; line-height: 1.25; }
+  .title { font-size: ${isCompact ? '16px' : '18.5px'}; font-weight: 700; color: #0f172a; line-height: 1.25; }
   .dual-sheet .title { font-size: 14.5px; line-height: 1.2; }
   .meta { margin-top: ${isCompact ? '3px' : '4px'}; font-size: 12px; color: #475569; display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .dual-sheet .meta { margin-top: 2px; font-size: 11px; gap: 2px 12px; }
@@ -1033,23 +1101,39 @@ export async function exportBeforeAfterChangeSheetPdf(
   .date-val { margin-top: 2px; font-size: 13px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
   .grid { flex: 1 1 0%; min-height: 0; display: grid; grid-template-columns: ${frameCount === 1 || isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; grid-template-rows: ${frameCount === 1 || !isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; gap: ${isCompact ? '8px' : '12px'}; margin-top: ${isCompact ? '7px' : '10px'}; align-items: stretch; }
   .dual-sheet .grid { grid-template-columns: ${frameCount === 1 ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; grid-template-rows: minmax(0, 1fr); gap: 8px; margin-top: 6px; }
+  .grid.side-by-side, .dual-sheet .grid.side-by-side { grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 6px; }
   .grid.single-frame, .dual-sheet .grid.single-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .frame-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; border: 1px solid #cbd5e1; border-radius: 7px; overflow: hidden; background: #fff; }
+  .pair-arrow-divider { display: flex; flex-direction: column; align-items: center; justify-content: center; align-self: stretch; }
+  .pair-arrow-line { width: 1px; flex: 1 1 0%; background: #e2e8f0; }
+  .pair-arrow-glyph { width: 20px; height: 20px; margin: 5px 0; border-radius: 9999px; background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; line-height: 1; }
+  .frame-card { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff; }
   .frame-card.borderless { border: none; border-radius: 4px; }
-  .frame-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: ${isCompact ? '4px 10px' : '6px 12px'}; background: #f8fafc; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
+  .frame-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: ${isCompact ? '4px 10px' : '6px 12px'}; background: #ffffff; border-bottom: 1px solid #e2e8f0; flex-shrink: 0; }
   .dual-sheet .frame-header { padding: 3px 8px; }
-  .frame-card.borderless .frame-header { background: transparent; padding-left: 0; padding-right: 0; border-bottom: 1px solid #e2e8f0; }
-  .frame-badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; }
+  .frame-card.borderless .frame-header { background: transparent; padding-left: 0; padding-right: 0; border-bottom: none; padding-bottom: 4px; }
+  .frame-badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 8px; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08); }
   .dual-sheet .frame-badge { font-size: 9.5px; padding: 1.5px 6px; }
   .frame-time { font-size: 11px; color: #475569; font-variant-numeric: tabular-nums; }
   .dual-sheet .frame-time { font-size: 10px; }
-  .image-stage { flex: 1 1 0%; min-width: 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; background: ${design.showFrameBorders ? '#f8fafc' : '#ffffff'}; padding: ${isCompact ? '4px' : '6px'}; overflow: hidden; }
+  .image-stage { flex: 1 1 0%; min-width: 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; background: #f8fafc; padding: ${isCompact ? '4px' : '6px'}; overflow: hidden; }
+  .frame-card.borderless .image-stage { border: 1px solid #cbd5e1; border-radius: 4px; }
   .dual-sheet .image-stage { padding: 3px; }
-  .image-stage img { width: 100%; height: 100%; object-fit: ${design.imageFit === 'cover' ? 'cover' : 'contain'}; object-position: center; display: block; border-radius: 3px; }
+  .image-stage img { width: 100%; height: 100%; object-fit: ${design.imageFit === 'cover' ? 'cover' : 'contain'}; object-position: center; display: block; border-radius: 2px; border: 1px solid #cbd5e1; background: #f8fafc; }
   .empty-stage { font-size: 12.5px; color: #64748b; padding: 20px; text-align: center; }
   .frame-caption { padding: ${isCompact ? '5px 10px' : '8px 12px'}; font-size: 12px; line-height: 1.4; color: #0f172a; border-top: 1px solid #e2e8f0; background: #ffffff; min-height: ${isCompact ? '28px' : '36px'}; flex-shrink: 0; }
   .dual-sheet .frame-caption { padding: 4px 8px; font-size: 11px; min-height: 24px; }
   .caption-muted { color: #94a3b8; font-style: italic; }
+  .text-summary-card { margin-top: ${isCompact ? '7px' : '10px'}; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; overflow: hidden; flex: 0 0 auto; }
+  .dual-sheet .text-summary-card { margin-top: 6px; }
+  .text-summary-eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: ${isCompact ? '5px 10px' : '7px 12px'}; background: #ffffff; border-bottom: 1px solid #e2e8f0; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #475569; }
+  .text-summary-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); border-bottom: 1px solid #e2e8f0; background: #ffffff; }
+  .text-summary-cell { padding: ${isCompact ? '6px 10px' : '8px 12px'}; min-width: 0; }
+  .text-summary-cell + .text-summary-cell { border-left: 1px solid #e2e8f0; }
+  .text-summary-label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; }
+  .text-summary-val { margin-top: 2px; font-size: ${isCompact ? '12px' : '13px'}; font-weight: 600; color: #0f172a; overflow-wrap: break-word; }
+  .text-summary-val.mono { font-variant-numeric: tabular-nums; }
+  .text-summary-notes { padding: ${isCompact ? '8px 10px' : '10px 12px'}; background: #f8fafc; }
+  .text-summary-muted { font-size: 11.5px; color: #64748b; font-style: italic; }
   .notes-box { margin-top: ${isCompact ? '7px' : '10px'}; padding: ${isCompact ? '6px 10px' : '8px 12px'}; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; flex-shrink: 0; }
   .dual-sheet .notes-box { margin-top: 5px; padding: 4px 8px; }
   .notes-divider { margin-top: 5px; padding-top: 5px; border-top: 1px solid #e2e8f0; }

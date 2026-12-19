@@ -3763,12 +3763,12 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
 
     const themePalettes = {
       blue: {
-        kickerColor: '#2563eb',
-        headerRuleColor: '#0f172a',
-        beforeBadgeBg: '#fef3c7',
-        beforeBadgeText: '#92400e',
-        afterBadgeBg: '#dcfce7',
-        afterBadgeText: '#166534',
+        kickerColor: '#0284C7',
+        headerRuleColor: '#CBD5E1',
+        beforeBadgeBg: '#FEF2F2',
+        beforeBadgeText: '#DC2626',
+        afterBadgeBg: '#ECFDF5',
+        afterBadgeText: '#059669',
       },
       monochrome: {
         kickerColor: '#334155',
@@ -3780,19 +3780,19 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       },
       emerald: {
         kickerColor: '#059669',
-        headerRuleColor: '#064e3b',
-        beforeBadgeBg: '#fef3c7',
-        beforeBadgeText: '#92400e',
-        afterBadgeBg: '#d1fae5',
-        afterBadgeText: '#065f46',
+        headerRuleColor: '#CBD5E1',
+        beforeBadgeBg: '#FEF2F2',
+        beforeBadgeText: '#DC2626',
+        afterBadgeBg: '#ECFDF5',
+        afterBadgeText: '#059669',
       },
       amber: {
         kickerColor: '#b45309',
-        headerRuleColor: '#1e293b',
-        beforeBadgeBg: '#ffedd5',
-        beforeBadgeText: '#9a3412',
-        afterBadgeBg: '#e0f2fe',
-        afterBadgeText: '#075985',
+        headerRuleColor: '#CBD5E1',
+        beforeBadgeBg: '#FEF2F2',
+        beforeBadgeText: '#DC2626',
+        afterBadgeBg: '#ECFDF5',
+        afterBadgeText: '#059669',
       },
     };
     const theme = themePalettes[design.accentTheme];
@@ -4009,14 +4009,21 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     const renderTaskSlot = (item, globalIdx, isDualPage) => {
       const hasBefore = Boolean(item.beforeDataUrl);
       const hasAfter = Boolean(item.afterDataUrl);
+      const isTextOnlySummary = !hasBefore && !hasAfter;
       const isSingleShot =
         (hasBefore && !hasAfter && design.showBeforeFrame) ||
         (!hasBefore && hasAfter && design.showAfterFrame);
-      const renderBefore = isSingleShot ? hasBefore : design.showBeforeFrame;
-      const renderAfter = isSingleShot ? hasAfter : design.showAfterFrame;
+      const renderBefore = !isTextOnlySummary && (isSingleShot ? hasBefore : design.showBeforeFrame);
+      const renderAfter = !isTextOnlySummary && (isSingleShot ? hasAfter : design.showAfterFrame);
       const pageFrameCount = (renderBefore ? 1 : 0) + (renderAfter ? 1 : 0);
+      const isSideBySidePair =
+        !isTextOnlySummary && pageFrameCount === 2 && (isDualPage || !isPortrait);
       const pageHeaderKicker =
-        isSingleShot && isDefaultBeforeAfterLabel ? 'Task Report' : design.sheetHeaderLabel;
+        isTextOnlySummary && isDefaultBeforeAfterLabel
+          ? 'Task Summary'
+          : isSingleShot && isDefaultBeforeAfterLabel
+            ? 'Task Report'
+            : design.sheetHeaderLabel;
 
       const showLeftHeader =
         design.showKicker ||
@@ -4030,8 +4037,26 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       const showBothNotes = Boolean(
         taskNoteText && slotCustomNotes && taskNoteText !== slotCustomNotes
       );
+      const summaryDateText = (item.completedAt || '').trim() || exportDate;
+      const statusLabel =
+        item.status === 'done'
+          ? 'Done'
+          : item.status === 'in_progress'
+            ? 'In Progress'
+            : item.status === 'review'
+              ? 'In Review'
+              : 'To Do';
+      const statusClass =
+        item.status === 'done'
+          ? 'status-done'
+          : item.status === 'in_progress'
+            ? 'status-progress'
+            : item.status === 'review'
+              ? 'status-review'
+              : 'status-todo';
+
       const notesBoxHtml =
-        design.showNotes && (taskNoteText || slotCustomNotes)
+        !isTextOnlySummary && design.showNotes && (taskNoteText || slotCustomNotes)
           ? `<div class="notes-box">${
               taskNoteText
                 ? `<div><div class="notes-title">Task Notes</div><div class="notes-body">${escapePdfHtml(taskNoteText)}</div></div>`
@@ -4043,8 +4068,45 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
             }</div>`
           : '';
 
+      const textSummaryBodyHtml = `
+      <div class="text-summary-card">
+        <div class="text-summary-eyebrow">
+          <span>Text Summary · No Visual Capture Attached</span>
+          <span class="status-pill ${statusClass}">${statusLabel}</span>
+        </div>
+        <div class="text-summary-grid">
+          <div class="text-summary-cell">
+            <div class="text-summary-label">Task / Deliverable</div>
+            <div class="text-summary-val">${escapePdfHtml(item.taskTitle)}</div>
+          </div>
+          <div class="text-summary-cell">
+            <div class="text-summary-label">Time Spent</div>
+            <div class="text-summary-val mono">${escapePdfHtml(item.timeSpent || '—')}</div>
+          </div>
+          <div class="text-summary-cell">
+            <div class="text-summary-label">${item.completedAt ? 'Completed Date' : 'Report Date'}</div>
+            <div class="text-summary-val mono">${escapePdfHtml(summaryDateText)}</div>
+          </div>
+        </div>
+        <div class="text-summary-notes">
+          <div class="notes-title">Notes &amp; Activity Summary</div>
+          ${
+            taskNoteText
+              ? `<div class="notes-body">${escapePdfHtml(taskNoteText)}</div>`
+              : !slotCustomNotes
+                ? `<div class="text-summary-muted">No additional notes recorded for this item.</div>`
+                : ''
+          }
+          ${
+            slotCustomNotes && (!taskNoteText || showBothNotes)
+              ? `<div${showBothNotes ? ' class="notes-divider"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapePdfHtml(slotCustomNotes)}</div></div>`
+              : ''
+          }
+        </div>
+      </div>`;
+
       return `
-    <div class="${isDualPage ? 'task-slot' : 'single-slot'}">
+    <div class="${isDualPage ? 'task-slot' : 'single-slot'}${isTextOnlySummary ? ' text-summary-slot' : ''}">
       ${
         showHeader
           ? `<div class="header${design.showHeaderDivider ? '' : ' no-rule'}">
@@ -4081,7 +4143,10 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           : ''
       }
 
-      <div class="grid${pageFrameCount === 1 ? ' single-frame' : ''}">
+      ${
+        isTextOnlySummary
+          ? textSummaryBodyHtml
+          : `<div class="grid${pageFrameCount === 1 ? ' single-frame' : isSideBySidePair ? ' side-by-side' : ''}">
         ${
           renderBefore
             ? renderFrame(
@@ -4093,6 +4158,11 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
                 item.beforeCapturedAt,
                 isSingleShot
               )
+            : ''
+        }
+        ${
+          isSideBySidePair
+            ? `<div class="pair-arrow-divider" aria-hidden="true"><span class="pair-arrow-line"></span><span class="pair-arrow-glyph">&rarr;</span><span class="pair-arrow-line"></span></div>`
             : ''
         }
         ${
@@ -4108,7 +4178,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
               )
             : ''
         }
-      </div>
+      </div>`
+      }
 
       ${notesBoxHtml}
     </div>`;
@@ -4212,9 +4283,12 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     flex-direction: column;
     overflow: hidden;
   }
+  .task-slot.text-summary-slot {
+    flex: 0 0 auto;
+  }
   .task-slot + .task-slot {
     padding-top: ${isCompact ? '8px' : '10px'};
-    border-top: 1.5px dashed #cbd5e1;
+    border-top: 1px solid #cbd5e1;
   }
   .sheet:not(:last-child) {
     break-after: page;
@@ -4225,13 +4299,17 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     justify-content: space-between;
     align-items: flex-start;
     gap: 16px;
-    padding-bottom: ${isCompact ? '6px' : '8px'};
-    border-bottom: 2px solid ${theme.headerRuleColor};
+    background: #f1f5f9;
+    border-left: 3px solid #0284c7;
+    border-top: 1px solid #e2e8f0;
+    border-right: 1px solid #e2e8f0;
+    border-bottom: 1px solid #cbd5e1;
+    border-radius: 0 5px 5px 0;
+    padding: ${isCompact ? '6px 10px' : '8px 12px'};
     flex-shrink: 0;
   }
   .header.no-rule {
-    border-bottom: none;
-    padding-bottom: ${isCompact ? '3px' : '4px'};
+    border-bottom-color: #e2e8f0;
   }
   .header-left {
     min-width: 0;
@@ -4289,9 +4367,41 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     margin-top: ${isCompact ? '7px' : '10px'};
     align-items: stretch;
   }
+  .grid.side-by-side {
+    grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 6px;
+  }
   .grid.single-frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
+  }
+  .pair-arrow-divider {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+  }
+  .pair-arrow-line {
+    width: 1px;
+    flex: 1 1 0%;
+    background: #e2e8f0;
+  }
+  .pair-arrow-glyph {
+    width: 20px;
+    height: 20px;
+    margin: 5px 0;
+    border-radius: 9999px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
   }
   .frame-card {
     display: flex;
@@ -4300,7 +4410,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     min-height: 0;
     height: 100%;
     border: 1px solid #cbd5e1;
-    border-radius: 7px;
+    border-radius: 6px;
     overflow: hidden;
     background: #ffffff;
   }
@@ -4314,7 +4424,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     justify-content: space-between;
     gap: 10px;
     padding: ${isCompact ? '4px 10px' : '6px 12px'};
-    background: #f8fafc;
+    background: #ffffff;
     border-bottom: 1px solid #e2e8f0;
     flex-shrink: 0;
   }
@@ -4322,7 +4432,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     background: transparent;
     padding-left: 0;
     padding-right: 0;
-    border-bottom: 1px solid #e2e8f0;
+    border-bottom: none;
+    padding-bottom: 4px;
   }
   .frame-badge {
     font-size: 10.5px;
@@ -4331,6 +4442,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     text-transform: uppercase;
     padding: 2px 8px;
     border-radius: 4px;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
   }
   .frame-time {
     font-size: 11px;
@@ -4345,9 +4457,13 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: ${design.showFrameBorders ? '#f8fafc' : '#ffffff'};
+    background: #f8fafc;
     padding: ${isCompact ? '4px' : '6px'};
     overflow: hidden;
+  }
+  .frame-card.borderless .image-stage {
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
   }
   .image-stage img {
     width: 100%;
@@ -4355,7 +4471,9 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     object-fit: ${design.imageFit === 'cover' ? 'cover' : 'contain'};
     object-position: center;
     display: block;
-    border-radius: 3px;
+    border-radius: 2px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
   }
   .empty-stage {
     font-size: 12.5px;
@@ -4374,6 +4492,66 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     flex-shrink: 0;
   }
   .caption-muted { color: #94a3b8; font-style: italic; }
+  .text-summary-card {
+    margin-top: ${isCompact ? '7px' : '10px'};
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #f8fafc;
+    overflow: hidden;
+    flex: 0 0 auto;
+  }
+  .dual-sheet .text-summary-card { margin-top: 6px; }
+  .text-summary-eyebrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: ${isCompact ? '5px 10px' : '7px 12px'};
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #475569;
+  }
+  .text-summary-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+    border-bottom: 1px solid #e2e8f0;
+    background: #ffffff;
+  }
+  .text-summary-cell {
+    padding: ${isCompact ? '6px 10px' : '8px 12px'};
+    min-width: 0;
+  }
+  .text-summary-cell + .text-summary-cell {
+    border-left: 1px solid #e2e8f0;
+  }
+  .text-summary-label {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #64748b;
+  }
+  .text-summary-val {
+    margin-top: 2px;
+    font-size: ${isCompact ? '12px' : '13px'};
+    font-weight: 600;
+    color: #0f172a;
+    overflow-wrap: break-word;
+  }
+  .text-summary-val.mono { font-variant-numeric: tabular-nums; }
+  .text-summary-notes {
+    padding: ${isCompact ? '8px 10px' : '10px 12px'};
+    background: #f8fafc;
+  }
+  .text-summary-muted {
+    font-size: 11.5px;
+    color: #64748b;
+    font-style: italic;
+  }
   .notes-box {
     margin-top: ${isCompact ? '7px' : '10px'};
     padding: ${isCompact ? '6px 10px' : '8px 12px'};
@@ -4414,7 +4592,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     flex-shrink: 0;
   }
   .footer strong { color: #0f172a; font-weight: 600; }
-  .dual-sheet .header { padding-bottom: 4px; border-bottom-width: 1.5px; }
+  .dual-sheet .header { padding: 5px 10px; }
   .dual-sheet .header-kicker { font-size: 9px; margin-bottom: 1px; }
   .dual-sheet .header-title { font-size: 14.5px; line-height: 1.2; }
   .dual-sheet .header-meta { margin-top: 2px; font-size: 11px; gap: 2px 12px; }
@@ -4423,6 +4601,11 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     grid-template-rows: minmax(0, 1fr);
     gap: 8px;
     margin-top: 6px;
+  }
+  .dual-sheet .grid.side-by-side {
+    grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 6px;
   }
   .dual-sheet .grid.single-frame {
     grid-template-columns: minmax(0, 1fr);
