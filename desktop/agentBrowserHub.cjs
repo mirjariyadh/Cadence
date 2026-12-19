@@ -1858,11 +1858,16 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
       record.title = view.webContents.getTitle() || record.title;
     });
 
+    view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    view.setVisible(false);
+
     const mainWindow = getMainWindow();
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.contentView.addChildView(view);
-      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      view.setVisible(false);
+    if (isHubOpen && activePlatform === platformId && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.contentView.addChildView(view);
+      } catch {
+        // Already attached
+      }
     }
 
     views.set(platformId, record);
@@ -2098,6 +2103,11 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
       } else {
         rec.view.setVisible(false);
         rec.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        try {
+          mainWindow.contentView.removeChildView(rec.view);
+        } catch {
+          // Already detached
+        }
       }
     }
   }
@@ -2125,6 +2135,14 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   function closeHub() {
     isHubOpen = false;
     applyBoundsToActiveView();
+    const mainWindow = getMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      try {
+        mainWindow.webContents.focus();
+      } catch {
+        // Non-fatal
+      }
+    }
     return getStatus();
   }
 
@@ -2246,7 +2264,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
         const script = buildDomScannerScript(id, {
           includeBankAlerts: Boolean(includeBankAlerts && id === 'gmail'),
         });
-        const result = await rec.view.webContents.executeJavaScript(script, true);
+        const result = await rec.view.webContents.executeJavaScript(script, false);
         rec.lastScannedAt = new Date().toISOString();
 
         if (result && result.ok) {
@@ -2285,7 +2303,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   }
 
   async function dispatchTrustedClick(wc, x, y) {
-    if (!wc || wc.isDestroyed()) return;
+    if (!wc || wc.isDestroyed() || !isHubOpen) return;
     const safeX = Math.max(2, Math.round(Number(x) || 0));
     const safeY = Math.max(2, Math.round(Number(y) || 0));
     try {
@@ -2295,10 +2313,10 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     }
     wc.sendInputEvent({ type: 'mouseMove', x: safeX, y: safeY });
     await sleep(35);
-    if (wc.isDestroyed()) return;
+    if (wc.isDestroyed() || !isHubOpen) return;
     wc.sendInputEvent({ type: 'mouseDown', x: safeX, y: safeY, button: 'left', clickCount: 1 });
     await sleep(45);
-    if (wc.isDestroyed()) return;
+    if (wc.isDestroyed() || !isHubOpen) return;
     wc.sendInputEvent({ type: 'mouseUp', x: safeX, y: safeY, button: 'left', clickCount: 1 });
   }
 
@@ -2377,7 +2395,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     try {
       const result = await rec.view.webContents.executeJavaScript(
         buildOpenThreadReaderScript(id),
-        true
+        false
       );
       if (result && result.ok && result.message) {
         return result;

@@ -50,6 +50,8 @@ interface EmailReplyViewProps {
   onOpenSettings: () => void;
   checkInRequest?: CheckInDraftRequest | null;
   readyReplyRequest?: AgentReadyReplyRequest | null;
+  onConsumeCheckIn?: () => void;
+  onConsumeReadyReply?: () => void;
 }
 
 export function EmailReplyView({
@@ -57,6 +59,8 @@ export function EmailReplyView({
   onOpenSettings,
   checkInRequest,
   readyReplyRequest,
+  onConsumeCheckIn,
+  onConsumeReadyReply,
 }: EmailReplyViewProps) {
   const { clients, projects, touchProjectActivity } = useWorkspace();
 
@@ -91,6 +95,7 @@ export function EmailReplyView({
   const [styleModalError, setStyleModalError] = useState<string | null>(null);
   const [confirmResetStyle, setConfirmResetStyle] = useState(false);
 
+  const clientMessageRef = useRef<HTMLTextAreaElement | null>(null);
   const customInputRef = useRef<HTMLTextAreaElement | null>(null);
   const outputRef = useRef<HTMLTextAreaElement | null>(null);
   const lastGeneratedBaselineRef = useRef<string>('');
@@ -105,6 +110,8 @@ export function EmailReplyView({
     selectedIntent,
     tone,
     touchProjectActivity,
+    onConsumeCheckIn,
+    onConsumeReadyReply,
   });
   latestContextRef.current = {
     clients,
@@ -112,6 +119,8 @@ export function EmailReplyView({
     selectedIntent,
     tone,
     touchProjectActivity,
+    onConsumeCheckIn,
+    onConsumeReadyReply,
   };
 
   useEffect(() => {
@@ -138,6 +147,7 @@ export function EmailReplyView({
     setGeneratedReply('');
     setErrorBanner(null);
     setCopied(false);
+    latestContextRef.current.onConsumeCheckIn?.();
     window.requestAnimationFrame(() => {
       customInputRef.current?.focus();
     });
@@ -153,6 +163,7 @@ export function EmailReplyView({
       return;
     }
     lastHandledReadyReplyNonceRef.current = readyReplyRequest.nonce;
+    latestContextRef.current.onConsumeReadyReply?.();
 
     const req = readyReplyRequest;
     const {
@@ -242,7 +253,12 @@ export function EmailReplyView({
         }
 
         window.requestAnimationFrame(() => {
-          outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          const activeEl = document.activeElement;
+          const isEditingInputs =
+            activeEl === customInputRef.current || activeEl === clientMessageRef.current;
+          if (!isEditingInputs) {
+            outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
         });
       } catch (err) {
         if (!isMountedRef.current || lastHandledReadyReplyNonceRef.current !== req.nonce) {
@@ -802,6 +818,7 @@ export function EmailReplyView({
           </div>
           <textarea
             id="client-email-input"
+            ref={clientMessageRef}
             rows={4}
             value={clientMessage}
             onChange={(e) => setClientMessage(e.target.value)}

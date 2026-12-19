@@ -169,6 +169,7 @@ function WorkspaceShell() {
     openAlertInInboxHub,
     closeInboxHub,
     dismissPopupAlert,
+    clearReadyReplyRequest,
     triggerReadyReplyFromOpenMessage,
   } = useAgentInbox();
 
@@ -537,8 +538,10 @@ function WorkspaceShell() {
       <Sidebar
         activeTab={activeTab}
         hubOpen={hubOpen}
+        unreadAlertCount={unreadAlertCount}
         isMeetingListening={isMeetingListening}
         onSelectTab={handleSelectWorkspaceTab}
+        onOpenInboxHub={() => openInboxHub()}
         selectedProjectId={selectedProjectId}
         selectedClientId={selectedClientId}
         onSelectClient={setSelectedClientId}
@@ -573,6 +576,10 @@ function WorkspaceShell() {
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 dark:text-cadence-text whitespace-nowrap shrink-0">
                 {hubOpen ? (
                   <>
+                    <span className="text-slate-400 dark:text-cadence-muted">Tools</span>
+                    <span className="text-slate-300 dark:text-cadence-border" aria-hidden="true">
+                      /
+                    </span>
                     <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-cadence-cyan" />
                     <span>Inbox Hub</span>
                   </>
@@ -681,7 +688,7 @@ function WorkspaceShell() {
             </div>
           </div>
 
-          {/* Right Instrumentation Pills: Live Timer (off-focus) + Meeting + Inbox Hub + Auto-Track + PC Power (W) + Sync Status */}
+          {/* Right Instrumentation Pills: Live Timer (off-focus) + Meeting + Auto-Track + PC Power (W) + Sync Status */}
           <div className="flex items-center gap-1.5 shrink-0 text-[12px]">
             {/* Live Timer Pill when viewing another tab or Inbox Hub */}
             {activeTimer && (hubOpen || activeTab !== 'focus') && (
@@ -741,49 +748,6 @@ function WorkspaceShell() {
                 </span>
               </button>
             )}
-
-            {/* Inbox Hub Pill with Unread Badge */}
-            <button
-              type="button"
-              onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
-              aria-pressed={hubOpen}
-              title={
-                hubOpen
-                  ? 'Close Inbox Browser Hub and return to workspace'
-                  : unreadAlertCount > 0
-                    ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
-                    : 'Open full-screen Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
-              }
-              className={`relative inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12px] font-medium transition-all whitespace-nowrap shrink-0 ${
-                hubOpen
-                  ? 'border-blue-500/60 bg-cadence-action text-white hover:bg-blue-600'
-                  : unreadAlertCount > 0
-                    ? 'border-cadence-cyan/70 bg-sky-500/10 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/20 ring-1 ring-cadence-cyan/35 shadow-[0_0_12px_rgba(66,213,245,0.35)]'
-                    : 'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-700 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-border/50'
-              }`}
-            >
-              {unreadAlertCount > 0 && !hubOpen && (
-                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cadence-cyan opacity-85" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-cadence-cyan" />
-                </span>
-              )}
-              <Globe
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  hubOpen
-                    ? 'text-white'
-                    : unreadAlertCount > 0
-                      ? 'text-sky-600 dark:text-cadence-cyan'
-                      : 'text-slate-500 dark:text-cadence-muted'
-                }`}
-              />
-              <span className="hidden sm:inline">Inbox Hub</span>
-              {unreadAlertCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono font-semibold tabular-nums bg-cadence-action text-white">
-                  {unreadAlertCount}
-                </span>
-              )}
-            </button>
 
             {/* Auto-Track Instrumentation Pill + Live Countdown + Toggle */}
             <div className="inline-flex items-center rounded-md overflow-hidden shrink-0">
@@ -1040,6 +1004,8 @@ function WorkspaceShell() {
                         onOpenSettings={() => handleOpenSettings('ai_integrations')}
                         checkInRequest={checkInRequest}
                         readyReplyRequest={readyReplyRequest}
+                        onConsumeCheckIn={() => setCheckInRequest(null)}
+                        onConsumeReadyReply={clearReadyReplyRequest}
                       />
                     )}
                     {activeTab === 'meetings' && (

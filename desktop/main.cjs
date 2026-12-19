@@ -2082,7 +2082,16 @@ function probeWindowsPowerAsync() {
     try {
       execFile(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_POWER_PROBE_SCRIPT],
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          WIN_POWER_PROBE_SCRIPT,
+        ],
         { windowsHide: true, timeout: 3500, maxBuffer: 256 * 1024 },
         (err, stdout) => {
           if (err || !stdout) {

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
+  Globe,
   GripVertical,
   Info,
   Layers,
@@ -76,8 +77,10 @@ const SIDEBAR_TOOL_OPTIONS: ReadonlyArray<{
 interface SidebarProps {
   activeTab: WorkspaceTab;
   hubOpen: boolean;
+  unreadAlertCount: number;
   isMeetingListening: boolean;
   onSelectTab: (tab: WorkspaceTab) => void;
+  onOpenInboxHub: () => void;
   selectedProjectId: string | 'all';
   selectedClientId: string | null;
   onSelectClient: (clientId: string | null) => void;
@@ -93,8 +96,10 @@ interface SidebarProps {
 export const Sidebar = memo(function Sidebar({
   activeTab,
   hubOpen,
+  unreadAlertCount,
   isMeetingListening,
   onSelectTab,
+  onOpenInboxHub,
   selectedProjectId,
   selectedClientId,
   onSelectClient,
@@ -119,11 +124,11 @@ export const Sidebar = memo(function Sidebar({
 
   const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(() => loadSidebarCollapsed());
   const isToolTabActive =
-    !hubOpen &&
-    (activeTab === 'insights' ||
-      activeTab === 'email' ||
-      activeTab === 'meetings' ||
-      activeTab === 'finance');
+    hubOpen ||
+    activeTab === 'insights' ||
+    activeTab === 'email' ||
+    activeTab === 'meetings' ||
+    activeTab === 'finance';
   const [navSectionTab, setNavSectionTab] = useState<'primary' | 'tools'>(() =>
     isToolTabActive ? 'tools' : 'primary'
   );
@@ -504,6 +509,14 @@ export const Sidebar = memo(function Sidebar({
                 }`}
               >
                 <span>Tools</span>
+                {unreadAlertCount > 0 && !hubOpen && (
+                  <span
+                    className="px-1 py-0.2 rounded-full text-[9.5px] font-mono font-semibold tabular-nums bg-cadence-action text-white leading-tight shrink-0"
+                    title={`${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} in Inbox Hub`}
+                  >
+                    {unreadAlertCount}
+                  </span>
+                )}
                 {isMeetingListening && (
                   <span
                     className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
@@ -539,7 +552,11 @@ export const Sidebar = memo(function Sidebar({
                 role="tab"
                 aria-selected={navSectionTab === 'tools'}
                 onClick={() => setNavSectionTab('tools')}
-                title="Tools"
+                title={
+                  unreadAlertCount > 0
+                    ? `Tools (${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'})`
+                    : 'Tools'
+                }
                 aria-label="Tools"
                 className={`relative h-7 rounded-md flex items-center justify-center transition-colors ${
                   navSectionTab === 'tools'
@@ -548,12 +565,17 @@ export const Sidebar = memo(function Sidebar({
                 }`}
               >
                 <Wrench className="w-3.5 h-3.5 shrink-0" />
-                {isMeetingListening && (
+                {isMeetingListening ? (
                   <span
                     className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
                     aria-hidden="true"
                   />
-                )}
+                ) : unreadAlertCount > 0 && !hubOpen ? (
+                  <span
+                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cadence-cyan animate-pulse"
+                    aria-hidden="true"
+                  />
+                ) : null}
               </button>
             </div>
           )}
@@ -606,10 +628,86 @@ export const Sidebar = memo(function Sidebar({
             </ul>
           ) : (
             <ul role="tabpanel" aria-label="Tools navigation" className="space-y-0.5">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenInboxHub();
+                    onCloseMobile();
+                  }}
+                  aria-current={hubOpen ? 'page' : undefined}
+                  title={
+                    isCollapsed
+                      ? unreadAlertCount > 0
+                        ? `01 Inbox Hub (${unreadAlertCount} new)`
+                        : '01 Inbox Hub'
+                      : unreadAlertCount > 0
+                        ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
+                        : 'Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
+                  }
+                  className={`relative w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
+                    isCollapsed ? 'justify-center px-0' : 'justify-between gap-2 px-2.5'
+                  } ${
+                    hubOpen
+                      ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                      : unreadAlertCount > 0
+                        ? 'border-sky-300/70 dark:border-cadence-cyan/45 bg-sky-500/8 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/15'
+                        : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                  }`}
+                >
+                  <span
+                    className={`flex items-center min-w-0 ${
+                      isCollapsed ? 'justify-center' : 'gap-2.5'
+                    }`}
+                  >
+                    {!isCollapsed && (
+                      <span
+                        className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
+                          hubOpen || unreadAlertCount > 0
+                            ? 'text-sky-600 dark:text-cadence-cyan'
+                            : 'text-slate-400 dark:text-cadence-muted/65'
+                        }`}
+                      >
+                        01
+                      </span>
+                    )}
+                    <Globe
+                      className={`w-4 h-4 shrink-0 ${
+                        hubOpen || unreadAlertCount > 0
+                          ? 'text-sky-600 dark:text-cadence-cyan'
+                          : 'text-slate-400 dark:text-cadence-muted'
+                      }`}
+                    />
+                    {!isCollapsed && (
+                      <span className="text-[13.5px] font-medium truncate">Inbox Hub</span>
+                    )}
+                  </span>
+                  {unreadAlertCount > 0 && (
+                    isCollapsed ? (
+                      <span
+                        className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-cadence-cyan animate-pulse"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <span className="inline-flex items-center gap-1 shrink-0">
+                        {!hubOpen && (
+                          <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cadence-cyan opacity-85" />
+                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cadence-cyan" />
+                          </span>
+                        )}
+                        <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono font-semibold tabular-nums bg-cadence-action text-white">
+                          {unreadAlertCount}
+                        </span>
+                      </span>
+                    )
+                  )}
+                </button>
+              </li>
               {SIDEBAR_TOOL_OPTIONS.map((tool, idx) => {
                 const ToolIcon = tool.icon;
                 const isActive = !hubOpen && activeTab === tool.id;
-                const indexLabel = String(idx + 1).padStart(2, '0');
+                const indexLabel = String(idx + 2).padStart(2, '0');
                 return (
                   <li key={tool.id}>
                     <button
