@@ -120,9 +120,9 @@ import type {
 const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string; label: string }> = {
   focus: { index: '01', label: 'Focus' },
   overview: { index: '02', label: 'Overview' },
-  projects: { index: '03', label: 'Projects & Tasks' },
-  timer: { index: '04', label: 'Time Logs' },
-  reports: { index: '05', label: 'Reports' },
+  projects: { label: 'Projects & Tasks' },
+  timer: { label: 'Time Logs' },
+  reports: { index: '03', label: 'Reports' },
   insights: { label: 'AI Insights' },
   email: { group: 'Tools', label: 'Email Reply' },
   meetings: { group: 'Tools', label: 'Meeting Minutes' },

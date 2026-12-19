@@ -110,50 +110,77 @@ const QUICK_STATUS_OPTIONS: ReadonlyArray<{
   status: TaskStatus;
   label: string;
   activeClass: string;
+  bracketClass: string;
   dotClass: string;
 }> = [
   {
     status: 'todo',
     label: 'To Do',
-    activeClass: 'bg-[#293746]/80 border-[#9BB0C6]/70 text-[#F0F5FA]',
+    activeClass: 'bg-[#293746]/85 border-[#9BB0C6]/45 text-[#F0F5FA] font-semibold',
+    bracketClass: 'border-[#F0F5FA]',
     dotClass: 'bg-[#9BB0C6]',
   },
   {
     status: 'in_progress',
     label: 'In Progress',
-    activeClass: 'bg-[#42D5F5]/16 border-[#42D5F5]/75 text-[#42D5F5]',
+    activeClass: 'bg-[#42D5F5]/18 border-[#42D5F5]/40 text-[#42D5F5] font-semibold',
+    bracketClass: 'border-[#42D5F5]',
     dotClass: 'bg-[#42D5F5]',
   },
   {
     status: 'review',
     label: 'In Review',
-    activeClass: 'bg-[#F5B942]/16 border-[#F5B942]/75 text-[#F5B942]',
+    activeClass: 'bg-[#F5B942]/18 border-[#F5B942]/40 text-[#F5B942] font-semibold',
+    bracketClass: 'border-[#F5B942]',
     dotClass: 'bg-[#F5B942]',
   },
   {
     status: 'done',
     label: 'Done',
-    activeClass: 'bg-[#34D399]/16 border-[#34D399]/75 text-[#34D399]',
+    activeClass: 'bg-[#34D399]/18 border-[#34D399]/40 text-[#34D399] font-semibold',
+    bracketClass: 'border-[#34D399]',
     dotClass: 'bg-[#34D399]',
   },
 ];
+
+interface WorkspaceBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
 
 function computeClampedPosition(
   anchorX: number,
   anchorY: number,
   width: number,
-  height: number
+  height: number,
+  bounds: WorkspaceBounds
 ): { left: number; top: number } {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-  const maxLeft = Math.max(VIEWPORT_PADDING, vw - width - VIEWPORT_PADDING);
-  const maxTop = Math.max(VIEWPORT_PADDING, vh - height - VIEWPORT_PADDING);
-  const left = Math.min(Math.max(VIEWPORT_PADDING, Math.round(anchorX - width / 2)), maxLeft);
-  const top = Math.min(Math.max(VIEWPORT_PADDING, Math.round(anchorY - height / 2)), maxTop);
+  const wsLeft = bounds.left;
+  const wsRight = Math.max(wsLeft, vw - bounds.right);
+  const wsTop = bounds.top;
+  const wsBottom = Math.max(wsTop, vh - bounds.bottom);
+  const wsWidth = wsRight - wsLeft;
+  const wsHeight = wsBottom - wsTop;
+
+  const padX = wsWidth >= width + VIEWPORT_PADDING * 2 ? VIEWPORT_PADDING : 0;
+  const padY = wsHeight >= height + VIEWPORT_PADDING * 2 ? VIEWPORT_PADDING : 0;
+
+  const minLeft = wsLeft + padX;
+  const maxLeft = Math.max(minLeft, wsRight - width - padX);
+  const left = Math.min(Math.max(minLeft, Math.round(anchorX - width / 2)), maxLeft);
+
+  const minTop = wsTop + padY;
+  const maxTop = Math.max(minTop, wsBottom - height - padY);
+  const top = Math.min(Math.max(minTop, Math.round(anchorY - height / 2)), maxTop);
+
   return { left, top };
 }
 
-function computeDimBounds(): { left: number; right: number; top: number; bottom: number } {
+function computeDimBounds(): WorkspaceBounds {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return { left: 0, right: 0, top: 0, bottom: 0 };
   }
@@ -164,11 +191,22 @@ function computeDimBounds(): { left: number; right: number; top: number; bottom:
   let top = 0;
   let bottom = 0;
 
+  const mainEl = document.querySelector<HTMLElement>('main');
+  if (mainEl) {
+    const mr = mainEl.getBoundingClientRect();
+    if (mr.width > 0 && mr.height > 0) {
+      left = Math.max(left, Math.round(mr.left));
+      right = Math.max(right, Math.round(vw - mr.right));
+      top = Math.max(top, Math.round(mr.top));
+      bottom = Math.max(bottom, Math.round(vh - mr.bottom));
+    }
+  }
+
   const leftAside = document.querySelector<HTMLElement>('[data-cadence-sidebar="left"]');
   if (leftAside) {
     const r = leftAside.getBoundingClientRect();
     if (r.width > 0 && r.height > 0 && r.left <= 4) {
-      left = Math.max(0, Math.round(r.right));
+      left = Math.max(left, Math.round(r.right));
     }
   }
 
@@ -177,7 +215,7 @@ function computeDimBounds(): { left: number; right: number; top: number; bottom:
     const r = rightAside.getBoundingClientRect();
     // Exclude right sidebar only when docked on the right edge (desktop layout), not when stacked underneath on narrow screens
     if (r.width > 0 && r.height > 0 && r.left > vw * 0.45 && r.top < vh * 0.5) {
-      right = Math.max(0, Math.round(vw - r.left));
+      right = Math.max(right, Math.round(vw - r.left));
     }
   }
 
@@ -185,7 +223,7 @@ function computeDimBounds(): { left: number; right: number; top: number; bottom:
   if (headerEl) {
     const r = headerEl.getBoundingClientRect();
     if (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < vh * 0.25) {
-      top = Math.max(0, Math.round(r.bottom));
+      top = Math.max(top, Math.round(r.bottom));
     }
   }
 
@@ -193,7 +231,7 @@ function computeDimBounds(): { left: number; right: number; top: number; bottom:
   if (footerEl) {
     const r = footerEl.getBoundingClientRect();
     if (r.width > 0 && r.height > 0 && r.top < vh && r.bottom >= vh - 4) {
-      bottom = Math.max(0, Math.round(vh - r.top));
+      bottom = Math.max(bottom, Math.round(vh - r.top));
     }
   }
 
@@ -302,25 +340,71 @@ export function TaskQuadMenu({
     setProjectSearch('');
     setConfirmingDelete(false);
     setBusyAction(false);
-    setDimBounds(computeDimBounds());
-    setPos(computeClampedPosition(request.x, request.y, ESTIMATED_MENU_WIDTH, ESTIMATED_MENU_HEIGHT));
+    const bounds = computeDimBounds();
+    setDimBounds(bounds);
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const wsW = Math.max(240, vw - bounds.left - bounds.right - VIEWPORT_PADDING * 2);
+    const wsH = Math.max(180, vh - bounds.top - bounds.bottom - VIEWPORT_PADDING * 2);
+    setPos(
+      computeClampedPosition(
+        request.x,
+        request.y,
+        Math.min(ESTIMATED_MENU_WIDTH, wsW),
+        Math.min(ESTIMATED_MENU_HEIGHT, wsH),
+        bounds
+      )
+    );
   }, [request]);
 
-  // Measure actual rendered Quad Menu box and clamp precisely inside the viewport
+  // Measure actual rendered Quad Menu box and clamp strictly inside the main workspace bounds
   useLayoutEffect(() => {
     if (!request || !menuRef.current) return;
     const recalc = () => {
-      setDimBounds(computeDimBounds());
+      const bounds = computeDimBounds();
+      setDimBounds((prev) =>
+        prev.left === bounds.left &&
+        prev.right === bounds.right &&
+        prev.top === bounds.top &&
+        prev.bottom === bounds.bottom
+          ? prev
+          : bounds
+      );
       if (!menuRef.current) return;
       const rect = menuRef.current.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setPos(computeClampedPosition(request.x, request.y, rect.width, rect.height));
+        const nextPos = computeClampedPosition(
+          request.x,
+          request.y,
+          rect.width,
+          rect.height,
+          bounds
+        );
+        setPos((prev) =>
+          prev.left === nextPos.left && prev.top === nextPos.top ? prev : nextPos
+        );
       }
     };
     recalc();
     window.addEventListener('resize', recalc);
     return () => window.removeEventListener('resize', recalc);
-  }, [request, movePickerOpen, sortSubPickerOpen, confirmingDelete]);
+  }, [request, dimBounds, movePickerOpen, sortSubPickerOpen, confirmingDelete]);
+
+  const menuContainerStyle = useMemo<React.CSSProperties>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const wsWidth = Math.max(240, vw - dimBounds.left - dimBounds.right);
+    const wsHeight = Math.max(180, vh - dimBounds.top - dimBounds.bottom);
+    const maxWidth = Math.max(240, wsWidth - VIEWPORT_PADDING * 2);
+    const maxHeight = Math.max(180, wsHeight - VIEWPORT_PADDING * 2);
+    return {
+      left: `${pos.left}px`,
+      top: `${pos.top}px`,
+      width: `${Math.min(488, maxWidth)}px`,
+      maxWidth: `${maxWidth}px`,
+      maxHeight: `${maxHeight}px`,
+    };
+  }, [pos.left, pos.top, dimBounds]);
 
   // Escape closes submenu/delete confirmation first, then the Quad Menu itself
   useEffect(() => {
@@ -744,9 +828,9 @@ export function TaskQuadMenu({
           ref={menuRef}
           role="menu"
           aria-label={`Quad menu for ${targetTitle}`}
-          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+          className="fixed z-[95] select-none no-print overflow-y-auto cadence-thin-scroll"
         >
           <div className="relative flex flex-col gap-1.5">
             {/* Vertical CAD Crosshair Hairline through the center column gap */}
@@ -762,7 +846,7 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Edit"
-                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col overflow-visible"
+                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col overflow-visible"
               >
                 <span
                   aria-hidden="true"
@@ -940,10 +1024,22 @@ export function TaskQuadMenu({
                             aria-checked={isCurrent}
                             disabled={busyAction}
                             onClick={() => void handleQuickStatus(opt.status)}
-                            className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
+                            className={`relative h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
                               isCurrent ? opt.activeClass : idleToneClass
                             }`}
                           >
+                            {isCurrent && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -top-px -left-px w-2.5 h-2.5 border-t-2 border-l-2 rounded-tl-[4px] ${opt.bracketClass}`}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -bottom-px -right-px w-2.5 h-2.5 border-b-2 border-r-2 rounded-br-[4px] ${opt.bracketClass}`}
+                                />
+                              </>
+                            )}
                             <span
                               className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dotClass}`}
                               aria-hidden="true"
@@ -962,7 +1058,7 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Timer and Structure"
-                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1170,7 +1266,7 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Capture and QA"
-                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1271,7 +1367,7 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Export and Manage"
-                className="group/quad relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1494,9 +1590,9 @@ export function TaskQuadMenu({
           ref={menuRef}
           role="menu"
           aria-label={`Quad menu for project ${liveProject.name}`}
-          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+          className="fixed z-[95] select-none no-print overflow-y-auto cadence-thin-scroll"
         >
           <div className="relative flex flex-col gap-1.5">
             <div
@@ -1507,7 +1603,7 @@ export function TaskQuadMenu({
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit project"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1568,21 +1664,24 @@ export function TaskQuadMenu({
                             value: 'high',
                             label: 'High',
                             dot: 'bg-[#F87171]',
-                            active: 'bg-[#EF4444]/20 border-[#EF4444]/75 text-[#FECACA]',
+                            active: 'bg-[#EF4444]/20 border-[#EF4444]/40 text-[#FECACA] font-semibold',
+                            bracket: 'border-[#F87171]',
                             idle: 'bg-[#EF4444]/[0.07] border-[#EF4444]/25 text-[#FCA5A5] hover:bg-[#EF4444]/20 hover:text-white',
                           },
                           {
                             value: 'medium',
                             label: 'Med',
                             dot: 'bg-[#F5B942]',
-                            active: 'bg-[#F5B942]/20 border-[#F5B942]/75 text-[#FDE68A]',
+                            active: 'bg-[#F5B942]/20 border-[#F5B942]/40 text-[#FDE68A] font-semibold',
+                            bracket: 'border-[#F5B942]',
                             idle: 'bg-[#F5B942]/[0.07] border-[#F5B942]/25 text-[#FDE68A] hover:bg-[#F5B942]/20 hover:text-white',
                           },
                           {
                             value: 'low',
                             label: 'Low',
                             dot: 'bg-[#94A3B8]',
-                            active: 'bg-[#94A3B8]/25 border-[#CBD5E1]/75 text-white',
+                            active: 'bg-[#94A3B8]/25 border-[#CBD5E1]/40 text-white font-semibold',
+                            bracket: 'border-[#F0F5FA]',
                             idle: 'bg-[#94A3B8]/[0.08] border-[#94A3B8]/25 text-[#CBD5E1] hover:bg-[#94A3B8]/20 hover:text-white',
                           },
                         ] as const
@@ -1596,10 +1695,22 @@ export function TaskQuadMenu({
                             aria-checked={isCurrent}
                             disabled={busyAction}
                             onClick={() => void handleProjectPriority(opt.value)}
-                            className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center justify-center gap-1 transition-none whitespace-nowrap ${
+                            className={`relative h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center justify-center gap-1 transition-none whitespace-nowrap ${
                               isCurrent ? opt.active : opt.idle
                             }`}
                           >
+                            {isCurrent && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -top-px -left-px w-2.5 h-2.5 border-t-2 border-l-2 rounded-tl-[4px] ${opt.bracket}`}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute -bottom-px -right-px w-2.5 h-2.5 border-b-2 border-r-2 rounded-br-[4px] ${opt.bracket}`}
+                                />
+                              </>
+                            )}
                             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dot}`} />
                             <span>{opt.label}</span>
                           </button>
@@ -1613,7 +1724,7 @@ export function TaskQuadMenu({
               {/* Q2: TIMER & FOCUS */}
               <section
                 aria-label="Project timer and focus"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1723,7 +1834,7 @@ export function TaskQuadMenu({
               {/* Q3: VIEWS & EXPORT */}
               <section
                 aria-label="Project views and export"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1786,7 +1897,7 @@ export function TaskQuadMenu({
               {/* Q4: MANAGE */}
               <section
                 aria-label="Manage project"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1922,9 +2033,9 @@ export function TaskQuadMenu({
           ref={menuRef}
           role="menu"
           aria-label={`Quad menu for client ${liveClient.name}`}
-          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+          className="fixed z-[95] select-none no-print overflow-y-auto cadence-thin-scroll"
         >
           <div className="relative flex flex-col gap-1.5">
             <div
@@ -1935,7 +2046,7 @@ export function TaskQuadMenu({
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit client"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -1984,7 +2095,7 @@ export function TaskQuadMenu({
               {/* Q2: STRUCTURE */}
               <section
                 aria-label="Client structure"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2043,7 +2154,7 @@ export function TaskQuadMenu({
               {/* Q3: ARCHIVE */}
               <section
                 aria-label="Archive client"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2087,7 +2198,7 @@ export function TaskQuadMenu({
               {/* Q4: MANAGE */}
               <section
                 aria-label="Manage client"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2288,9 +2399,9 @@ export function TaskQuadMenu({
           ref={menuRef}
           role="menu"
           aria-label={`Quad menu for time log ${entryLabel}`}
-          style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
+          style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-[95] select-none no-print max-w-[calc(100vw-20px)]"
+          className="fixed z-[95] select-none no-print overflow-y-auto cadence-thin-scroll"
         >
           <div className="relative flex flex-col gap-1.5">
             <div
@@ -2301,7 +2412,7 @@ export function TaskQuadMenu({
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit time log"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2383,7 +2494,7 @@ export function TaskQuadMenu({
               {/* Q2: TIMER & CATEGORY */}
               <section
                 aria-label="Timer and category"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2421,12 +2532,24 @@ export function TaskQuadMenu({
                             aria-checked={isCurrent}
                             disabled={busyAction}
                             onClick={() => void handleEntryWorkType(key)}
-                            className={`h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
+                            className={`relative h-6.5 px-1.5 rounded-[4px] border text-[11px] font-medium flex items-center gap-1.5 transition-none whitespace-nowrap ${
                               isCurrent
-                                ? 'bg-[#42D5F5]/18 border-[#42D5F5]/75 text-[#42D5F5]'
+                                ? 'bg-[#42D5F5]/18 border-[#42D5F5]/40 text-[#42D5F5] font-semibold'
                                 : 'bg-[#151E28] border-[#293746] text-[#CBD5E1] hover:border-[#42D5F5]/55 hover:text-white'
                             }`}
                           >
+                            {isCurrent && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -top-px -left-px w-2.5 h-2.5 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute -bottom-px -right-px w-2.5 h-2.5 border-b-2 border-r-2 border-[#42D5F5] rounded-br-[4px]"
+                                />
+                              </>
+                            )}
                             <span
                               className="w-1.5 h-1.5 rounded-full shrink-0"
                               style={{ backgroundColor: WORK_TYPE_META[key].color }}
@@ -2466,7 +2589,7 @@ export function TaskQuadMenu({
               {/* Q3: LINKS & CONTEXT */}
               <section
                 aria-label="Linked context"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2533,7 +2656,7 @@ export function TaskQuadMenu({
               {/* Q4: MANAGE */}
               <section
                 aria-label="Manage time log"
-                className="relative w-[240px] max-w-[46vw] rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"

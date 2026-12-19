@@ -9,8 +9,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Circle,
   DollarSign,
+  Flag,
   Folder,
   FolderOpen,
   GripVertical,
@@ -27,6 +29,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Square,
   Tag,
   Timer,
@@ -157,6 +160,7 @@ type TaskDateFilterPreset =
   | 'custom';
 
 type TaskBillableFilter = 'all' | 'billable' | 'non_billable';
+type TaskCustomizationTab = 'date' | 'billing' | 'status' | 'priority' | 'sorting';
 
 function isoToLocalDateKey(value?: string): string {
   if (!value) return '';
@@ -289,6 +293,9 @@ export function FocusWorkspaceView({
   const [taskSingleDate, setTaskSingleDate] = useState<string>(todayKey);
   const [taskDateFrom, setTaskDateFrom] = useState<string>(todayKey);
   const [taskDateTo, setTaskDateTo] = useState<string>(todayKey);
+  const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
+    'date'
+  );
   const [taskGroupMode, setTaskGroupMode] = useState<'grouped' | 'flat'>(() =>
     loadFocusTaskGroupMode()
   );
@@ -587,9 +594,9 @@ export function FocusWorkspaceView({
                 />
               )}
 
-              {/* Sub-task Number */}
+              {/* Sub-task Number (left column, right-aligned) */}
               <span
-                className={`min-w-[34px] font-mono tabular-nums text-[11.5px] shrink-0 select-none ${
+                className={`w-[44px] text-right font-mono tabular-nums text-[11.5px] shrink-0 select-none ${
                   isSubRunning
                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                     : 'text-[#64748B]'
@@ -598,11 +605,11 @@ export function FocusWorkspaceView({
                 {subNumberLabel}
               </span>
 
-              {/* Sub-task Title & Optional 1-Line Truncated Note */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
+              {/* Sub-task Fixed 2-Line Height (1 Title + 1 Note slot) */}
+              <div className="flex-1 min-w-0 h-[35px] flex flex-col justify-center">
+                <div className="flex items-center gap-1.5 min-w-0 h-[18px]">
                   <p
-                    className={`text-[13px] leading-snug truncate ${
+                    className={`text-[13px] leading-[18px] truncate ${
                       isSubRunning
                         ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
                         : isSubDone
@@ -621,7 +628,7 @@ export function FocusWorkspaceView({
                 {sub.notes?.trim() && (
                   <p
                     title={sub.notes.trim()}
-                    className="text-[11.5px] leading-snug text-slate-400 dark:text-[#64748B] truncate mt-0.5"
+                    className="h-[15px] leading-[15px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate mt-0.5"
                   >
                     {sub.notes.trim().replace(/\s+/g, ' ')}
                   </p>
@@ -742,6 +749,11 @@ export function FocusWorkspaceView({
       setAllProjectFilter('all');
     }
   }, [allScopeAvailableProjects, allProjectFilter]);
+
+  const hasSelectedProject = Boolean(
+    selectedProject ||
+      (allProjectFilter !== 'all' && projectMap.has(allProjectFilter))
+  );
 
   const resolvedNewTaskProjectId = useMemo(() => {
     if (selectedProject) return selectedProject.id;
@@ -1190,7 +1202,7 @@ export function FocusWorkspaceView({
   const handleAddTask = async (e: React.FormEvent) => {
     e.preventDefault();
     const title = newTaskTitle.trim();
-    if (!title || !resolvedNewTaskProjectId) return;
+    if (!title || !hasSelectedProject || !resolvedNewTaskProjectId) return;
 
     const parsedHours = parseFloat(newTaskHours);
     const estimatedMinutes =
@@ -2377,7 +2389,8 @@ export function FocusWorkspaceView({
 
           {/* Priority Queue & Task Input Section */}
           <section className="pt-5">
-            {/* Quick-Add Task Bar */}
+            {/* Quick-Add Task Bar (visible only when a project is selected) */}
+            {hasSelectedProject && (
             <form
               onSubmit={(e) => void handleAddTask(e)}
               className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border focus-within:border-sky-500/70 dark:focus-within:border-cadence-cyan/60 transition-colors"
@@ -2529,390 +2542,601 @@ export function FocusWorkspaceView({
                 </button>
               </div>
             </form>
+            )}
 
             {/* Task Queue */}
-            <div className="mt-5">
-              {/* Date & Billing Filter Bar (always accessible when tasks exist or a filter is active) */}
-              {(projectTasks.length > 0 || hasActiveTaskFilter) && (
-                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746]">
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.11em] text-slate-500 dark:text-[#64748B] shrink-0">
-                      <Calendar
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          taskDatePreset !== 'all'
-                            ? 'text-sky-600 dark:text-[#42D5F5]'
-                            : 'text-slate-400 dark:text-[#64748B]'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span>Date</span>
-                    </span>
+            <div className={hasSelectedProject ? 'mt-5' : ''}>
+              {/* Task Customization Header with Separate Tabs (Date, Billing, Status, Priority, Sorting) */}
+              {(projectTasks.length > 0 || hasActiveTaskFilter) && (() => {
+                const dateBadgeLabel =
+                  taskDatePreset === 'all'
+                    ? null
+                    : taskDatePreset === 'today'
+                      ? 'Today'
+                      : taskDatePreset === 'yesterday'
+                        ? 'Yesterday'
+                        : taskDatePreset === 'week'
+                          ? 'Week'
+                          : taskDatePreset === 'month'
+                            ? 'Month'
+                            : taskDatePreset === 'single'
+                              ? formatShortDate(taskSingleDate || todayKey)
+                              : 'Range';
+                const billingBadgeLabel =
+                  taskBillableFilter === 'billable'
+                    ? 'Billable'
+                    : taskBillableFilter === 'non_billable'
+                      ? 'Non-Bill.'
+                      : null;
+                const statusBadgeLabel =
+                  taskCategoryFilter === 'all'
+                    ? null
+                    : taskCategoryFilter === 'done'
+                      ? 'Done'
+                      : GROUP_STYLE_MAP[taskCategoryFilter].label;
+                const priorityBadgeLabel =
+                  taskPriorityFilter === 'all'
+                    ? null
+                    : taskPriorityFilter === 'high'
+                      ? 'High'
+                      : taskPriorityFilter === 'medium'
+                        ? 'Med'
+                        : 'Low';
+                const sortBadgeLabel =
+                  currentTaskSort !== 'manual' || taskGroupMode !== 'grouped'
+                    ? `${taskGroupMode === 'flat' ? 'List' : 'Grouped'}`
+                    : null;
 
-                    <select
-                      aria-label="Filter tasks by date"
-                      value={taskDatePreset}
-                      onChange={(e) => {
-                        const next = e.target.value as TaskDateFilterPreset;
-                        setTaskDatePreset(next);
-                        setCompletedPage(1);
-                        setArchivedPage(1);
-                      }}
-                      className={`h-7 px-2 text-[12px] font-medium rounded-[4px] border transition-colors focus:outline-none ${
-                        taskDatePreset !== 'all'
-                          ? 'bg-sky-50/80 dark:bg-[#42D5F5]/12 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 focus:border-sky-500 dark:focus:border-[#42D5F5]'
-                          : 'bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#293746] focus:border-sky-500 dark:focus:border-[#42D5F5]'
-                      }`}
-                    >
-                      <option value="all" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        All Dates
-                      </option>
-                      <option value="today" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        Today
-                      </option>
-                      <option value="yesterday" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        Yesterday
-                      </option>
-                      <option value="week" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        This Week
-                      </option>
-                      <option value="month" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        This Month
-                      </option>
-                      <option value="single" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        Select Date
-                      </option>
-                      <option value="custom" className="bg-white dark:bg-[#111821] text-slate-900 dark:text-[#F0F5FA]">
-                        Date Range
-                      </option>
-                    </select>
+                const customizationTabs: ReadonlyArray<{
+                  id: TaskCustomizationTab;
+                  label: string;
+                  icon: typeof Calendar;
+                  activeBadge: string | null;
+                  dotClass: string;
+                }> = [
+                  {
+                    id: 'date',
+                    label: 'Date',
+                    icon: Calendar,
+                    activeBadge: dateBadgeLabel,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                  },
+                  {
+                    id: 'billing',
+                    label: 'Billing',
+                    icon: DollarSign,
+                    activeBadge: billingBadgeLabel,
+                    dotClass:
+                      taskBillableFilter === 'non_billable'
+                        ? 'bg-amber-500 dark:bg-[#F5B942]'
+                        : 'bg-emerald-500 dark:bg-[#34D399]',
+                  },
+                  {
+                    id: 'status',
+                    label: 'Status',
+                    icon: Layers,
+                    activeBadge: statusBadgeLabel,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                  },
+                  {
+                    id: 'priority',
+                    label: 'Priority',
+                    icon: Flag,
+                    activeBadge: priorityBadgeLabel,
+                    dotClass:
+                      taskPriorityFilter === 'high'
+                        ? 'bg-red-500'
+                        : taskPriorityFilter === 'medium'
+                          ? 'bg-amber-500 dark:bg-[#F5B942]'
+                          : 'bg-sky-500 dark:bg-[#42D5F5]',
+                  },
+                  {
+                    id: 'sorting',
+                    label: 'Sorting',
+                    icon: ArrowUpDown,
+                    activeBadge: sortBadgeLabel,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                  },
+                ];
 
-                    {taskDatePreset === 'single' && (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTaskSingleDate((d) => shiftDateKey(d || todayKey, -1));
-                            setCompletedPage(1);
-                            setArchivedPage(1);
-                          }}
-                          title="Previous day"
-                          aria-label="Previous day"
-                          className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                        >
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        </button>
-                        <input
-                          type="date"
-                          aria-label="Selected task date"
-                          value={taskSingleDate}
-                          onChange={(e) => {
-                            setTaskSingleDate(e.target.value);
-                            setCompletedPage(1);
-                            setArchivedPage(1);
-                          }}
-                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                const datePresets: ReadonlyArray<{ value: TaskDateFilterPreset; label: string }> = [
+                  { value: 'all', label: 'All Dates' },
+                  { value: 'today', label: 'Today' },
+                  { value: 'yesterday', label: 'Yesterday' },
+                  { value: 'week', label: 'This Week' },
+                  { value: 'month', label: 'This Month' },
+                  { value: 'single', label: 'Select Date' },
+                  { value: 'custom', label: 'Date Range' },
+                ];
+
+                return (
+                  <div className="mb-3.5 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] overflow-hidden">
+                    {/* Task Customization Header Bar */}
+                    <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/75 dark:bg-[#151E28]/70">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6] shrink-0 pr-1">
+                          <SlidersHorizontal
+                            className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Task Customization</span>
+                        </span>
+
+                        <span
+                          aria-hidden="true"
+                          className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] shrink-0"
                         />
+
+                        <div
+                          role="tablist"
+                          aria-label="Task customization sections"
+                          className="inline-flex flex-wrap items-center gap-1"
+                        >
+                          {customizationTabs.map((tab) => {
+                            const Icon = tab.icon;
+                            const isSelected = taskCustomizationTab === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={isSelected}
+                                onClick={() =>
+                                  setTaskCustomizationTab((prev) =>
+                                    prev === tab.id ? null : tab.id
+                                  )
+                                }
+                                className={`h-7 px-2.5 rounded-[4px] border text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                                  isSelected
+                                    ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                                    : 'bg-white/70 dark:bg-[#0B0F14]/60 text-slate-600 dark:text-[#9BB0C6] border-slate-200/80 dark:border-[#293746] hover:text-slate-900 dark:hover:text-[#F0F5FA] hover:border-slate-300 dark:hover:border-[#42D5F5]/35'
+                                }`}
+                              >
+                                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>{tab.label}</span>
+                                {tab.activeBadge && (
+                                  <span className="inline-flex items-center gap-1 pl-1 border-l border-current/20 text-[10.5px] font-mono tabular-nums opacity-90">
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.dotClass}`}
+                                      aria-hidden="true"
+                                    />
+                                    <span>{tab.activeBadge}</span>
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {hasActiveTaskFilter && (
+                          <>
+                            <span
+                              title={`${formatDecimalHours(groupSecondsMap.allVisible, 2)} total across matching tasks`}
+                              className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+                            >
+                              {fullyFilteredProjectTasks.length}/{projectTasks.length} ·{' '}
+                              <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                                {groupSecondsMap.allVisible > 0
+                                  ? formatHoursMinutes(groupSecondsMap.allVisible)
+                                  : '0h'}
+                              </span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={resetAllTaskFilters}
+                              className="h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-[11px] font-medium text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                            >
+                              <X className="w-3 h-3" />
+                              <span>Clear</span>
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
-                          onClick={() => {
-                            setTaskSingleDate((d) => shiftDateKey(d || todayKey, 1));
-                            setCompletedPage(1);
-                            setArchivedPage(1);
-                          }}
-                          title="Next day"
-                          aria-label="Next day"
-                          className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                          onClick={() =>
+                            setTaskCustomizationTab((prev) => (prev ? null : 'date'))
+                          }
+                          title={
+                            taskCustomizationTab
+                              ? 'Collapse customization bar'
+                              : 'Expand customization bar'
+                          }
+                          aria-label={
+                            taskCustomizationTab
+                              ? 'Collapse customization bar'
+                              : 'Expand customization bar'
+                          }
+                          className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-[4px] border border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
                         >
-                          <ChevronRight className="w-3.5 h-3.5" />
+                          {taskCustomizationTab ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
                         </button>
-                        {taskSingleDate !== todayKey && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTaskSingleDate(todayKey);
-                              setCompletedPage(1);
-                              setArchivedPage(1);
-                            }}
-                            className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                          >
-                            Today
-                          </button>
+                      </div>
+                    </div>
+
+                    {/* Active Customization Tab Panel */}
+                    {taskCustomizationTab === 'date' && (
+                      <div
+                        role="tabpanel"
+                        aria-label="Date customization"
+                        className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center gap-2"
+                      >
+                        <div
+                          role="group"
+                          aria-label="Filter tasks by date preset"
+                          className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                        >
+                          {datePresets.map((opt) => {
+                            const active = taskDatePreset === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setTaskDatePreset(opt.value);
+                                  setCompletedPage(1);
+                                  setArchivedPage(1);
+                                }}
+                                className={`h-6.5 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                                    : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {taskDatePreset === 'single' && (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTaskSingleDate((d) => shiftDateKey(d || todayKey, -1));
+                                setCompletedPage(1);
+                                setArchivedPage(1);
+                              }}
+                              title="Previous day"
+                              aria-label="Previous day"
+                              className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <input
+                              type="date"
+                              aria-label="Selected task date"
+                              value={taskSingleDate}
+                              onChange={(e) => {
+                                setTaskSingleDate(e.target.value);
+                                setCompletedPage(1);
+                                setArchivedPage(1);
+                              }}
+                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTaskSingleDate((d) => shiftDateKey(d || todayKey, 1));
+                                setCompletedPage(1);
+                                setArchivedPage(1);
+                              }}
+                              title="Next day"
+                              aria-label="Next day"
+                              className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                            {taskSingleDate !== todayKey && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTaskSingleDate(todayKey);
+                                  setCompletedPage(1);
+                                  setArchivedPage(1);
+                                }}
+                                className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                              >
+                                Today
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {taskDatePreset === 'custom' && (
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="date"
+                              aria-label="Filter tasks start date"
+                              value={taskDateFrom}
+                              onChange={(e) => {
+                                setTaskDateFrom(e.target.value);
+                                setCompletedPage(1);
+                                setArchivedPage(1);
+                              }}
+                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            />
+                            <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
+                              to
+                            </span>
+                            <input
+                              type="date"
+                              aria-label="Filter tasks end date"
+                              value={taskDateTo}
+                              onChange={(e) => {
+                                setTaskDateTo(e.target.value);
+                                setCompletedPage(1);
+                                setArchivedPage(1);
+                              }}
+                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            />
+                          </div>
                         )}
                       </div>
                     )}
 
-                    {taskDatePreset === 'custom' && (
-                      <div className="inline-flex flex-wrap items-center gap-1.5">
-                        <input
-                          type="date"
-                          aria-label="Filter tasks start date"
-                          value={taskDateFrom}
-                          onChange={(e) => {
-                            setTaskDateFrom(e.target.value);
-                            setCompletedPage(1);
-                            setArchivedPage(1);
-                          }}
-                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                        />
-                        <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
-                          to
-                        </span>
-                        <input
-                          type="date"
-                          aria-label="Filter tasks end date"
-                          value={taskDateTo}
-                          onChange={(e) => {
-                            setTaskDateTo(e.target.value);
-                            setCompletedPage(1);
-                            setArchivedPage(1);
-                          }}
-                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                        />
-                      </div>
-                    )}
-
-                    <span
-                      aria-hidden="true"
-                      className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] mx-0.5 shrink-0"
-                    />
-
-                    {/* Billable / Non-Billable Filter */}
-                    <div className="inline-flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-mono uppercase tracking-[0.11em] text-slate-500 dark:text-[#64748B] shrink-0">
-                        <DollarSign
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            taskBillableFilter === 'billable'
-                              ? 'text-emerald-600 dark:text-[#34D399]'
-                              : taskBillableFilter === 'non_billable'
-                                ? 'text-amber-600 dark:text-[#F5B942]'
-                                : 'text-slate-400 dark:text-[#64748B]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>Billing</span>
-                      </span>
+                    {taskCustomizationTab === 'billing' && (
                       <div
-                        role="group"
-                        aria-label="Filter tasks by billable status"
-                        className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                        role="tabpanel"
+                        aria-label="Billing customization"
+                        className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
                       >
-                        {(
-                          [
-                            {
-                              value: 'all',
-                              label: 'All',
-                              count: null as number | null,
-                              activeClass:
-                                'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
-                            },
-                            {
-                              value: 'billable',
-                              label: 'Billable',
-                              count: allGroupBillableCounts.billable,
-                              activeClass:
-                                'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
-                            },
-                            {
-                              value: 'non_billable',
-                              label: 'Non-Billable',
-                              count: allGroupBillableCounts.nonBillable,
-                              activeClass:
-                                'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
-                            },
-                          ] as const
-                        ).map((opt) => {
-                          const active = taskBillableFilter === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => {
-                                setTaskBillableFilter(opt.value);
-                                setCompletedPage(1);
-                                setArchivedPage(1);
-                              }}
-                              className={`h-6 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                                active
-                                  ? opt.activeClass
-                                  : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                              }`}
-                            >
-                              <span>{opt.label}</span>
-                              {opt.count !== null && (
+                        <div
+                          role="group"
+                          aria-label="Filter tasks by billable status"
+                          className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                        >
+                          {(
+                            [
+                              {
+                                value: 'all',
+                                label: 'All Tasks',
+                                count: allGroupBillableCounts.all,
+                                activeClass:
+                                  'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                              },
+                              {
+                                value: 'billable',
+                                label: 'Billable',
+                                count: allGroupBillableCounts.billable,
+                                activeClass:
+                                  'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                              },
+                              {
+                                value: 'non_billable',
+                                label: 'Non-Billable',
+                                count: allGroupBillableCounts.nonBillable,
+                                activeClass:
+                                  'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                              },
+                            ] as const
+                          ).map((opt) => {
+                            const active = taskBillableFilter === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setTaskBillableFilter(opt.value);
+                                  setCompletedPage(1);
+                                  setArchivedPage(1);
+                                }}
+                                className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                                  active
+                                    ? opt.activeClass
+                                    : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                <span>{opt.label}</span>
                                 <span className="font-mono tabular-nums text-[10.5px] opacity-80">
                                   ({opt.count})
                                 </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {hasActiveTaskFilter && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        title={`${formatDecimalHours(groupSecondsMap.allVisible, 2)} total across matching tasks`}
-                        className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
-                      >
-                        {fullyFilteredProjectTasks.length} / {projectTasks.length} tasks ·{' '}
-                        <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
-                          {groupSecondsMap.allVisible > 0
-                            ? formatHoursMinutes(groupSecondsMap.allVisible)
-                            : '0h'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                          Applies across Open, Completed &amp; Archived groups
                         </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={resetAllTaskFilters}
-                        className="h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-[11.5px] font-medium text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                      >
-                        <X className="w-3 h-3" />
-                        <span>Clear</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Unified Group / Priority / Layout / Sort Toolbar (applies to ALL task groups) */}
-              {(projectTasks.length > 0 || hasActiveTaskFilter) && (
-                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-                  <div
-                    role="tablist"
-                    aria-label="Filter all task groups by status"
-                    className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-100/90 dark:bg-cadence-panel border border-slate-200/80 dark:border-cadence-border"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={taskCategoryFilter === 'all'}
-                      onClick={() => setTaskCategoryFilter('all')}
-                      className={`h-7 px-2.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap ${
-                        taskCategoryFilter === 'all'
-                          ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-text shadow-2xs border border-slate-200/70 dark:border-cadence-border'
-                          : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                      }`}
-                    >
-                      All ({openTasks.length + completedTasks.length})
-                    </button>
-                    {FOCUS_TASK_GROUPS.map((g) => {
-                      const count = tasksByGroup[g.status].length;
-                      const active = taskCategoryFilter === g.status;
-                      return (
-                        <button
-                          key={g.status}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setTaskCategoryFilter(g.status)}
-                          className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-text shadow-2xs border border-slate-200/70 dark:border-cadence-border'
-                              : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {g.label} ({count})
-                          </span>
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={taskCategoryFilter === 'done'}
-                      onClick={() => setTaskCategoryFilter('done')}
-                      className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md text-[12px] font-medium transition-colors whitespace-nowrap ${
-                        taskCategoryFilter === 'done'
-                          ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-text shadow-2xs border border-slate-200/70 dark:border-cadence-border'
-                          : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                      }`}
-                    >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success"
-                        aria-hidden="true"
-                      />
-                      <span>Done ({completedTasks.length})</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <PriorityFilterBar
-                      value={taskPriorityFilter}
-                      onChange={(next) => {
-                        setTaskPriorityFilter(next);
-                        setCompletedPage(1);
-                        setArchivedPage(1);
-                      }}
-                      counts={allGroupPriorityCounts}
-                    />
-                    {taskCategoryFilter === 'all' && (
-                      <div
-                        role="group"
-                        aria-label="Task list layout"
-                        className="inline-flex items-center p-0.5 rounded-lg border border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-panel"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleTaskGroupModeChange('grouped')}
-                          title="Group by category"
-                          className={`h-6 px-2 inline-flex items-center gap-1 rounded-md text-[11.5px] font-medium transition-colors ${
-                            taskGroupMode === 'grouped'
-                              ? 'bg-slate-900 text-white dark:bg-cadence-card dark:text-cadence-cyan'
-                              : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
-                          }`}
-                        >
-                          <Layers className="w-3 h-3" />
-                          <span>Grouped</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTaskGroupModeChange('flat')}
-                          title="Flat list"
-                          className={`h-6 px-2 inline-flex items-center gap-1 rounded-md text-[11.5px] font-medium transition-colors ${
-                            taskGroupMode === 'flat'
-                              ? 'bg-slate-900 text-white dark:bg-cadence-card dark:text-cadence-cyan'
-                              : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
-                          }`}
-                        >
-                          <List className="w-3 h-3" />
-                          <span>List</span>
-                        </button>
                       </div>
                     )}
 
-                    <label className="inline-flex items-center gap-1.5 text-[12px] text-slate-500 dark:text-cadence-muted">
-                      <ArrowUpDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      <span className="sr-only">Sort tasks</span>
-                      <select
-                        aria-label="Sort tasks"
-                        value={currentTaskSort}
-                        onChange={(e) =>
-                          handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
-                        }
-                        className="h-7 px-2 text-[12px] font-medium bg-white dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                    {taskCustomizationTab === 'status' && (
+                      <div
+                        role="tabpanel"
+                        aria-label="Status customization"
+                        className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
                       >
-                        {FOCUS_TASK_SORT_OPTIONS.map((opt) => (
-                          <option
-                            key={opt.value}
-                            value={opt.value}
-                            className="bg-white dark:bg-[#111821]"
+                        <div
+                          role="tablist"
+                          aria-label="Filter all task groups by status"
+                          className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={taskCategoryFilter === 'all'}
+                            onClick={() => setTaskCategoryFilter('all')}
+                            className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                              taskCategoryFilter === 'all'
+                                ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
+                                : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                            }`}
                           >
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                            All ({openTasks.length + completedTasks.length})
+                          </button>
+                          {FOCUS_TASK_GROUPS.map((g) => {
+                            const count = tasksByGroup[g.status].length;
+                            const active = taskCategoryFilter === g.status;
+                            return (
+                              <button
+                                key={g.status}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => setTaskCategoryFilter(g.status)}
+                                className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
+                                    : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  {g.label} ({count})
+                                </span>
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={taskCategoryFilter === 'done'}
+                            onClick={() => setTaskCategoryFilter('done')}
+                            className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                              taskCategoryFilter === 'done'
+                                ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#34D399]/55'
+                                : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                            }`}
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success"
+                              aria-hidden="true"
+                            />
+                            <span>Done ({completedTasks.length})</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {taskCustomizationTab === 'priority' && (
+                      <div
+                        role="tabpanel"
+                        aria-label="Priority customization"
+                        className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <PriorityFilterBar
+                          value={taskPriorityFilter}
+                          onChange={(next) => {
+                            setTaskPriorityFilter(next);
+                            setCompletedPage(1);
+                            setArchivedPage(1);
+                          }}
+                          counts={allGroupPriorityCounts}
+                        />
+                        <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                          Filter by urgency level across all groups
+                        </span>
+                      </div>
+                    )}
+
+                    {taskCustomizationTab === 'sorting' && (
+                      <div
+                        role="tabpanel"
+                        aria-label="Sorting and layout customization"
+                        className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center gap-3"
+                      >
+                        {taskCategoryFilter === 'all' && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                              View
+                            </span>
+                            <div
+                              role="group"
+                              aria-label="Task list layout"
+                              className="inline-flex items-center p-0.5 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-100/90 dark:bg-[#0B0F14]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleTaskGroupModeChange('grouped')}
+                                title="Group by category"
+                                className={`h-6 px-2 inline-flex items-center gap-1 rounded-[3px] text-[11.5px] font-medium transition-colors ${
+                                  taskGroupMode === 'grouped'
+                                    ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#42D5F5] shadow-2xs'
+                                    : 'text-slate-500 dark:text-[#9BB0C6] hover:text-slate-800 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                <Layers className="w-3 h-3" />
+                                <span>Grouped</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleTaskGroupModeChange('flat')}
+                                title="Flat list"
+                                className={`h-6 px-2 inline-flex items-center gap-1 rounded-[3px] text-[11.5px] font-medium transition-colors ${
+                                  taskGroupMode === 'flat'
+                                    ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#42D5F5] shadow-2xs'
+                                    : 'text-slate-500 dark:text-[#9BB0C6] hover:text-slate-800 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                <List className="w-3 h-3" />
+                                <span>List</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                          <span>Open Sort</span>
+                          <select
+                            aria-label="Sort open tasks"
+                            value={currentTaskSort}
+                            onChange={(e) =>
+                              handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
+                            }
+                            className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                          >
+                            {FOCUS_TASK_SORT_OPTIONS.map((opt) => (
+                              <option
+                                key={opt.value}
+                                value={opt.value}
+                                className="bg-white dark:bg-[#111821]"
+                              >
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                          <span>Done Sort</span>
+                          <select
+                            aria-label="Sort completed tasks"
+                            value={completedTaskSort}
+                            onChange={(e) =>
+                              handleCompletedTaskSortChange(
+                                e.target.value as CompletedTaskSort
+                              )
+                            }
+                            className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                          >
+                            {COMPLETED_TASK_SORT_OPTIONS.map((opt) => (
+                              <option
+                                key={opt.value}
+                                value={opt.value}
+                                className="bg-white dark:bg-[#111821]"
+                              >
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {openTasks.length === 0 && completedTasks.length === 0 && archivedTasks.length === 0 ? (
                 <div className="py-14 px-6 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
@@ -2926,7 +3150,9 @@ export function FocusWorkspaceView({
                   <p className="mt-1 text-[12.5px] text-slate-500 dark:text-cadence-muted">
                     {taskDatePreset !== 'all'
                       ? 'Date filter checks due date, created/completed date, and logged time across all task groups.'
-                      : 'Add a task above, then right-click any task for timer, edit, details, or capture options.'}
+                      : hasSelectedProject
+                        ? 'Add a task above, then right-click any task for timer, edit, details, or capture options.'
+                        : 'Select a project to add a task, or right-click any task for timer, edit, details, or capture options.'}
                   </p>
                   {hasActiveTaskFilter && (
                     <button
@@ -3126,8 +3352,8 @@ export function FocusWorkspaceView({
                             />
                           )}
 
-                          <div className="flex items-center gap-3">
-                            {/* Task Index or Issue Tag */}
+                          <div className="flex items-center gap-3 h-[38px]">
+                            {/* Task Index or Issue Tag (left column, right-aligned) */}
                             {subCount > 0 ? (
                               <button
                                 type="button"
@@ -3141,7 +3367,7 @@ export function FocusWorkspaceView({
                                     ? `Hide ${subCount} sub-task${subCount === 1 ? '' : 's'}`
                                     : `Show ${subCount} sub-task${subCount === 1 ? '' : 's'}`
                                 }
-                                className={`min-w-[36px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] shrink-0 select-none transition-colors ${
+                                className={`w-[52px] inline-flex items-center justify-end gap-1 text-right font-mono tabular-nums text-[12px] shrink-0 select-none transition-colors ${
                                   isActiveTrackingRow
                                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                                     : 'text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA]'
@@ -3152,11 +3378,11 @@ export function FocusWorkspaceView({
                                 ) : (
                                   <ChevronRight className="w-3 h-3 shrink-0" />
                                 )}
-                                <span>{numberLabel}</span>
+                                <span className="truncate">{numberLabel}</span>
                               </button>
                             ) : (
                               <span
-                                className={`min-w-[36px] font-mono tabular-nums text-[12px] shrink-0 select-none ${
+                                className={`w-[52px] inline-block text-right font-mono tabular-nums text-[12px] shrink-0 select-none truncate ${
                                   isActiveTrackingRow
                                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                                     : 'text-[#64748B]'
@@ -3166,11 +3392,26 @@ export function FocusWorkspaceView({
                               </span>
                             )}
 
-                            {/* Primary Title & Subtle 1-Line Truncated Note Preview */}
-                            <div className="flex-1 min-w-0 text-left">
-                              <div className="flex items-center gap-1.5 min-w-0">
+                            {/* Main Task Complete Mark */}
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void setTaskStatus(task.id, 'done');
+                              }}
+                              aria-label={`Mark "${task.title}" as complete`}
+                              title="Mark task complete"
+                              className="w-[18px] h-[18px] rounded-[4px] border border-slate-300 dark:border-[#394A5E] bg-white dark:bg-[#0B0F14]/70 hover:border-emerald-500 dark:hover:border-[#34D399] hover:bg-emerald-50 dark:hover:bg-[#34D399]/15 text-transparent hover:text-emerald-600 dark:hover:text-[#34D399] inline-flex items-center justify-center transition-colors shrink-0"
+                            >
+                              <Check className="w-3 h-3 stroke-[2.8]" />
+                            </button>
+
+                            {/* Fixed 2-Line Height: 1 Title Line + 1 Note Line (always reserved) */}
+                            <div className="flex-1 min-w-0 text-left h-[38px] flex flex-col justify-center">
+                              <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
                                 <p
-                                  className={`text-[13.5px] leading-snug truncate transition-colors ${
+                                  className={`text-[13.5px] leading-[20px] truncate transition-colors ${
                                     isRunningThis
                                       ? 'text-sky-700 dark:text-[#42D5F5] font-semibold'
                                       : 'text-slate-800 dark:text-[#F0F5FA] font-medium'
@@ -3190,7 +3431,7 @@ export function FocusWorkspaceView({
                               {task.notes?.trim() && (
                                 <p
                                   title={task.notes.trim()}
-                                  className="text-[11.5px] leading-snug text-slate-400 dark:text-[#64748B] truncate mt-0.5"
+                                  className="h-[16px] leading-[16px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate mt-0.5"
                                 >
                                   {task.notes.trim().replace(/\s+/g, ' ')}
                                 </p>
@@ -3199,7 +3440,19 @@ export function FocusWorkspaceView({
 
                             {/* Right-Aligned Screenshot Thumbnails + Monospace Tracked Time + Subtle Hover Drag Handle */}
                             <div className="flex items-center gap-2 shrink-0">
-                              <TaskRowCaptureThumbs task={task} />
+                              <TaskRowCaptureThumbs
+                                task={task}
+                                orderedSubTasks={
+                                  subCount > 0 && !task.beforeImagePath && !task.afterImagePath
+                                    ? sortSubTasks(
+                                        task.subTasks ?? [],
+                                        task.subTaskSortMode ?? 'manual',
+                                        subTaskRecordedMap,
+                                        task.id
+                                      )
+                                    : undefined
+                                }
+                              />
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <span
                                   title={recordedBreakdownTooltip}
@@ -3589,7 +3842,7 @@ export function FocusWorkspaceView({
                                       completedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
                                     }`}
                                   >
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex items-center gap-3 h-[38px]">
                                       {completedSubCount > 0 ? (
                                         <button
                                           type="button"
@@ -3603,23 +3856,37 @@ export function FocusWorkspaceView({
                                               ? `Hide ${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`
                                               : `Show ${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`
                                           }
-                                          className="min-w-[36px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
+                                          className="w-[52px] inline-flex items-center justify-end gap-1 text-right font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
                                           {isCompletedSubsExpanded ? (
                                             <ChevronDown className="w-3 h-3 shrink-0" />
                                           ) : (
                                             <ChevronRight className="w-3 h-3 shrink-0" />
                                           )}
-                                          <span>{completedNumberLabel}</span>
+                                          <span className="truncate">{completedNumberLabel}</span>
                                         </button>
                                       ) : (
-                                        <span className="min-w-[36px] font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
+                                        <span className="w-[52px] inline-block text-right font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
                                           {completedNumberLabel}
                                         </span>
                                       )}
-                                      <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-1.5 min-w-0">
-                                          <p className="text-[13.5px] leading-snug text-slate-600 dark:text-[#9BB0C6] truncate">
+                                      {/* Main Task Complete Mark (Completed -> Reopen) */}
+                                      <button
+                                        type="button"
+                                        onMouseDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void setTaskStatus(task.id, 'todo');
+                                        }}
+                                        aria-label={`Mark "${task.title}" as incomplete`}
+                                        title="Mark task incomplete"
+                                        className="w-[18px] h-[18px] rounded-[4px] border border-emerald-600 dark:border-[#34D399] bg-emerald-600 dark:bg-[#34D399] hover:bg-emerald-500 dark:hover:bg-[#34D399]/85 text-white dark:text-[#0B0F14] inline-flex items-center justify-center transition-colors shrink-0"
+                                      >
+                                        <Check className="w-3 h-3 stroke-[3]" />
+                                      </button>
+                                      <div className="flex-1 min-w-0 h-[38px] flex flex-col justify-center">
+                                        <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
+                                          <p className="text-[13.5px] leading-[20px] text-slate-600 dark:text-[#9BB0C6] truncate">
                                             {task.title}
                                           </p>
                                           {completedSubCount > 0 && (
@@ -3634,14 +3901,28 @@ export function FocusWorkspaceView({
                                         {task.notes?.trim() && (
                                           <p
                                             title={task.notes.trim()}
-                                            className="mt-0.5 text-[11.5px] leading-snug text-slate-400 dark:text-[#64748B] truncate"
+                                            className="mt-0.5 h-[16px] leading-[16px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate"
                                           >
                                             {task.notes.trim().replace(/\s+/g, ' ')}
                                           </p>
                                         )}
                                       </div>
                                       <div className="flex items-center gap-2 shrink-0">
-                                        <TaskRowCaptureThumbs task={task} />
+                                        <TaskRowCaptureThumbs
+                                          task={task}
+                                          orderedSubTasks={
+                                            completedSubCount > 0 &&
+                                            !task.beforeImagePath &&
+                                            !task.afterImagePath
+                                              ? sortSubTasks(
+                                                  task.subTasks ?? [],
+                                                  task.subTaskSortMode ?? 'manual',
+                                                  subTaskRecordedMap,
+                                                  task.id
+                                                )
+                                              : undefined
+                                          }
+                                        />
                                         <span
                                           title={completedBreakdownTooltip}
                                           className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#9BB0C6] shrink-0 min-w-[50px] text-right"
@@ -3757,7 +4038,7 @@ export function FocusWorkspaceView({
                                       archivedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
                                     }`}
                                   >
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex items-center gap-3 h-[38px]">
                                       {archivedSubCount > 0 ? (
                                         <button
                                           type="button"
@@ -3771,23 +4052,23 @@ export function FocusWorkspaceView({
                                               ? `Hide ${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`
                                               : `Show ${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`
                                           }
-                                          className="min-w-[36px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
+                                          className="w-[52px] inline-flex items-center justify-end gap-1 text-right font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
                                           {isArchivedSubsExpanded ? (
                                             <ChevronDown className="w-3 h-3 shrink-0" />
                                           ) : (
                                             <ChevronRight className="w-3 h-3 shrink-0" />
                                           )}
-                                          <span>{archivedNumberLabel}</span>
+                                          <span className="truncate">{archivedNumberLabel}</span>
                                         </button>
                                       ) : (
-                                        <span className="min-w-[36px] font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
+                                        <span className="w-[52px] inline-block text-right font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
                                           {archivedNumberLabel}
                                         </span>
                                       )}
-                                      <div className="flex-1 min-w-0">
-                                        <div className="flex items-center gap-1.5 min-w-0">
-                                          <p className="text-[13.5px] text-slate-500 dark:text-[#9BB0C6] truncate">
+                                      <div className="flex-1 min-w-0 h-[38px] flex flex-col justify-center">
+                                        <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
+                                          <p className="text-[13.5px] leading-[20px] text-slate-500 dark:text-[#9BB0C6] truncate">
                                             {task.title}
                                           </p>
                                           {archivedSubCount > 0 && (
@@ -3802,14 +4083,28 @@ export function FocusWorkspaceView({
                                         {task.notes?.trim() && (
                                           <p
                                             title={task.notes.trim()}
-                                            className="mt-0.5 text-[11.5px] leading-snug text-slate-400 dark:text-[#64748B] truncate"
+                                            className="mt-0.5 h-[16px] leading-[16px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate"
                                           >
                                             {task.notes.trim().replace(/\s+/g, ' ')}
                                           </p>
                                         )}
                                       </div>
                                       <div className="flex items-center gap-2 shrink-0">
-                                        <TaskRowCaptureThumbs task={task} />
+                                        <TaskRowCaptureThumbs
+                                          task={task}
+                                          orderedSubTasks={
+                                            archivedSubCount > 0 &&
+                                            !task.beforeImagePath &&
+                                            !task.afterImagePath
+                                              ? sortSubTasks(
+                                                  task.subTasks ?? [],
+                                                  task.subTaskSortMode ?? 'manual',
+                                                  subTaskRecordedMap,
+                                                  task.id
+                                                )
+                                              : undefined
+                                          }
+                                        />
                                         <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#64748B] shrink-0 min-w-[50px] text-right">
                                           {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
                                         </span>

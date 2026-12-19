@@ -5,9 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   Folder,
-  FolderKanban,
   FolderOpen,
   GripVertical,
   Info,
@@ -53,9 +51,7 @@ export const PRIMARY_NAV_ITEMS: ReadonlyArray<{
 }> = [
   { index: '01', id: 'focus', label: 'Focus', icon: Watch },
   { index: '02', id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { index: '03', id: 'projects', label: 'Projects & Tasks', icon: FolderKanban },
-  { index: '04', id: 'timer', label: 'Time Logs', icon: Clock },
-  { index: '05', id: 'reports', label: 'Reports', icon: BarChart3 },
+  { index: '03', id: 'reports', label: 'Reports', icon: BarChart3 },
 ];
 
 export const TOOL_NAV_ITEMS: ReadonlyArray<{
