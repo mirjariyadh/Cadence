@@ -12,7 +12,6 @@ import {
   Filter,
   FolderOpen,
   GripVertical,
-  ImageOff,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -37,6 +36,8 @@ import {
   formatCaptureTimestamp,
   loadChangeSheetDesignConfig,
   loadTaskCaptureDataUrl,
+  paginateCoverSheetItems,
+  paginateTextListItems,
   saveChangeSheetDesignConfig,
   type ChangeSheetDesignConfig,
 } from '../lib/captureService';
@@ -942,30 +943,103 @@ export function BeforeAfterChangeSheetView({
   const scaledSheetHeightPx = Math.round(a4SheetHeightPx * previewScale);
 
   const tasksPerSheet = sheetDesign.tasksPerSheet === 2 ? 2 : 1;
+  const { capturedTasks, uncapturedTasks, orderedTasks } = useMemo(() => {
+    const captured: ReportableSheetTask[] = [];
+    const uncaptured: ReportableSheetTask[] = [];
+    for (const t of selectedTasks) {
+      const pair = imageMap[t.id];
+      const hasShot = Boolean(
+        t.beforeImagePath || t.afterImagePath || pair?.before || pair?.after
+      );
+      if (hasShot) {
+        captured.push(t);
+      } else {
+        uncaptured.push(t);
+      }
+    }
+    return {
+      capturedTasks: captured,
+      uncapturedTasks: uncaptured,
+      orderedTasks: [...captured, ...uncaptured],
+    };
+  }, [selectedTasks, imageMap]);
+
+  const coverPages = useMemo(() => {
+    if (!sheetDesign.showCoverSheet) return [];
+    return paginateCoverSheetItems(orderedTasks, {
+      orientation,
+      isCompact: isCompactSheet,
+      showCoverTaskList: sheetDesign.showCoverTaskList,
+      showTotalRow: sheetDesign.showCoverTotalTime && sheetDesign.showCoverTimePerTask,
+      hasCoverNotes: Boolean(sheetDesign.showCoverNotes && customNotes.trim()),
+      getTitle: (t) => t.title,
+    });
+  }, [
+    sheetDesign.showCoverSheet,
+    sheetDesign.showCoverTaskList,
+    sheetDesign.showCoverTotalTime,
+    sheetDesign.showCoverTimePerTask,
+    sheetDesign.showCoverNotes,
+    orderedTasks,
+    orientation,
+    isCompactSheet,
+    customNotes,
+  ]);
+
   const taskPages = useMemo(() => {
     const pages: Array<Array<{ task: ReportableSheetTask; globalIdx: number }>> = [];
-    for (let i = 0; i < selectedTasks.length; i += tasksPerSheet) {
+    for (let i = 0; i < capturedTasks.length; i += tasksPerSheet) {
       pages.push(
-        selectedTasks.slice(i, i + tasksPerSheet).map((task, offset) => ({
+        capturedTasks.slice(i, i + tasksPerSheet).map((task, offset) => ({
           task,
           globalIdx: i + offset,
         }))
       );
     }
     return pages;
-  }, [selectedTasks, tasksPerSheet]);
-  const totalPreviewPages = taskPages.length + (sheetDesign.showCoverSheet ? 1 : 0);
+  }, [capturedTasks, tasksPerSheet]);
+
+  const showTrailingNotesOnTextList = Boolean(
+    sheetDesign.showNotes &&
+      customNotes.trim() &&
+      taskPages.length === 0 &&
+      (!sheetDesign.showCoverSheet || !sheetDesign.showCoverNotes)
+  );
+
+  const textListPages = useMemo(() => {
+    const entries = uncapturedTasks.map((item, idx) => ({
+      item,
+      globalIdx: capturedTasks.length + idx,
+    }));
+    return paginateTextListItems(entries, {
+      orientation,
+      isCompact: isCompactSheet,
+      showNotes: sheetDesign.showNotes,
+      hasTrailingNotes: showTrailingNotesOnTextList,
+      getTitle: (t) => t.title,
+      getNotes: (t) => t.notes || '',
+    });
+  }, [
+    uncapturedTasks,
+    capturedTasks.length,
+    orientation,
+    isCompactSheet,
+    sheetDesign.showNotes,
+    showTrailingNotesOnTextList,
+  ]);
+
+  const totalPreviewPages = coverPages.length + taskPages.length + textListPages.length;
 
   const handleExportPdf = async () => {
-    if (selectedTasks.length === 0 || !activeProject) return;
+    if (orderedTasks.length === 0 || !activeProject) return;
     setExporting(true);
     setExportResult(null);
     try {
-      const primaryTask = selectedTasks[0];
+      const primaryTask = orderedTasks[0];
       const safeSlug =
-        selectedTasks.length === 1
+        orderedTasks.length === 1
           ? `${activeProject.name}-${primaryTask.title}`
-          : `${activeProject.name}-${selectedTasks.length}-Tasks`;
+          : `${activeProject.name}-${orderedTasks.length}-Tasks`;
       const cleanSlug = safeSlug
         .replace(/[^a-zA-Z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
@@ -975,7 +1049,7 @@ export function BeforeAfterChangeSheetView({
       const totalTimeUsedStr =
         selectedFinalSecondsTotal > 0 ? formatTaskLoggedTime(selectedFinalSecondsTotal) : '';
 
-      const items = selectedTasks.map((t) => {
+      const items = orderedTasks.map((t) => {
         const pair = imageMap[t.id];
         return {
           taskTitle: t.title,
@@ -994,8 +1068,7 @@ export function BeforeAfterChangeSheetView({
         };
       });
 
-      const exportedPageCount =
-        Math.ceil(selectedTasks.length / tasksPerSheet) + (sheetDesign.showCoverSheet ? 1 : 0);
+      const exportedPageCount = totalPreviewPages;
 
       const res = await exportBeforeAfterChangeSheetPdf({
         projectName: activeProject.name,
@@ -1824,11 +1897,11 @@ export function BeforeAfterChangeSheetView({
       </section>
 
       {/* Live Print-Ready Change Sheet Preview (Crisp White Document Canvas) */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section className="space-y-3 print:space-y-0">
+        <div className="print:hidden flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-slate-500 dark:text-slate-400">
             <span className="font-medium text-slate-800 dark:text-slate-200">
-              Live Print Preview
+              Exact Print Preview
             </span>
             <span aria-hidden="true">·</span>
             <span>
@@ -1842,7 +1915,14 @@ export function BeforeAfterChangeSheetView({
                 <span className="font-mono tabular-nums">
                   {totalPreviewPages}{' '}
                   {totalPreviewPages === 1 ? 'page' : 'pages'}
-                  {sheetDesign.showCoverSheet ? ' (incl. cover)' : ''}
+                  {coverPages.length > 0
+                    ? coverPages.length > 1
+                      ? ` (${coverPages.length} cover)`
+                      : ' (incl. cover)'
+                    : ''}
+                  {textListPages.length > 0
+                    ? ` · ${textListPages.length} text-list`
+                    : ''}
                 </span>
               </>
             )}
@@ -1953,23 +2033,22 @@ export function BeforeAfterChangeSheetView({
         ) : (
           <div
             ref={previewStageRef}
-            className="rounded-xl border border-slate-300/80 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel p-3 sm:p-6 overflow-hidden space-y-6"
+            className="rounded-xl border border-slate-300/80 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel p-3 sm:p-6 overflow-hidden space-y-6 print:border-0 print:bg-[#FFFFFF] print:p-0 print:rounded-none print:space-y-0"
           >
-            {/* Optional Cover Sheet (Page 1 Summary) */}
-            {sheetDesign.showCoverSheet && (() => {
-              const totalPagesAll = taskPages.length + 1;
-              const completedCount = selectedTasks.filter(
+            {/* Optional Cover Sheet(s) — auto-paginates across additional sheets so every task is covered */}
+            {coverPages.map((coverPage, coverPageIdx) => {
+              const totalPagesAll = totalPreviewPages;
+              const pageNumber = coverPageIdx + 1;
+              const isFirstCoverPage = coverPageIdx === 0;
+              const isLastCoverPage = coverPageIdx === coverPages.length - 1;
+              const completedCount = orderedTasks.filter(
                 (t) => t.status === 'done' || Boolean(t.completedAt)
               ).length;
               const totalTimeUsedLabel =
                 selectedFinalSecondsTotal > 0
                   ? formatTaskLoggedTime(selectedFinalSecondsTotal)
                   : '—';
-              const maxCoverRows = orientation === 'portrait' ? 24 : 14;
-              const visibleCoverTasks = selectedTasks.slice(0, maxCoverRows);
-              const hiddenCoverCount = Math.max(0, selectedTasks.length - visibleCoverTasks.length);
-              const denseCoverTable =
-                visibleCoverTasks.length > (orientation === 'portrait' ? 14 : 8);
+              const denseCoverTable = coverPage.dense;
               const coverTitleText =
                 sheetDesign.coverTitle.trim() || 'Before & After Change Summary';
               const coverSubtitleText = sheetDesign.coverSubtitle.trim();
@@ -1980,7 +2059,7 @@ export function BeforeAfterChangeSheetView({
                 coverFooterRightParts.push(exportDateLabel);
               }
               if (sheetDesign.showPageNumbers && totalPagesAll > 1) {
-                coverFooterRightParts.push(`Page 1 of ${totalPagesAll}`);
+                coverFooterRightParts.push(`Page ${pageNumber} of ${totalPagesAll}`);
               }
               const showCoverFooterRow =
                 sheetDesign.showFooter &&
@@ -1988,38 +2067,48 @@ export function BeforeAfterChangeSheetView({
               const totalColSpan = 3 + (sheetDesign.showCoverCompletionTime ? 1 : 0);
 
               return (
-                <div className="space-y-2">
+                <div key={`cover-page-${coverPageIdx}`} className="space-y-2">
                   <div
                     className="print:hidden mx-auto flex flex-wrap items-center justify-between gap-2"
                     style={{ maxWidth: `${scaledSheetWidthPx}px` }}
                   >
                     <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                      Page 1 of {totalPagesAll} · Cover Sheet ({activeProject.name})
+                      Page {pageNumber} of {totalPagesAll} · Cover Sheet
+                      {coverPages.length > 1
+                        ? ` (${coverPageIdx + 1} of ${coverPages.length})`
+                        : ''}{' '}
+                      ({activeProject.name})
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomizeSheetPanel(true)}
-                      className="text-[12px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                    >
-                      Customize Cover Fields
-                    </button>
+                    {isFirstCoverPage && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomizeSheetPanel(true)}
+                        className="text-[12px] font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Customize Cover Fields
+                      </button>
+                    )}
                   </div>
 
                   <div
-                    className="mx-auto rounded-lg border border-slate-300 shadow-md overflow-hidden bg-white"
+                    className={`mx-auto rounded-lg border border-[#CBD5E1] shadow-md overflow-hidden bg-[#FFFFFF] print:shadow-none print:border-0 print:rounded-none ${
+                      pageNumber < totalPagesAll ? 'print:break-after-page' : ''
+                    }`}
                     style={{
                       width: `${scaledSheetWidthPx}px`,
                       height: `${scaledSheetHeightPx}px`,
                     }}
                   >
                     <div
-                      className={`bg-white text-slate-900 flex flex-col overflow-hidden origin-top-left ${
+                      className={`bg-[#FFFFFF] text-[#0F172A] flex flex-col overflow-hidden origin-top-left ${
                         isCompactSheet ? 'px-[20px] py-[16px]' : 'px-[30px] py-[24px]'
                       }`}
                       style={{
                         width: `${a4SheetWidthPx}px`,
                         height: `${a4SheetHeightPx}px`,
                         transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                        fontFamily:
+                          '"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif',
                       }}
                     >
                       {/* Cover Header */}
@@ -2034,101 +2123,116 @@ export function BeforeAfterChangeSheetView({
                             className="text-[10px] font-bold uppercase tracking-[0.12em] mb-[2px]"
                             style={{ color: activeTheme.kickerColor }}
                           >
-                            Cover Sheet · Project Delivery Summary
+                            {isFirstCoverPage
+                              ? `Cover Sheet · Project Delivery Summary${
+                                  coverPages.length > 1
+                                    ? ` (Sheet 1 of ${coverPages.length})`
+                                    : ''
+                                }`
+                              : `Cover Sheet · Continued (Sheet ${coverPageIdx + 1} of ${coverPages.length})`}
                           </div>
                           <h3
                             className={`${
-                              isCompactSheet ? 'text-[21px]' : 'text-[25px]'
-                            } font-bold text-slate-950 leading-[1.2] tracking-[-0.01em] break-words`}
+                              isFirstCoverPage
+                                ? isCompactSheet
+                                  ? 'text-[21px]'
+                                  : 'text-[25px]'
+                                : isCompactSheet
+                                  ? 'text-[17px]'
+                                  : 'text-[19px]'
+                            } font-bold text-[#0F172A] leading-[1.2] tracking-[-0.01em] break-words`}
+                            style={{ fontFamily: 'inherit' }}
                           >
                             {coverTitleText}
                           </h3>
-                          {coverSubtitleText && (
-                            <p className="mt-[4px] text-[12.5px] text-slate-600">
+                          {isFirstCoverPage && coverSubtitleText && (
+                            <p className="mt-[4px] text-[12.5px] text-[#475569]">
                               {coverSubtitleText}
                             </p>
                           )}
                         </div>
                         {sheetDesign.showExportDate && (
                           <div className="text-right shrink-0">
-                            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748B]">
                               Export Date
                             </div>
-                            <div className="mt-[2px] text-[13px] font-semibold text-slate-900 tabular-nums">
+                            <div className="mt-[2px] text-[13px] font-semibold text-[#0F172A] tabular-nums">
                               {exportDateLabel}
                             </div>
                           </div>
                         )}
                       </div>
 
-                      {/* Cover KPI Summary Cards */}
-                      <div
-                        className={`grid shrink-0 ${
-                          isCompactSheet ? 'mt-[12px] gap-[8px]' : 'mt-[16px] gap-[12px]'
-                        }`}
-                        style={{
-                          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                        }}
-                      >
-                        {sheetDesign.showCoverProjectName && (
-                          <div
-                            className={`rounded-[7px] border border-slate-200 bg-slate-50 min-w-0 ${
-                              isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
-                            }`}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                              Project
-                            </div>
-                            <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 truncate">
-                              {activeProject.name}
-                            </div>
-                          </div>
-                        )}
-                        {sheetDesign.showCoverClientName && (
-                          <div
-                            className={`rounded-[7px] border border-slate-200 bg-slate-50 min-w-0 ${
-                              isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
-                            }`}
-                          >
-                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                              Client
-                            </div>
-                            <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 truncate">
-                              {activeClientName}
-                            </div>
-                          </div>
-                        )}
+                      {/* Cover KPI Summary Cards (Page 1 only) */}
+                      {isFirstCoverPage && (
                         <div
-                          className={`rounded-[7px] border border-slate-200 bg-slate-50 min-w-0 ${
-                            isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                          className={`grid shrink-0 ${
+                            isCompactSheet ? 'mt-[12px] gap-[8px]' : 'mt-[16px] gap-[12px]'
                           }`}
+                          style={{
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                          }}
                         >
-                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                            To-Dos Included
-                          </div>
-                          <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 tabular-nums truncate">
-                            {selectedTasks.length}{' '}
-                            {selectedTasks.length === 1 ? 'task' : 'tasks'}{' '}
-                            <span className="text-[11.5px] font-medium text-slate-500">
-                              ({completedCount} done)
-                            </span>
-                          </div>
-                        </div>
-                        {sheetDesign.showCoverTotalTime && (
+                          {sheetDesign.showCoverProjectName && (
+                            <div
+                              className={`rounded-[7px] border border-[#E2E8F0] bg-[#F8FAFC] min-w-0 ${
+                                isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                              }`}
+                            >
+                              <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#64748B]">
+                                Project
+                              </div>
+                              <div className="mt-[3px] text-[14.5px] font-bold text-[#0F172A] truncate">
+                                {activeProject.name}
+                              </div>
+                            </div>
+                          )}
+                          {sheetDesign.showCoverClientName && (
+                            <div
+                              className={`rounded-[7px] border border-[#E2E8F0] bg-[#F8FAFC] min-w-0 ${
+                                isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                              }`}
+                            >
+                              <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#64748B]">
+                                Client
+                              </div>
+                              <div className="mt-[3px] text-[14.5px] font-bold text-[#0F172A] truncate">
+                                {activeClientName}
+                              </div>
+                            </div>
+                          )}
                           <div
-                            className={`rounded-[7px] border border-slate-300 bg-slate-100 min-w-0 ${
+                            className={`rounded-[7px] border border-[#E2E8F0] bg-[#F8FAFC] min-w-0 ${
                               isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
                             }`}
                           >
-                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                              Total Time Used
+                            <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#64748B]">
+                              To-Dos Included
                             </div>
-                            <div className="mt-[3px] text-[14.5px] font-bold text-slate-900 tabular-nums truncate">
-                              {totalTimeUsedLabel}
+                            <div className="mt-[3px] text-[14.5px] font-bold text-[#0F172A] tabular-nums truncate">
+                              {orderedTasks.length}{' '}
+                              {orderedTasks.length === 1 ? 'task' : 'tasks'}{' '}
+                              <span className="text-[11.5px] font-medium text-[#64748B]">
+                                ({completedCount} done)
+                              </span>
                             </div>
                           </div>
-                        )}
-                      </div>
+                          {sheetDesign.showCoverTotalTime && (
+                            <div
+                              className={`rounded-[7px] border border-[#CBD5E1] bg-[#F1F5F9] min-w-0 ${
+                                isCompactSheet ? 'px-[11px] py-[8px]' : 'px-[14px] py-[10px]'
+                              }`}
+                            >
+                              <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#64748B]">
+                                Total Time Used
+                              </div>
+                              <div className="mt-[3px] text-[14.5px] font-bold text-[#0F172A] tabular-nums truncate">
+                                {totalTimeUsedLabel}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Cover Task List Table */}
                       {sheetDesign.showCoverTaskList ? (
@@ -2137,15 +2241,17 @@ export function BeforeAfterChangeSheetView({
                             isCompactSheet ? 'mt-[12px]' : 'mt-[16px]'
                           }`}
                         >
-                          <div className="text-[10.5px] font-bold uppercase tracking-[0.09em] text-slate-600 mb-[6px] shrink-0">
-                            Included To-Do Summary
+                          <div className="text-[10.5px] font-bold uppercase tracking-[0.09em] text-[#475569] mb-[6px] shrink-0">
+                            {isFirstCoverPage
+                              ? 'Included To-Do Summary'
+                              : 'Included To-Do Summary (Continued)'}
                           </div>
-                          <div className="rounded-[6px] border border-slate-300 overflow-hidden">
+                          <div className="rounded-[6px] border border-[#CBD5E1] overflow-hidden bg-[#FFFFFF]">
                             <table className="w-full border-collapse text-left">
                               <thead>
-                                <tr className="bg-slate-100 border-b border-slate-300">
+                                <tr className="bg-[#F1F5F9] border-b border-[#CBD5E1]">
                                   <th
-                                    className={`w-[36px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 ${
+                                    className={`w-[36px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] ${
                                       denseCoverTable
                                         ? 'px-[8px] py-[5px]'
                                         : isCompactSheet
@@ -2156,7 +2262,7 @@ export function BeforeAfterChangeSheetView({
                                     #
                                   </th>
                                   <th
-                                    className={`text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 ${
+                                    className={`text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] ${
                                       denseCoverTable
                                         ? 'px-[8px] py-[5px]'
                                         : isCompactSheet
@@ -2167,7 +2273,7 @@ export function BeforeAfterChangeSheetView({
                                     To-Do Name
                                   </th>
                                   <th
-                                    className={`w-[98px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 whitespace-nowrap ${
+                                    className={`w-[98px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
                                       denseCoverTable
                                         ? 'px-[8px] py-[5px]'
                                         : isCompactSheet
@@ -2179,7 +2285,7 @@ export function BeforeAfterChangeSheetView({
                                   </th>
                                   {sheetDesign.showCoverCompletionTime && (
                                     <th
-                                      className={`w-[170px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 whitespace-nowrap ${
+                                      className={`w-[170px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
                                         denseCoverTable
                                           ? 'px-[8px] py-[5px]'
                                           : isCompactSheet
@@ -2192,7 +2298,7 @@ export function BeforeAfterChangeSheetView({
                                   )}
                                   {sheetDesign.showCoverTimePerTask && (
                                     <th
-                                      className={`w-[105px] text-right text-[10.5px] font-bold uppercase tracking-[0.06em] text-slate-700 whitespace-nowrap ${
+                                      className={`w-[105px] text-right text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
                                         denseCoverTable
                                           ? 'px-[8px] py-[5px]'
                                           : isCompactSheet
@@ -2206,7 +2312,7 @@ export function BeforeAfterChangeSheetView({
                                 </tr>
                               </thead>
                               <tbody>
-                                {visibleCoverTasks.map((t, rowIdx) => {
+                                {coverPage.entries.map(({ item: t, globalIdx }, rowIdx) => {
                                   const statusLabel =
                                     t.status === 'done'
                                       ? 'Done'
@@ -2222,7 +2328,7 @@ export function BeforeAfterChangeSheetView({
                                         ? 'bg-[#dbeafe] text-[#1e40af]'
                                         : t.status === 'review'
                                           ? 'bg-[#fef3c7] text-[#92400e]'
-                                          : 'bg-slate-200 text-slate-700';
+                                          : 'bg-[#e2e8f0] text-[#334155]';
                                   const cellPad = denseCoverTable
                                     ? 'px-[8px] py-[4.5px] text-[11.5px]'
                                     : isCompactSheet
@@ -2235,14 +2341,14 @@ export function BeforeAfterChangeSheetView({
                                   return (
                                     <tr
                                       key={t.id}
-                                      className={`border-b border-slate-200 ${
-                                        rowIdx % 2 === 1 ? 'bg-slate-50/60' : 'bg-white'
+                                      className={`border-b border-[#E2E8F0] ${
+                                        rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
                                       }`}
                                     >
-                                      <td className={`${cellPad} text-slate-500 tabular-nums`}>
-                                        {rowIdx + 1}
+                                      <td className={`${cellPad} text-[#64748B] tabular-nums`}>
+                                        {globalIdx + 1}
                                       </td>
-                                      <td className={`${cellPad} font-medium text-slate-900`}>
+                                      <td className={`${cellPad} font-medium text-[#0F172A]`}>
                                         {t.title}
                                       </td>
                                       <td className={`${cellPad} whitespace-nowrap`}>
@@ -2254,14 +2360,14 @@ export function BeforeAfterChangeSheetView({
                                       </td>
                                       {sheetDesign.showCoverCompletionTime && (
                                         <td
-                                          className={`${cellPad} text-slate-600 tabular-nums whitespace-nowrap`}
+                                          className={`${cellPad} text-[#475569] tabular-nums whitespace-nowrap`}
                                         >
                                           {taskCompletedStr}
                                         </td>
                                       )}
                                       {sheetDesign.showCoverTimePerTask && (
                                         <td
-                                          className={`${cellPad} text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap`}
+                                          className={`${cellPad} text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap`}
                                         >
                                           {taskTimeStr}
                                         </td>
@@ -2270,10 +2376,11 @@ export function BeforeAfterChangeSheetView({
                                   );
                                 })}
                               </tbody>
-                              {sheetDesign.showCoverTotalTime &&
+                              {isLastCoverPage &&
+                                sheetDesign.showCoverTotalTime &&
                                 sheetDesign.showCoverTimePerTask && (
                                   <tfoot>
-                                    <tr className="bg-slate-100 border-t-[1.5px] border-slate-300 font-bold text-slate-900 text-[12px]">
+                                    <tr className="bg-[#F1F5F9] border-t-[1.5px] border-[#CBD5E1] font-bold text-[#0F172A] text-[12px]">
                                       <td
                                         colSpan={totalColSpan}
                                         className={
@@ -2282,8 +2389,8 @@ export function BeforeAfterChangeSheetView({
                                             : 'px-[11px] py-[8px]'
                                         }
                                       >
-                                        Total Time Used ({selectedTasks.length}{' '}
-                                        {selectedTasks.length === 1 ? 'task' : 'tasks'})
+                                        Total Time Used ({orderedTasks.length}{' '}
+                                        {orderedTasks.length === 1 ? 'task' : 'tasks'})
                                       </td>
                                       <td
                                         className={`text-right tabular-nums whitespace-nowrap ${
@@ -2299,31 +2406,24 @@ export function BeforeAfterChangeSheetView({
                                 )}
                             </table>
                           </div>
-                          {hiddenCoverCount > 0 && (
-                            <p className="mt-[6px] text-[11px] text-slate-500 italic shrink-0">
-                              + {hiddenCoverCount} additional{' '}
-                              {hiddenCoverCount === 1 ? 'task' : 'tasks'} detailed on the following
-                              pages.
-                            </p>
-                          )}
                         </div>
                       ) : (
                         <div className="flex-[1_1_0%]" />
                       )}
 
-                      {/* Cover Delivery Notes */}
-                      {sheetDesign.showCoverNotes && coverNotesText && (
+                      {/* Cover Delivery Notes (Last Cover Page only) */}
+                      {isLastCoverPage && sheetDesign.showCoverNotes && coverNotesText && (
                         <div
-                          className={`rounded-[6px] border border-slate-200 bg-slate-50 shrink-0 ${
+                          className={`rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] shrink-0 ${
                             isCompactSheet
                               ? 'mt-[7px] px-[10px] py-[6px]'
                               : 'mt-[10px] px-[12px] py-[8px]'
                           }`}
                         >
-                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
+                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#475569] mb-[3px]">
                             Delivery &amp; Revision Notes
                           </div>
-                          <p className="text-[11.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.45]">
+                          <p className="text-[11.5px] text-[#1E293B] whitespace-pre-wrap break-words leading-[1.45]">
                             {coverNotesText}
                           </p>
                         </div>
@@ -2334,13 +2434,13 @@ export function BeforeAfterChangeSheetView({
                         <div
                           className={`${
                             isCompactSheet ? 'mt-[7px] pt-[5px]' : 'mt-[10px] pt-[7px]'
-                          } border-t border-slate-300 flex items-center justify-between gap-2 text-[11.5px] text-slate-600 shrink-0`}
+                          } border-t border-[#CBD5E1] flex items-center justify-between gap-2 text-[11.5px] text-[#475569] shrink-0`}
                         >
                           <div>
                             {sheetDesign.showPreparedBy && (
                               <>
                                 Prepared by{' '}
-                                <strong className="text-slate-900 font-semibold">
+                                <strong className="text-[#0F172A] font-semibold">
                                   {preparedBy.trim() || 'Riyadh'}
                                 </strong>
                               </>
@@ -2353,12 +2453,12 @@ export function BeforeAfterChangeSheetView({
                   </div>
                 </div>
               );
-            })()}
+            })}
 
             {taskPages.map((pageEntries, pageIdx) => {
-              const taskCount = selectedTasks.length;
+              const taskCount = orderedTasks.length;
               const totalPages = totalPreviewPages;
-              const pageNumber = pageIdx + 1 + (sheetDesign.showCoverSheet ? 1 : 0);
+              const pageNumber = coverPages.length + pageIdx + 1;
               const isDualPage = pageEntries.length > 1;
 
               const footerRightParts: string[] = [];
@@ -2511,14 +2611,16 @@ export function BeforeAfterChangeSheetView({
 
                   {/* True 1:1 A4 Sheet Container (scaled to fit viewport, identical to exported PDF) */}
                   <div
-                    className="mx-auto rounded-lg border border-[#CBD5E1] shadow-md overflow-hidden bg-[#FFFFFF]"
+                    className={`mx-auto rounded-lg border border-[#CBD5E1] shadow-md overflow-hidden bg-[#FFFFFF] print:shadow-none print:border-0 print:rounded-none ${
+                      pageNumber < totalPages ? 'print:break-after-page' : ''
+                    }`}
                     style={{
                       width: `${scaledSheetWidthPx}px`,
                       height: `${scaledSheetHeightPx}px`,
                     }}
                   >
                     <div
-                      className={`bg-[#FFFFFF] text-slate-900 flex flex-col overflow-hidden origin-top-left ${
+                      className={`bg-[#FFFFFF] text-[#0F172A] flex flex-col overflow-hidden origin-top-left ${
                         isDualPage
                           ? isCompactSheet
                             ? 'px-[18px] py-[12px]'
@@ -2531,6 +2633,8 @@ export function BeforeAfterChangeSheetView({
                         width: `${a4SheetWidthPx}px`,
                         height: `${a4SheetHeightPx}px`,
                         transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                        fontFamily:
+                          '"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif',
                       }}
                     >
                       <div
@@ -2622,17 +2726,15 @@ export function BeforeAfterChangeSheetView({
                           );
                           const summaryDateText = sheetTask.completedAt
                             ? formatCaptureTimestamp(sheetTask.completedAt)
-                            : sheetTask.dueDate
-                              ? sheetTask.dueDate
-                              : exportDateLabel;
+                            : exportDateLabel;
                           const statusBadgeMeta =
                             sheetTask.status === 'done'
-                              ? { label: 'Done', bg: '#ECFDF5', color: '#059669' }
+                              ? { label: 'Done', bg: '#dcfce7', color: '#166534' }
                               : sheetTask.status === 'in_progress'
-                                ? { label: 'In Progress', bg: '#E0F2FE', color: '#0284C7' }
+                                ? { label: 'In Progress', bg: '#dbeafe', color: '#1e40af' }
                                 : sheetTask.status === 'review'
-                                  ? { label: 'In Review', bg: '#FEF3C7', color: '#B45309' }
-                                  : { label: 'To Do', bg: '#E2E8F0', color: '#334155' };
+                                  ? { label: 'In Review', bg: '#fef3c7', color: '#92400e' }
+                                  : { label: 'To Do', bg: '#e2e8f0', color: '#334155' };
 
                           return (
                             <div
@@ -2688,7 +2790,8 @@ export function BeforeAfterChangeSheetView({
                                             : isCompactSheet
                                               ? 'text-[16px] leading-[1.25]'
                                               : 'text-[18.5px] leading-[1.25]'
-                                        } font-bold text-slate-950 break-words`}
+                                        } font-bold text-[#0F172A] break-words`}
+                                        style={{ fontFamily: 'inherit' }}
                                       >
                                         {sheetTask.title}
                                       </h3>
@@ -2825,11 +2928,11 @@ export function BeforeAfterChangeSheetView({
                                           : 'px-[12px] py-[8px] min-w-0'
                                       }
                                     >
-                                      <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-500">
-                                        {sheetTask.completedAt ? 'Completed Date' : 'Date'}
+                                      <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-[#64748B]">
+                                        {sheetTask.completedAt ? 'Completed Date' : 'Report Date'}
                                       </div>
                                       <div
-                                        className={`mt-[2px] font-semibold text-slate-900 tabular-nums ${
+                                        className={`mt-[2px] font-semibold text-[#0F172A] tabular-nums ${
                                           isDualPage || isCompactSheet
                                             ? 'text-[12px]'
                                             : 'text-[13px]'
@@ -2847,21 +2950,21 @@ export function BeforeAfterChangeSheetView({
                                         : 'px-[12px] py-[10px]'
                                     }`}
                                   >
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[3px]">
+                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#475569] mb-[3px]">
                                       Notes &amp; Activity Summary
                                     </div>
                                     {taskNoteTrimmed ? (
                                       <p
-                                        className={`text-slate-800 whitespace-pre-wrap break-words ${
+                                        className={`text-[#1E293B] whitespace-pre-wrap break-words ${
                                           isDualPage
-                                            ? 'text-[11px] leading-[1.4]'
-                                            : 'text-[12px] leading-[1.5]'
+                                            ? 'text-[10.5px] leading-[1.35]'
+                                            : 'text-[11.5px] leading-[1.45]'
                                         }`}
                                       >
                                         {taskNoteTrimmed}
                                       </p>
                                     ) : !slotCustomNoteTrimmed ? (
-                                      <p className="text-[11.5px] text-slate-500 italic">
+                                      <p className="text-[11.5px] text-[#64748B] italic">
                                         No additional notes recorded for this item.
                                       </p>
                                     ) : null}
@@ -2871,61 +2974,24 @@ export function BeforeAfterChangeSheetView({
                                         <div
                                           className={
                                             showBothNotes
-                                              ? 'mt-[6px] pt-[6px] border-t border-[#E2E8F0]'
+                                              ? 'mt-[5px] pt-[5px] border-t border-[#E2E8F0]'
                                               : ''
                                           }
                                         >
-                                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[2px]">
+                                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#475569] mb-[2px]">
                                             Revision Notes
                                           </div>
                                           <p
-                                            className={`text-slate-800 whitespace-pre-wrap break-words ${
+                                            className={`text-[#1E293B] whitespace-pre-wrap break-words ${
                                               isDualPage
-                                                ? 'text-[11px] leading-[1.4]'
-                                                : 'text-[12px] leading-[1.5]'
+                                                ? 'text-[10.5px] leading-[1.35]'
+                                                : 'text-[11.5px] leading-[1.45]'
                                             }`}
                                           >
                                             {slotCustomNoteTrimmed}
                                           </p>
                                         </div>
                                       )}
-                                  </div>
-
-                                  {/* On-screen optional quick capture strip (hidden in Print/PDF) */}
-                                  <div className="print:hidden px-[12px] py-[6px] bg-[#FFFFFF] border-t border-[#E2E8F0] flex items-center justify-between gap-2">
-                                    <span className="text-[11px] text-slate-500">
-                                      Optional: attach screenshots to switch to visual Before / After layout
-                                    </span>
-                                    <div className="flex items-center gap-1.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCaptureTarget({
-                                            task: sheetTask.parentTask ?? sheetTask,
-                                            subTask: sheetTask.subTaskItem ?? null,
-                                            slot: 'before',
-                                          })
-                                        }
-                                        className="print:hidden h-6 px-2 inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[11px] font-medium text-slate-700"
-                                      >
-                                        <Camera className="w-3 h-3 text-[#DC2626]" />
-                                        <span>Capture Before</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCaptureTarget({
-                                            task: sheetTask.parentTask ?? sheetTask,
-                                            subTask: sheetTask.subTaskItem ?? null,
-                                            slot: 'after',
-                                          })
-                                        }
-                                        className="print:hidden h-6 px-2 inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-[11px] font-medium text-slate-700"
-                                      >
-                                        <Camera className="w-3 h-3 text-[#059669]" />
-                                        <span>Capture After</span>
-                                      </button>
-                                    </div>
                                   </div>
                                 </div>
                               ) : (
@@ -3037,33 +3103,8 @@ export function BeforeAfterChangeSheetView({
                                             }`}
                                           />
                                         ) : (
-                                          <div
-                                            className={`text-center ${
-                                              isDualPage ? 'space-y-1.5 py-3' : 'space-y-2 py-6'
-                                            }`}
-                                          >
-                                            <ImageOff className="w-5 h-5 mx-auto text-slate-400" />
-                                            <p
-                                              className={`${
-                                                isDualPage ? 'text-[11.5px]' : 'text-[12.5px]'
-                                              } text-slate-500`}
-                                            >
-                                              No Before Change capture attached yet
-                                            </p>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setCaptureTarget({
-                                                  task: sheetTask.parentTask ?? sheetTask,
-                                                  subTask: sheetTask.subTaskItem ?? null,
-                                                  slot: 'before',
-                                                })
-                                              }
-                                              className="print:hidden h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-xs font-medium text-slate-700"
-                                            >
-                                              <Camera className="w-3 h-3" />
-                                              <span>Capture Before</span>
-                                            </button>
+                                          <div className="p-[20px] text-center text-[12.5px] text-[#64748B]">
+                                            No {beforeLabelText.toLowerCase()} image attached
                                           </div>
                                         )}
                                       </div>
@@ -3195,33 +3236,8 @@ export function BeforeAfterChangeSheetView({
                                             }`}
                                           />
                                         ) : (
-                                          <div
-                                            className={`text-center ${
-                                              isDualPage ? 'space-y-1.5 py-3' : 'space-y-2 py-6'
-                                            }`}
-                                          >
-                                            <ImageOff className="w-5 h-5 mx-auto text-slate-400" />
-                                            <p
-                                              className={`${
-                                                isDualPage ? 'text-[11.5px]' : 'text-[12.5px]'
-                                              } text-slate-500`}
-                                            >
-                                              No After Change capture attached yet
-                                            </p>
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                setCaptureTarget({
-                                                  task: sheetTask.parentTask ?? sheetTask,
-                                                  subTask: sheetTask.subTaskItem ?? null,
-                                                  slot: 'after',
-                                                })
-                                              }
-                                              className="print:hidden h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-[#CBD5E1] bg-[#FFFFFF] hover:bg-[#F8FAFC] text-xs font-medium text-slate-700"
-                                            >
-                                              <Camera className="w-3 h-3" />
-                                              <span>Capture After</span>
-                                            </button>
+                                          <div className="p-[20px] text-center text-[12.5px] text-[#64748B]">
+                                            No {afterLabelText.toLowerCase()} image attached
                                           </div>
                                         )}
                                       </div>
@@ -3322,11 +3338,11 @@ export function BeforeAfterChangeSheetView({
 
                       {/* Sheet-Level Revision Notes for Dual-Task Sheet */}
                       {isDualPage && sheetDesign.showNotes && sheetCustomNoteTrimmed && (
-                        <div className="mt-[5px] px-[8px] py-[4px] rounded-[6px] border border-slate-200 bg-slate-50 shrink-0">
-                          <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-slate-600 mb-[1.5px]">
+                        <div className="mt-[5px] px-[8px] py-[4px] rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] shrink-0">
+                          <div className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-[#475569] mb-[1.5px]">
                             Revision Notes
                           </div>
-                          <p className="text-[10.5px] text-slate-800 whitespace-pre-wrap break-words leading-[1.35]">
+                          <p className="text-[10.5px] text-[#1E293B] whitespace-pre-wrap break-words leading-[1.35]">
                             {sheetCustomNoteTrimmed}
                           </p>
                         </div>
@@ -3341,13 +3357,396 @@ export function BeforeAfterChangeSheetView({
                               : isCompactSheet
                                 ? 'mt-[7px] pt-[5px] text-[11.5px]'
                                 : 'mt-[10px] pt-[7px] text-[11.5px]'
-                          } border-t border-slate-300 flex items-center justify-between gap-2 text-slate-600 shrink-0`}
+                          } border-t border-[#CBD5E1] flex items-center justify-between gap-2 text-[#475569] shrink-0`}
                         >
                           <div>
                             {sheetDesign.showPreparedBy && (
                               <>
                                 Prepared by{' '}
-                                <strong className="text-slate-900 font-semibold">
+                                <strong className="text-[#0F172A] font-semibold">
+                                  {preparedBy.trim() || 'Riyadh'}
+                                </strong>
+                              </>
+                            )}
+                          </div>
+                          <div className="tabular-nums">{footerRightParts.join(' · ')}</div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Trailing Text-List Sheets for Uncaptured Tasks (automatically grouped at the end) */}
+            {textListPages.map((pageEntries, listPageIdx) => {
+              const totalPages = totalPreviewPages;
+              const pageNumber = coverPages.length + taskPages.length + listPageIdx + 1;
+              const isLastTextListPage = listPageIdx === textListPages.length - 1;
+              const footerRightParts: string[] = [];
+              if (sheetDesign.showFooterProjectDate) {
+                footerRightParts.push(activeProject.name);
+                footerRightParts.push(exportDateLabel);
+              }
+              if (sheetDesign.showPageNumbers && totalPages > 1) {
+                footerRightParts.push(`Page ${pageNumber} of ${totalPages}`);
+              }
+              const showFooterRow =
+                sheetDesign.showFooter &&
+                (sheetDesign.showPreparedBy || footerRightParts.length > 0);
+              const trailingNotesText = customNotes.trim();
+              const cellPad = isCompactSheet
+                ? 'px-[9px] py-[6px] text-[12px]'
+                : 'px-[11px] py-[8px] text-[12px]';
+
+              return (
+                <div key={`text-list-page-${listPageIdx}`} className="space-y-2">
+                  {/* Per-sheet quick capture & time bar for uncaptured tasks (hidden in print/PDF) */}
+                  <div
+                    className="print:hidden mx-auto space-y-1.5"
+                    style={{ maxWidth: `${scaledSheetWidthPx}px` }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        Page {pageNumber} of {totalPages} · Additional Tasks Text List
+                        {textListPages.length > 1
+                          ? ` (${listPageIdx + 1} of ${textListPages.length})`
+                          : ''}{' '}
+                        · {pageEntries.length}{' '}
+                        {pageEntries.length === 1 ? 'task' : 'tasks'} (no screenshot)
+                      </span>
+                    </div>
+                    <div className="rounded-lg border border-slate-200/90 dark:border-cadence-border bg-white/80 dark:bg-cadence-card/80 px-2.5 py-2 space-y-1.5">
+                      {pageEntries.map(({ item: sheetTask, globalIdx }) => {
+                        const rawAutoSeconds = loggedSecondsByTask.get(sheetTask.id) ?? 0;
+                        const taskAlloc = timeAllocationByTask.map.get(sheetTask.id);
+                        const customTimeValue = customTimeByTask[sheetTask.id] ?? '';
+                        const effectiveAutoSeconds =
+                          !customTimeValue.trim() && taskAlloc
+                            ? taskAlloc.baseSeconds
+                            : rawAutoSeconds;
+                        const autoTimeLabel = formatTaskLoggedTime(effectiveAutoSeconds);
+
+                        return (
+                          <div
+                            key={sheetTask.id}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span className="text-[12px] font-mono tabular-nums text-slate-600 dark:text-slate-300 truncate min-w-0 flex-1">
+                              #{globalIdx + 1} · {sheetTask.title}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {sheetDesign.showTimeSpent && (
+                                <div className="relative flex items-center">
+                                  <Clock className="w-3 h-3 text-slate-400 absolute left-2 pointer-events-none" />
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    value={customTimeValue}
+                                    onChange={(e) =>
+                                      handleUpdateTaskCustomTime(sheetTask.id, e.target.value)
+                                    }
+                                    aria-label={`Time spent for ${sheetTask.title}`}
+                                    placeholder={
+                                      autoTimeLabel
+                                        ? `Auto: ${autoTimeLabel}`
+                                        : 'Time (e.g. 30m)'
+                                    }
+                                    className={`h-6.5 pl-6 ${
+                                      customTimeValue ? 'pr-5' : 'pr-2'
+                                    } w-32 sm:w-36 text-[11.5px] font-mono tabular-nums rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-500`}
+                                  />
+                                  {customTimeValue && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdateTaskCustomTime(sheetTask.id, '')}
+                                      aria-label="Reset custom time"
+                                      className="absolute right-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCaptureTarget({
+                                    task: sheetTask.parentTask ?? sheetTask,
+                                    subTask: sheetTask.subTaskItem ?? null,
+                                    slot: 'before',
+                                  })
+                                }
+                                className="h-6.5 px-2 inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11.5px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                              >
+                                <Camera className="w-3 h-3 text-red-500" />
+                                <span>Before</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCaptureTarget({
+                                    task: sheetTask.parentTask ?? sheetTask,
+                                    subTask: sheetTask.subTaskItem ?? null,
+                                    slot: 'after',
+                                  })
+                                }
+                                className="h-6.5 px-2 inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11.5px] font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                              >
+                                <Camera className="w-3 h-3 text-emerald-500" />
+                                <span>After</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* True 1:1 A4 Text-List Sheet Container */}
+                  <div
+                    className={`mx-auto rounded-lg border border-[#CBD5E1] shadow-md overflow-hidden bg-[#FFFFFF] print:shadow-none print:border-0 print:rounded-none ${
+                      pageNumber < totalPages ? 'print:break-after-page' : ''
+                    }`}
+                    style={{
+                      width: `${scaledSheetWidthPx}px`,
+                      height: `${scaledSheetHeightPx}px`,
+                    }}
+                  >
+                    <div
+                      className={`bg-[#FFFFFF] text-[#0F172A] flex flex-col overflow-hidden origin-top-left ${
+                        isCompactSheet ? 'px-[20px] py-[16px]' : 'px-[30px] py-[24px]'
+                      }`}
+                      style={{
+                        width: `${a4SheetWidthPx}px`,
+                        height: `${a4SheetHeightPx}px`,
+                        transform: previewScale < 1 ? `scale(${previewScale})` : undefined,
+                        fontFamily:
+                          '"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif',
+                      }}
+                    >
+                      {/* Text-List Sheet Header Band */}
+                      <div
+                        className={`flex items-start justify-between gap-[16px] shrink-0 bg-[#F1F5F9] border-l-[3px] border-l-[#0284C7] border-t border-r border-[#E2E8F0] border-b ${
+                          sheetDesign.showHeaderDivider
+                            ? 'border-b-[#CBD5E1]'
+                            : 'border-b-[#E2E8F0]'
+                        } rounded-r-[5px] ${
+                          isCompactSheet ? 'px-[10px] py-[6px]' : 'px-[12px] py-[8px]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className="text-[10px] font-bold uppercase tracking-[0.12em] mb-[2px]"
+                            style={{ color: activeTheme.kickerColor }}
+                          >
+                            Text Summary · Additional Tasks
+                            {textListPages.length > 1
+                              ? ` · Sheet ${listPageIdx + 1} of ${textListPages.length}`
+                              : ''}
+                          </div>
+                          <h3
+                            className={`${
+                              isCompactSheet
+                                ? 'text-[16px] leading-[1.25]'
+                                : 'text-[18.5px] leading-[1.25]'
+                            } font-bold text-[#0F172A] break-words`}
+                            style={{ fontFamily: 'inherit' }}
+                          >
+                            Additional Task Summary (Text List)
+                          </h3>
+                          {(sheetDesign.showClientName || sheetDesign.showProjectName) && (
+                            <div
+                              className={`${
+                                isCompactSheet ? 'mt-[3px]' : 'mt-[4px]'
+                              } flex flex-wrap items-center gap-x-[14px] gap-y-[4px] text-[12px] text-[#475569]`}
+                            >
+                              {sheetDesign.showClientName && (
+                                <span>
+                                  <strong className="text-[#0F172A] font-semibold">Client:</strong>{' '}
+                                  {activeClientName}
+                                </span>
+                              )}
+                              {sheetDesign.showProjectName && (
+                                <span>
+                                  <strong className="text-[#0F172A] font-semibold">Project:</strong>{' '}
+                                  {activeProject.name}
+                                </span>
+                              )}
+                              <span>
+                                <strong className="text-[#0F172A] font-semibold">Items:</strong>{' '}
+                                {uncapturedTasks.length}{' '}
+                                {uncapturedTasks.length === 1 ? 'task' : 'tasks'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        {sheetDesign.showExportDate && (
+                          <div className="text-right shrink-0">
+                            <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#64748B]">
+                              Export Date
+                            </div>
+                            <div className="mt-[2px] text-[13px] font-semibold text-[#0F172A] tabular-nums">
+                              {exportDateLabel}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Text-List Table */}
+                      <div
+                        className={`flex-[1_1_0%] min-h-0 flex flex-col overflow-hidden ${
+                          isCompactSheet ? 'mt-[10px]' : 'mt-[14px]'
+                        }`}
+                      >
+                        <div className="rounded-[6px] border border-[#CBD5E1] overflow-hidden bg-[#FFFFFF]">
+                          <table className="w-full border-collapse text-left">
+                            <thead>
+                              <tr className="bg-[#F1F5F9] border-b border-[#CBD5E1]">
+                                <th
+                                  className={`w-[36px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] ${
+                                    isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
+                                  }`}
+                                >
+                                  #
+                                </th>
+                                <th
+                                  className={`text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] ${
+                                    isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
+                                  }`}
+                                >
+                                  Task / Notes
+                                </th>
+                                <th
+                                  className={`w-[98px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
+                                    isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
+                                  }`}
+                                >
+                                  Status
+                                </th>
+                                <th
+                                  className={`w-[148px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
+                                    isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
+                                  }`}
+                                >
+                                  Date
+                                </th>
+                                {sheetDesign.showTimeSpent && (
+                                  <th
+                                    className={`w-[105px] text-right text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
+                                      isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
+                                    }`}
+                                  >
+                                    Time Spent
+                                  </th>
+                                )}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {pageEntries.map(({ item: t, globalIdx }, rowIdx) => {
+                                const statusLabel =
+                                  t.status === 'done'
+                                    ? 'Done'
+                                    : t.status === 'in_progress'
+                                      ? 'In Progress'
+                                      : t.status === 'review'
+                                        ? 'In Review'
+                                        : 'To Do';
+                                const statusBadgeClass =
+                                  t.status === 'done'
+                                    ? 'bg-[#dcfce7] text-[#166534]'
+                                    : t.status === 'in_progress'
+                                      ? 'bg-[#dbeafe] text-[#1e40af]'
+                                      : t.status === 'review'
+                                        ? 'bg-[#fef3c7] text-[#92400e]'
+                                        : 'bg-[#e2e8f0] text-[#334155]';
+                                const noteText = sheetDesign.showNotes
+                                  ? (t.notes || '').trim()
+                                  : '';
+                                const dateStr = t.completedAt
+                                  ? formatCaptureTimestamp(t.completedAt)
+                                  : exportDateLabel;
+                                const timeStr = getResolvedTimeSpent(t.id) || '—';
+
+                                return (
+                                  <tr
+                                    key={t.id}
+                                    className={`border-b border-[#E2E8F0] ${
+                                      rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
+                                    }`}
+                                  >
+                                    <td
+                                      className={`${cellPad} align-top text-[#64748B] tabular-nums`}
+                                    >
+                                      {globalIdx + 1}
+                                    </td>
+                                    <td className={`${cellPad} align-top`}>
+                                      <div className="font-semibold text-[#0F172A] leading-[1.35] break-words">
+                                        {t.title}
+                                      </div>
+                                      {noteText && (
+                                        <div className="mt-[3px] text-[11px] text-[#475569] leading-[1.4] whitespace-pre-wrap break-words font-normal">
+                                          {noteText}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className={`${cellPad} align-top whitespace-nowrap`}>
+                                      <span
+                                        className={`inline-block text-[10px] font-bold uppercase tracking-[0.04em] px-[7px] py-[2px] rounded-[4px] ${statusBadgeClass}`}
+                                      >
+                                        {statusLabel}
+                                      </span>
+                                    </td>
+                                    <td
+                                      className={`${cellPad} align-top text-[#475569] tabular-nums whitespace-nowrap`}
+                                    >
+                                      {dateStr}
+                                    </td>
+                                    {sheetDesign.showTimeSpent && (
+                                      <td
+                                        className={`${cellPad} align-top text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap`}
+                                      >
+                                        {timeStr}
+                                      </td>
+                                    )}
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      {/* Trailing Revision Notes (only if no visual sheets & cover didn't show notes) */}
+                      {isLastTextListPage && showTrailingNotesOnTextList && trailingNotesText && (
+                        <div
+                          className={`rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] shrink-0 ${
+                            isCompactSheet
+                              ? 'mt-[7px] px-[10px] py-[6px]'
+                              : 'mt-[10px] px-[12px] py-[8px]'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#475569] mb-[3px]">
+                            Revision Notes
+                          </div>
+                          <p className="text-[11.5px] text-[#1E293B] whitespace-pre-wrap break-words leading-[1.45]">
+                            {trailingNotesText}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Print Footer */}
+                      {showFooterRow && (
+                        <div
+                          className={`${
+                            isCompactSheet ? 'mt-[7px] pt-[5px]' : 'mt-[10px] pt-[7px]'
+                          } border-t border-[#CBD5E1] flex items-center justify-between gap-2 text-[11.5px] text-[#475569] shrink-0`}
+                        >
+                          <div>
+                            {sheetDesign.showPreparedBy && (
+                              <>
+                                Prepared by{' '}
+                                <strong className="text-[#0F172A] font-semibold">
                                   {preparedBy.trim() || 'Riyadh'}
                                 </strong>
                               </>

@@ -513,6 +513,212 @@ export interface ChangeSheetTaskPrintItem {
   afterDataUrl?: string | null;
 }
 
+export interface PaginatedSheetEntry<T> {
+  item: T;
+  globalIdx: number;
+}
+
+export interface PaginatedCoverPage<T> {
+  entries: Array<PaginatedSheetEntry<T>>;
+  dense: boolean;
+}
+
+/**
+ * Splits cover-sheet rows across as many A4 pages as needed so every task is
+ * listed with zero truncation and the Total Time Used / Cover Notes footer never clips.
+ */
+export function paginateCoverSheetItems<T>(
+  items: T[],
+  options: {
+    orientation: 'portrait' | 'landscape';
+    isCompact: boolean;
+    showCoverTaskList: boolean;
+    showTotalRow: boolean;
+    hasCoverNotes: boolean;
+    getTitle: (item: T) => string;
+  }
+): Array<PaginatedCoverPage<T>> {
+  const {
+    orientation,
+    isCompact,
+    showCoverTaskList,
+    showTotalRow,
+    hasCoverNotes,
+    getTitle,
+  } = options;
+  if (!showCoverTaskList || items.length === 0) {
+    return [{ entries: [], dense: false }];
+  }
+
+  const isPortrait = orientation === 'portrait';
+  const dense = items.length > (isPortrait ? 14 : 8);
+  const titleCharsPerLine = isPortrait ? 44 : 74;
+  const baseRowPx = dense ? 27 : isCompact ? 30 : 34;
+  const firstPageBudget = isPortrait
+    ? isCompact
+      ? 725
+      : 665
+    : isCompact
+      ? 425
+      : 365;
+  const contPageBudget = isPortrait
+    ? isCompact
+      ? 910
+      : 855
+    : isCompact
+      ? 585
+      : 530;
+  const lastPageReserve = (showTotalRow ? 38 : 0) + (hasCoverNotes ? 86 : 0);
+
+  const estimateRowHeight = (item: T) => {
+    const titleLen = Math.max(1, getTitle(item).trim().length);
+    const wrappedLines = Math.max(1, Math.ceil(titleLen / titleCharsPerLine));
+    return baseRowPx + (wrappedLines - 1) * 15;
+  };
+
+  const pages: Array<{
+    entries: Array<PaginatedSheetEntry<T>>;
+    usedPx: number;
+    budgetPx: number;
+  }> = [];
+
+  let currentEntries: Array<PaginatedSheetEntry<T>> = [];
+  let currentUsedPx = 0;
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
+    const rowPx = estimateRowHeight(item);
+    const budgetPx = pages.length === 0 ? firstPageBudget : contPageBudget;
+
+    if (currentEntries.length > 0 && currentUsedPx + rowPx > budgetPx) {
+      pages.push({ entries: currentEntries, usedPx: currentUsedPx, budgetPx });
+      currentEntries = [{ item, globalIdx: idx }];
+      currentUsedPx = rowPx;
+    } else {
+      currentEntries.push({ item, globalIdx: idx });
+      currentUsedPx += rowPx;
+    }
+  }
+
+  if (currentEntries.length > 0) {
+    const budgetPx = pages.length === 0 ? firstPageBudget : contPageBudget;
+    pages.push({ entries: currentEntries, usedPx: currentUsedPx, budgetPx });
+  }
+
+  // Ensure the final cover sheet has room for the Total Time Used row and Cover Notes.
+  if (pages.length > 0 && lastPageReserve > 0) {
+    const last = pages[pages.length - 1];
+    if (last.usedPx + lastPageReserve > last.budgetPx && last.entries.length > 1) {
+      const overflowEntries: Array<PaginatedSheetEntry<T>> = [];
+      while (last.entries.length > 1 && last.usedPx + lastPageReserve > last.budgetPx) {
+        const moved = last.entries.pop()!;
+        last.usedPx -= estimateRowHeight(moved.item);
+        overflowEntries.unshift(moved);
+      }
+      if (overflowEntries.length > 0) {
+        pages.push({
+          entries: overflowEntries,
+          usedPx: overflowEntries.reduce((sum, e) => sum + estimateRowHeight(e.item), 0),
+          budgetPx: contPageBudget,
+        });
+      }
+    }
+  }
+
+  return pages.map((page) => ({ entries: page.entries, dense }));
+}
+
+/**
+ * Splits uncaptured (no screenshot) tasks into compact text-list A4 sheets placed
+ * at the end of the report, accounting for wrapped titles and multi-line notes.
+ */
+export function paginateTextListItems<T>(
+  entries: Array<PaginatedSheetEntry<T>>,
+  options: {
+    orientation: 'portrait' | 'landscape';
+    isCompact: boolean;
+    showNotes: boolean;
+    hasTrailingNotes: boolean;
+    getTitle: (item: T) => string;
+    getNotes: (item: T) => string;
+  }
+): Array<Array<PaginatedSheetEntry<T>>> {
+  const { orientation, isCompact, showNotes, hasTrailingNotes, getTitle, getNotes } = options;
+  if (entries.length === 0) return [];
+
+  const isPortrait = orientation === 'portrait';
+  const titleCharsPerLine = isPortrait ? 48 : 80;
+  const noteCharsPerLine = isPortrait ? 58 : 96;
+  const baseRowPx = isCompact ? 32 : 38;
+  const pageBudget = isPortrait
+    ? isCompact
+      ? 905
+      : 845
+    : isCompact
+      ? 580
+      : 520;
+  const lastPageReserve = hasTrailingNotes ? 84 : 0;
+
+  const estimateRowHeight = (item: T) => {
+    const titleLen = Math.max(1, getTitle(item).trim().length);
+    const titleLines = Math.max(1, Math.ceil(titleLen / titleCharsPerLine));
+    let height = baseRowPx + (titleLines - 1) * 16;
+
+    if (showNotes) {
+      const trimmedNotes = getNotes(item).trim();
+      if (trimmedNotes) {
+        const paragraphs = trimmedNotes.split(/\r?\n/);
+        let noteLines = 0;
+        for (const para of paragraphs) {
+          noteLines += Math.max(1, Math.ceil(para.length / noteCharsPerLine));
+        }
+        height += 6 + noteLines * 15;
+      }
+    }
+    return height;
+  };
+
+  const pages: Array<{ entries: Array<PaginatedSheetEntry<T>>; usedPx: number }> = [];
+  let currentEntries: Array<PaginatedSheetEntry<T>> = [];
+  let currentUsedPx = 0;
+
+  for (const entry of entries) {
+    const rowPx = estimateRowHeight(entry.item);
+    if (currentEntries.length > 0 && currentUsedPx + rowPx > pageBudget) {
+      pages.push({ entries: currentEntries, usedPx: currentUsedPx });
+      currentEntries = [entry];
+      currentUsedPx = rowPx;
+    } else {
+      currentEntries.push(entry);
+      currentUsedPx += rowPx;
+    }
+  }
+
+  if (currentEntries.length > 0) {
+    pages.push({ entries: currentEntries, usedPx: currentUsedPx });
+  }
+
+  if (pages.length > 0 && lastPageReserve > 0) {
+    const last = pages[pages.length - 1];
+    if (last.usedPx + lastPageReserve > pageBudget && last.entries.length > 1) {
+      const overflowEntries: Array<PaginatedSheetEntry<T>> = [];
+      while (last.entries.length > 1 && last.usedPx + lastPageReserve > pageBudget) {
+        const moved = last.entries.pop()!;
+        last.usedPx -= estimateRowHeight(moved.item);
+        overflowEntries.unshift(moved);
+      }
+      if (overflowEntries.length > 0) {
+        pages.push({
+          entries: overflowEntries,
+          usedPx: overflowEntries.reduce((sum, e) => sum + estimateRowHeight(e.item), 0),
+        });
+      }
+    }
+  }
+
+  return pages.map((p) => p.entries);
+}
+
 /**
  * Exports the Before & After Change Sheet PDF (supports single or multi-task batches).
  * Uses Electron's native webContents.printToPDF when running on desktop,
@@ -660,69 +866,109 @@ export async function exportBeforeAfterChangeSheetPdf(
     </div>`;
   };
 
-  const taskCount = normalizedItems.length;
+  const capturedItems: ChangeSheetTaskPrintItem[] = [];
+  const uncapturedItems: ChangeSheetTaskPrintItem[] = [];
+  for (const item of normalizedItems) {
+    if (safeDataUrl(item.beforeDataUrl) || safeDataUrl(item.afterDataUrl)) {
+      capturedItems.push(item);
+    } else {
+      uncapturedItems.push(item);
+    }
+  }
+  const orderedItems = [...capturedItems, ...uncapturedItems];
+  const taskCount = orderedItems.length;
   const tasksPerSheet = design.tasksPerSheet === 2 ? 2 : 1;
-  const taskPages: Array<Array<{ item: ChangeSheetTaskPrintItem; globalIdx: number }>> = [];
-  for (let i = 0; i < normalizedItems.length; i += tasksPerSheet) {
+  const taskPages: Array<Array<PaginatedSheetEntry<ChangeSheetTaskPrintItem>>> = [];
+  for (let i = 0; i < capturedItems.length; i += tasksPerSheet) {
     taskPages.push(
-      normalizedItems.slice(i, i + tasksPerSheet).map((item, offset) => ({
+      capturedItems.slice(i, i + tasksPerSheet).map((item, offset) => ({
         item,
         globalIdx: i + offset,
       }))
     );
   }
   const hasCoverSheet = Boolean(design.showCoverSheet);
-  const totalPages = taskPages.length + (hasCoverSheet ? 1 : 0);
+  const coverNotesText = (payload.customNotes || '').trim();
+  const resolvedOrientation: 'portrait' | 'landscape' = isPortrait ? 'portrait' : 'landscape';
+  const coverPages = hasCoverSheet
+    ? paginateCoverSheetItems(orderedItems, {
+        orientation: resolvedOrientation,
+        isCompact,
+        showCoverTaskList: design.showCoverTaskList,
+        showTotalRow: design.showCoverTotalTime && design.showCoverTimePerTask,
+        hasCoverNotes: Boolean(design.showCoverNotes && coverNotesText),
+        getTitle: (it) => it.taskTitle,
+      })
+    : [];
+  const uncapturedEntries: Array<PaginatedSheetEntry<ChangeSheetTaskPrintItem>> =
+    uncapturedItems.map((item, idx) => ({
+      item,
+      globalIdx: capturedItems.length + idx,
+    }));
+  const showTrailingNotesOnTextList = Boolean(
+    design.showNotes &&
+      coverNotesText &&
+      taskPages.length === 0 &&
+      (!hasCoverSheet || !design.showCoverNotes)
+  );
+  const textListPages = paginateTextListItems(uncapturedEntries, {
+    orientation: resolvedOrientation,
+    isCompact,
+    showNotes: design.showNotes,
+    hasTrailingNotes: showTrailingNotesOnTextList,
+    getTitle: (it) => it.taskTitle,
+    getNotes: (it) => it.taskNotes || '',
+  });
+  const totalPages = coverPages.length + taskPages.length + textListPages.length;
   const rawHeaderLabel = (design.sheetHeaderLabel || '').trim();
   const isDefaultBeforeAfterLabel =
     !rawHeaderLabel || rawHeaderLabel.toLowerCase() === 'before & after change sheet';
   const beforeLabelText = (design.beforeLabel || 'BEFORE CHANGE').trim();
   const afterLabelText = (design.afterLabel || 'AFTER CHANGE').trim();
   const totalTimeUsedLabel = (payload.totalTimeUsed || '').trim();
-  const completedCount = normalizedItems.filter(
+  const completedCount = orderedItems.filter(
     (it) => it.status === 'done' || Boolean(it.completedAt)
   ).length;
 
-  let coverSheetHtml = '';
-  if (hasCoverSheet) {
-    const coverTitleText = (design.coverTitle || 'Before & After Change Summary').trim();
-    const coverSubtitleText = (design.coverSubtitle || '').trim();
-    const maxCoverRows = isPortrait ? 24 : 14;
-    const visibleCoverItems = normalizedItems.slice(0, maxCoverRows);
-    const hiddenCoverCount = Math.max(0, normalizedItems.length - visibleCoverItems.length);
-    const denseCoverTable = visibleCoverItems.length > (isPortrait ? 14 : 8);
-    const coverFooterRightParts: string[] = [];
-    if (design.showFooterProjectDate) {
-      coverFooterRightParts.push(escapeHtmlSafe(payload.projectName));
-      coverFooterRightParts.push(escapeHtmlSafe(payload.exportDate));
-    }
-    if (design.showPageNumbers && totalPages > 1) {
-      coverFooterRightParts.push(`Page 1 of ${totalPages}`);
-    }
-    const showCoverFooterRow =
-      design.showFooter && (design.showPreparedBy || coverFooterRightParts.length > 0);
-    const coverNotesText = (payload.customNotes || '').trim();
+  const coverSheetsHtml = coverPages
+    .map((coverPage, coverPageIdx) => {
+      const pageNumber = coverPageIdx + 1;
+      const isFirstCoverPage = coverPageIdx === 0;
+      const isLastCoverPage = coverPageIdx === coverPages.length - 1;
+      const coverTitleText = (design.coverTitle || 'Before & After Change Summary').trim();
+      const coverSubtitleText = (design.coverSubtitle || '').trim();
+      const denseCoverTable = coverPage.dense;
+      const coverFooterRightParts: string[] = [];
+      if (design.showFooterProjectDate) {
+        coverFooterRightParts.push(escapeHtmlSafe(payload.projectName));
+        coverFooterRightParts.push(escapeHtmlSafe(payload.exportDate));
+      }
+      if (design.showPageNumbers && totalPages > 1) {
+        coverFooterRightParts.push(`Page ${pageNumber} of ${totalPages}`);
+      }
+      const showCoverFooterRow =
+        design.showFooter && (design.showPreparedBy || coverFooterRightParts.length > 0);
 
-    const coverRowsHtml = visibleCoverItems
-      .map((item, rowIdx) => {
-        const statusLabel =
-          item.status === 'done'
-            ? 'Done'
-            : item.status === 'in_progress'
-              ? 'In Progress'
-              : item.status === 'review'
-                ? 'In Review'
-                : 'To Do';
-        const statusClass =
-          item.status === 'done'
-            ? 'status-done'
-            : item.status === 'in_progress'
-              ? 'status-progress'
-              : item.status === 'review'
-                ? 'status-review'
-                : 'status-todo';
-        return `<tr>
-          <td class="col-num">${rowIdx + 1}</td>
+      const coverRowsHtml = coverPage.entries
+        .map(({ item, globalIdx }) => {
+          const statusLabel =
+            item.status === 'done'
+              ? 'Done'
+              : item.status === 'in_progress'
+                ? 'In Progress'
+                : item.status === 'review'
+                  ? 'In Review'
+                  : 'To Do';
+          const statusClass =
+            item.status === 'done'
+              ? 'status-done'
+              : item.status === 'in_progress'
+                ? 'status-progress'
+                : item.status === 'review'
+                  ? 'status-review'
+                  : 'status-todo';
+          return `<tr>
+          <td class="col-num">${globalIdx + 1}</td>
           <td class="col-title">${escapeHtmlSafe(item.taskTitle)}</td>
           <td class="col-status"><span class="status-pill ${statusClass}">${statusLabel}</span></td>
           ${
@@ -736,19 +982,22 @@ export async function exportBeforeAfterChangeSheetPdf(
               : ''
           }
         </tr>`;
-      })
-      .join('\n');
+        })
+        .join('\n');
 
-    const totalColSpan =
-      3 + (design.showCoverCompletionTime ? 1 : 0) + (design.showCoverTimePerTask ? 0 : 0);
+      const totalColSpan = 3 + (design.showCoverCompletionTime ? 1 : 0);
 
-    coverSheetHtml = `
+      return `
   <div class="sheet cover-sheet">
     <div class="cover-header">
       <div class="header-left">
-        <div class="kicker">Cover Sheet · Project Delivery Summary</div>
-        <div class="cover-title">${escapeHtmlSafe(coverTitleText)}</div>
-        ${coverSubtitleText ? `<div class="cover-subtitle">${escapeHtmlSafe(coverSubtitleText)}</div>` : ''}
+        <div class="kicker">${
+          isFirstCoverPage
+            ? `Cover Sheet · Project Delivery Summary${coverPages.length > 1 ? ` (Sheet 1 of ${coverPages.length})` : ''}`
+            : `Cover Sheet · Continued (Sheet ${coverPageIdx + 1} of ${coverPages.length})`
+        }</div>
+        <div class="${isFirstCoverPage ? 'cover-title' : 'cover-title cover-title-cont'}">${escapeHtmlSafe(coverTitleText)}</div>
+        ${isFirstCoverPage && coverSubtitleText ? `<div class="cover-subtitle">${escapeHtmlSafe(coverSubtitleText)}</div>` : ''}
       </div>
       ${
         design.showExportDate
@@ -760,7 +1009,9 @@ export async function exportBeforeAfterChangeSheetPdf(
       }
     </div>
 
-    <div class="cover-meta-grid">
+    ${
+      isFirstCoverPage
+        ? `<div class="cover-meta-grid">
       ${
         design.showCoverProjectName
           ? `<div class="cover-kpi"><div class="cover-kpi-label">Project</div><div class="cover-kpi-val">${escapeHtmlSafe(payload.projectName)}</div></div>`
@@ -780,12 +1031,16 @@ export async function exportBeforeAfterChangeSheetPdf(
           ? `<div class="cover-kpi cover-kpi-accent"><div class="cover-kpi-label">Total Time Used</div><div class="cover-kpi-val mono">${escapeHtmlSafe(totalTimeUsedLabel || '—')}</div></div>`
           : ''
       }
-    </div>
+    </div>`
+        : ''
+    }
 
     ${
       design.showCoverTaskList
         ? `<div class="cover-table-wrap">
-      <div class="cover-section-heading">Included To-Do Summary</div>
+      <div class="cover-section-heading">${
+        isFirstCoverPage ? 'Included To-Do Summary' : 'Included To-Do Summary (Continued)'
+      }</div>
       <table class="cover-table${denseCoverTable ? ' dense' : ''}">
         <thead>
           <tr>
@@ -800,7 +1055,7 @@ export async function exportBeforeAfterChangeSheetPdf(
           ${coverRowsHtml}
         </tbody>
         ${
-          design.showCoverTotalTime && design.showCoverTimePerTask
+          isLastCoverPage && design.showCoverTotalTime && design.showCoverTimePerTask
             ? `<tfoot>
           <tr>
             <td colspan="${totalColSpan}" class="cover-total-label">Total Time Used (${taskCount} ${taskCount === 1 ? 'task' : 'tasks'})</td>
@@ -810,17 +1065,12 @@ export async function exportBeforeAfterChangeSheetPdf(
             : ''
         }
       </table>
-      ${
-        hiddenCoverCount > 0
-          ? `<div class="cover-more-note">+ ${hiddenCoverCount} additional ${hiddenCoverCount === 1 ? 'task' : 'tasks'} detailed on the following pages.</div>`
-          : ''
-      }
     </div>`
         : '<div class="cover-spacer"></div>'
     }
 
     ${
-      design.showCoverNotes && coverNotesText
+      isLastCoverPage && design.showCoverNotes && coverNotesText
         ? `<div class="notes-box"><div class="notes-title">Delivery &amp; Revision Notes</div><div class="notes-body">${escapeHtmlSafe(coverNotesText)}</div></div>`
         : ''
     }
@@ -838,7 +1088,8 @@ export async function exportBeforeAfterChangeSheetPdf(
         : ''
     }
   </div>`;
-  }
+    })
+    .join('\n');
 
   const renderTaskSlot = (
     item: ChangeSheetTaskPrintItem,
@@ -1026,7 +1277,7 @@ export async function exportBeforeAfterChangeSheetPdf(
 
   const sheetsHtml = taskPages
     .map((pageEntries, pageIdx) => {
-      const pageNumber = pageIdx + 1 + (hasCoverSheet ? 1 : 0);
+      const pageNumber = coverPages.length + pageIdx + 1;
       const isDualPage = pageEntries.length > 1;
       const footerRightParts: string[] = [];
       if (design.showFooterProjectDate) {
@@ -1067,11 +1318,127 @@ export async function exportBeforeAfterChangeSheetPdf(
     })
     .join('\n');
 
+  const textListSheetsHtml = textListPages
+    .map((pageEntries, listPageIdx) => {
+      const pageNumber = coverPages.length + taskPages.length + listPageIdx + 1;
+      const isLastTextListPage = listPageIdx === textListPages.length - 1;
+      const footerRightParts: string[] = [];
+      if (design.showFooterProjectDate) {
+        footerRightParts.push(escapeHtmlSafe(payload.projectName));
+        footerRightParts.push(escapeHtmlSafe(payload.exportDate));
+      }
+      if (design.showPageNumbers && totalPages > 1) {
+        footerRightParts.push(`Page ${pageNumber} of ${totalPages}`);
+      }
+      const showFooterRow =
+        design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
+
+      const rowsHtml = pageEntries
+        .map(({ item, globalIdx }) => {
+          const statusLabel =
+            item.status === 'done'
+              ? 'Done'
+              : item.status === 'in_progress'
+                ? 'In Progress'
+                : item.status === 'review'
+                  ? 'In Review'
+                  : 'To Do';
+          const statusClass =
+            item.status === 'done'
+              ? 'status-done'
+              : item.status === 'in_progress'
+                ? 'status-progress'
+                : item.status === 'review'
+                  ? 'status-review'
+                  : 'status-todo';
+          const noteText = design.showNotes ? (item.taskNotes || '').trim() : '';
+          const dateText = (item.completedAt || '').trim() || payload.exportDate;
+          const timeText = (item.timeSpent || '').trim() || '—';
+          return `<tr>
+          <td class="col-num">${globalIdx + 1}</td>
+          <td class="col-title">
+            <div class="text-list-title">${escapeHtmlSafe(item.taskTitle)}</div>
+            ${noteText ? `<div class="text-list-notes">${escapeHtmlSafe(noteText)}</div>` : ''}
+          </td>
+          <td class="col-status"><span class="status-pill ${statusClass}">${statusLabel}</span></td>
+          <td class="col-date">${escapeHtmlSafe(dateText)}</td>
+          ${design.showTimeSpent ? `<td class="col-time">${escapeHtmlSafe(timeText)}</td>` : ''}
+        </tr>`;
+        })
+        .join('\n');
+
+      return `
+  <div class="sheet text-list-sheet">
+    <div class="header${design.showHeaderDivider ? '' : ' no-rule'}">
+      <div class="header-left">
+        <div class="kicker">Text Summary · Additional Tasks${
+          textListPages.length > 1 ? ` · Sheet ${listPageIdx + 1} of ${textListPages.length}` : ''
+        }</div>
+        <div class="title">Additional Task Summary (Text List)</div>
+        ${
+          design.showClientName || design.showProjectName
+            ? `<div class="meta">
+          ${design.showClientName ? `<span><strong>Client:</strong> ${escapeHtmlSafe(payload.clientName)}</span>` : ''}
+          ${design.showProjectName ? `<span><strong>Project:</strong> ${escapeHtmlSafe(payload.projectName)}</span>` : ''}
+          <span><strong>Items:</strong> ${uncapturedItems.length} ${uncapturedItems.length === 1 ? 'task' : 'tasks'}</span>
+        </div>`
+            : ''
+        }
+      </div>
+      ${
+        design.showExportDate
+          ? `<div class="right">
+        <div class="date-label">Export Date</div>
+        <div class="date-val">${escapeHtmlSafe(payload.exportDate)}</div>
+      </div>`
+          : ''
+      }
+    </div>
+
+    <div class="text-list-wrap">
+      <table class="cover-table text-list-table">
+        <thead>
+          <tr>
+            <th class="col-num">#</th>
+            <th class="col-title">Task / Notes</th>
+            <th class="col-status">Status</th>
+            <th class="col-date">Date</th>
+            ${design.showTimeSpent ? '<th class="col-time">Time Spent</th>' : ''}
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+      </table>
+    </div>
+
+    ${
+      isLastTextListPage && showTrailingNotesOnTextList
+        ? `<div class="notes-box"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(coverNotesText)}</div></div>`
+        : ''
+    }
+
+    ${
+      showFooterRow
+        ? `<div class="footer">
+      <div>${
+        design.showPreparedBy
+          ? `Prepared by <strong>${escapeHtmlSafe(payload.preparedBy || 'Riyadh')}</strong>`
+          : ''
+      }</div>
+      <div>${footerRightParts.join(' · ')}</div>
+    </div>`
+        : ''
+    }
+  </div>`;
+    })
+    .join('\n');
+
   const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtmlSafe(`Before & After Change Sheet - ${taskCount > 1 ? `${payload.projectName} (${taskCount} Tasks)` : normalizedItems[0].taskTitle}`)}</title>
+<title>${escapeHtmlSafe(`Before & After Change Sheet - ${taskCount > 1 ? `${payload.projectName} (${taskCount} Tasks)` : orderedItems[0].taskTitle}`)}</title>
 <style>
   @page { size: ${isPortrait ? '210mm 297mm' : '297mm 210mm'}; margin: 0; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1146,6 +1513,7 @@ export async function exportBeforeAfterChangeSheetPdf(
   .footer strong { color: #0f172a; font-weight: 600; }
   .cover-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: ${isCompact ? '10px' : '14px'}; border-bottom: 2.5px solid ${theme.headerRuleColor}; flex-shrink: 0; }
   .cover-title { font-size: ${isCompact ? '21px' : '25px'}; font-weight: 700; color: #0f172a; line-height: 1.2; letter-spacing: -0.01em; }
+  .cover-title.cover-title-cont { font-size: ${isCompact ? '17px' : '19px'}; }
   .cover-subtitle { margin-top: 4px; font-size: 12.5px; color: #475569; }
   .cover-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: ${isCompact ? '8px' : '12px'}; margin-top: ${isCompact ? '12px' : '16px'}; flex-shrink: 0; }
   .cover-kpi { border: 1px solid #e2e8f0; border-radius: 7px; background: #f8fafc; padding: ${isCompact ? '8px 11px' : '10px 14px'}; min-width: 0; }
@@ -1166,7 +1534,12 @@ export async function exportBeforeAfterChangeSheetPdf(
   .cover-table .col-title { font-weight: 500; }
   .cover-table .col-status { width: 98px; white-space: nowrap; }
   .cover-table .col-completed { width: 170px; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cover-table .col-date { width: 148px; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cover-table .col-time, .cover-table th.col-time { width: 105px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .text-list-wrap { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; margin-top: ${isCompact ? '10px' : '14px'}; overflow: hidden; }
+  .text-list-table td { vertical-align: top; }
+  .text-list-title { font-weight: 600; color: #0f172a; line-height: 1.35; overflow-wrap: break-word; }
+  .text-list-notes { margin-top: 3px; font-size: 11px; color: #475569; line-height: 1.4; white-space: pre-wrap; overflow-wrap: break-word; font-weight: 400; }
   .status-pill { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }
   .status-done { background: #dcfce7; color: #166534; }
   .status-progress { background: #dbeafe; color: #1e40af; }
@@ -1174,13 +1547,13 @@ export async function exportBeforeAfterChangeSheetPdf(
   .status-todo { background: #e2e8f0; color: #334155; }
   .cover-table tfoot td { background: #f1f5f9; border-top: 1.5px solid #cbd5e1; border-bottom: none; font-weight: 700; color: #0f172a; }
   .cover-total-val { text-align: right; font-variant-numeric: tabular-nums; }
-  .cover-more-note { margin-top: 6px; font-size: 11px; color: #64748b; font-style: italic; flex-shrink: 0; }
   .cover-spacer { flex: 1 1 0%; }
 </style>
 </head>
 <body>
-${coverSheetHtml}
+${coverSheetsHtml}
 ${sheetsHtml}
+${textListSheetsHtml}
 </body>
 </html>`;
 
