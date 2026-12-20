@@ -1,17 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
+  Calendar,
   Camera,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   CornerDownRight,
+  DollarSign,
   FileDown,
   FileText,
   Filter,
+  Flag,
   FolderOpen,
   GripVertical,
+  Layers,
   Loader2,
   RefreshCw,
   RotateCcw,
@@ -20,8 +26,13 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { projectMatchesClient } from '../lib/analytics';
-import { formatHoursMinutes } from '../lib/formatters';
+import { getWeekBounds, projectMatchesClient } from '../lib/analytics';
+import {
+  formatDecimalHours,
+  formatHoursMinutes,
+  formatShortDate,
+  toDateKey,
+} from '../lib/formatters';
 import {
   CHANGE_SHEET_TASK_SORT_OPTIONS,
   loadChangeSheetTaskSort,
@@ -41,12 +52,21 @@ import {
   saveChangeSheetDesignConfig,
   type ChangeSheetDesignConfig,
 } from '../lib/captureService';
-import type { CaptureSlot, Task, TaskPriority, TaskStatus, TaskSubItem } from '../types/models';
+import type {
+  CaptureSlot,
+  Task,
+  TaskPriority,
+  TaskStatus,
+  TaskSubItem,
+  TimeEntry,
+  WorkweekStart,
+} from '../types/models';
 import {
   ChangeSheetCustomizePanel,
   countHiddenSheetElements,
   isSheetDesignCustomized,
 } from './ChangeSheetCustomizeMenu';
+import { PriorityFilterBar } from './PriorityFlag';
 import { ScreenCaptureModal } from './ScreenCaptureModal';
 
 type ReportableSheetTask = Task & {
@@ -57,12 +77,30 @@ type ReportableSheetTask = Task & {
 
 type CustomCaptureFilter = 'all' | 'any' | 'both' | 'single' | 'none';
 type CustomLoggedTimeFilter = 'all' | 'with_time' | 'without_time';
+type TaskBillableFilter = 'all' | 'billable' | 'non_billable';
+type TaskCustomizationTab = 'date' | 'logged' | 'billing' | 'status' | 'priority' | 'sorting';
+type CustomLoggedDateMode =
+  | 'all'
+  | 'today'
+  | 'yesterday'
+  | 'week'
+  | 'month'
+  | 'single'
+  | 'range';
+
+interface LoggedDateBounds {
+  startKey: string;
+  endKey: string;
+}
 
 interface CustomTaskFilterState {
   status: 'all' | TaskStatus;
+  billable: TaskBillableFilter;
   capture: CustomCaptureFilter;
   priority: 'all' | TaskPriority;
   loggedTime: CustomLoggedTimeFilter;
+  dateMode: CustomLoggedDateMode;
+  singleDate: string;
   dateFrom: string;
   dateTo: string;
   keyword: string;
@@ -70,24 +108,200 @@ interface CustomTaskFilterState {
 
 const DEFAULT_CUSTOM_TASK_FILTER: CustomTaskFilterState = {
   status: 'all',
+  billable: 'all',
   capture: 'all',
   priority: 'all',
   loggedTime: 'all',
+  dateMode: 'all',
+  singleDate: '',
   dateFrom: '',
   dateTo: '',
   keyword: '',
 };
 
-function countActiveCustomTaskFilters(f: CustomTaskFilterState): number {
+const FOCUS_STATUS_GROUPS: ReadonlyArray<{
+  status: Exclude<TaskStatus, 'done'>;
+  label: string;
+  dotClass: string;
+}> = [
+  { status: 'in_progress', label: 'In Progress', dotClass: 'bg-sky-500 dark:bg-cadence-cyan' },
+  { status: 'review', label: 'In Review', dotClass: 'bg-amber-500 dark:bg-cadence-warning' },
+  { status: 'todo', label: 'To Do', dotClass: 'bg-slate-400 dark:bg-cadence-muted' },
+];
+
+const FOCUS_STATUS_LABEL_MAP: Record<TaskStatus, string> = {
+  in_progress: 'In Progress',
+  review: 'In Review',
+  todo: 'To Do',
+  done: 'Done',
+};
+
+const LOGGED_DATE_MODE_OPTIONS: ReadonlyArray<{ value: CustomLoggedDateMode; label: string }> = [
+  { value: 'all', label: 'All Dates' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'week', label: 'This Week' },
+  { value: 'month', label: 'This Month' },
+  { value: 'single', label: 'Select Date' },
+  { value: 'range', label: 'Date Range' },
+];
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) {
+    const d = new Date();
+    d.setDate(d.getDate() + deltaDays);
+    return toDateKey(d);
+  }
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays);
+  return toDateKey(d);
+}
+
+function resolveLoggedDateBounds(
+  filter: CustomTaskFilterState,
+  workweekStart: WorkweekStart
+): LoggedDateBounds | null {
+  const now = new Date();
+  if (filter.dateMode === 'all') return null;
+
+  if (filter.dateMode === 'today') {
+    const key = toDateKey(now);
+    return { startKey: key, endKey: key };
+  }
+
+  if (filter.dateMode === 'yesterday') {
+    const yest = new Date(now);
+    yest.setDate(yest.getDate() - 1);
+    const key = toDateKey(yest);
+    return { startKey: key, endKey: key };
+  }
+
+  if (filter.dateMode === 'week') {
+    const { startKey, endKey } = getWeekBounds(now, workweekStart);
+    return { startKey, endKey };
+  }
+
+  if (filter.dateMode === 'month') {
+    const startKey = toDateKey(new Date(now.getFullYear(), now.getMonth(), 1));
+    const endKey = toDateKey(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+    return { startKey, endKey };
+  }
+
+  if (filter.dateMode === 'single') {
+    if (!filter.singleDate || !/^\d{4}-\d{2}-\d{2}$/.test(filter.singleDate)) return null;
+    return { startKey: filter.singleDate, endKey: filter.singleDate };
+  }
+
+  // 'range'
+  const rawFrom = /^\d{4}-\d{2}-\d{2}$/.test(filter.dateFrom) ? filter.dateFrom : '';
+  const rawTo = /^\d{4}-\d{2}-\d{2}$/.test(filter.dateTo) ? filter.dateTo : '';
+  if (!rawFrom && !rawTo) return null;
+  let startKey = rawFrom || '0000-01-01';
+  let endKey = rawTo || '9999-12-31';
+  if (rawFrom && rawTo && startKey > endKey) {
+    const tmp = startKey;
+    startKey = endKey;
+    endKey = tmp;
+  }
+  return { startKey, endKey };
+}
+
+function buildLoggedSecondsByTaskMap(
+  entries: TimeEntry[],
+  bounds: LoggedDateBounds | null
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.archived || !entry.taskId) continue;
+    if (bounds) {
+      if (!entry.dateKey || entry.dateKey < bounds.startKey || entry.dateKey > bounds.endKey) {
+        continue;
+      }
+    }
+    map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
+    if (entry.subTaskId) {
+      const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
+      map.set(subKey, (map.get(subKey) ?? 0) + entry.durationSeconds);
+    }
+  }
+  return map;
+}
+
+function matchesCustomTaskFilter(
+  t: ReportableSheetTask,
+  filter: CustomTaskFilterState,
+  bounds: LoggedDateBounds | null,
+  loggedSecsMap: Map<string, number>,
+  entryDatesMap: Map<string, Set<string>>
+): boolean {
+  if (filter.status !== 'all' && t.status !== filter.status) return false;
+  if (filter.billable !== 'all') {
+    const wantBillable = filter.billable === 'billable';
+    if ((t.billable !== false) !== wantBillable) return false;
+  }
+  if (filter.priority !== 'all' && t.priority !== filter.priority) return false;
+
+  const rank = getTaskCaptureRank(t);
+  if (filter.capture === 'any' && rank === 0) return false;
+  if (filter.capture === 'both' && rank !== 2) return false;
+  if (filter.capture === 'single' && rank !== 1) return false;
+  if (filter.capture === 'none' && rank !== 0) return false;
+
+  const secs = loggedSecsMap.get(t.id) ?? 0;
+  if (filter.loggedTime === 'with_time' && secs <= 0) return false;
+  if (filter.loggedTime === 'without_time' && secs > 0) return false;
+
+  if (bounds) {
+    // Strictly match Logged Time Entries dates (entry.dateKey) only
+    const loggedDates = entryDatesMap.get(t.id);
+    if (!loggedDates || loggedDates.size === 0) return false;
+    let matchesDate = false;
+    for (const dk of loggedDates) {
+      if (dk >= bounds.startKey && dk <= bounds.endKey) {
+        matchesDate = true;
+        break;
+      }
+    }
+    if (!matchesDate) return false;
+  }
+
+  const kw = filter.keyword.trim().toLowerCase();
+  if (kw) {
+    const hay = `${t.title} ${t.notes || ''} ${t.beforeCaption || ''} ${t.afterCaption || ''}`.toLowerCase();
+    if (!hay.includes(kw)) return false;
+  }
+
+  return true;
+}
+
+function countActiveCustomTaskFilters(
+  f: CustomTaskFilterState,
+  workweekStart: WorkweekStart
+): number {
   let count = 0;
   if (f.status !== 'all') count += 1;
+  if (f.billable !== 'all') count += 1;
   if (f.capture !== 'all') count += 1;
   if (f.priority !== 'all') count += 1;
   if (f.loggedTime !== 'all') count += 1;
-  if (f.dateFrom) count += 1;
-  if (f.dateTo) count += 1;
+  if (resolveLoggedDateBounds(f, workweekStart) !== null) count += 1;
   if (f.keyword.trim()) count += 1;
   return count;
+}
+
+function formatTaskLoggedDatesBadge(
+  dateSet: Set<string> | undefined,
+  bounds: LoggedDateBounds | null
+): { label: string; title: string } | null {
+  if (!dateSet || dateSet.size === 0) return null;
+  const filtered = Array.from(dateSet)
+    .filter((dk) => !bounds || (dk >= bounds.startKey && dk <= bounds.endKey))
+    .sort((a, b) => b.localeCompare(a));
+  if (filtered.length === 0) return null;
+  const latest = formatShortDate(filtered[0]);
+  const label = filtered.length === 1 ? latest : `${latest} +${filtered.length - 1}`;
+  const title = `Logged Time Entries: ${filtered.map((dk) => formatShortDate(dk)).join(', ')}`;
+  return { label, title };
 }
 
 /**
@@ -263,6 +477,9 @@ export function BeforeAfterChangeSheetView({
   const [additionalMinutesInput, setAdditionalMinutesInput] = useState<string>('0');
   const [showCustomFilterPanel, setShowCustomFilterPanel] = useState(false);
   const [showCustomizeSheetPanel, setShowCustomizeSheetPanel] = useState(false);
+  const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
+    null
+  );
   const [customFilter, setCustomFilter] = useState<CustomTaskFilterState>(
     DEFAULT_CUSTOM_TASK_FILTER
   );
@@ -288,9 +505,17 @@ export function BeforeAfterChangeSheetView({
     return Math.min(100000, Math.round(parsed));
   }, [additionalMinutesInput]);
 
+  const workweekStart: WorkweekStart = settings?.workweekStart ?? 'monday';
+  const todayKey = toDateKey(new Date());
+
+  const activeLoggedDateBounds = useMemo(
+    () => resolveLoggedDateBounds(customFilter, workweekStart),
+    [customFilter, workweekStart]
+  );
+
   const activeCustomFilterCount = useMemo(
-    () => countActiveCustomTaskFilters(customFilter),
-    [customFilter]
+    () => countActiveCustomTaskFilters(customFilter, workweekStart),
+    [customFilter, workweekStart]
   );
 
   const handleUpdateSheetDesign = (next: ChangeSheetDesignConfig) => {
@@ -315,18 +540,10 @@ export function BeforeAfterChangeSheetView({
     });
   };
 
-  const loggedSecondsByTask = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const entry of timeEntries) {
-      if (entry.archived || !entry.taskId) continue;
-      map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
-      if (entry.subTaskId) {
-        const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
-        map.set(subKey, (map.get(subKey) ?? 0) + entry.durationSeconds);
-      }
-    }
-    return map;
-  }, [timeEntries]);
+  const loggedSecondsByTask = useMemo(
+    () => buildLoggedSecondsByTaskMap(timeEntries, activeLoggedDateBounds),
+    [timeEntries, activeLoggedDateBounds]
+  );
 
   const entryDateKeysByTask = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -537,111 +754,65 @@ export function BeforeAfterChangeSheetView({
 
   // Separate Custom Filter applied over projectTasks
   const customFilteredTasks = useMemo(() => {
-    const kw = customFilter.keyword.trim().toLowerCase();
-    return projectTasks.filter((t) => {
-      if (customFilter.status !== 'all' && t.status !== customFilter.status) return false;
-      if (customFilter.priority !== 'all' && t.priority !== customFilter.priority) return false;
-
-      const rank = getTaskCaptureRank(t);
-      if (customFilter.capture === 'any' && rank === 0) return false;
-      if (customFilter.capture === 'both' && rank !== 2) return false;
-      if (customFilter.capture === 'single' && rank !== 1) return false;
-      if (customFilter.capture === 'none' && rank !== 0) return false;
-
-      const secs = loggedSecondsByTask.get(t.id) ?? 0;
-      if (customFilter.loggedTime === 'with_time' && secs <= 0) return false;
-      if (customFilter.loggedTime === 'without_time' && secs > 0) return false;
-
-      if (customFilter.dateFrom || customFilter.dateTo) {
-        const from = customFilter.dateFrom || '0000-01-01';
-        const to = customFilter.dateTo || '9999-12-31';
-        const candidateDates = new Set<string>();
-        const loggedDates = entryDateKeysByTask.get(t.id);
-        if (loggedDates) {
-          loggedDates.forEach((dk) => candidateDates.add(dk));
-        }
-        if (t.completedAt && t.completedAt.length >= 10) {
-          candidateDates.add(t.completedAt.slice(0, 10));
-        }
-        if (t.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) {
-          candidateDates.add(t.dueDate);
-        }
-        if (t.updatedAt && t.updatedAt.length >= 10) {
-          candidateDates.add(t.updatedAt.slice(0, 10));
-        }
-        if (t.createdAt && t.createdAt.length >= 10) {
-          candidateDates.add(t.createdAt.slice(0, 10));
-        }
-        let matchesDate = false;
-        for (const dk of candidateDates) {
-          if (dk >= from && dk <= to) {
-            matchesDate = true;
-            break;
-          }
-        }
-        if (!matchesDate) return false;
-      }
-
-      if (kw) {
-        const hay = `${t.title} ${t.notes || ''} ${t.beforeCaption || ''} ${t.afterCaption || ''}`.toLowerCase();
-        if (!hay.includes(kw)) return false;
-      }
-
-      return true;
-    });
-  }, [projectTasks, customFilter, loggedSecondsByTask, entryDateKeysByTask]);
+    return projectTasks.filter((t) =>
+      matchesCustomTaskFilter(
+        t,
+        customFilter,
+        activeLoggedDateBounds,
+        loggedSecondsByTask,
+        entryDateKeysByTask
+      )
+    );
+  }, [
+    projectTasks,
+    customFilter,
+    activeLoggedDateBounds,
+    loggedSecondsByTask,
+    entryDateKeysByTask,
+  ]);
 
   const handleUpdateCustomFilter = (patch: Partial<CustomTaskFilterState>) => {
     const nextFilter = { ...customFilter, ...patch };
     setCustomFilter(nextFilter);
 
     // Immediately sync task selection to match the updated custom filter criteria
-    const kw = nextFilter.keyword.trim().toLowerCase();
+    const nextBounds = resolveLoggedDateBounds(nextFilter, workweekStart);
+    const nextLoggedSeconds = buildLoggedSecondsByTaskMap(timeEntries, nextBounds);
     const matchingIds = projectTasks
-      .filter((t) => {
-        if (nextFilter.status !== 'all' && t.status !== nextFilter.status) return false;
-        if (nextFilter.priority !== 'all' && t.priority !== nextFilter.priority) return false;
-
-        const rank = getTaskCaptureRank(t);
-        if (nextFilter.capture === 'any' && rank === 0) return false;
-        if (nextFilter.capture === 'both' && rank !== 2) return false;
-        if (nextFilter.capture === 'single' && rank !== 1) return false;
-        if (nextFilter.capture === 'none' && rank !== 0) return false;
-
-        const secs = loggedSecondsByTask.get(t.id) ?? 0;
-        if (nextFilter.loggedTime === 'with_time' && secs <= 0) return false;
-        if (nextFilter.loggedTime === 'without_time' && secs > 0) return false;
-
-        if (nextFilter.dateFrom || nextFilter.dateTo) {
-          const from = nextFilter.dateFrom || '0000-01-01';
-          const to = nextFilter.dateTo || '9999-12-31';
-          const candidateDates = new Set<string>();
-          const loggedDates = entryDateKeysByTask.get(t.id);
-          if (loggedDates) loggedDates.forEach((dk) => candidateDates.add(dk));
-          if (t.completedAt && t.completedAt.length >= 10) candidateDates.add(t.completedAt.slice(0, 10));
-          if (t.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate)) candidateDates.add(t.dueDate);
-          if (t.updatedAt && t.updatedAt.length >= 10) candidateDates.add(t.updatedAt.slice(0, 10));
-          if (t.createdAt && t.createdAt.length >= 10) candidateDates.add(t.createdAt.slice(0, 10));
-          let matchesDate = false;
-          for (const dk of candidateDates) {
-            if (dk >= from && dk <= to) {
-              matchesDate = true;
-              break;
-            }
-          }
-          if (!matchesDate) return false;
-        }
-
-        if (kw) {
-          const hay = `${t.title} ${t.notes || ''} ${t.beforeCaption || ''} ${t.afterCaption || ''}`.toLowerCase();
-          if (!hay.includes(kw)) return false;
-        }
-        return true;
-      })
+      .filter((t) =>
+        matchesCustomTaskFilter(
+          t,
+          nextFilter,
+          nextBounds,
+          nextLoggedSeconds,
+          entryDateKeysByTask
+        )
+      )
       .map((t) => t.id);
 
     setSelectedTaskIds(matchingIds);
     lastClickedIdxRef.current = null;
+  };
+
+  const handleSelectLoggedDateMode = (mode: CustomLoggedDateMode) => {
+    const todayKey = toDateKey(new Date());
+    if (mode === 'single') {
+      const nextSingle = customFilter.singleDate || customFilter.dateFrom || todayKey;
+      handleUpdateCustomFilter({ dateMode: 'single', singleDate: nextSingle });
+      return;
+    }
+    if (mode === 'range') {
+      const weekBounds = getWeekBounds(new Date(), workweekStart);
+      const nextFrom = customFilter.dateFrom || customFilter.singleDate || weekBounds.startKey;
+      const nextTo = customFilter.dateTo || customFilter.singleDate || todayKey;
+      handleUpdateCustomFilter({ dateMode: 'range', dateFrom: nextFrom, dateTo: nextTo });
+      return;
+    }
+    if (mode === 'all') {
+      handleUpdateCustomFilter({ dateMode: 'all', singleDate: '', dateFrom: '', dateTo: '' });
+      return;
+    }
+    handleUpdateCustomFilter({ dateMode: mode });
   };
 
   const handleResetCustomFilter = () => {
@@ -654,6 +825,106 @@ export function BeforeAfterChangeSheetView({
     () => (activeCustomFilterCount > 0 ? customFilteredTasks : projectTasks),
     [activeCustomFilterCount, customFilteredTasks, projectTasks]
   );
+
+  // Cascading counts matching Focus > Task Customization (Date -> Logged Hour -> Billing -> Priority -> Status)
+  const dateAndBaseFilteredTasks = useMemo(() => {
+    const baseFilter: CustomTaskFilterState = {
+      ...customFilter,
+      loggedTime: 'all',
+      billable: 'all',
+      priority: 'all',
+      status: 'all',
+    };
+    return projectTasks.filter((t) =>
+      matchesCustomTaskFilter(
+        t,
+        baseFilter,
+        activeLoggedDateBounds,
+        loggedSecondsByTask,
+        entryDateKeysByTask
+      )
+    );
+  }, [
+    projectTasks,
+    customFilter,
+    activeLoggedDateBounds,
+    loggedSecondsByTask,
+    entryDateKeysByTask,
+  ]);
+
+  const loggedHoursCounts = useMemo(() => {
+    let yes = 0;
+    let no = 0;
+    for (const t of dateAndBaseFilteredTasks) {
+      if ((loggedSecondsByTask.get(t.id) ?? 0) > 0) yes += 1;
+      else no += 1;
+    }
+    return { all: dateAndBaseFilteredTasks.length, yes, no };
+  }, [dateAndBaseFilteredTasks, loggedSecondsByTask]);
+
+  const loggedHoursFilteredTasks = useMemo(() => {
+    if (customFilter.loggedTime === 'all') return dateAndBaseFilteredTasks;
+    const wantLogged = customFilter.loggedTime === 'with_time';
+    return dateAndBaseFilteredTasks.filter(
+      (t) => ((loggedSecondsByTask.get(t.id) ?? 0) > 0) === wantLogged
+    );
+  }, [dateAndBaseFilteredTasks, customFilter.loggedTime, loggedSecondsByTask]);
+
+  const billableCounts = useMemo(() => {
+    let billable = 0;
+    let nonBillable = 0;
+    for (const t of loggedHoursFilteredTasks) {
+      if (t.billable === false) nonBillable += 1;
+      else billable += 1;
+    }
+    return { all: loggedHoursFilteredTasks.length, billable, nonBillable };
+  }, [loggedHoursFilteredTasks]);
+
+  const billableFilteredTasks = useMemo(() => {
+    if (customFilter.billable === 'all') return loggedHoursFilteredTasks;
+    const wantBillable = customFilter.billable === 'billable';
+    return loggedHoursFilteredTasks.filter((t) => (t.billable !== false) === wantBillable);
+  }, [loggedHoursFilteredTasks, customFilter.billable]);
+
+  const priorityCounts = useMemo(() => {
+    const counts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
+    for (const t of billableFilteredTasks) {
+      counts[t.priority] = (counts[t.priority] ?? 0) + 1;
+    }
+    return counts;
+  }, [billableFilteredTasks]);
+
+  const statusCounts = useMemo(() => {
+    const priorityFiltered =
+      customFilter.priority === 'all'
+        ? billableFilteredTasks
+        : billableFilteredTasks.filter((t) => t.priority === customFilter.priority);
+    const counts: Record<TaskStatus, number> & { all: number } = {
+      all: priorityFiltered.length,
+      in_progress: 0,
+      review: 0,
+      todo: 0,
+      done: 0,
+    };
+    for (const t of priorityFiltered) {
+      counts[t.status] = (counts[t.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [billableFilteredTasks, customFilter.priority]);
+
+  const visibleLoggedSecondsTotal = useMemo(() => {
+    const visibleParentIds = new Set(
+      visibleProjectTasks.filter((t) => !t.isSubTask).map((t) => t.id)
+    );
+    let sum = 0;
+    for (const t of visibleProjectTasks) {
+      if (t.isSubTask && t.parentTask && visibleParentIds.has(t.parentTask.id)) {
+        continue;
+      }
+      sum += loggedSecondsByTask.get(t.id) ?? 0;
+    }
+    return sum;
+  }, [visibleProjectTasks, loggedSecondsByTask]);
 
   const capturedTasksInProject = useMemo(
     () => visibleProjectTasks.filter((t) => t.beforeImagePath || t.afterImagePath),
@@ -1348,6 +1619,629 @@ export function BeforeAfterChangeSheetView({
           </div>
         </div>
 
+        {/* Focus-Matched Task Customization Filter System (Date, Billing, Status, Priority, Sorting) */}
+        {(projectTasks.length > 0 || activeCustomFilterCount > 0) && (() => {
+          const dateBadgeLabel =
+            customFilter.dateMode === 'all'
+              ? null
+              : customFilter.dateMode === 'today'
+                ? 'Today'
+                : customFilter.dateMode === 'yesterday'
+                  ? 'Yesterday'
+                  : customFilter.dateMode === 'week'
+                    ? 'Week'
+                    : customFilter.dateMode === 'month'
+                      ? 'Month'
+                      : customFilter.dateMode === 'single'
+                        ? formatShortDate(customFilter.singleDate || todayKey)
+                        : 'Range';
+          const loggedBadgeLabel =
+            customFilter.loggedTime === 'with_time'
+              ? 'Yes'
+              : customFilter.loggedTime === 'without_time'
+                ? 'No'
+                : null;
+          const billingBadgeLabel =
+            customFilter.billable === 'billable'
+              ? 'Billable'
+              : customFilter.billable === 'non_billable'
+                ? 'Non-Bill.'
+                : null;
+          const statusBadgeLabel =
+            customFilter.status === 'all' ? null : FOCUS_STATUS_LABEL_MAP[customFilter.status];
+          const priorityBadgeLabel =
+            customFilter.priority === 'all'
+              ? null
+              : customFilter.priority === 'high'
+                ? 'High'
+                : customFilter.priority === 'medium'
+                  ? 'Med'
+                  : 'Low';
+          const sortBadgeLabel =
+            customFilter.capture !== 'all'
+              ? 'Screenshots'
+              : taskSort !== 'manual'
+                ? CHANGE_SHEET_TASK_SORT_OPTIONS.find((o) => o.value === taskSort)?.label || 'Sorted'
+                : null;
+
+          const customizationTabs: ReadonlyArray<{
+            id: TaskCustomizationTab;
+            label: string;
+            icon: typeof Calendar;
+            activeBadge: string | null;
+            dotClass: string;
+          }> = [
+            {
+              id: 'date',
+              label: 'Date',
+              icon: Calendar,
+              activeBadge: dateBadgeLabel,
+              dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+            },
+            {
+              id: 'logged',
+              label: 'Logged Hour',
+              icon: Clock,
+              activeBadge: loggedBadgeLabel,
+              dotClass:
+                customFilter.loggedTime === 'without_time'
+                  ? 'bg-amber-500 dark:bg-[#F5B942]'
+                  : 'bg-emerald-500 dark:bg-[#34D399]',
+            },
+            {
+              id: 'billing',
+              label: 'Billing',
+              icon: DollarSign,
+              activeBadge: billingBadgeLabel,
+              dotClass:
+                customFilter.billable === 'non_billable'
+                  ? 'bg-amber-500 dark:bg-[#F5B942]'
+                  : 'bg-emerald-500 dark:bg-[#34D399]',
+            },
+            {
+              id: 'status',
+              label: 'Status',
+              icon: Layers,
+              activeBadge: statusBadgeLabel,
+              dotClass:
+                customFilter.status === 'done'
+                  ? 'bg-emerald-500 dark:bg-[#34D399]'
+                  : customFilter.status === 'review'
+                    ? 'bg-amber-500 dark:bg-[#F5B942]'
+                    : 'bg-sky-500 dark:bg-[#42D5F5]',
+            },
+            {
+              id: 'priority',
+              label: 'Priority',
+              icon: Flag,
+              activeBadge: priorityBadgeLabel,
+              dotClass:
+                customFilter.priority === 'high'
+                  ? 'bg-red-500'
+                  : customFilter.priority === 'medium'
+                    ? 'bg-amber-500 dark:bg-[#F5B942]'
+                    : 'bg-sky-500 dark:bg-[#42D5F5]',
+            },
+            {
+              id: 'sorting',
+              label: 'Sorting',
+              icon: ArrowUpDown,
+              activeBadge: sortBadgeLabel,
+              dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+            },
+          ];
+
+          return (
+            <div className="rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] overflow-hidden">
+              {/* Task Customization Header Bar */}
+              <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/75 dark:bg-[#151E28]/70">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6] shrink-0 pr-1">
+                    <SlidersHorizontal
+                      className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Task Customization</span>
+                  </span>
+
+                  <span
+                    aria-hidden="true"
+                    className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] shrink-0"
+                  />
+
+                  <div
+                    role="tablist"
+                    aria-label="Task customization sections"
+                    className="inline-flex flex-wrap items-center gap-1"
+                  >
+                    {customizationTabs.map((tab) => {
+                      const Icon = tab.icon;
+                      const isSelected = taskCustomizationTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          onClick={() =>
+                            setTaskCustomizationTab((prev) => (prev === tab.id ? null : tab.id))
+                          }
+                          className={`h-7 px-2.5 rounded-[4px] border text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                            isSelected
+                              ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                              : 'bg-white/70 dark:bg-[#0B0F14]/60 text-slate-600 dark:text-[#9BB0C6] border-slate-200/80 dark:border-[#293746] hover:text-slate-900 dark:hover:text-[#F0F5FA] hover:border-slate-300 dark:hover:border-[#42D5F5]/35'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{tab.label}</span>
+                          {tab.activeBadge && (
+                            <span className="inline-flex items-center gap-1 pl-1 border-l border-current/20 text-[10.5px] font-mono tabular-nums opacity-90">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.dotClass}`}
+                                aria-hidden="true"
+                              />
+                              <span>{tab.activeBadge}</span>
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {activeCustomFilterCount > 0 && (
+                    <>
+                      <span
+                        title={`${formatDecimalHours(visibleLoggedSecondsTotal, 2)} total logged across matching tasks`}
+                        className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+                      >
+                        {visibleProjectTasks.length}/{projectTasks.length} ·{' '}
+                        <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                          {visibleLoggedSecondsTotal > 0
+                            ? formatHoursMinutes(visibleLoggedSecondsTotal)
+                            : '0h'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleResetCustomFilter}
+                        className="h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-[11px] font-medium text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Clear</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTaskCustomizationTab((prev) => (prev ? null : 'date'))}
+                    title={
+                      taskCustomizationTab
+                        ? 'Collapse customization bar'
+                        : 'Expand customization bar'
+                    }
+                    aria-label={
+                      taskCustomizationTab
+                        ? 'Collapse customization bar'
+                        : 'Expand customization bar'
+                    }
+                    className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-[4px] border border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
+                  >
+                    {taskCustomizationTab ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Active Customization Tab Panel */}
+              {taskCustomizationTab === 'date' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Date customization"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="group"
+                      aria-label="Filter tasks by Logged Time Entries date preset"
+                      className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                    >
+                      {LOGGED_DATE_MODE_OPTIONS.map((opt) => {
+                        const active = customFilter.dateMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleSelectLoggedDateMode(opt.value)}
+                            className={`h-6.5 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                              active
+                                ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                                : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {customFilter.dateMode === 'single' && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateCustomFilter({
+                              dateMode: 'single',
+                              singleDate: shiftDateKey(customFilter.singleDate || todayKey, -1),
+                            })
+                          }
+                          title="Previous day"
+                          aria-label="Previous day"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <input
+                          type="date"
+                          aria-label="Selected Logged Time Entries date"
+                          value={customFilter.singleDate}
+                          onChange={(e) =>
+                            handleUpdateCustomFilter({
+                              dateMode: e.target.value ? 'single' : 'all',
+                              singleDate: e.target.value,
+                            })
+                          }
+                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateCustomFilter({
+                              dateMode: 'single',
+                              singleDate: shiftDateKey(customFilter.singleDate || todayKey, 1),
+                            })
+                          }
+                          title="Next day"
+                          aria-label="Next day"
+                          className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                        {customFilter.singleDate !== todayKey && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateCustomFilter({
+                                dateMode: 'single',
+                                singleDate: todayKey,
+                              })
+                            }
+                            className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                          >
+                            Today
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {customFilter.dateMode === 'range' && (
+                      <div className="inline-flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="date"
+                          aria-label="Filter Logged Time Entries start date"
+                          value={customFilter.dateFrom}
+                          onChange={(e) =>
+                            handleUpdateCustomFilter({
+                              dateMode: e.target.value || customFilter.dateTo ? 'range' : 'all',
+                              dateFrom: e.target.value,
+                            })
+                          }
+                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                        />
+                        <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
+                          to
+                        </span>
+                        <input
+                          type="date"
+                          aria-label="Filter Logged Time Entries end date"
+                          value={customFilter.dateTo}
+                          onChange={(e) =>
+                            handleUpdateCustomFilter({
+                              dateMode: customFilter.dateFrom || e.target.value ? 'range' : 'all',
+                              dateTo: e.target.value,
+                            })
+                          }
+                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                    Filters by Logged Time Entries date
+                  </span>
+                </div>
+              )}
+
+              {taskCustomizationTab === 'logged' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Logged hour customization"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div
+                    role="group"
+                    aria-label="Filter tasks by logged hour"
+                    className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                  >
+                    {(
+                      [
+                        {
+                          value: 'all',
+                          label: 'All Tasks',
+                          count: loggedHoursCounts.all,
+                          activeClass:
+                            'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                        },
+                        {
+                          value: 'with_time',
+                          label: 'Yes',
+                          count: loggedHoursCounts.yes,
+                          activeClass:
+                            'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                        },
+                        {
+                          value: 'without_time',
+                          label: 'No',
+                          count: loggedHoursCounts.no,
+                          activeClass:
+                            'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = customFilter.loggedTime === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleUpdateCustomFilter({ loggedTime: opt.value })}
+                          className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                            active
+                              ? opt.activeClass
+                              : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          <span className="font-mono tabular-nums text-[10.5px] opacity-80">
+                            ({opt.count})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                    Logged hour: Yes (has logged time) or No (0h logged)
+                  </span>
+                </div>
+              )}
+
+              {taskCustomizationTab === 'billing' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Billing customization"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div
+                    role="group"
+                    aria-label="Filter tasks by billable status"
+                    className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                  >
+                    {(
+                      [
+                        {
+                          value: 'all',
+                          label: 'All Tasks',
+                          count: billableCounts.all,
+                          activeClass:
+                            'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                        },
+                        {
+                          value: 'billable',
+                          label: 'Billable',
+                          count: billableCounts.billable,
+                          activeClass:
+                            'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                        },
+                        {
+                          value: 'non_billable',
+                          label: 'Non-Billable',
+                          count: billableCounts.nonBillable,
+                          activeClass:
+                            'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const active = customFilter.billable === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleUpdateCustomFilter({ billable: opt.value })}
+                          className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                            active
+                              ? opt.activeClass
+                              : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          <span className="font-mono tabular-nums text-[10.5px] opacity-80">
+                            ({opt.count})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                    Applies across Change Sheet tasks &amp; sub-tasks
+                  </span>
+                </div>
+              )}
+
+              {taskCustomizationTab === 'status' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Status customization"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div
+                    role="tablist"
+                    aria-label="Filter Change Sheet tasks by status"
+                    className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={customFilter.status === 'all'}
+                      onClick={() => handleUpdateCustomFilter({ status: 'all' })}
+                      className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                        customFilter.status === 'all'
+                          ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
+                          : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                      }`}
+                    >
+                      All ({statusCounts.all})
+                    </button>
+                    {FOCUS_STATUS_GROUPS.map((g) => {
+                      const count = statusCounts[g.status];
+                      const active = customFilter.status === g.status;
+                      return (
+                        <button
+                          key={g.status}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleUpdateCustomFilter({ status: g.status })}
+                          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
+                              : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {g.label} ({count})
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={customFilter.status === 'done'}
+                      onClick={() => handleUpdateCustomFilter({ status: 'done' })}
+                      className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                        customFilter.status === 'done'
+                          ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#34D399]/55'
+                          : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                      }`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success"
+                        aria-hidden="true"
+                      />
+                      <span>Done ({statusCounts.done})</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {taskCustomizationTab === 'priority' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Priority customization"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <PriorityFilterBar
+                    value={customFilter.priority}
+                    onChange={(next) => handleUpdateCustomFilter({ priority: next })}
+                    counts={priorityCounts}
+                  />
+                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                    Filter by urgency level across all tasks
+                  </span>
+                </div>
+              )}
+
+              {taskCustomizationTab === 'sorting' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Sorting and report filters customization"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center gap-3"
+                >
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                    <span>Task Sort</span>
+                    <select
+                      aria-label="Sort Change Sheet tasks"
+                      value={taskSort}
+                      onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
+                      className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                    >
+                      {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
+                        <option
+                          key={opt.value}
+                          value={opt.value}
+                          className="bg-white dark:bg-[#111821]"
+                        >
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                    <span>Screenshots</span>
+                    <select
+                      aria-label="Filter by screenshots"
+                      value={customFilter.capture}
+                      onChange={(e) =>
+                        handleUpdateCustomFilter({
+                          capture: e.target.value as CustomCaptureFilter,
+                        })
+                      }
+                      className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                    >
+                      <option value="all" className="bg-white dark:bg-[#111821]">
+                        All
+                      </option>
+                      <option value="any" className="bg-white dark:bg-[#111821]">
+                        Has Screenshots
+                      </option>
+                      <option value="both" className="bg-white dark:bg-[#111821]">
+                        Before + After
+                      </option>
+                      <option value="single" className="bg-white dark:bg-[#111821]">
+                        Single Screenshot
+                      </option>
+                      <option value="none" className="bg-white dark:bg-[#111821]">
+                        No Screenshots
+                      </option>
+                    </select>
+                  </label>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Custom Filter & Task Checkbox Selection Panel */}
         {showCustomFilterPanel && (
           <div className="rounded-xl border border-slate-200 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel p-4 space-y-3.5">
@@ -1383,7 +2277,7 @@ export function BeforeAfterChangeSheetView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
               <div>
                 <label
                   htmlFor="cf-task-status"
@@ -1406,6 +2300,29 @@ export function BeforeAfterChangeSheetView({
                   <option value="in_progress">In Progress</option>
                   <option value="review">In Review</option>
                   <option value="todo">To-Do</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="cf-task-billable"
+                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                >
+                  Billing
+                </label>
+                <select
+                  id="cf-task-billable"
+                  value={customFilter.billable}
+                  onChange={(e) =>
+                    handleUpdateCustomFilter({
+                      billable: e.target.value as TaskBillableFilter,
+                    })
+                  }
+                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                >
+                  <option value="all">All Tasks</option>
+                  <option value="billable">Billable</option>
+                  <option value="non_billable">Non-Billable</option>
                 </select>
               </div>
 
@@ -1463,7 +2380,7 @@ export function BeforeAfterChangeSheetView({
                   htmlFor="cf-task-time"
                   className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
                 >
-                  Logged Time
+                  Logged Hour
                 </label>
                 <select
                   id="cf-task-time"
@@ -1475,9 +2392,9 @@ export function BeforeAfterChangeSheetView({
                   }
                   className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
                 >
-                  <option value="all">Any Time</option>
-                  <option value="with_time">Has Logged Time</option>
-                  <option value="without_time">No Logged Time</option>
+                  <option value="all">All</option>
+                  <option value="with_time">Yes</option>
+                  <option value="without_time">No</option>
                 </select>
               </div>
 
@@ -1486,13 +2403,32 @@ export function BeforeAfterChangeSheetView({
                   htmlFor="cf-date-from"
                   className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
                 >
-                  Date From
+                  Logged From
                 </label>
                 <input
                   id="cf-date-from"
                   type="date"
-                  value={customFilter.dateFrom}
-                  onChange={(e) => handleUpdateCustomFilter({ dateFrom: e.target.value })}
+                  value={
+                    customFilter.dateMode === 'range'
+                      ? customFilter.dateFrom
+                      : activeLoggedDateBounds && activeLoggedDateBounds.startKey !== '0000-01-01'
+                        ? activeLoggedDateBounds.startKey
+                        : ''
+                  }
+                  onChange={(e) => {
+                    const nextFrom = e.target.value;
+                    const currentTo =
+                      customFilter.dateMode === 'range'
+                        ? customFilter.dateTo
+                        : activeLoggedDateBounds && activeLoggedDateBounds.endKey !== '9999-12-31'
+                          ? activeLoggedDateBounds.endKey
+                          : '';
+                    handleUpdateCustomFilter({
+                      dateMode: nextFrom || currentTo ? 'range' : 'all',
+                      dateFrom: nextFrom,
+                      dateTo: currentTo,
+                    });
+                  }}
                   className="w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
                 />
               </div>
@@ -1502,13 +2438,32 @@ export function BeforeAfterChangeSheetView({
                   htmlFor="cf-date-to"
                   className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
                 >
-                  Date To
+                  Logged To
                 </label>
                 <input
                   id="cf-date-to"
                   type="date"
-                  value={customFilter.dateTo}
-                  onChange={(e) => handleUpdateCustomFilter({ dateTo: e.target.value })}
+                  value={
+                    customFilter.dateMode === 'range'
+                      ? customFilter.dateTo
+                      : activeLoggedDateBounds && activeLoggedDateBounds.endKey !== '9999-12-31'
+                        ? activeLoggedDateBounds.endKey
+                        : ''
+                  }
+                  onChange={(e) => {
+                    const nextTo = e.target.value;
+                    const currentFrom =
+                      customFilter.dateMode === 'range'
+                        ? customFilter.dateFrom
+                        : activeLoggedDateBounds && activeLoggedDateBounds.startKey !== '0000-01-01'
+                          ? activeLoggedDateBounds.startKey
+                          : '';
+                    handleUpdateCustomFilter({
+                      dateMode: currentFrom || nextTo ? 'range' : 'all',
+                      dateFrom: currentFrom,
+                      dateTo: nextTo,
+                    });
+                  }}
                   className="w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
                 />
               </div>
@@ -1702,6 +2657,21 @@ export function BeforeAfterChangeSheetView({
                           </span>
                         </div>
                         <div className="flex items-center gap-2.5 shrink-0">
+                          {(() => {
+                            const loggedDateBadge = formatTaskLoggedDatesBadge(
+                              entryDateKeysByTask.get(t.id),
+                              activeLoggedDateBounds
+                            );
+                            return loggedDateBadge ? (
+                              <span
+                                title={loggedDateBadge.title}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800/80 text-[10.5px] font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap"
+                              >
+                                <Calendar className="w-2.5 h-2.5 opacity-75" />
+                                {loggedDateBadge.label}
+                              </span>
+                            ) : null;
+                          })()}
                           {getResolvedTimeSpent(t.id) && (
                             <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                               {getResolvedTimeSpent(t.id)}

@@ -11,6 +11,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Clock,
   DollarSign,
   Flag,
   Folder,
@@ -160,7 +161,8 @@ type TaskDateFilterPreset =
   | 'custom';
 
 type TaskBillableFilter = 'all' | 'billable' | 'non_billable';
-type TaskCustomizationTab = 'date' | 'billing' | 'status' | 'priority' | 'sorting';
+type TaskLoggedHoursFilter = 'all' | 'yes' | 'no';
+type TaskCustomizationTab = 'date' | 'logged' | 'billing' | 'status' | 'priority' | 'sorting';
 
 function isoToLocalDateKey(value?: string): string {
   if (!value) return '';
@@ -180,6 +182,22 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
   }
   const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays);
   return toDateKey(d);
+}
+
+function formatLoggedDatesMeta(
+  dateKeys?: string[]
+): { label: string; tooltip: string } | null {
+  if (!dateKeys || dateKeys.length === 0) return null;
+  const formatted = dateKeys.map((dk) => formatShortDate(dk));
+  const latest = formatted[0];
+  const extraCount = formatted.length - 1;
+  return {
+    label: extraCount > 0 ? `${latest} +${extraCount}` : latest,
+    tooltip:
+      formatted.length === 1
+        ? `Logged on ${latest}`
+        : `Logged dates (${formatted.length}): ${formatted.join(', ')}`,
+  };
 }
 
 interface FocusWorkspaceViewProps {
@@ -289,6 +307,7 @@ export function FocusWorkspaceView({
   const [taskCategoryFilter, setTaskCategoryFilter] = useState<'all' | TaskStatus>('all');
   const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>('all');
   const [taskBillableFilter, setTaskBillableFilter] = useState<TaskBillableFilter>('all');
+  const [taskLoggedHoursFilter, setTaskLoggedHoursFilter] = useState<TaskLoggedHoursFilter>('all');
   const [taskDatePreset, setTaskDatePreset] = useState<TaskDateFilterPreset>('all');
   const [taskSingleDate, setTaskSingleDate] = useState<string>(todayKey);
   const [taskDateFrom, setTaskDateFrom] = useState<string>(todayKey);
@@ -425,6 +444,59 @@ export function FocusWorkspaceView({
     return map;
   }, [timeEntries, activeTimer, elapsedSeconds, taskDateBounds, todayKey]);
 
+  // Unique logged time-entry dates (newest first) per Task and per Sub-task, respecting active date filter
+  const { taskLoggedDatesMap, subTaskLoggedDatesMap } = useMemo(() => {
+    const taskSetMap = new Map<string, Set<string>>();
+    const subSetMap = new Map<string, Set<string>>();
+    const matchesBounds = (dateKey?: string) =>
+      !taskDateBounds ||
+      (Boolean(dateKey) &&
+        dateKey! >= taskDateBounds.startKey &&
+        dateKey! <= taskDateBounds.endKey);
+
+    const recordDate = (target: Map<string, Set<string>>, key: string, dateKey?: string) => {
+      if (!key || !dateKey) return;
+      let set = target.get(key);
+      if (!set) {
+        set = new Set<string>();
+        target.set(key, set);
+      }
+      set.add(dateKey);
+    };
+
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId || !entry.dateKey) continue;
+      if (!matchesBounds(entry.dateKey)) continue;
+      recordDate(taskSetMap, entry.taskId, entry.dateKey);
+      if (entry.subTaskId) {
+        recordDate(subSetMap, `${entry.taskId}:${entry.subTaskId}`, entry.dateKey);
+      }
+    }
+
+    if (activeTimer?.taskId && matchesBounds(todayKey)) {
+      recordDate(taskSetMap, activeTimer.taskId, todayKey);
+      if (activeTimer.subTaskId) {
+        recordDate(subSetMap, `${activeTimer.taskId}:${activeTimer.subTaskId}`, todayKey);
+      }
+    }
+
+    const toSortedMap = (source: Map<string, Set<string>>) => {
+      const out = new Map<string, string[]>();
+      for (const [key, set] of source.entries()) {
+        out.set(
+          key,
+          Array.from(set).sort((a, b) => b.localeCompare(a))
+        );
+      }
+      return out;
+    };
+
+    return {
+      taskLoggedDatesMap: toSortedMap(taskSetMap),
+      subTaskLoggedDatesMap: toSortedMap(subSetMap),
+    };
+  }, [timeEntries, activeTimer?.taskId, activeTimer?.subTaskId, taskDateBounds, todayKey]);
+
   const handleDropSubTask = async (
     task: Task,
     targetSubTaskId: string,
@@ -487,6 +559,9 @@ export function FocusWorkspaceView({
             activeTimer.subTaskId === sub.id &&
             activeTimer.isPaused;
           const subRecordedSecs = subTaskRecordedMap.get(`${task.id}:${sub.id}`) || 0;
+          const subLoggedDatesMeta = formatLoggedDatesMeta(
+            subTaskLoggedDatesMap.get(`${task.id}:${sub.id}`)
+          );
           const isDraggingSub =
             draggedSubTask?.taskId === task.id && draggedSubTask?.subTaskId === sub.id;
           const subDropPos =
@@ -649,9 +724,22 @@ export function FocusWorkspaceView({
                 )}
               </div>
 
-              {/* Right-aligned Screenshot Thumbnails + Tracked Time + Hover Drag Handle */}
+              {/* Right-aligned Screenshot Thumbnails + Logged Date + Tracked Time + Hover Drag Handle */}
               <div className="flex items-center gap-2 shrink-0">
                 <TaskRowCaptureThumbs task={task} subTask={sub} compact />
+                {subLoggedDatesMeta && (
+                  <span
+                    title={subLoggedDatesMeta.tooltip}
+                    className={`hidden sm:inline-flex items-center gap-1 font-mono tabular-nums text-[10.5px] whitespace-nowrap shrink-0 ${
+                      isSubRunning
+                        ? 'text-sky-600/90 dark:text-[#42D5F5]/90'
+                        : 'text-slate-400 dark:text-[#7E92A8]'
+                    }`}
+                  >
+                    <Calendar className="w-2.5 h-2.5 shrink-0 opacity-80" aria-hidden="true" />
+                    <span>{subLoggedDatesMeta.label}</span>
+                  </span>
+                )}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span
                     className={`font-mono tabular-nums text-[12px] text-right min-w-[46px] ${
@@ -951,6 +1039,7 @@ export function FocusWorkspaceView({
 
   const resetAllTaskFilters = () => {
     setTaskDatePreset('all');
+    setTaskLoggedHoursFilter('all');
     setTaskBillableFilter('all');
     setTaskPriorityFilter('all');
     setTaskCategoryFilter('all');
@@ -960,27 +1049,48 @@ export function FocusWorkspaceView({
 
   const hasActiveTaskFilter =
     taskDatePreset !== 'all' ||
+    taskLoggedHoursFilter !== 'all' ||
     taskBillableFilter !== 'all' ||
     taskPriorityFilter !== 'all' ||
     taskCategoryFilter !== 'all';
 
-  // Billable vs Non-Billable counts across all date-filtered task groups
+  // Logged Hour (Yes / No) counts across all date-filtered task groups
+  const allGroupLoggedHoursCounts = useMemo(() => {
+    let yes = 0;
+    let no = 0;
+    for (const task of dateFilteredProjectTasks) {
+      if ((taskRecordedMap.get(task.id) ?? 0) > 0) yes += 1;
+      else no += 1;
+    }
+    return { all: dateFilteredProjectTasks.length, yes, no };
+  }, [dateFilteredProjectTasks, taskRecordedMap]);
+
+  // Apply Logged Hour (Yes / No) filter across ALL groups (In Progress, In Review, To Do, Completed, Archived)
+  const loggedHoursFilteredProjectTasks = useMemo(() => {
+    if (taskLoggedHoursFilter === 'all') return dateFilteredProjectTasks;
+    const wantLogged = taskLoggedHoursFilter === 'yes';
+    return dateFilteredProjectTasks.filter(
+      (t) => ((taskRecordedMap.get(t.id) ?? 0) > 0) === wantLogged
+    );
+  }, [dateFilteredProjectTasks, taskLoggedHoursFilter, taskRecordedMap]);
+
+  // Billable vs Non-Billable counts across all date + logged-hour filtered task groups
   const allGroupBillableCounts = useMemo(() => {
     let billable = 0;
     let nonBillable = 0;
-    for (const task of dateFilteredProjectTasks) {
+    for (const task of loggedHoursFilteredProjectTasks) {
       if (task.billable === false) nonBillable += 1;
       else billable += 1;
     }
-    return { all: dateFilteredProjectTasks.length, billable, nonBillable };
-  }, [dateFilteredProjectTasks]);
+    return { all: loggedHoursFilteredProjectTasks.length, billable, nonBillable };
+  }, [loggedHoursFilteredProjectTasks]);
 
   // Apply Billable / Non-Billable filter across ALL groups (In Progress, In Review, To Do, Completed, Archived)
   const billableFilteredProjectTasks = useMemo(() => {
-    if (taskBillableFilter === 'all') return dateFilteredProjectTasks;
+    if (taskBillableFilter === 'all') return loggedHoursFilteredProjectTasks;
     const wantBillable = taskBillableFilter === 'billable';
-    return dateFilteredProjectTasks.filter((t) => (t.billable !== false) === wantBillable);
-  }, [dateFilteredProjectTasks, taskBillableFilter]);
+    return loggedHoursFilteredProjectTasks.filter((t) => (t.billable !== false) === wantBillable);
+  }, [loggedHoursFilteredProjectTasks, taskBillableFilter]);
 
   // Priority counts across all date + billable filtered task groups (open, completed, archived)
   const allGroupPriorityCounts = useMemo<Record<TaskPriority, number>>(() => {
@@ -2576,6 +2686,12 @@ export function FocusWorkspaceView({
                             : taskDatePreset === 'single'
                               ? formatShortDate(taskSingleDate || todayKey)
                               : 'Range';
+                const loggedBadgeLabel =
+                  taskLoggedHoursFilter === 'yes'
+                    ? 'Yes'
+                    : taskLoggedHoursFilter === 'no'
+                      ? 'No'
+                      : null;
                 const billingBadgeLabel =
                   taskBillableFilter === 'billable'
                     ? 'Billable'
@@ -2614,6 +2730,16 @@ export function FocusWorkspaceView({
                     icon: Calendar,
                     activeBadge: dateBadgeLabel,
                     dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                  },
+                  {
+                    id: 'logged',
+                    label: 'Logged Hour',
+                    icon: Clock,
+                    activeBadge: loggedBadgeLabel,
+                    dotClass:
+                      taskLoggedHoursFilter === 'no'
+                        ? 'bg-amber-500 dark:bg-[#F5B942]'
+                        : 'bg-emerald-500 dark:bg-[#34D399]',
                   },
                   {
                     id: 'billing',
@@ -2893,6 +3019,73 @@ export function FocusWorkspaceView({
                             />
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {taskCustomizationTab === 'logged' && (
+                      <div
+                        role="tabpanel"
+                        aria-label="Logged hour customization"
+                        className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div
+                          role="group"
+                          aria-label="Filter tasks by logged hour"
+                          className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                        >
+                          {(
+                            [
+                              {
+                                value: 'all',
+                                label: 'All Tasks',
+                                count: allGroupLoggedHoursCounts.all,
+                                activeClass:
+                                  'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                              },
+                              {
+                                value: 'yes',
+                                label: 'Yes',
+                                count: allGroupLoggedHoursCounts.yes,
+                                activeClass:
+                                  'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                              },
+                              {
+                                value: 'no',
+                                label: 'No',
+                                count: allGroupLoggedHoursCounts.no,
+                                activeClass:
+                                  'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                              },
+                            ] as const
+                          ).map((opt) => {
+                            const active = taskLoggedHoursFilter === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setTaskLoggedHoursFilter(opt.value);
+                                  setCompletedPage(1);
+                                  setArchivedPage(1);
+                                }}
+                                className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                                  active
+                                    ? opt.activeClass
+                                    : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                <span>{opt.label}</span>
+                                <span className="font-mono tabular-nums text-[10.5px] opacity-80">
+                                  ({opt.count})
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                          Logged hour: Yes (has logged time) or No (0h logged)
+                        </span>
                       </div>
                     )}
 
@@ -3258,6 +3451,9 @@ export function FocusWorkspaceView({
                       const isActiveTrackingRow = isRunningThis || isAnySubRunningThis;
                       const taskBreakdown = taskTimeBreakdownMap.get(task.id);
                       const recordedSecs = taskBreakdown?.totalSeconds || 0;
+                      const taskLoggedDatesMeta = formatLoggedDatesMeta(
+                        taskLoggedDatesMap.get(task.id)
+                      );
                       const recordedBreakdownTooltip =
                         taskBreakdown && taskBreakdown.subTaskSeconds > 0
                           ? `Total: ${formatHoursMinutes(taskBreakdown.totalSeconds)} (Main task: ${
@@ -3469,7 +3665,7 @@ export function FocusWorkspaceView({
                               )}
                             </div>
 
-                            {/* Right-Aligned Screenshot Thumbnails + Monospace Tracked Time + Subtle Hover Drag Handle */}
+                            {/* Right-Aligned Screenshot Thumbnails + Logged Date + Monospace Tracked Time + Subtle Hover Drag Handle */}
                             <div className="flex items-center gap-2 shrink-0">
                               <TaskRowCaptureThumbs
                                 task={task}
@@ -3484,6 +3680,19 @@ export function FocusWorkspaceView({
                                     : undefined
                                 }
                               />
+                              {taskLoggedDatesMeta && (
+                                <span
+                                  title={taskLoggedDatesMeta.tooltip}
+                                  className={`hidden sm:inline-flex items-center gap-1 font-mono tabular-nums text-[11px] whitespace-nowrap shrink-0 ${
+                                    isActiveTrackingRow
+                                      ? 'text-sky-600/90 dark:text-[#42D5F5]/90'
+                                      : 'text-slate-400 dark:text-[#7E92A8]'
+                                  }`}
+                                >
+                                  <Calendar className="w-3 h-3 shrink-0 opacity-80" aria-hidden="true" />
+                                  <span>{taskLoggedDatesMeta.label}</span>
+                                </span>
+                              )}
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <span
                                   title={recordedBreakdownTooltip}
@@ -3831,6 +4040,9 @@ export function FocusWorkspaceView({
                                   (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE + idx + 1;
                                 const taskBreakdown = taskTimeBreakdownMap.get(task.id);
                                 const recordedSecs = taskBreakdown?.totalSeconds || 0;
+                                const completedLoggedDatesMeta = formatLoggedDatesMeta(
+                                  taskLoggedDatesMap.get(task.id)
+                                );
                                 const completedBreakdownTooltip =
                                   taskBreakdown && taskBreakdown.subTaskSeconds > 0
                                     ? `Total: ${formatHoursMinutes(taskBreakdown.totalSeconds)} (Main task: ${
@@ -3971,6 +4183,18 @@ export function FocusWorkspaceView({
                                               : undefined
                                           }
                                         />
+                                        {completedLoggedDatesMeta && (
+                                          <span
+                                            title={completedLoggedDatesMeta.tooltip}
+                                            className="hidden sm:inline-flex items-center gap-1 font-mono tabular-nums text-[11px] text-slate-400 dark:text-[#7E92A8] whitespace-nowrap shrink-0"
+                                          >
+                                            <Calendar
+                                              className="w-3 h-3 shrink-0 opacity-80"
+                                              aria-hidden="true"
+                                            />
+                                            <span>{completedLoggedDatesMeta.label}</span>
+                                          </span>
+                                        )}
                                         <span
                                           title={completedBreakdownTooltip}
                                           className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#9BB0C6] shrink-0 min-w-[50px] text-right"
@@ -4052,6 +4276,9 @@ export function FocusWorkspaceView({
                                 const archivedSerial =
                                   (archivedPage - 1) * FOCUS_FOLDER_PAGE_SIZE + idx + 1;
                                 const recordedSecs = taskRecordedMap.get(task.id) || 0;
+                                const archivedLoggedDatesMeta = formatLoggedDatesMeta(
+                                  taskLoggedDatesMap.get(task.id)
+                                );
                                 const archivedNumberLabel =
                                   task.issueNumber?.trim() ||
                                   String(archivedSerial).padStart(2, '0');
@@ -4170,6 +4397,18 @@ export function FocusWorkspaceView({
                                               : undefined
                                           }
                                         />
+                                        {archivedLoggedDatesMeta && (
+                                          <span
+                                            title={archivedLoggedDatesMeta.tooltip}
+                                            className="hidden sm:inline-flex items-center gap-1 font-mono tabular-nums text-[11px] text-slate-400 dark:text-[#7E92A8] whitespace-nowrap shrink-0"
+                                          >
+                                            <Calendar
+                                              className="w-3 h-3 shrink-0 opacity-80"
+                                              aria-hidden="true"
+                                            />
+                                            <span>{archivedLoggedDatesMeta.label}</span>
+                                          </span>
+                                        )}
                                         <span className="font-mono tabular-nums text-[12px] text-slate-500 dark:text-[#64748B] shrink-0 min-w-[50px] text-right">
                                           {recordedSecs > 0 ? formatHoursMinutes(recordedSecs) : '00:00'}
                                         </span>

@@ -1,19 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
-import { addMonths, addWeeks, addYears, subMonths, subWeeks, subYears } from 'date-fns';
+import { addMonths, addWeeks, subMonths, subWeeks } from 'date-fns';
 import {
+  ArrowUpDown,
   BookmarkCheck,
+  Calendar,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Copy,
+  DollarSign,
   Download,
+  Flag,
+  Layers,
   Printer,
-  RotateCcw,
   Search,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -33,12 +39,12 @@ import {
   getMonthBounds,
   getWeekBounds,
   projectMatchesClient,
-  REPORT_PERIOD_OPTIONS,
   type ReportBillableFilter,
   type ReportEntrySort,
   type ReportPeriodMode,
   type ReportProjectBillingFilter,
   type ReportTaskStatusFilter,
+  type TaskAllocationRow,
 } from '../lib/analytics';
 import {
   formatCurrency,
@@ -46,13 +52,20 @@ import {
   formatHoursMinutes,
   formatMinutesAsDuration,
   formatShortDate,
+  toDateKey,
 } from '../lib/formatters';
-import { WORK_TYPE_META, type TaskStatus, type WorkType } from '../types/models';
+import {
+  WORK_TYPE_META,
+  type TaskPriority,
+  type TaskStatus,
+  type WorkType,
+} from '../types/models';
 import {
   BeforeAfterChangeSheetView,
   type ChangeSheetPreselectRequest,
 } from './BeforeAfterChangeSheetView';
 import { PaginationBar } from './PaginationBar';
+import { PriorityFilterBar } from './PriorityFlag';
 
 const REPORT_ENTRIES_PAGE_SIZE = 20;
 const REPORT_COMPLETED_PAGE_SIZE = 15;
@@ -66,11 +79,40 @@ const TASK_STATUS_LABEL: Record<TaskStatus | 'unassigned', string> = {
   unassigned: 'General',
 };
 
-const BILLABLE_OPTIONS: Array<{ value: ReportBillableFilter; label: string }> = [
-  { value: 'all', label: 'All' },
-  { value: 'billable', label: 'Billable' },
-  { value: 'non_billable', label: 'Non-Billable' },
+const FOCUS_STATUS_GROUPS: ReadonlyArray<{
+  status: Exclude<TaskStatus, 'done'>;
+  label: string;
+  dotClass: string;
+}> = [
+  { status: 'in_progress', label: 'In Progress', dotClass: 'bg-sky-500 dark:bg-cadence-cyan' },
+  { status: 'review', label: 'In Review', dotClass: 'bg-amber-500 dark:bg-cadence-warning' },
+  { status: 'todo', label: 'To Do', dotClass: 'bg-slate-400 dark:bg-cadence-muted' },
 ];
+
+type ReportDatePreset = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'single' | 'range';
+type TaskLoggedHoursFilter = 'all' | 'yes' | 'no';
+type TaskCustomizationTab = 'date' | 'logged' | 'billing' | 'status' | 'priority' | 'sorting';
+
+const REPORT_DATE_PRESETS: ReadonlyArray<{ value: ReportDatePreset; label: string }> = [
+  { value: 'all', label: 'All Dates' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'week', label: 'This Week' },
+  { value: 'month', label: 'This Month' },
+  { value: 'single', label: 'Select Date' },
+  { value: 'range', label: 'Date Range' },
+];
+
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!match) {
+    const d = new Date();
+    d.setDate(d.getDate() + deltaDays);
+    return toDateKey(d);
+  }
+  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays);
+  return toDateKey(d);
+}
 
 const ALL_WORK_TYPES: WorkType[] = ['deep_work', 'planning', 'meetings', 'admin'];
 
@@ -108,9 +150,12 @@ export function WeeklyReportView({
     }
   }, [changeSheetRequest]);
 
-  // Period & Core Filters
-  const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
+  // Focus-Matched Task Customization Filters
+  const todayKey = toDateKey(new Date());
+  const workweekStart = settings?.workweekStart ?? 'monday';
+  const [datePreset, setDatePreset] = useState<ReportDatePreset>('week');
   const [dateCursor, setDateCursor] = useState<Date>(() => new Date());
+  const [singleDate, setSingleDate] = useState<string>(todayKey);
   const [customStart, setCustomStart] = useState<string>(() =>
     getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey
   );
@@ -119,14 +164,18 @@ export function WeeklyReportView({
   );
   const [clientFilter, setClientFilter] = useState<string>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [loggedHoursFilter, setLoggedHoursFilter] = useState<TaskLoggedHoursFilter>('all');
   const [billableFilter, setBillableFilter] = useState<ReportBillableFilter>('all');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<ReportTaskStatusFilter>('all');
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>('all');
+  const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
+    null
+  );
 
-  // Secondary Filters (collapsed by default)
-  const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
+  // Additional Report Filters (integrated into Task Customization tabs)
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [projectBillingFilter, setProjectBillingFilter] =
     useState<ReportProjectBillingFilter>('all');
-  const [taskStatusFilter, setTaskStatusFilter] = useState<ReportTaskStatusFilter>('all');
   const [selectedWorkTypes, setSelectedWorkTypes] = useState<WorkType[]>(ALL_WORK_TYPES);
   const [sortBy, setSortBy] = useState<ReportEntrySort>('newest');
 
@@ -142,12 +191,18 @@ export function WeeklyReportView({
   const [snapshotSavedMsg, setSnapshotSavedMsg] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
+  const periodMode: ReportPeriodMode =
+    datePreset === 'single' || datePreset === 'range' ? 'custom' : datePreset;
+  const effectiveCustomStart = datePreset === 'single' ? singleDate || todayKey : customStart;
+  const effectiveCustomEnd = datePreset === 'single' ? singleDate || todayKey : customEnd;
+
   useEffect(() => {
     setEntriesPage(1);
     setCompletedPage(1);
   }, [
-    periodMode,
+    datePreset,
     dateCursor,
+    singleDate,
     customStart,
     customEnd,
     selectedProjectId,
@@ -155,8 +210,10 @@ export function WeeklyReportView({
     projectFilter,
     projectBillingFilter,
     selectedWorkTypes,
+    loggedHoursFilter,
     billableFilter,
     taskStatusFilter,
+    taskPriorityFilter,
     sortBy,
     searchQuery,
   ]);
@@ -195,14 +252,15 @@ export function WeeklyReportView({
     () =>
       buildWeeklyReport(dateCursor, timeEntries, tasks, projects, settings, {
         periodMode,
-        customStart,
-        customEnd,
+        customStart: effectiveCustomStart,
+        customEnd: effectiveCustomEnd,
         clientId: effectiveClientId,
         projectId: effectiveProjectId,
         projectBillingType: projectBillingFilter,
         workTypes: selectedWorkTypes,
         billable: billableFilter,
         taskStatus: taskStatusFilter,
+        taskPriority: taskPriorityFilter,
         archivedEntries: 'exclude',
         sortBy,
         searchQuery,
@@ -215,47 +273,247 @@ export function WeeklyReportView({
       projects,
       settings,
       periodMode,
-      customStart,
-      customEnd,
+      effectiveCustomStart,
+      effectiveCustomEnd,
       effectiveClientId,
       effectiveProjectId,
       projectBillingFilter,
       selectedWorkTypes,
       billableFilter,
       taskStatusFilter,
+      taskPriorityFilter,
       sortBy,
       searchQuery,
       clients,
     ]
   );
 
-  const secondaryFilterCount = useMemo(() => {
-    let count = 0;
-    if (searchQuery.trim()) count += 1;
-    if (projectBillingFilter !== 'all') count += 1;
-    if (taskStatusFilter !== 'all') count += 1;
-    if (selectedWorkTypes.length !== ALL_WORK_TYPES.length) count += 1;
-    if (sortBy !== 'newest') count += 1;
-    return count;
-  }, [searchQuery, projectBillingFilter, taskStatusFilter, selectedWorkTypes.length, sortBy]);
+  // Scoped non-archived tasks & logged seconds in active period (for Focus-style cascading counts & Logged Hour Yes/No)
+  const taskLoggedSecondsInPeriod = useMemo(() => {
+    const map = new Map<string, number>();
+    const workTypeSet = new Set(selectedWorkTypes);
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId) continue;
+      if (periodMode !== 'all') {
+        if (!entry.dateKey || entry.dateKey < report.weekStart || entry.dateKey > report.weekEnd) {
+          continue;
+        }
+      }
+      if (!workTypeSet.has(entry.workType)) continue;
+      if (billableFilter === 'billable' && !entry.billable) continue;
+      if (billableFilter === 'non_billable' && entry.billable) continue;
+      const proj = projectMap.get(entry.projectId);
+      if (effectiveClientId !== 'all' && !projectMatchesClient(proj, effectiveClientId, clients)) {
+        continue;
+      }
+      if (effectiveProjectId !== 'all' && entry.projectId !== effectiveProjectId) continue;
+      if (projectBillingFilter !== 'all' && (!proj || proj.billingType !== projectBillingFilter)) {
+        continue;
+      }
+      map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
+    }
+    return map;
+  }, [
+    timeEntries,
+    periodMode,
+    report.weekStart,
+    report.weekEnd,
+    selectedWorkTypes,
+    billableFilter,
+    projectMap,
+    effectiveClientId,
+    effectiveProjectId,
+    projectBillingFilter,
+    clients,
+  ]);
+
+  const scopedTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return tasks.filter((t) => {
+      if (t.archived) return false;
+      const proj = projectMap.get(t.projectId);
+      if (effectiveClientId !== 'all' && !projectMatchesClient(proj, effectiveClientId, clients)) {
+        return false;
+      }
+      if (effectiveProjectId !== 'all' && t.projectId !== effectiveProjectId) return false;
+      if (projectBillingFilter !== 'all' && (!proj || proj.billingType !== projectBillingFilter)) {
+        return false;
+      }
+      if (q) {
+        const hay = `${t.title} ${t.notes || ''} ${proj?.name ?? ''} ${proj?.client ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    tasks,
+    projectMap,
+    effectiveClientId,
+    effectiveProjectId,
+    projectBillingFilter,
+    searchQuery,
+    clients,
+  ]);
+
+  const loggedHoursCounts = useMemo(() => {
+    let yes = 0;
+    let no = 0;
+    for (const t of scopedTasks) {
+      if ((taskLoggedSecondsInPeriod.get(t.id) ?? 0) > 0) yes += 1;
+      else no += 1;
+    }
+    return { all: scopedTasks.length, yes, no };
+  }, [scopedTasks, taskLoggedSecondsInPeriod]);
+
+  const loggedHoursFilteredTasks = useMemo(() => {
+    if (loggedHoursFilter === 'all') return scopedTasks;
+    const wantLogged = loggedHoursFilter === 'yes';
+    return scopedTasks.filter(
+      (t) => ((taskLoggedSecondsInPeriod.get(t.id) ?? 0) > 0) === wantLogged
+    );
+  }, [scopedTasks, loggedHoursFilter, taskLoggedSecondsInPeriod]);
+
+  const billableCounts = useMemo(() => {
+    let billable = 0;
+    let nonBillable = 0;
+    for (const t of loggedHoursFilteredTasks) {
+      if (t.billable === false) nonBillable += 1;
+      else billable += 1;
+    }
+    return { all: loggedHoursFilteredTasks.length, billable, nonBillable };
+  }, [loggedHoursFilteredTasks]);
+
+  const billableFilteredTasks = useMemo(() => {
+    if (billableFilter === 'all') return loggedHoursFilteredTasks;
+    const wantBillable = billableFilter === 'billable';
+    return loggedHoursFilteredTasks.filter((t) => (t.billable !== false) === wantBillable);
+  }, [loggedHoursFilteredTasks, billableFilter]);
+
+  const priorityCounts = useMemo<Record<TaskPriority, number>>(() => {
+    const counts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
+    for (const t of billableFilteredTasks) {
+      counts[t.priority] = (counts[t.priority] ?? 0) + 1;
+    }
+    return counts;
+  }, [billableFilteredTasks]);
+
+  const priorityFilteredTasks = useMemo(
+    () =>
+      taskPriorityFilter === 'all'
+        ? billableFilteredTasks
+        : billableFilteredTasks.filter((t) => t.priority === taskPriorityFilter),
+    [billableFilteredTasks, taskPriorityFilter]
+  );
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<TaskStatus, number> & { all: number } = {
+      all: priorityFilteredTasks.length,
+      in_progress: 0,
+      review: 0,
+      todo: 0,
+      done: 0,
+    };
+    for (const t of priorityFilteredTasks) {
+      counts[t.status] = (counts[t.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [priorityFilteredTasks]);
+
+  const fullyFilteredTasks = useMemo(
+    () =>
+      taskStatusFilter === 'all'
+        ? priorityFilteredTasks
+        : priorityFilteredTasks.filter((t) => t.status === taskStatusFilter),
+    [priorityFilteredTasks, taskStatusFilter]
+  );
+
+  // Derived report slices respecting Logged Hour: Yes / No
+  const isUnloggedOnlyMode = loggedHoursFilter === 'no';
+
+  const displayedTaskAllocations = useMemo<TaskAllocationRow[]>(() => {
+    if (!isUnloggedOnlyMode) return report.taskAllocations;
+    return fullyFilteredTasks.map((t) => {
+      const proj = projectMap.get(t.projectId);
+      return {
+        taskId: t.id,
+        title: t.title,
+        projectId: t.projectId,
+        projectName: proj?.name ?? 'Deleted Project',
+        clientName: proj?.client || 'Personal',
+        projectColor: proj?.color ?? '#64748B',
+        status: t.status,
+        estimatedMinutes: t.estimatedMinutes ?? 0,
+        seconds: 0,
+        sharePercent: 0,
+        billableAmount: 0,
+        sessionCount: 0,
+      };
+    });
+  }, [isUnloggedOnlyMode, report.taskAllocations, fullyFilteredTasks, projectMap]);
+
+  const displayedCompletedTasks = useMemo(() => {
+    if (loggedHoursFilter === 'all') return report.completedTasks;
+    const wantLogged = loggedHoursFilter === 'yes';
+    return report.completedTasks.filter((t) => {
+      const hasLogged = (taskLoggedSecondsInPeriod.get(t.id) ?? 0) > 0;
+      if (hasLogged !== wantLogged) return false;
+      if (billableFilter === 'billable' && t.billable === false) return false;
+      if (billableFilter === 'non_billable' && t.billable !== false) return false;
+      return true;
+    });
+  }, [report.completedTasks, loggedHoursFilter, taskLoggedSecondsInPeriod, billableFilter]);
+
+  const displayedWeekEntries = useMemo(
+    () => (isUnloggedOnlyMode ? [] : report.weekEntries),
+    [isUnloggedOnlyMode, report.weekEntries]
+  );
+
+  const displayedProjectAllocations = useMemo(
+    () => (isUnloggedOnlyMode ? [] : report.projectAllocations),
+    [isUnloggedOnlyMode, report.projectAllocations]
+  );
+
+  const displayedTotalSeconds = isUnloggedOnlyMode ? 0 : report.totalSeconds;
+  const displayedBillableSeconds = isUnloggedOnlyMode ? 0 : report.billableSeconds;
+  const displayedBillableAmount = isUnloggedOnlyMode ? 0 : report.billableAmount;
+  const displayedBillablePercent = isUnloggedOnlyMode ? 0 : report.billablePercent;
+  const displayedDeepWorkSeconds = isUnloggedOnlyMode ? 0 : report.deepWorkSeconds;
+  const displayedDeepWorkPercent = isUnloggedOnlyMode ? 0 : report.deepWorkPercent;
+  const displayedAvgSessionSeconds = isUnloggedOnlyMode ? 0 : report.avgSessionSeconds;
+  const displayedSessionCount = isUnloggedOnlyMode ? 0 : report.sessionCount;
+  const displayedTargetAttainment = isUnloggedOnlyMode ? 0 : report.targetAttainmentPercent;
+  const displayedDaysActive = isUnloggedOnlyMode ? 0 : report.daysActive;
+  const displayedDaysMeetingTarget = isUnloggedOnlyMode ? 0 : report.daysMeetingTarget;
 
   const hasActiveFilters =
-    periodMode !== 'week' ||
+    datePreset !== 'week' ||
     (isAllScope && (clientFilter !== 'all' || projectFilter !== 'all')) ||
+    loggedHoursFilter !== 'all' ||
     billableFilter !== 'all' ||
-    secondaryFilterCount > 0;
+    taskStatusFilter !== 'all' ||
+    taskPriorityFilter !== 'all' ||
+    searchQuery.trim().length > 0 ||
+    projectBillingFilter !== 'all' ||
+    selectedWorkTypes.length !== ALL_WORK_TYPES.length ||
+    sortBy !== 'newest';
 
   const resetAllFilters = () => {
-    setPeriodMode('week');
+    setDatePreset('week');
     setDateCursor(new Date());
+    setSingleDate(todayKey);
+    const currentWeek = getWeekBounds(new Date(), workweekStart);
+    setCustomStart(currentWeek.startKey);
+    setCustomEnd(currentWeek.endKey);
     if (isAllScope) {
       setClientFilter('all');
       setProjectFilter('all');
     }
+    setLoggedHoursFilter('all');
     setBillableFilter('all');
+    setTaskStatusFilter('all');
+    setTaskPriorityFilter('all');
     setSearchQuery('');
     setProjectBillingFilter('all');
-    setTaskStatusFilter('all');
     setSelectedWorkTypes(ALL_WORK_TYPES);
     setSortBy('newest');
   };
@@ -351,26 +609,22 @@ export function WeeklyReportView({
     }
   };
 
-  const isNavigablePeriod =
-    periodMode === 'week' || periodMode === 'month' || periodMode === 'year';
+  const isNavigablePeriod = datePreset === 'week' || datePreset === 'month';
 
   const isCurrentPeriod = useMemo(() => {
     const now = new Date();
-    if (periodMode === 'week') {
+    if (datePreset === 'week') {
       const nowBounds = getWeekBounds(now, settings?.workweekStart ?? 'monday');
       return nowBounds.startKey === report.weekStart;
     }
-    if (periodMode === 'month') {
+    if (datePreset === 'month') {
       const nowBounds = getMonthBounds(now);
       return nowBounds.startKey === report.weekStart;
     }
-    if (periodMode === 'year') {
-      return dateCursor.getFullYear() === now.getFullYear();
-    }
     return false;
-  }, [periodMode, report.weekStart, settings?.workweekStart, dateCursor]);
+  }, [datePreset, report.weekStart, settings?.workweekStart]);
 
-  const isMonthlyChart = periodMode === 'year' || report.periodDays > 62;
+  const isMonthlyChart = report.periodDays > 62;
 
   const allocationRateMap = useMemo(
     () => new Map(report.projectAllocations.map((a) => [a.projectId, a.hourlyRate])),
@@ -463,11 +717,20 @@ export function WeeklyReportView({
                 <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text mt-0.5">
                   {report.weekLabel}
                 </h2>
-                {report.isFiltered && (
-                  <p className="text-[12.5px] text-blue-600 dark:text-cadence-cyan mt-1">
-                    {report.activeFilterSummary.join(' · ')}
-                  </p>
-                )}
+                {(() => {
+                  const summaryParts = [...report.activeFilterSummary];
+                  if (loggedHoursFilter === 'yes') {
+                    summaryParts.push('Logged hour: Yes');
+                  } else if (loggedHoursFilter === 'no') {
+                    summaryParts.push('Logged hour: No (0h)');
+                  }
+                  if (summaryParts.length === 0) return null;
+                  return (
+                    <p className="text-[12.5px] text-blue-600 dark:text-cadence-cyan mt-1">
+                      {summaryParts.join(' · ')}
+                    </p>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
@@ -496,7 +759,7 @@ export function WeeklyReportView({
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  disabled={report.weekEntries.length === 0}
+                  disabled={displayedWeekEntries.length === 0}
                   className="h-9 inline-flex items-center gap-1.5 px-3.5 text-[13px] font-semibold text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-45 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -505,315 +768,726 @@ export function WeeklyReportView({
               </div>
             </div>
 
-            {/* Essential Filter Bar */}
-            <div className="pt-4 border-t border-slate-200/80 dark:border-cadence-border flex flex-wrap items-center gap-2.5 no-print">
-              <select
-                aria-label="Date range"
-                value={periodMode}
-                onChange={(e) => {
-                  setPeriodMode(e.target.value as ReportPeriodMode);
-                  setDateCursor(new Date());
-                }}
-                className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-              >
-                {REPORT_PERIOD_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-
-              {isNavigablePeriod && (
-                <div className="inline-flex items-center border border-slate-300 dark:border-cadence-border rounded-lg bg-slate-50 dark:bg-cadence-bg overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDateCursor((d) =>
-                        periodMode === 'week'
-                          ? subWeeks(d, 1)
-                          : periodMode === 'month'
-                            ? subMonths(d, 1)
-                            : subYears(d, 1)
-                      )
-                    }
-                    aria-label={`Previous ${periodMode}`}
-                    className="h-9 px-2 text-slate-600 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-panel transition-colors"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDateCursor(new Date())}
-                    disabled={isCurrentPeriod}
-                    className="h-9 px-2.5 text-[13px] font-medium text-slate-700 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-panel border-x border-slate-200 dark:border-cadence-border disabled:text-slate-400 dark:disabled:text-cadence-muted/60 whitespace-nowrap"
-                  >
-                    Current
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setDateCursor((d) =>
-                        periodMode === 'week'
-                          ? addWeeks(d, 1)
-                          : periodMode === 'month'
-                            ? addMonths(d, 1)
-                            : addYears(d, 1)
-                      )
-                    }
-                    aria-label={`Next ${periodMode}`}
-                    className="h-9 px-2 text-slate-600 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-panel transition-colors"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              )}
-
-              {periodMode === 'custom' && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="date"
-                    aria-label="Report start date"
-                    value={customStart}
-                    onChange={(e) => setCustomStart(e.target.value)}
-                    className="h-9 px-2.5 text-[13px] font-mono tabular-nums bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                  />
-                  <span className="text-xs text-slate-400 dark:text-cadence-muted">to</span>
-                  <input
-                    type="date"
-                    aria-label="Report end date"
-                    value={customEnd}
-                    onChange={(e) => setCustomEnd(e.target.value)}
-                    className="h-9 px-2.5 text-[13px] font-mono tabular-nums bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                  />
-                </div>
-              )}
-
-              {isAllScope && (
-                <>
-                  <select
-                    aria-label="Filter by client"
-                    value={clientFilter}
-                    onChange={(e) => setClientFilter(e.target.value)}
-                    className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan max-w-[180px]"
-                  >
-                    <option value="all">All Clients</option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                        {c.archived ? ' (Archived)' : ''}
-                      </option>
-                    ))}
-                    {hasUnassignedClientProjects && (
-                      <option value="__unassigned__">Unassigned</option>
-                    )}
-                  </select>
-
-                  <select
-                    aria-label="Filter by project"
-                    value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                    className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan max-w-[200px]"
-                  >
-                    <option value="all">All Projects</option>
-                    {availableProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              )}
-
-              <div
-                role="group"
-                aria-label="Filter by billable status"
-                className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border"
-              >
-                {BILLABLE_OPTIONS.map((opt) => {
-                  const active = billableFilter === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setBillableFilter(opt.value)}
-                      aria-pressed={active}
-                      className={`h-8 px-2.5 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
-                          : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShowMoreFilters((v) => !v)}
-                aria-expanded={showMoreFilters}
-                className={`h-9 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
-                  showMoreFilters || secondaryFilterCount > 0
-                    ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
-                    : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg text-slate-700 dark:text-cadence-text'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  Filters{secondaryFilterCount > 0 ? ` (${secondaryFilterCount})` : ''}
-                </span>
-                {showMoreFilters ? (
-                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                )}
-              </button>
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetAllFilters}
-                  className="h-9 px-2 inline-flex items-center gap-1 text-[13px] font-medium text-blue-600 dark:text-cadence-cyan hover:underline whitespace-nowrap"
+            {/* Client & Project Scope Row (when viewing All Projects) */}
+            {isAllScope && (
+              <div className="pt-4 border-t border-slate-200/80 dark:border-cadence-border grid grid-cols-1 md:grid-cols-2 gap-3 no-print">
+                <select
+                  aria-label="Filter by client"
+                  value={clientFilter}
+                  onChange={(e) => setClientFilter(e.target.value)}
+                  className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
-                </button>
-              )}
-            </div>
+                  <option value="all">All Clients ({clients.length})</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.archived ? ' (Archived)' : ''}
+                    </option>
+                  ))}
+                  {hasUnassignedClientProjects && (
+                    <option value="__unassigned__">Unassigned</option>
+                  )}
+                </select>
 
-            {/* Optional Compact Filter Drawer (closed by default) */}
-            {showMoreFilters && (
-              <div className="rounded-lg border border-slate-200 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-bg/70 p-4 space-y-3.5 no-print">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="relative">
-                    <label
-                      htmlFor="report-filter-search"
-                      className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Search
-                    </label>
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="report-filter-search"
-                        type="text"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Task or session note..."
-                        className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+                <select
+                  aria-label="Filter by project"
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="h-9 px-3 text-[13px] bg-slate-50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
+                >
+                  <option value="all">All Projects ({availableProjects.length})</option>
+                  {availableProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {clientFilter === 'all' && p.client ? `${p.client} · ` : ''}
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Focus-Matched Task Customization Filter System (Date, Logged Hour, Billing, Status, Priority, Sorting) */}
+            {(() => {
+              const dateBadgeLabel =
+                datePreset === 'all'
+                  ? null
+                  : datePreset === 'today'
+                    ? 'Today'
+                    : datePreset === 'yesterday'
+                      ? 'Yesterday'
+                      : datePreset === 'week'
+                        ? 'Week'
+                        : datePreset === 'month'
+                          ? 'Month'
+                          : datePreset === 'single'
+                            ? formatShortDate(singleDate || todayKey)
+                            : 'Range';
+              const loggedBadgeLabel =
+                loggedHoursFilter === 'yes'
+                  ? 'Yes'
+                  : loggedHoursFilter === 'no'
+                    ? 'No'
+                    : null;
+              const billingBadgeLabel =
+                billableFilter === 'billable'
+                  ? 'Billable'
+                  : billableFilter === 'non_billable'
+                    ? 'Non-Bill.'
+                    : projectBillingFilter !== 'all'
+                      ? projectBillingFilter === 'hourly'
+                        ? 'Hourly'
+                        : 'Fixed'
+                      : null;
+              const statusBadgeLabel =
+                taskStatusFilter === 'all' ? null : TASK_STATUS_LABEL[taskStatusFilter];
+              const priorityBadgeLabel =
+                taskPriorityFilter === 'all'
+                  ? null
+                  : taskPriorityFilter === 'high'
+                    ? 'High'
+                    : taskPriorityFilter === 'medium'
+                      ? 'Med'
+                      : 'Low';
+              const sortExtrasCount =
+                (sortBy !== 'newest' ? 1 : 0) +
+                (selectedWorkTypes.length !== ALL_WORK_TYPES.length ? 1 : 0) +
+                (searchQuery.trim() ? 1 : 0);
+              const sortBadgeLabel =
+                sortExtrasCount > 0
+                  ? `${sortExtrasCount} active`
+                  : null;
+
+              const customizationTabs: ReadonlyArray<{
+                id: TaskCustomizationTab;
+                label: string;
+                icon: typeof Calendar;
+                activeBadge: string | null;
+                dotClass: string;
+              }> = [
+                {
+                  id: 'date',
+                  label: 'Date',
+                  icon: Calendar,
+                  activeBadge: dateBadgeLabel,
+                  dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                },
+                {
+                  id: 'logged',
+                  label: 'Logged Hour',
+                  icon: Clock,
+                  activeBadge: loggedBadgeLabel,
+                  dotClass:
+                    loggedHoursFilter === 'no'
+                      ? 'bg-amber-500 dark:bg-[#F5B942]'
+                      : 'bg-emerald-500 dark:bg-[#34D399]',
+                },
+                {
+                  id: 'billing',
+                  label: 'Billing',
+                  icon: DollarSign,
+                  activeBadge: billingBadgeLabel,
+                  dotClass:
+                    billableFilter === 'non_billable'
+                      ? 'bg-amber-500 dark:bg-[#F5B942]'
+                      : 'bg-emerald-500 dark:bg-[#34D399]',
+                },
+                {
+                  id: 'status',
+                  label: 'Status',
+                  icon: Layers,
+                  activeBadge: statusBadgeLabel,
+                  dotClass:
+                    taskStatusFilter === 'done'
+                      ? 'bg-emerald-500 dark:bg-[#34D399]'
+                      : taskStatusFilter === 'review'
+                        ? 'bg-amber-500 dark:bg-[#F5B942]'
+                        : 'bg-sky-500 dark:bg-[#42D5F5]',
+                },
+                {
+                  id: 'priority',
+                  label: 'Priority',
+                  icon: Flag,
+                  activeBadge: priorityBadgeLabel,
+                  dotClass:
+                    taskPriorityFilter === 'high'
+                      ? 'bg-red-500'
+                      : taskPriorityFilter === 'medium'
+                        ? 'bg-amber-500 dark:bg-[#F5B942]'
+                        : 'bg-sky-500 dark:bg-[#42D5F5]',
+                },
+                {
+                  id: 'sorting',
+                  label: 'Sorting',
+                  icon: ArrowUpDown,
+                  activeBadge: sortBadgeLabel,
+                  dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                },
+              ];
+
+              return (
+                <div className="rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] overflow-hidden no-print">
+                  {/* Task Customization Header Bar */}
+                  <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/75 dark:bg-[#151E28]/70">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6] shrink-0 pr-1">
+                        <SlidersHorizontal
+                          className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>Task Customization</span>
+                      </span>
+
+                      <span
+                        aria-hidden="true"
+                        className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] shrink-0"
                       />
+
+                      <div
+                        role="tablist"
+                        aria-label="Report customization sections"
+                        className="inline-flex flex-wrap items-center gap-1"
+                      >
+                        {customizationTabs.map((tab) => {
+                          const Icon = tab.icon;
+                          const isSelected = taskCustomizationTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              role="tab"
+                              aria-selected={isSelected}
+                              onClick={() =>
+                                setTaskCustomizationTab((prev) =>
+                                  prev === tab.id ? null : tab.id
+                                )
+                              }
+                              className={`h-7 px-2.5 rounded-[4px] border text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                                isSelected
+                                  ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                                  : 'bg-white/70 dark:bg-[#0B0F14]/60 text-slate-600 dark:text-[#9BB0C6] border-slate-200/80 dark:border-[#293746] hover:text-slate-900 dark:hover:text-[#F0F5FA] hover:border-slate-300 dark:hover:border-[#42D5F5]/35'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                              <span>{tab.label}</span>
+                              {tab.activeBadge && (
+                                <span className="inline-flex items-center gap-1 pl-1 border-l border-current/20 text-[10.5px] font-mono tabular-nums opacity-90">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.dotClass}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{tab.activeBadge}</span>
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        title={`${formatDecimalHours(displayedTotalSeconds, 2)} total logged across active report scope`}
+                        className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+                      >
+                        {fullyFilteredTasks.length}/{scopedTasks.length} ·{' '}
+                        <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                          {displayedTotalSeconds > 0
+                            ? formatHoursMinutes(displayedTotalSeconds)
+                            : '0h'}
+                        </span>
+                      </span>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-[11px] font-medium text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                          <span>Clear</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTaskCustomizationTab((prev) => (prev ? null : 'date'))
+                        }
+                        title={
+                          taskCustomizationTab
+                            ? 'Collapse customization bar'
+                            : 'Expand customization bar'
+                        }
+                        aria-label={
+                          taskCustomizationTab
+                            ? 'Collapse customization bar'
+                            : 'Expand customization bar'
+                        }
+                        className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-[4px] border border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
+                      >
+                        {taskCustomizationTab ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="report-filter-proj-billing"
-                      className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  {/* Active Customization Tab Panel */}
+                  {taskCustomizationTab === 'date' && (
+                    <div
+                      role="tabpanel"
+                      aria-label="Date customization"
+                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
                     >
-                      Billing Model
-                    </label>
-                    <select
-                      id="report-filter-proj-billing"
-                      value={projectBillingFilter}
-                      onChange={(e) =>
-                        setProjectBillingFilter(e.target.value as ReportProjectBillingFilter)
-                      }
-                      className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="all">All Models</option>
-                      <option value="hourly">Hourly</option>
-                      <option value="fixed">Fixed-Price</option>
-                    </select>
-                  </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div
+                          role="group"
+                          aria-label="Filter report by date preset"
+                          className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                        >
+                          {REPORT_DATE_PRESETS.map((opt) => {
+                            const active = datePreset === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setDatePreset(opt.value);
+                                  setDateCursor(new Date());
+                                }}
+                                className={`h-6.5 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                                    : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                  <div>
-                    <label
-                      htmlFor="report-filter-task-status"
-                      className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Task Status
-                    </label>
-                    <select
-                      id="report-filter-task-status"
-                      value={taskStatusFilter}
-                      onChange={(e) =>
-                        setTaskStatusFilter(e.target.value as ReportTaskStatusFilter)
-                      }
-                      className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="todo">To Do</option>
-                      <option value="in_progress">In Progress</option>
-                      <option value="review">In Review</option>
-                      <option value="done">Done</option>
-                    </select>
-                  </div>
+                        {isNavigablePeriod && (
+                          <div className="inline-flex items-center border border-slate-200/90 dark:border-[#293746] rounded-[4px] bg-slate-50 dark:bg-[#151E28] overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDateCursor((d) =>
+                                  datePreset === 'week' ? subWeeks(d, 1) : subMonths(d, 1)
+                                )
+                              }
+                              aria-label={`Previous ${datePreset}`}
+                              className="h-7 px-1.5 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDateCursor(new Date())}
+                              disabled={isCurrentPeriod}
+                              className="h-7 px-2 text-[11px] font-mono font-medium text-slate-700 dark:text-[#F0F5FA] hover:text-sky-600 dark:hover:text-[#42D5F5] border-x border-slate-200/80 dark:border-[#293746] disabled:opacity-45 whitespace-nowrap"
+                            >
+                              Current
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDateCursor((d) =>
+                                  datePreset === 'week' ? addWeeks(d, 1) : addMonths(d, 1)
+                                )
+                              }
+                              aria-label={`Next ${datePreset}`}
+                              className="h-7 px-1.5 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
 
-                  <div>
-                    <label
-                      htmlFor="report-filter-sort"
-                      className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                    >
-                      Sort Entries
-                    </label>
-                    <select
-                      id="report-filter-sort"
-                      value={sortBy}
-                      onChange={(e) => setSortBy(e.target.value as ReportEntrySort)}
-                      className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                    >
-                      <option value="newest">Newest First</option>
-                      <option value="oldest">Oldest First</option>
-                      <option value="longest">Longest Duration</option>
-                      <option value="value_desc">Highest Value</option>
-                    </select>
-                  </div>
-                </div>
+                        {datePreset === 'single' && (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSingleDate((d) => shiftDateKey(d || todayKey, -1))
+                              }
+                              title="Previous day"
+                              aria-label="Previous day"
+                              className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <input
+                              type="date"
+                              aria-label="Selected report date"
+                              value={singleDate}
+                              onChange={(e) => setSingleDate(e.target.value)}
+                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSingleDate((d) => shiftDateKey(d || todayKey, 1))
+                              }
+                              title="Next day"
+                              aria-label="Next day"
+                              className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                            {singleDate !== todayKey && (
+                              <button
+                                type="button"
+                                onClick={() => setSingleDate(todayKey)}
+                                className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
+                              >
+                                Today
+                              </button>
+                            )}
+                          </div>
+                        )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/80 dark:border-slate-800">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11.5px] font-medium text-slate-500 dark:text-slate-400 mr-1">
-                      Categories:
-                    </span>
-                    {ALL_WORK_TYPES.map((wt) => {
-                      const active = selectedWorkTypes.includes(wt);
-                      return (
+                        {datePreset === 'range' && (
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
+                            <input
+                              type="date"
+                              aria-label="Report start date"
+                              value={customStart}
+                              onChange={(e) => setCustomStart(e.target.value)}
+                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            />
+                            <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
+                              to
+                            </span>
+                            <input
+                              type="date"
+                              aria-label="Report end date"
+                              value={customEnd}
+                              onChange={(e) => setCustomEnd(e.target.value)}
+                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                        Filters Logged Time Entries &amp; completed tasks
+                      </span>
+                    </div>
+                  )}
+
+                  {taskCustomizationTab === 'logged' && (
+                    <div
+                      role="tabpanel"
+                      aria-label="Logged hour customization"
+                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div
+                        role="group"
+                        aria-label="Filter report by logged hour"
+                        className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                      >
+                        {(
+                          [
+                            {
+                              value: 'all',
+                              label: 'All Tasks',
+                              count: loggedHoursCounts.all,
+                              activeClass:
+                                'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                            },
+                            {
+                              value: 'yes',
+                              label: 'Yes',
+                              count: loggedHoursCounts.yes,
+                              activeClass:
+                                'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                            },
+                            {
+                              value: 'no',
+                              label: 'No',
+                              count: loggedHoursCounts.no,
+                              activeClass:
+                                'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = loggedHoursFilter === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                setLoggedHoursFilter(opt.value);
+                                if (opt.value === 'no' && (breakdownTab === 'projects' || breakdownTab === 'entries')) {
+                                  setBreakdownTab('tasks');
+                                }
+                              }}
+                              className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                                active
+                                  ? opt.activeClass
+                                  : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              <span className="font-mono tabular-nums text-[10.5px] opacity-80">
+                                ({opt.count})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                        Logged hour: Yes (has logged time) or No (0h logged)
+                      </span>
+                    </div>
+                  )}
+
+                  {taskCustomizationTab === 'billing' && (
+                    <div
+                      role="tabpanel"
+                      aria-label="Billing customization"
+                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div
+                        role="group"
+                        aria-label="Filter report by billable status"
+                        className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                      >
+                        {(
+                          [
+                            {
+                              value: 'all',
+                              label: 'All Tasks',
+                              count: billableCounts.all,
+                              activeClass:
+                                'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
+                            },
+                            {
+                              value: 'billable',
+                              label: 'Billable',
+                              count: billableCounts.billable,
+                              activeClass:
+                                'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
+                            },
+                            {
+                              value: 'non_billable',
+                              label: 'Non-Billable',
+                              count: billableCounts.nonBillable,
+                              activeClass:
+                                'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const active = billableFilter === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setBillableFilter(opt.value)}
+                              className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
+                                active
+                                  ? opt.activeClass
+                                  : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              <span className="font-mono tabular-nums text-[10.5px] opacity-80">
+                                ({opt.count})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                        <span>Model</span>
+                        <select
+                          aria-label="Filter by project billing model"
+                          value={projectBillingFilter}
+                          onChange={(e) =>
+                            setProjectBillingFilter(e.target.value as ReportProjectBillingFilter)
+                          }
+                          className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                        >
+                          <option value="all" className="bg-white dark:bg-[#111821]">
+                            All Models
+                          </option>
+                          <option value="hourly" className="bg-white dark:bg-[#111821]">
+                            Hourly
+                          </option>
+                          <option value="fixed" className="bg-white dark:bg-[#111821]">
+                            Fixed-Price
+                          </option>
+                        </select>
+                      </label>
+                    </div>
+                  )}
+
+                  {taskCustomizationTab === 'status' && (
+                    <div
+                      role="tabpanel"
+                      aria-label="Status customization"
+                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div
+                        role="tablist"
+                        aria-label="Filter report tasks by status"
+                        className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                      >
                         <button
-                          key={wt}
                           type="button"
-                          onClick={() => toggleWorkType(wt)}
-                          aria-pressed={active}
-                          className={`h-7 px-2.5 inline-flex items-center gap-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? 'border-blue-500/60 bg-blue-50 dark:bg-blue-950/50 text-slate-900 dark:text-slate-100'
-                              : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          role="tab"
+                          aria-selected={taskStatusFilter === 'all'}
+                          onClick={() => setTaskStatusFilter('all')}
+                          className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                            taskStatusFilter === 'all'
+                              ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
+                              : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                          }`}
+                        >
+                          All ({statusCounts.all})
+                        </button>
+                        {FOCUS_STATUS_GROUPS.map((g) => {
+                          const count = statusCounts[g.status];
+                          const active = taskStatusFilter === g.status;
+                          return (
+                            <button
+                              key={g.status}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setTaskStatusFilter(g.status)}
+                              className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
+                                  : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {g.label} ({count})
+                              </span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={taskStatusFilter === 'done'}
+                          onClick={() => setTaskStatusFilter('done')}
+                          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                            taskStatusFilter === 'done'
+                              ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#34D399]/55'
+                              : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
                           }`}
                         >
                           <span
-                            className="w-2 h-2 rounded-[2px] shrink-0"
-                            style={{ backgroundColor: WORK_TYPE_META[wt].color }}
+                            className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success"
                             aria-hidden="true"
                           />
-                          <span>{WORK_TYPE_META[wt].shortLabel}</span>
+                          <span>Done ({statusCounts.done})</span>
                         </button>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    </div>
+                  )}
 
-                  {selectedWorkTypes.length < ALL_WORK_TYPES.length && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedWorkTypes(ALL_WORK_TYPES)}
-                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  {taskCustomizationTab === 'priority' && (
+                    <div
+                      role="tabpanel"
+                      aria-label="Priority customization"
+                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
                     >
-                      Select all
-                    </button>
+                      <PriorityFilterBar
+                        value={taskPriorityFilter}
+                        onChange={setTaskPriorityFilter}
+                        counts={priorityCounts}
+                      />
+                      <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
+                        Filter by urgency level across entries &amp; tasks
+                      </span>
+                    </div>
+                  )}
+
+                  {taskCustomizationTab === 'sorting' && (
+                    <div
+                      role="tabpanel"
+                      aria-label="Sorting and work mode customization"
+                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="flex flex-wrap items-center gap-3">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                          <span>Sort Entries</span>
+                          <select
+                            aria-label="Sort report entries"
+                            value={sortBy}
+                            onChange={(e) => setSortBy(e.target.value as ReportEntrySort)}
+                            className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                          >
+                            <option value="newest" className="bg-white dark:bg-[#111821]">
+                              Newest First
+                            </option>
+                            <option value="oldest" className="bg-white dark:bg-[#111821]">
+                              Oldest First
+                            </option>
+                            <option value="longest" className="bg-white dark:bg-[#111821]">
+                              Longest Duration
+                            </option>
+                            <option value="value_desc" className="bg-white dark:bg-[#111821]">
+                              Highest Value
+                            </option>
+                          </select>
+                        </label>
+
+                        <div className="inline-flex flex-wrap items-center gap-1">
+                          {ALL_WORK_TYPES.map((wt) => {
+                            const active = selectedWorkTypes.includes(wt);
+                            return (
+                              <button
+                                key={wt}
+                                type="button"
+                                onClick={() => toggleWorkType(wt)}
+                                aria-pressed={active}
+                                className={`h-7 px-2 inline-flex items-center gap-1.5 rounded-[4px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-sky-50 dark:bg-[#42D5F5]/14 border-sky-300/90 dark:border-[#42D5F5]/50 text-slate-900 dark:text-[#F0F5FA]'
+                                    : 'border-slate-200/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                                }`}
+                              >
+                                <span
+                                  className="w-2 h-2 rounded-[2px] shrink-0"
+                                  style={{ backgroundColor: WORK_TYPE_META[wt].color }}
+                                  aria-hidden="true"
+                                />
+                                <span>{WORK_TYPE_META[wt].shortLabel}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="relative min-w-[180px] flex-1 max-w-[260px]">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="report-filter-search"
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search task or note..."
+                          aria-label="Search report tasks or notes"
+                          className="w-full h-7 pl-7 pr-2 text-[12px] bg-slate-50 dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] placeholder:text-slate-400 border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                        />
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </section>
 
           {/* 2. Unified 4-Metric Summary Strip */}
@@ -823,13 +1497,13 @@ export function WeeklyReportView({
                 Total Hours
               </p>
               <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-cadence-cyan">
-                {formatDecimalHours(report.totalSeconds)}
+                {formatDecimalHours(displayedTotalSeconds)}
               </p>
               <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-                {report.deltaPercent !== null
+                {!isUnloggedOnlyMode && report.deltaPercent !== null
                   ? `${report.deltaPercent >= 0 ? '+' : ''}${report.deltaPercent}% vs prior ${periodMode}`
-                  : `${report.sessionCount} ${report.sessionCount === 1 ? 'session' : 'sessions'}`}{' '}
-                · {formatCurrency(report.billableAmount)}
+                  : `${displayedSessionCount} ${displayedSessionCount === 1 ? 'session' : 'sessions'}`}{' '}
+                · {formatCurrency(displayedBillableAmount)}
               </p>
             </div>
 
@@ -838,10 +1512,10 @@ export function WeeklyReportView({
                 Weekly Goal
               </p>
               <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-cadence-text">
-                {report.targetAttainmentPercent}%
+                {displayedTargetAttainment}%
               </p>
               <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-                {formatDecimalHours(report.billableSeconds)} billable ({report.billablePercent}%) ·{' '}
+                {formatDecimalHours(displayedBillableSeconds)} billable ({displayedBillablePercent}%) ·{' '}
                 {report.targetHours}h target
               </p>
             </div>
@@ -851,11 +1525,11 @@ export function WeeklyReportView({
                 Completed Tasks
               </p>
               <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-emerald-700 dark:text-cadence-success">
-                {report.completedTasks.length}
+                {displayedCompletedTasks.length}
               </p>
               <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-                {report.daysActive} active {report.daysActive === 1 ? 'day' : 'days'} ·{' '}
-                {report.daysMeetingTarget} hit {report.dailyTargetHours}h goal
+                {displayedDaysActive} active {displayedDaysActive === 1 ? 'day' : 'days'} ·{' '}
+                {displayedDaysMeetingTarget} hit {report.dailyTargetHours}h goal
               </p>
             </div>
 
@@ -864,11 +1538,11 @@ export function WeeklyReportView({
                 Deep-Work Ratio
               </p>
               <p className="mt-2 font-mono tabular-nums text-2xl font-semibold text-slate-900 dark:text-cadence-text">
-                {report.deepWorkPercent}%
+                {displayedDeepWorkPercent}%
               </p>
               <p className="mt-1.5 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-                {formatHoursMinutes(report.deepWorkSeconds)} · avg{' '}
-                {formatHoursMinutes(report.avgSessionSeconds)}
+                {formatHoursMinutes(displayedDeepWorkSeconds)} · avg{' '}
+                {formatHoursMinutes(displayedAvgSessionSeconds)}
               </p>
             </div>
           </section>
@@ -916,7 +1590,7 @@ export function WeeklyReportView({
                 </div>
               </div>
 
-              {report.dailySeries.length === 0 ? (
+              {isUnloggedOnlyMode || report.dailySeries.length === 0 ? (
                 <div className="flex-1 min-h-[220px] flex items-center justify-center text-sm text-slate-500 dark:text-cadence-muted">
                   No logged hours for the selected filters.
                 </div>
@@ -1048,6 +1722,8 @@ export function WeeklyReportView({
                 </h3>
                 <div className="space-y-3">
                   {report.workCategories.map((cat) => {
+                    const seconds = isUnloggedOnlyMode ? 0 : cat.seconds;
+                    const sharePercent = isUnloggedOnlyMode ? 0 : cat.sharePercent;
                     const barColor =
                       cat.workType === 'deep_work'
                         ? '#42D5F5'
@@ -1068,14 +1744,14 @@ export function WeeklyReportView({
                             {cat.label}
                           </span>
                           <span className="font-mono tabular-nums text-slate-600 dark:text-cadence-muted">
-                            {formatHoursMinutes(cat.seconds)} · {cat.sharePercent}%
+                            {formatHoursMinutes(seconds)} · {sharePercent}%
                           </span>
                         </div>
                         <div className="h-1.5 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
                           <div
                             className="h-full rounded-full"
                             style={{
-                              width: `${cat.sharePercent}%`,
+                              width: `${sharePercent}%`,
                               backgroundColor: barColor,
                             }}
                           />
@@ -1090,7 +1766,7 @@ export function WeeklyReportView({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-cadence-muted">Peak day</span>
                   <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-cadence-text">
-                    {report.peakDayHours > 0
+                    {!isUnloggedOnlyMode && report.peakDayHours > 0
                       ? `${report.peakDayLabel} (${report.peakDayHours.toFixed(1)}h)`
                       : '—'}
                   </span>
@@ -1098,7 +1774,7 @@ export function WeeklyReportView({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500 dark:text-cadence-muted">Longest block</span>
                   <span className="font-mono tabular-nums font-medium text-slate-900 dark:text-cadence-text">
-                    {formatHoursMinutes(report.longestSessionSeconds)}
+                    {formatHoursMinutes(isUnloggedOnlyMode ? 0 : report.longestSessionSeconds)}
                   </span>
                 </div>
               </div>
@@ -1118,22 +1794,22 @@ export function WeeklyReportView({
                     {
                       id: 'projects',
                       label: 'Projects',
-                      count: report.projectAllocations.length,
+                      count: displayedProjectAllocations.length,
                     },
                     {
                       id: 'tasks',
                       label: 'Tasks',
-                      count: report.taskAllocations.length,
+                      count: displayedTaskAllocations.length,
                     },
                     {
                       id: 'entries',
                       label: 'Time Entries',
-                      count: report.weekEntries.length,
+                      count: displayedWeekEntries.length,
                     },
                     {
                       id: 'completed',
                       label: 'Completed',
-                      count: report.completedTasks.length,
+                      count: displayedCompletedTasks.length,
                     },
                     {
                       id: 'snapshots',
@@ -1192,7 +1868,7 @@ export function WeeklyReportView({
             {/* Tab 1: Projects & Billing */}
             {breakdownTab === 'projects' && (
               <>
-                {report.projectAllocations.length === 0 ? (
+                {displayedProjectAllocations.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                     No project hours match the selected filters.
                   </div>
@@ -1211,7 +1887,7 @@ export function WeeklyReportView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                        {report.projectAllocations.map((row) => (
+                        {displayedProjectAllocations.map((row) => (
                           <tr
                             key={row.projectId}
                             className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
@@ -1272,16 +1948,16 @@ export function WeeklyReportView({
                       <tfoot>
                         <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
                           <td colSpan={2} className="py-2.5 px-6">
-                            Total ({report.projectAllocations.length}{' '}
-                            {report.projectAllocations.length === 1 ? 'project' : 'projects'})
+                            Total ({displayedProjectAllocations.length}{' '}
+                            {displayedProjectAllocations.length === 1 ? 'project' : 'projects'})
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatHoursMinutes(report.totalSeconds)}
+                            {formatHoursMinutes(displayedTotalSeconds)}
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums">100%</td>
                           <td className="py-2.5 px-4" />
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatCurrency(report.billableAmount, 2)}
+                            {formatCurrency(displayedBillableAmount, 2)}
                           </td>
                           <td className="py-2.5 px-6" />
                         </tr>
@@ -1295,9 +1971,11 @@ export function WeeklyReportView({
             {/* Tab 2: Tasks */}
             {breakdownTab === 'tasks' && (
               <>
-                {report.taskAllocations.length === 0 ? (
+                {displayedTaskAllocations.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    No task time recorded for the current selection.
+                    {isUnloggedOnlyMode
+                      ? 'No unlogged tasks (0h) match the current selection.'
+                      : 'No task time recorded for the current selection.'}
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
@@ -1314,7 +1992,7 @@ export function WeeklyReportView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                        {report.taskAllocations.map((row) => (
+                        {displayedTaskAllocations.map((row) => (
                           <tr
                             key={`${row.projectId}-${row.taskId || 'unassigned'}`}
                             className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
@@ -1373,7 +2051,7 @@ export function WeeklyReportView({
             {/* Tab 3: Detailed Time Entries */}
             {breakdownTab === 'entries' && (
               <>
-                {report.weekEntries.length === 0 ? (
+                {displayedWeekEntries.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                     No time entries match your active filters.
                   </div>
@@ -1391,7 +2069,7 @@ export function WeeklyReportView({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                        {report.weekEntries
+                        {displayedWeekEntries
                           .slice(
                             (entriesPage - 1) * REPORT_ENTRIES_PAGE_SIZE,
                             entriesPage * REPORT_ENTRIES_PAGE_SIZE
@@ -1459,14 +2137,14 @@ export function WeeklyReportView({
                       <tfoot>
                         <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 text-[12.5px] font-semibold text-slate-900 dark:text-slate-100">
                           <td colSpan={4} className="py-2.5 px-6">
-                            Total ({report.weekEntries.length}{' '}
-                            {report.weekEntries.length === 1 ? 'entry' : 'entries'})
+                            Total ({displayedWeekEntries.length}{' '}
+                            {displayedWeekEntries.length === 1 ? 'entry' : 'entries'})
                           </td>
                           <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {formatHoursMinutes(report.totalSeconds)}
+                            {formatHoursMinutes(displayedTotalSeconds)}
                           </td>
                           <td className="py-2.5 px-6 text-right font-mono tabular-nums">
-                            {formatCurrency(report.billableAmount, 2)}
+                            {formatCurrency(displayedBillableAmount, 2)}
                           </td>
                         </tr>
                       </tfoot>
@@ -1474,7 +2152,7 @@ export function WeeklyReportView({
                     <PaginationBar
                       page={entriesPage}
                       pageSize={REPORT_ENTRIES_PAGE_SIZE}
-                      totalItems={report.weekEntries.length}
+                      totalItems={displayedWeekEntries.length}
                       onPageChange={setEntriesPage}
                       itemLabel="entries"
                     />
@@ -1486,14 +2164,14 @@ export function WeeklyReportView({
             {/* Tab 4: Completed To-dos */}
             {breakdownTab === 'completed' && (
               <>
-                {report.completedTasks.length === 0 ? (
+                {displayedCompletedTasks.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                     No matching to-dos completed during {report.weekLabel}.
                   </div>
                 ) : (
                   <div>
                     <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                      {report.completedTasks
+                      {displayedCompletedTasks
                         .slice(
                           (completedPage - 1) * REPORT_COMPLETED_PAGE_SIZE,
                           completedPage * REPORT_COMPLETED_PAGE_SIZE
@@ -1524,7 +2202,7 @@ export function WeeklyReportView({
                     <PaginationBar
                       page={completedPage}
                       pageSize={REPORT_COMPLETED_PAGE_SIZE}
-                      totalItems={report.completedTasks.length}
+                      totalItems={displayedCompletedTasks.length}
                       onPageChange={setCompletedPage}
                       itemLabel="completed to-dos"
                     />
