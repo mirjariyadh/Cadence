@@ -1,10 +1,14 @@
 import { RotateCcw, X } from 'lucide-react';
 import {
   CHANGE_SHEET_ACCENT_THEMES,
+  CHANGE_SHEET_GROUP_BY_OPTIONS,
   DEFAULT_CHANGE_SHEET_DESIGN,
   type ChangeSheetDesignConfig,
 } from '../lib/captureService';
-import type { CadenceChangeSheetAccentTheme } from '../types/desktop';
+import type {
+  CadenceChangeSheetAccentTheme,
+  CadenceChangeSheetGroupBy,
+} from '../types/desktop';
 
 interface ChangeSheetCustomizePanelProps {
   design: ChangeSheetDesignConfig;
@@ -46,6 +50,7 @@ export function isSheetDesignCustomized(design: ChangeSheetDesignConfig): boolea
   return (
     countHiddenSheetElements(design) > 0 ||
     design.tasksPerSheet !== DEFAULT_CHANGE_SHEET_DESIGN.tasksPerSheet ||
+    design.groupBy !== DEFAULT_CHANGE_SHEET_DESIGN.groupBy ||
     design.showCoverSheet !== DEFAULT_CHANGE_SHEET_DESIGN.showCoverSheet ||
     design.coverTitle !== DEFAULT_CHANGE_SHEET_DESIGN.coverTitle ||
     design.coverSubtitle !== DEFAULT_CHANGE_SHEET_DESIGN.coverSubtitle ||
@@ -551,6 +556,30 @@ export function ChangeSheetCustomizePanel({
                 2 per Sheet
               </button>
             </div>
+          </div>
+
+          {/* Group-Wise Presentation */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="sheet-group-by"
+              className="block text-[11.5px] text-slate-500 dark:text-slate-400"
+            >
+              Group-Wise Presentation
+            </label>
+            <select
+              id="sheet-group-by"
+              value={design.groupBy}
+              onChange={(e) =>
+                update({ groupBy: e.target.value as CadenceChangeSheetGroupBy })
+              }
+              className="w-full h-8 px-2 text-[12px] font-medium bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
+            >
+              {CHANGE_SHEET_GROUP_BY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Page Spacing */}

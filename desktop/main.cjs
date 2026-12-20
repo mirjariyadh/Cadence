@@ -3671,6 +3671,13 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         timeSpent: String(raw?.timeSpent || '').trim().slice(0, 60),
         completedAt: String(raw?.completedAt || '').trim().slice(0, 60),
         status: String(raw?.status || 'todo').trim().slice(0, 30),
+        groupKey: String(raw?.groupKey || '').trim().slice(0, 120),
+        groupLabel: String(raw?.groupLabel || '').trim().slice(0, 140),
+        groupTimeTotal: String(raw?.groupTimeTotal || '').trim().slice(0, 60),
+        groupItemCount:
+          typeof raw?.groupItemCount === 'number' && Number.isFinite(raw.groupItemCount)
+            ? Math.max(0, Math.round(raw.groupItemCount))
+            : undefined,
         beforeDataUrl,
         beforeCaption: String(raw?.beforeCaption || '').trim(),
         beforeCapturedAt: String(raw?.beforeCapturedAt || '').trim(),
@@ -3702,6 +3709,14 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     const rawDesign = payload?.design && typeof payload.design === 'object' ? payload.design : {};
     const design = {
       tasksPerSheet: rawDesign.tasksPerSheet === 2 ? 2 : 1,
+      groupBy:
+        rawDesign.groupBy === 'status' ||
+        rawDesign.groupBy === 'parent_task' ||
+        rawDesign.groupBy === 'priority' ||
+        rawDesign.groupBy === 'logged_date' ||
+        rawDesign.groupBy === 'billing'
+          ? rawDesign.groupBy
+          : 'none',
       showCoverSheet: rawDesign.showCoverSheet !== false,
       coverTitle:
         String(rawDesign.coverTitle ?? 'Before & After Change Summary').trim().slice(0, 90) ||
@@ -3754,6 +3769,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       imageFit: rawDesign.imageFit === 'cover' ? 'cover' : 'contain',
       density: rawDesign.density === 'compact' ? 'compact' : 'standard',
     };
+    const isGroupedPresentation =
+      design.groupBy !== 'none' && resolvedItems.some((item) => Boolean(item.groupKey));
     const capturedItems = [];
     const uncapturedItems = [];
     for (const item of resolvedItems) {
@@ -3763,15 +3780,66 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         uncapturedItems.push(item);
       }
     }
-    const orderedItems = [...capturedItems, ...uncapturedItems];
+    const orderedItems = isGroupedPresentation
+      ? resolvedItems
+      : [...capturedItems, ...uncapturedItems];
+    const indexedOrdered = orderedItems.map((item, globalIdx) => ({ item, globalIdx }));
+    const capturedEntries = indexedOrdered.filter(
+      ({ item }) => Boolean(item.beforeDataUrl || item.afterDataUrl)
+    );
+    const uncapturedEntries = indexedOrdered.filter(
+      ({ item }) => !item.beforeDataUrl && !item.afterDataUrl
+    );
+
+    const uniqueGroupKeys = [];
+    if (isGroupedPresentation) {
+      for (const item of orderedItems) {
+        const gk = item.groupKey || '__other__';
+        if (!uniqueGroupKeys.includes(gk)) uniqueGroupKeys.push(gk);
+      }
+    }
+    const groupNumberByKey = new Map(uniqueGroupKeys.map((k, idx) => [k, idx + 1]));
+    const totalGroupsCount = uniqueGroupKeys.length;
+
     const taskPages = [];
-    for (let i = 0; i < capturedItems.length; i += design.tasksPerSheet) {
-      taskPages.push(
-        capturedItems.slice(i, i + design.tasksPerSheet).map((item, offset) => ({
-          item,
-          globalIdx: i + offset,
-        }))
-      );
+    if (isGroupedPresentation) {
+      const seenVisualGroups = new Set();
+      let idx = 0;
+      while (idx < capturedEntries.length) {
+        const first = capturedEntries[idx];
+        const gk = first.item.groupKey || '__other__';
+        const chunk = [first];
+        idx += 1;
+        while (
+          chunk.length < design.tasksPerSheet &&
+          idx < capturedEntries.length &&
+          (capturedEntries[idx].item.groupKey || '__other__') === gk
+        ) {
+          chunk.push(capturedEntries[idx]);
+          idx += 1;
+        }
+        const isFirstVisualOfGroup = !seenVisualGroups.has(gk);
+        seenVisualGroups.add(gk);
+        taskPages.push({
+          entries: chunk,
+          groupBanner: isFirstVisualOfGroup
+            ? {
+                groupNumber: groupNumberByKey.get(gk) ?? 1,
+                totalGroups: totalGroupsCount,
+                label: first.item.groupLabel || 'Group',
+                itemCount: first.item.groupItemCount ?? chunk.length,
+                timeTotal: String(first.item.groupTimeTotal || '').trim(),
+              }
+            : null,
+        });
+      }
+    } else {
+      for (let i = 0; i < capturedEntries.length; i += design.tasksPerSheet) {
+        taskPages.push({
+          entries: capturedEntries.slice(i, i + design.tasksPerSheet),
+          groupBanner: null,
+        });
+      }
     }
     const hasCoverSheet = Boolean(design.showCoverSheet);
     if (!design.showBeforeFrame && !design.showAfterFrame) {
@@ -3875,6 +3943,10 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       (it) => it.status === 'done' || Boolean(it.completedAt)
     ).length;
 
+    const getItemGroupKey = isGroupedPresentation
+      ? (item) => item.groupKey || '__other__'
+      : null;
+
     const paginateCoverItems = (items) => {
       if (!design.showCoverTaskList || items.length === 0) {
         return [{ entries: [], dense: false }];
@@ -3882,6 +3954,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       const dense = items.length > (isPortrait ? 14 : 8);
       const titleCharsPerLine = isPortrait ? 44 : 74;
       const baseRowPx = dense ? 27 : isCompact ? 30 : 34;
+      const groupHeaderPx = dense ? 25 : isCompact ? 27 : 30;
       const firstPageBudget = isPortrait
         ? isCompact
           ? 725
@@ -3906,20 +3979,40 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         return baseRowPx + (wrappedLines - 1) * 15;
       };
 
+      const computePageUsedPx = (list) => {
+        let used = 0;
+        let prevGroup = undefined;
+        for (let i = 0; i < list.length; i++) {
+          const gk = getItemGroupKey ? getItemGroupKey(list[i].item) : undefined;
+          if (gk && (i === 0 || gk !== prevGroup)) {
+            used += groupHeaderPx;
+          }
+          prevGroup = gk;
+          used += estimateRowHeight(list[i].item);
+        }
+        return used;
+      };
+
       const pages = [];
       let currentEntries = [];
       let currentUsedPx = 0;
+      let currentLastGroup = undefined;
 
       for (let idx = 0; idx < items.length; idx++) {
         const item = items[idx];
-        const rowPx = estimateRowHeight(item);
+        const gk = getItemGroupKey ? getItemGroupKey(item) : undefined;
+        const needsGroupHeader =
+          Boolean(gk) && (currentEntries.length === 0 || gk !== currentLastGroup);
+        const rowPx = estimateRowHeight(item) + (needsGroupHeader ? groupHeaderPx : 0);
         const budgetPx = pages.length === 0 ? firstPageBudget : contPageBudget;
         if (currentEntries.length > 0 && currentUsedPx + rowPx > budgetPx) {
           pages.push({ entries: currentEntries, usedPx: currentUsedPx, budgetPx });
           currentEntries = [{ item, globalIdx: idx }];
-          currentUsedPx = rowPx;
+          currentLastGroup = gk;
+          currentUsedPx = estimateRowHeight(item) + (gk ? groupHeaderPx : 0);
         } else {
           currentEntries.push({ item, globalIdx: idx });
+          currentLastGroup = gk;
           currentUsedPx += rowPx;
         }
       }
@@ -3933,13 +4026,13 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           const overflowEntries = [];
           while (last.entries.length > 1 && last.usedPx + lastPageReserve > last.budgetPx) {
             const moved = last.entries.pop();
-            last.usedPx -= estimateRowHeight(moved.item);
+            last.usedPx = computePageUsedPx(last.entries);
             overflowEntries.unshift(moved);
           }
           if (overflowEntries.length > 0) {
             pages.push({
               entries: overflowEntries,
-              usedPx: overflowEntries.reduce((sum, e) => sum + estimateRowHeight(e.item), 0),
+              usedPx: computePageUsedPx(overflowEntries),
               budgetPx: contPageBudget,
             });
           }
@@ -3960,6 +4053,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       const titleCharsPerLine = isPortrait ? 48 : 80;
       const noteCharsPerLine = isPortrait ? 58 : 96;
       const baseRowPx = isCompact ? 32 : 38;
+      const groupHeaderPx = isCompact ? 27 : 31;
       const pageBudget = isPortrait
         ? isCompact
           ? 905
@@ -3987,17 +4081,37 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         return height;
       };
 
+      const computePageUsedPx = (list) => {
+        let used = 0;
+        let prevGroup = undefined;
+        for (let i = 0; i < list.length; i++) {
+          const gk = getItemGroupKey ? getItemGroupKey(list[i].item) : undefined;
+          if (gk && (i === 0 || gk !== prevGroup)) {
+            used += groupHeaderPx;
+          }
+          prevGroup = gk;
+          used += estimateRowHeight(list[i].item);
+        }
+        return used;
+      };
+
       const pages = [];
       let currentEntries = [];
       let currentUsedPx = 0;
+      let currentLastGroup = undefined;
       for (const entry of entries) {
-        const rowPx = estimateRowHeight(entry.item);
+        const gk = getItemGroupKey ? getItemGroupKey(entry.item) : undefined;
+        const needsGroupHeader =
+          Boolean(gk) && (currentEntries.length === 0 || gk !== currentLastGroup);
+        const rowPx = estimateRowHeight(entry.item) + (needsGroupHeader ? groupHeaderPx : 0);
         if (currentEntries.length > 0 && currentUsedPx + rowPx > pageBudget) {
           pages.push({ entries: currentEntries, usedPx: currentUsedPx });
           currentEntries = [entry];
-          currentUsedPx = rowPx;
+          currentLastGroup = gk;
+          currentUsedPx = estimateRowHeight(entry.item) + (gk ? groupHeaderPx : 0);
         } else {
           currentEntries.push(entry);
+          currentLastGroup = gk;
           currentUsedPx += rowPx;
         }
       }
@@ -4010,13 +4124,13 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           const overflowEntries = [];
           while (last.entries.length > 1 && last.usedPx + lastPageReserve > pageBudget) {
             const moved = last.entries.pop();
-            last.usedPx -= estimateRowHeight(moved.item);
+            last.usedPx = computePageUsedPx(last.entries);
             overflowEntries.unshift(moved);
           }
           if (overflowEntries.length > 0) {
             pages.push({
               entries: overflowEntries,
-              usedPx: overflowEntries.reduce((sum, e) => sum + estimateRowHeight(e.item), 0),
+              usedPx: computePageUsedPx(overflowEntries),
             });
           }
         }
@@ -4025,13 +4139,10 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     };
 
     const coverPages = hasCoverSheet ? paginateCoverItems(orderedItems) : [];
-    const uncapturedEntries = uncapturedItems.map((item, idx) => ({
-      item,
-      globalIdx: capturedItems.length + idx,
-    }));
     const textListPages = paginateTextItems(uncapturedEntries);
     const totalPages = coverPages.length + taskPages.length + textListPages.length;
 
+    const seenCoverGroups = new Set();
     const coverSheetsHtml = coverPages
       .map((coverPage, coverPageIdx) => {
         const pageNumber = coverPageIdx + 1;
@@ -4048,9 +4159,36 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         }
         const showCoverFooterRow =
           design.showFooter && (design.showPreparedBy || coverFooterRightParts.length > 0);
+        const coverTableColCount =
+          3 + (design.showCoverCompletionTime ? 1 : 0) + (design.showCoverTimePerTask ? 1 : 0);
 
+        let prevPageGroupKey = undefined;
         const coverRowsHtml = coverPage.entries
           .map(({ item, globalIdx }) => {
+            const gk = isGroupedPresentation ? item.groupKey || '__other__' : undefined;
+            let groupHeaderHtml = '';
+            if (gk && gk !== prevPageGroupKey) {
+              const isContinuedGroup = seenCoverGroups.has(gk);
+              seenCoverGroups.add(gk);
+              const gNum = groupNumberByKey.get(gk) ?? 1;
+              const gLabel = item.groupLabel || 'Group';
+              const gCount = item.groupItemCount ?? 1;
+              const gTime = String(item.groupTimeTotal || '').trim();
+              groupHeaderHtml = `<tr class="group-header-row">
+              <td colspan="${coverTableColCount}">
+                <div class="group-header-cell">
+                  <span class="group-header-left">
+                    <span class="group-index-badge">Group ${gNum}</span>
+                    <span class="group-header-title">${escapePdfHtml(gLabel)}${isContinuedGroup ? ' (Continued)' : ''}</span>
+                    <span class="group-header-count">${gCount} ${gCount === 1 ? 'task' : 'tasks'}</span>
+                  </span>
+                  ${design.showCoverTimePerTask && gTime ? `<span class="group-header-time">${escapePdfHtml(gTime)}</span>` : ''}
+                </div>
+              </td>
+            </tr>`;
+            }
+            prevPageGroupKey = gk;
+
             const statusLabel =
               item.status === 'done'
                 ? 'Done'
@@ -4067,7 +4205,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
                   : item.status === 'review'
                     ? 'status-review'
                     : 'status-todo';
-            return `<tr>
+            return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
           <td class="col-title">${escapePdfHtml(item.taskTitle)}</td>
           <td class="col-status"><span class="status-pill ${statusClass}">${statusLabel}</span></td>
@@ -4187,7 +4325,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       })
       .join('\n');
 
-    const renderTaskSlot = (item, globalIdx, isDualPage) => {
+    const renderTaskSlot = (item, globalIdx, isDualPage, slotIdx) => {
       const hasBefore = Boolean(item.beforeDataUrl);
       const hasAfter = Boolean(item.afterDataUrl);
       const isTextOnlySummary = !hasBefore && !hasAfter;
@@ -4294,7 +4432,11 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         <div class="header-left">
           ${
             design.showKicker
-              ? `<div class="header-kicker">${escapePdfHtml(pageHeaderKicker)}${
+              ? `<div class="header-kicker">${
+                  isGroupedPresentation && item.groupLabel
+                    ? `${escapePdfHtml(item.groupLabel)} · `
+                    : ''
+                }${escapePdfHtml(pageHeaderKicker)}${
                   design.showItemCounter && taskCount > 1
                     ? ` · Item ${globalIdx + 1} of ${taskCount}`
                     : ''
@@ -4313,7 +4455,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           }
         </div>
         ${
-          design.showExportDate && (!isDualPage || globalIdx % 2 === 0)
+          design.showExportDate && (!isDualPage || slotIdx === 0)
             ? `<div class="header-right">
           <div class="export-label">Export Date</div>
           <div class="export-date">${escapePdfHtml(exportDate)}</div>
@@ -4367,7 +4509,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
     };
 
     const sheetsHtml = taskPages
-      .map((pageEntries, pageIdx) => {
+      .map(({ entries: pageEntries, groupBanner }, pageIdx) => {
         const pageNumber = coverPages.length + pageIdx + 1;
         const isDualPage = pageEntries.length > 1;
         const footerRightParts = [];
@@ -4384,12 +4526,25 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           isDualPage && design.showNotes && customNotes
             ? `<div class="notes-box"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapePdfHtml(customNotes)}</div></div>`
             : '';
+        const groupBannerHtml = groupBanner
+          ? `<div class="group-section-banner">
+              <div class="group-section-left">
+                <span class="group-index-badge">Group ${groupBanner.groupNumber}${groupBanner.totalGroups > 1 ? ` of ${groupBanner.totalGroups}` : ''}</span>
+                <span class="group-section-title">${escapePdfHtml(groupBanner.label)}</span>
+              </div>
+              <div class="group-section-meta">
+                <span>${groupBanner.itemCount} ${groupBanner.itemCount === 1 ? 'task' : 'tasks'}</span>
+                ${design.showTimeSpent && groupBanner.timeTotal ? `<span>· ${escapePdfHtml(groupBanner.timeTotal)}</span>` : ''}
+              </div>
+            </div>`
+          : '';
 
         return `
   <div class="sheet${isDualPage ? ' dual-sheet' : ''}">
+    ${groupBannerHtml}
     <div class="${isDualPage ? 'dual-slots' : 'single-slot-wrap'}">
       ${pageEntries
-        .map(({ item, globalIdx }) => renderTaskSlot(item, globalIdx, isDualPage))
+        .map(({ item, globalIdx }, slotIdx) => renderTaskSlot(item, globalIdx, isDualPage, slotIdx))
         .join('\n')}
     </div>
 
@@ -4407,6 +4562,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       })
       .join('\n');
 
+    const seenTextListGroups = new Set();
     const textListSheetsHtml = textListPages
       .map((pageEntries, listPageIdx) => {
         const pageNumber = coverPages.length + taskPages.length + listPageIdx + 1;
@@ -4421,9 +4577,35 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         }
         const showFooterRow =
           design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
+        const textListColCount = 4 + (design.showTimeSpent ? 1 : 0);
 
+        let prevListGroupKey = undefined;
         const rowsHtml = pageEntries
           .map(({ item, globalIdx }) => {
+            const gk = isGroupedPresentation ? item.groupKey || '__other__' : undefined;
+            let groupHeaderHtml = '';
+            if (gk && gk !== prevListGroupKey) {
+              const isContinuedGroup = seenTextListGroups.has(gk);
+              seenTextListGroups.add(gk);
+              const gNum = groupNumberByKey.get(gk) ?? 1;
+              const gLabel = item.groupLabel || 'Group';
+              const gCount = item.groupItemCount ?? 1;
+              const gTime = String(item.groupTimeTotal || '').trim();
+              groupHeaderHtml = `<tr class="group-header-row">
+              <td colspan="${textListColCount}">
+                <div class="group-header-cell">
+                  <span class="group-header-left">
+                    <span class="group-index-badge">Group ${gNum}</span>
+                    <span class="group-header-title">${escapePdfHtml(gLabel)}${isContinuedGroup ? ' (Continued)' : ''}</span>
+                    <span class="group-header-count">${gCount} ${gCount === 1 ? 'task' : 'tasks'}</span>
+                  </span>
+                  ${design.showTimeSpent && gTime ? `<span class="group-header-time">${escapePdfHtml(gTime)}</span>` : ''}
+                </div>
+              </td>
+            </tr>`;
+            }
+            prevListGroupKey = gk;
+
             const statusLabel =
               item.status === 'done'
                 ? 'Done'
@@ -4443,7 +4625,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
             const noteText = design.showNotes ? String(item.taskNotes || '').trim() : '';
             const dateText = String(item.completedAt || '').trim() || exportDate;
             const timeText = String(item.timeSpent || '').trim() || '—';
-            return `<tr>
+            return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
           <td class="col-title">
             <div class="text-list-title">${escapePdfHtml(item.taskTitle)}</div>
@@ -5068,6 +5250,55 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
   }
   .cover-total-val { text-align: right; font-variant-numeric: tabular-nums; }
   .cover-spacer { flex: 1 1 0%; }
+  .group-header-row td {
+    background: #e2e8f0 !important;
+    border-top: 1px solid #cbd5e1;
+    border-bottom: 1px solid #cbd5e1;
+    padding: ${isCompact ? '4.5px 9px' : '5.5px 11px'} !important;
+  }
+  .group-header-cell {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .group-header-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .group-index-badge {
+    display: inline-block;
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    padding: 1.5px 6px;
+    border-radius: 3px;
+    background: ${theme.kickerColor};
+    color: #ffffff;
+    white-space: nowrap;
+  }
+  .group-header-title { font-size: 11.5px; font-weight: 700; color: #0f172a; }
+  .group-header-count { font-size: 10.5px; font-weight: 500; color: #475569; font-variant-numeric: tabular-nums; }
+  .group-header-time { font-size: 11px; font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .group-section-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: ${isCompact ? '4px 10px' : '5px 12px'};
+    margin-bottom: ${isCompact ? '6px' : '8px'};
+    border-radius: 5px;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid ${theme.kickerColor};
+    flex-shrink: 0;
+  }
+  .group-section-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .group-section-title { font-size: 12.5px; font-weight: 700; color: #0f172a; }
+  .group-section-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
 </head>
 <body>

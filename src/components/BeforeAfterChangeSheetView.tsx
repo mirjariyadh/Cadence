@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Calendar,
@@ -42,6 +42,7 @@ import {
 import {
   CAPTURE_IMAGE_UPDATED_EVENT,
   CHANGE_SHEET_ACCENT_THEMES,
+  CHANGE_SHEET_GROUP_BY_OPTIONS,
   exportBeforeAfterChangeSheetPdf,
   formatCaptureTimestamp,
   loadChangeSheetDesignConfig,
@@ -51,6 +52,7 @@ import {
   saveChangeSheetDesignConfig,
   type ChangeSheetDesignConfig,
 } from '../lib/captureService';
+import type { CadenceChangeSheetGroupBy } from '../types/desktop';
 import type {
   CaptureSlot,
   Task,
@@ -1213,26 +1215,267 @@ export function BeforeAfterChangeSheetView({
   const scaledSheetHeightPx = Math.round(a4SheetHeightPx * previewScale);
 
   const tasksPerSheet = sheetDesign.tasksPerSheet === 2 ? 2 : 1;
-  const { capturedTasks, uncapturedTasks, orderedTasks } = useMemo(() => {
-    const captured: ReportableSheetTask[] = [];
-    const uncaptured: ReportableSheetTask[] = [];
-    for (const t of selectedTasks) {
+  const isGroupedPresentation = sheetDesign.groupBy !== 'none';
+
+  const {
+    capturedTasks,
+    uncapturedTasks,
+    orderedTasks,
+    groupMetaByTaskId,
+    presentationGroups,
+    groupNumberByKey,
+    capturedEntries,
+    uncapturedEntries,
+  } = useMemo(() => {
+    const hasShotForTask = (t: ReportableSheetTask) => {
       const pair = imageMap[t.id];
-      const hasShot = Boolean(
-        t.beforeImagePath || t.afterImagePath || pair?.before || pair?.after
-      );
-      if (hasShot) {
-        captured.push(t);
-      } else {
-        uncaptured.push(t);
+      return Boolean(t.beforeImagePath || t.afterImagePath || pair?.before || pair?.after);
+    };
+
+    const getTaskTimeSeconds = (taskId: string) =>
+      timeAllocationByTask.map.get(taskId)?.totalSeconds ?? 0;
+
+    if (!isGroupedPresentation) {
+      const captured: ReportableSheetTask[] = [];
+      const uncaptured: ReportableSheetTask[] = [];
+      for (const t of selectedTasks) {
+        if (hasShotForTask(t)) captured.push(t);
+        else uncaptured.push(t);
+      }
+      const ordered = [...captured, ...uncaptured];
+      const indexed = ordered.map((item, globalIdx) => ({ item, globalIdx }));
+      return {
+        capturedTasks: captured,
+        uncapturedTasks: uncaptured,
+        orderedTasks: ordered,
+        groupMetaByTaskId: new Map<
+          string,
+          {
+            groupKey: string;
+            groupLabel: string;
+            groupTimeTotal: string;
+            groupItemCount: number;
+            groupNumber: number;
+          }
+        >(),
+        presentationGroups: [] as Array<{
+          key: string;
+          label: string;
+          groupNumber: number;
+          itemCount: number;
+          capturedCount: number;
+          timeTotal: string;
+        }>,
+        groupNumberByKey: new Map<string, number>(),
+        capturedEntries: indexed.slice(0, captured.length),
+        uncapturedEntries: indexed.slice(captured.length),
+      };
+    }
+
+    // Build group buckets according to sheetDesign.groupBy
+    const parentHasSelectedSubTask = new Set<string>();
+    if (sheetDesign.groupBy === 'parent_task') {
+      for (const t of selectedTasks) {
+        if (t.isSubTask && t.parentTask) {
+          parentHasSelectedSubTask.add(t.parentTask.id);
+        }
       }
     }
-    return {
-      capturedTasks: captured,
-      uncapturedTasks: uncaptured,
-      orderedTasks: [...captured, ...uncaptured],
+
+    const resolveGroupForTask = (t: ReportableSheetTask): { key: string; label: string; rank: number } => {
+      switch (sheetDesign.groupBy) {
+        case 'status': {
+          const order: Record<TaskStatus, { label: string; rank: number }> = {
+            done: { label: 'Done', rank: 0 },
+            review: { label: 'In Review', rank: 1 },
+            in_progress: { label: 'In Progress', rank: 2 },
+            todo: { label: 'To Do', rank: 3 },
+          };
+          const meta = order[t.status] ?? { label: 'To Do', rank: 3 };
+          return { key: `status:${t.status}`, label: meta.label, rank: meta.rank };
+        }
+        case 'priority': {
+          const order: Record<TaskPriority, { label: string; rank: number }> = {
+            high: { label: 'High Priority', rank: 0 },
+            medium: { label: 'Medium Priority', rank: 1 },
+            low: { label: 'Low Priority', rank: 2 },
+          };
+          const meta = order[t.priority] ?? { label: 'Medium Priority', rank: 1 };
+          return { key: `priority:${t.priority}`, label: meta.label, rank: meta.rank };
+        }
+        case 'billing': {
+          const isBillable = t.billable !== false;
+          return isBillable
+            ? { key: 'billing:billable', label: 'Billable', rank: 0 }
+            : { key: 'billing:non_billable', label: 'Non-Billable', rank: 1 };
+        }
+        case 'parent_task': {
+          if (t.isSubTask && t.parentTask) {
+            return {
+              key: `parent:${t.parentTask.id}`,
+              label: t.parentTask.title,
+              rank: 0,
+            };
+          }
+          if (parentHasSelectedSubTask.has(t.id)) {
+            return {
+              key: `parent:${t.id}`,
+              label: t.title,
+              rank: 0,
+            };
+          }
+          return {
+            key: 'parent:__standalone__',
+            label: 'Standalone Tasks',
+            rank: 1,
+          };
+        }
+        case 'logged_date': {
+          const rawDates = entryDateKeysByTask.get(t.id);
+          let latestKey = '';
+          if (rawDates && rawDates.size > 0) {
+            for (const dk of rawDates) {
+              if (
+                activeLoggedDateBounds &&
+                (dk < activeLoggedDateBounds.startKey || dk > activeLoggedDateBounds.endKey)
+              ) {
+                continue;
+              }
+              if (!latestKey || dk > latestKey) latestKey = dk;
+            }
+          }
+          if (latestKey) {
+            return {
+              key: `date:${latestKey}`,
+              label: formatShortDate(latestKey),
+              rank: 0,
+            };
+          }
+          return {
+            key: 'date:__none__',
+            label: 'No Logged Date',
+            rank: 1,
+          };
+        }
+        default:
+          return { key: 'all', label: 'All Tasks', rank: 0 };
+      }
     };
-  }, [selectedTasks, imageMap]);
+
+    const bucketMap = new Map<
+      string,
+      {
+        key: string;
+        label: string;
+        rank: number;
+        firstSeenOrder: number;
+        captured: ReportableSheetTask[];
+        uncaptured: ReportableSheetTask[];
+      }
+    >();
+
+    let seenOrder = 0;
+    for (const t of selectedTasks) {
+      const info = resolveGroupForTask(t);
+      let bucket = bucketMap.get(info.key);
+      if (!bucket) {
+        bucket = {
+          key: info.key,
+          label: info.label,
+          rank: info.rank,
+          firstSeenOrder: seenOrder++,
+          captured: [],
+          uncaptured: [],
+        };
+        bucketMap.set(info.key, bucket);
+      }
+      if (hasShotForTask(t)) bucket.captured.push(t);
+      else bucket.uncaptured.push(t);
+    }
+
+    const sortedBuckets = Array.from(bucketMap.values()).sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (sheetDesign.groupBy === 'logged_date') {
+        // Descending by YYYY-MM-DD key
+        return b.key.localeCompare(a.key);
+      }
+      return a.firstSeenOrder - b.firstSeenOrder;
+    });
+
+    const ordered: ReportableSheetTask[] = [];
+    const capturedAll: ReportableSheetTask[] = [];
+    const uncapturedAll: ReportableSheetTask[] = [];
+    const metaByTaskId = new Map<
+      string,
+      {
+        groupKey: string;
+        groupLabel: string;
+        groupTimeTotal: string;
+        groupItemCount: number;
+        groupNumber: number;
+      }
+    >();
+    const groupSummaryList: Array<{
+      key: string;
+      label: string;
+      groupNumber: number;
+      itemCount: number;
+      capturedCount: number;
+      timeTotal: string;
+    }> = [];
+    const numByKey = new Map<string, number>();
+
+    sortedBuckets.forEach((bucket, idx) => {
+      const groupNumber = idx + 1;
+      numByKey.set(bucket.key, groupNumber);
+      const groupItems = [...bucket.captured, ...bucket.uncaptured];
+      const totalSecs = groupItems.reduce((sum, item) => sum + getTaskTimeSeconds(item.id), 0);
+      const timeTotal = totalSecs > 0 ? formatTaskLoggedTime(totalSecs) : '';
+      groupSummaryList.push({
+        key: bucket.key,
+        label: bucket.label,
+        groupNumber,
+        itemCount: groupItems.length,
+        capturedCount: bucket.captured.length,
+        timeTotal,
+      });
+      for (const item of groupItems) {
+        ordered.push(item);
+        metaByTaskId.set(item.id, {
+          groupKey: bucket.key,
+          groupLabel: bucket.label,
+          groupTimeTotal: timeTotal,
+          groupItemCount: groupItems.length,
+          groupNumber,
+        });
+      }
+      capturedAll.push(...bucket.captured);
+      uncapturedAll.push(...bucket.uncaptured);
+    });
+
+    const indexed = ordered.map((item, globalIdx) => ({ item, globalIdx }));
+    const capEntries = indexed.filter(({ item }) => hasShotForTask(item));
+    const uncapEntries = indexed.filter(({ item }) => !hasShotForTask(item));
+
+    return {
+      capturedTasks: capturedAll,
+      uncapturedTasks: uncapturedAll,
+      orderedTasks: ordered,
+      groupMetaByTaskId: metaByTaskId,
+      presentationGroups: groupSummaryList,
+      groupNumberByKey: numByKey,
+      capturedEntries: capEntries,
+      uncapturedEntries: uncapEntries,
+    };
+  }, [
+    selectedTasks,
+    imageMap,
+    isGroupedPresentation,
+    sheetDesign.groupBy,
+    entryDateKeysByTask,
+    activeLoggedDateBounds,
+    timeAllocationByTask,
+  ]);
 
   const coverPages = useMemo(() => {
     if (!sheetDesign.showCoverSheet) return [];
@@ -1243,6 +1486,9 @@ export function BeforeAfterChangeSheetView({
       showTotalRow: sheetDesign.showCoverTotalTime && sheetDesign.showCoverTimePerTask,
       hasCoverNotes: Boolean(sheetDesign.showCoverNotes && customNotes.trim()),
       getTitle: (t) => t.title,
+      getGroupKey: isGroupedPresentation
+        ? (t) => groupMetaByTaskId.get(t.id)?.groupKey || '__other__'
+        : undefined,
     });
   }, [
     sheetDesign.showCoverSheet,
@@ -1254,20 +1500,81 @@ export function BeforeAfterChangeSheetView({
     orientation,
     isCompactSheet,
     customNotes,
+    isGroupedPresentation,
+    groupMetaByTaskId,
   ]);
 
   const taskPages = useMemo(() => {
-    const pages: Array<Array<{ task: ReportableSheetTask; globalIdx: number }>> = [];
-    for (let i = 0; i < capturedTasks.length; i += tasksPerSheet) {
-      pages.push(
-        capturedTasks.slice(i, i + tasksPerSheet).map((task, offset) => ({
-          task,
-          globalIdx: i + offset,
-        }))
-      );
+    const pages: Array<{
+      entries: Array<{ task: ReportableSheetTask; globalIdx: number }>;
+      groupBanner: {
+        groupNumber: number;
+        totalGroups: number;
+        label: string;
+        itemCount: number;
+        timeTotal: string;
+      } | null;
+    }> = [];
+
+    if (isGroupedPresentation) {
+      const seenVisualGroups = new Set<string>();
+      const totalGroups = presentationGroups.length;
+      let idx = 0;
+      while (idx < capturedEntries.length) {
+        const first = capturedEntries[idx];
+        const firstMeta = groupMetaByTaskId.get(first.item.id);
+        const gk = firstMeta?.groupKey || '__other__';
+        const chunk: Array<{ task: ReportableSheetTask; globalIdx: number }> = [
+          { task: first.item, globalIdx: first.globalIdx },
+        ];
+        idx += 1;
+        while (
+          chunk.length < tasksPerSheet &&
+          idx < capturedEntries.length &&
+          (groupMetaByTaskId.get(capturedEntries[idx].item.id)?.groupKey || '__other__') === gk
+        ) {
+          chunk.push({
+            task: capturedEntries[idx].item,
+            globalIdx: capturedEntries[idx].globalIdx,
+          });
+          idx += 1;
+        }
+        const isFirstVisualOfGroup = !seenVisualGroups.has(gk);
+        seenVisualGroups.add(gk);
+        pages.push({
+          entries: chunk,
+          groupBanner: isFirstVisualOfGroup
+            ? {
+                groupNumber: groupNumberByKey.get(gk) ?? 1,
+                totalGroups,
+                label: firstMeta?.groupLabel || 'Group',
+                itemCount: firstMeta?.groupItemCount ?? chunk.length,
+                timeTotal: firstMeta?.groupTimeTotal || '',
+              }
+            : null,
+        });
+      }
+      return pages;
+    }
+
+    for (let i = 0; i < capturedEntries.length; i += tasksPerSheet) {
+      pages.push({
+        entries: capturedEntries.slice(i, i + tasksPerSheet).map(({ item, globalIdx }) => ({
+          task: item,
+          globalIdx,
+        })),
+        groupBanner: null,
+      });
     }
     return pages;
-  }, [capturedTasks, tasksPerSheet]);
+  }, [
+    capturedEntries,
+    tasksPerSheet,
+    isGroupedPresentation,
+    groupMetaByTaskId,
+    groupNumberByKey,
+    presentationGroups.length,
+  ]);
 
   const showTrailingNotesOnTextList = Boolean(
     sheetDesign.showNotes &&
@@ -1277,25 +1584,25 @@ export function BeforeAfterChangeSheetView({
   );
 
   const textListPages = useMemo(() => {
-    const entries = uncapturedTasks.map((item, idx) => ({
-      item,
-      globalIdx: capturedTasks.length + idx,
-    }));
-    return paginateTextListItems(entries, {
+    return paginateTextListItems(uncapturedEntries, {
       orientation,
       isCompact: isCompactSheet,
       showNotes: sheetDesign.showNotes,
       hasTrailingNotes: showTrailingNotesOnTextList,
       getTitle: (t) => t.title,
       getNotes: (t) => t.notes || '',
+      getGroupKey: isGroupedPresentation
+        ? (t) => groupMetaByTaskId.get(t.id)?.groupKey || '__other__'
+        : undefined,
     });
   }, [
-    uncapturedTasks,
-    capturedTasks.length,
+    uncapturedEntries,
     orientation,
     isCompactSheet,
     sheetDesign.showNotes,
     showTrailingNotesOnTextList,
+    isGroupedPresentation,
+    groupMetaByTaskId,
   ]);
 
   const totalPreviewPages = coverPages.length + taskPages.length + textListPages.length;
@@ -1321,12 +1628,17 @@ export function BeforeAfterChangeSheetView({
 
       const items = orderedTasks.map((t) => {
         const pair = imageMap[t.id];
+        const groupMeta = isGroupedPresentation ? groupMetaByTaskId.get(t.id) : undefined;
         return {
           taskTitle: t.title,
           taskNotes: (t.notes || '').trim(),
           timeSpent: getResolvedTimeSpent(t.id),
           completedAt: t.completedAt ? formatCaptureTimestamp(t.completedAt) : '',
           status: t.status,
+          groupKey: groupMeta?.groupKey,
+          groupLabel: groupMeta?.groupLabel,
+          groupTimeTotal: groupMeta?.groupTimeTotal,
+          groupItemCount: groupMeta?.groupItemCount,
           beforeImagePath: t.beforeImagePath,
           beforeCaption: t.beforeCaption,
           beforeCapturedAt: formatCaptureTimestamp(t.beforeCapturedAt),
@@ -2695,6 +3007,33 @@ export function BeforeAfterChangeSheetView({
                   : `Tracked total: ${formatTaskLoggedTime(selectedTrackedSecondsTotal)}`}
               </span>
             )}
+            <label className="relative inline-flex items-center">
+              <Layers
+                className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <select
+                aria-label="Group-wise presentation mode"
+                value={sheetDesign.groupBy}
+                onChange={(e) =>
+                  handleUpdateSheetDesign({
+                    ...sheetDesign,
+                    groupBy: e.target.value as CadenceChangeSheetGroupBy,
+                  })
+                }
+                className={`h-7 pl-7 pr-2 text-[11.5px] font-medium rounded-md border transition-colors focus:outline-none focus:border-cadence-cyan ${
+                  isGroupedPresentation
+                    ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
+                    : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-bg text-slate-700 dark:text-cadence-text'
+                }`}
+              >
+                {CHANGE_SHEET_GROUP_BY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.value === 'none' ? 'Group: None' : `Group: ${opt.shortLabel}`}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div
               role="group"
               aria-label="To-Dos per A4 sheet"
@@ -2782,8 +3121,44 @@ export function BeforeAfterChangeSheetView({
             ref={previewStageRef}
             className="rounded-xl border border-slate-300/80 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel p-3 sm:p-6 overflow-hidden space-y-6 print:border-0 print:bg-[#FFFFFF] print:p-0 print:rounded-none print:space-y-0"
           >
+            {/* Compact Group Overview Strip when Group-Wise Presentation is active */}
+            {isGroupedPresentation && presentationGroups.length > 0 && (
+              <div
+                className="print:hidden mx-auto rounded-lg border border-slate-200/90 dark:border-cadence-border bg-white/90 dark:bg-cadence-card/90 px-3.5 py-2.5 flex flex-wrap items-center gap-2"
+                style={{ maxWidth: `${scaledSheetWidthPx}px` }}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-cadence-cyan mr-1">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>
+                    {presentationGroups.length}{' '}
+                    {presentationGroups.length === 1 ? 'Group' : 'Groups'}
+                  </span>
+                </span>
+                {presentationGroups.map((grp) => (
+                  <span
+                    key={grp.key}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel px-2 py-0.5 text-[11.5px] text-slate-700 dark:text-cadence-text"
+                  >
+                    <span
+                      className="inline-block px-1.5 py-0.2 rounded text-[9.5px] font-bold uppercase tracking-wider text-white"
+                      style={{ backgroundColor: activeTheme.kickerColor }}
+                    >
+                      G{grp.groupNumber}
+                    </span>
+                    <span className="font-medium max-w-[180px] truncate">{grp.label}</span>
+                    <span className="font-mono tabular-nums text-[10.5px] text-slate-500 dark:text-cadence-muted">
+                      · {grp.itemCount}
+                      {sheetDesign.showTimeSpent && grp.timeTotal ? ` · ${grp.timeTotal}` : ''}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            )}
+
             {/* Optional Cover Sheet(s) — auto-paginates across additional sheets so every task is covered */}
-            {coverPages.map((coverPage, coverPageIdx) => {
+            {(() => {
+              const seenCoverGroups = new Set<string>();
+              return coverPages.map((coverPage, coverPageIdx) => {
               const totalPagesAll = totalPreviewPages;
               const pageNumber = coverPageIdx + 1;
               const isFirstCoverPage = coverPageIdx === 0;
@@ -3059,69 +3434,128 @@ export function BeforeAfterChangeSheetView({
                                 </tr>
                               </thead>
                               <tbody>
-                                {coverPage.entries.map(({ item: t, globalIdx }, rowIdx) => {
-                                  const statusLabel =
-                                    t.status === 'done'
-                                      ? 'Done'
-                                      : t.status === 'in_progress'
-                                        ? 'In Progress'
-                                        : t.status === 'review'
-                                          ? 'In Review'
-                                          : 'To Do';
-                                  const statusBadgeClass =
-                                    t.status === 'done'
-                                      ? 'bg-[#dcfce7] text-[#166534]'
-                                      : t.status === 'in_progress'
-                                        ? 'bg-[#dbeafe] text-[#1e40af]'
-                                        : t.status === 'review'
-                                          ? 'bg-[#fef3c7] text-[#92400e]'
-                                          : 'bg-[#e2e8f0] text-[#334155]';
-                                  const cellPad = denseCoverTable
-                                    ? 'px-[8px] py-[4.5px] text-[11.5px]'
-                                    : isCompactSheet
-                                      ? 'px-[9px] py-[6px] text-[12px]'
-                                      : 'px-[11px] py-[8px] text-[12px]';
-                                  const taskTimeStr = getResolvedTimeSpent(t.id) || '—';
-                                  const taskCompletedStr = t.completedAt
-                                    ? formatCaptureTimestamp(t.completedAt)
-                                    : '—';
-                                  return (
-                                    <tr
-                                      key={t.id}
-                                      className={`border-b border-[#E2E8F0] ${
-                                        rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
-                                      }`}
-                                    >
-                                      <td className={`${cellPad} text-[#64748B] tabular-nums`}>
-                                        {globalIdx + 1}
-                                      </td>
-                                      <td className={`${cellPad} font-medium text-[#0F172A]`}>
-                                        {t.title}
-                                      </td>
-                                      <td className={`${cellPad} whitespace-nowrap`}>
-                                        <span
-                                          className={`inline-block text-[10px] font-bold uppercase tracking-[0.04em] px-[7px] py-[2px] rounded-[4px] ${statusBadgeClass}`}
+                                {(() => {
+                                  const coverTableColCount =
+                                    3 +
+                                    (sheetDesign.showCoverCompletionTime ? 1 : 0) +
+                                    (sheetDesign.showCoverTimePerTask ? 1 : 0);
+                                  let prevPageGroupKey: string | undefined = undefined;
+                                  return coverPage.entries.map(({ item: t, globalIdx }, rowIdx) => {
+                                    const gMeta = isGroupedPresentation
+                                      ? groupMetaByTaskId.get(t.id)
+                                      : undefined;
+                                    const gk = gMeta?.groupKey;
+                                    const showGroupHeader = Boolean(gk && gk !== prevPageGroupKey);
+                                    const isContinuedGroup =
+                                      showGroupHeader && gk ? seenCoverGroups.has(gk) : false;
+                                    if (showGroupHeader && gk) {
+                                      seenCoverGroups.add(gk);
+                                    }
+                                    prevPageGroupKey = gk;
+
+                                    const statusLabel =
+                                      t.status === 'done'
+                                        ? 'Done'
+                                        : t.status === 'in_progress'
+                                          ? 'In Progress'
+                                          : t.status === 'review'
+                                            ? 'In Review'
+                                            : 'To Do';
+                                    const statusBadgeClass =
+                                      t.status === 'done'
+                                        ? 'bg-[#dcfce7] text-[#166534]'
+                                        : t.status === 'in_progress'
+                                          ? 'bg-[#dbeafe] text-[#1e40af]'
+                                          : t.status === 'review'
+                                            ? 'bg-[#fef3c7] text-[#92400e]'
+                                            : 'bg-[#e2e8f0] text-[#334155]';
+                                    const cellPad = denseCoverTable
+                                      ? 'px-[8px] py-[4.5px] text-[11.5px]'
+                                      : isCompactSheet
+                                        ? 'px-[9px] py-[6px] text-[12px]'
+                                        : 'px-[11px] py-[8px] text-[12px]';
+                                    const taskTimeStr = getResolvedTimeSpent(t.id) || '—';
+                                    const taskCompletedStr = t.completedAt
+                                      ? formatCaptureTimestamp(t.completedAt)
+                                      : '—';
+                                    return (
+                                      <Fragment key={t.id}>
+                                        {showGroupHeader && gMeta && (
+                                          <tr className="bg-[#E2E8F0] border-t border-b border-[#CBD5E1]">
+                                            <td
+                                              colSpan={coverTableColCount}
+                                              className={
+                                                isCompactSheet
+                                                  ? 'px-[9px] py-[4.5px]'
+                                                  : 'px-[11px] py-[5.5px]'
+                                              }
+                                            >
+                                              <div className="flex items-center justify-between gap-[10px]">
+                                                <span className="inline-flex items-center gap-[7px] min-w-0">
+                                                  <span
+                                                    className="inline-block rounded-[3px] px-[6px] py-[1.5px] text-[9.5px] font-bold uppercase tracking-[0.08em] text-[#FFFFFF] whitespace-nowrap"
+                                                    style={{
+                                                      backgroundColor: activeTheme.kickerColor,
+                                                    }}
+                                                  >
+                                                    Group {gMeta.groupNumber}
+                                                  </span>
+                                                  <span className="text-[11.5px] font-bold text-[#0F172A] truncate">
+                                                    {gMeta.groupLabel}
+                                                    {isContinuedGroup ? ' (Continued)' : ''}
+                                                  </span>
+                                                  <span className="text-[10.5px] font-medium text-[#475569] tabular-nums whitespace-nowrap">
+                                                    {gMeta.groupItemCount}{' '}
+                                                    {gMeta.groupItemCount === 1 ? 'task' : 'tasks'}
+                                                  </span>
+                                                </span>
+                                                {sheetDesign.showCoverTimePerTask &&
+                                                  gMeta.groupTimeTotal && (
+                                                    <span className="text-[11px] font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                                                      {gMeta.groupTimeTotal}
+                                                    </span>
+                                                  )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                        <tr
+                                          className={`border-b border-[#E2E8F0] ${
+                                            rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
+                                          }`}
                                         >
-                                          {statusLabel}
-                                        </span>
-                                      </td>
-                                      {sheetDesign.showCoverCompletionTime && (
-                                        <td
-                                          className={`${cellPad} text-[#475569] tabular-nums whitespace-nowrap`}
-                                        >
-                                          {taskCompletedStr}
-                                        </td>
-                                      )}
-                                      {sheetDesign.showCoverTimePerTask && (
-                                        <td
-                                          className={`${cellPad} text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap`}
-                                        >
-                                          {taskTimeStr}
-                                        </td>
-                                      )}
-                                    </tr>
-                                  );
-                                })}
+                                          <td className={`${cellPad} text-[#64748B] tabular-nums`}>
+                                            {globalIdx + 1}
+                                          </td>
+                                          <td className={`${cellPad} font-medium text-[#0F172A]`}>
+                                            {t.title}
+                                          </td>
+                                          <td className={`${cellPad} whitespace-nowrap`}>
+                                            <span
+                                              className={`inline-block text-[10px] font-bold uppercase tracking-[0.04em] px-[7px] py-[2px] rounded-[4px] ${statusBadgeClass}`}
+                                            >
+                                              {statusLabel}
+                                            </span>
+                                          </td>
+                                          {sheetDesign.showCoverCompletionTime && (
+                                            <td
+                                              className={`${cellPad} text-[#475569] tabular-nums whitespace-nowrap`}
+                                            >
+                                              {taskCompletedStr}
+                                            </td>
+                                          )}
+                                          {sheetDesign.showCoverTimePerTask && (
+                                            <td
+                                              className={`${cellPad} text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap`}
+                                            >
+                                              {taskTimeStr}
+                                            </td>
+                                          )}
+                                        </tr>
+                                      </Fragment>
+                                    );
+                                  });
+                                })()}
                               </tbody>
                               {isLastCoverPage &&
                                 sheetDesign.showCoverTotalTime &&
@@ -3200,9 +3634,10 @@ export function BeforeAfterChangeSheetView({
                   </div>
                 </div>
               );
-            })}
+            });
+            })()}
 
-            {taskPages.map((pageEntries, pageIdx) => {
+            {taskPages.map(({ entries: pageEntries, groupBanner }, pageIdx) => {
               const taskCount = orderedTasks.length;
               const totalPages = totalPreviewPages;
               const pageNumber = coverPages.length + pageIdx + 1;
@@ -3384,6 +3819,38 @@ export function BeforeAfterChangeSheetView({
                           '"Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif',
                       }}
                     >
+                      {groupBanner && (
+                        <div
+                          className={`flex items-center justify-between gap-[12px] rounded-[5px] bg-[#F1F5F9] border border-[#CBD5E1] border-l-[4px] shrink-0 ${
+                            isCompactSheet
+                              ? 'px-[10px] py-[4px] mb-[6px]'
+                              : 'px-[12px] py-[5px] mb-[8px]'
+                          }`}
+                          style={{ borderLeftColor: activeTheme.kickerColor }}
+                        >
+                          <div className="inline-flex items-center gap-[8px] min-w-0">
+                            <span
+                              className="inline-block rounded-[3px] px-[6px] py-[1.5px] text-[9.5px] font-bold uppercase tracking-[0.08em] text-[#FFFFFF] whitespace-nowrap"
+                              style={{ backgroundColor: activeTheme.kickerColor }}
+                            >
+                              Group {groupBanner.groupNumber}
+                              {groupBanner.totalGroups > 1 ? ` of ${groupBanner.totalGroups}` : ''}
+                            </span>
+                            <span className="text-[12.5px] font-bold text-[#0F172A] truncate">
+                              {groupBanner.label}
+                            </span>
+                          </div>
+                          <div className="inline-flex items-center gap-[6px] text-[11px] font-semibold text-[#475569] tabular-nums whitespace-nowrap">
+                            <span>
+                              {groupBanner.itemCount}{' '}
+                              {groupBanner.itemCount === 1 ? 'task' : 'tasks'}
+                            </span>
+                            {sheetDesign.showTimeSpent && groupBanner.timeTotal && (
+                              <span>· {groupBanner.timeTotal}</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
                       <div
                         className={`flex-[1_1_0%] min-h-0 flex flex-col overflow-hidden ${
                           isDualPage ? (isCompactSheet ? 'gap-[8px]' : 'gap-[10px]') : ''
@@ -3523,6 +3990,10 @@ export function BeforeAfterChangeSheetView({
                                         }`}
                                         style={{ color: activeTheme.kickerColor }}
                                       >
+                                        {isGroupedPresentation &&
+                                        groupMetaByTaskId.get(sheetTask.id)?.groupLabel
+                                          ? `${groupMetaByTaskId.get(sheetTask.id)?.groupLabel} · `
+                                          : ''}
                                         {headerKickerText}
                                         {sheetDesign.showItemCounter && taskCount > 1
                                           ? ` · Item ${globalIdx + 1} of ${taskCount}`
@@ -4126,7 +4597,9 @@ export function BeforeAfterChangeSheetView({
             })}
 
             {/* Trailing Text-List Sheets for Uncaptured Tasks (automatically grouped at the end) */}
-            {textListPages.map((pageEntries, listPageIdx) => {
+            {(() => {
+              const seenTextListGroups = new Set<string>();
+              return textListPages.map((pageEntries, listPageIdx) => {
               const totalPages = totalPreviewPages;
               const pageNumber = coverPages.length + taskPages.length + listPageIdx + 1;
               const isLastTextListPage = listPageIdx === textListPages.length - 1;
@@ -4390,75 +4863,131 @@ export function BeforeAfterChangeSheetView({
                               </tr>
                             </thead>
                             <tbody>
-                              {pageEntries.map(({ item: t, globalIdx }, rowIdx) => {
-                                const statusLabel =
-                                  t.status === 'done'
-                                    ? 'Done'
-                                    : t.status === 'in_progress'
-                                      ? 'In Progress'
-                                      : t.status === 'review'
-                                        ? 'In Review'
-                                        : 'To Do';
-                                const statusBadgeClass =
-                                  t.status === 'done'
-                                    ? 'bg-[#dcfce7] text-[#166534]'
-                                    : t.status === 'in_progress'
-                                      ? 'bg-[#dbeafe] text-[#1e40af]'
-                                      : t.status === 'review'
-                                        ? 'bg-[#fef3c7] text-[#92400e]'
-                                        : 'bg-[#e2e8f0] text-[#334155]';
-                                const noteText = sheetDesign.showNotes
-                                  ? (t.notes || '').trim()
-                                  : '';
-                                const dateStr = t.completedAt
-                                  ? formatCaptureTimestamp(t.completedAt)
-                                  : exportDateLabel;
-                                const timeStr = getResolvedTimeSpent(t.id) || '—';
+                              {(() => {
+                                const textListColCount = 4 + (sheetDesign.showTimeSpent ? 1 : 0);
+                                let prevListGroupKey: string | undefined = undefined;
+                                return pageEntries.map(({ item: t, globalIdx }, rowIdx) => {
+                                  const gMeta = isGroupedPresentation
+                                    ? groupMetaByTaskId.get(t.id)
+                                    : undefined;
+                                  const gk = gMeta?.groupKey;
+                                  const showGroupHeader = Boolean(gk && gk !== prevListGroupKey);
+                                  const isContinuedGroup =
+                                    showGroupHeader && gk ? seenTextListGroups.has(gk) : false;
+                                  if (showGroupHeader && gk) {
+                                    seenTextListGroups.add(gk);
+                                  }
+                                  prevListGroupKey = gk;
 
-                                return (
-                                  <tr
-                                    key={t.id}
-                                    className={`border-b border-[#E2E8F0] ${
-                                      rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
-                                    }`}
-                                  >
-                                    <td
-                                      className={`${cellPad} align-top text-[#64748B] tabular-nums`}
-                                    >
-                                      {globalIdx + 1}
-                                    </td>
-                                    <td className={`${cellPad} align-top`}>
-                                      <div className="font-semibold text-[#0F172A] leading-[1.35] break-words">
-                                        {t.title}
-                                      </div>
-                                      {noteText && (
-                                        <div className="mt-[3px] text-[11px] text-[#475569] leading-[1.4] whitespace-pre-wrap break-words font-normal">
-                                          {noteText}
-                                        </div>
+                                  const statusLabel =
+                                    t.status === 'done'
+                                      ? 'Done'
+                                      : t.status === 'in_progress'
+                                        ? 'In Progress'
+                                        : t.status === 'review'
+                                          ? 'In Review'
+                                          : 'To Do';
+                                  const statusBadgeClass =
+                                    t.status === 'done'
+                                      ? 'bg-[#dcfce7] text-[#166534]'
+                                      : t.status === 'in_progress'
+                                        ? 'bg-[#dbeafe] text-[#1e40af]'
+                                        : t.status === 'review'
+                                          ? 'bg-[#fef3c7] text-[#92400e]'
+                                          : 'bg-[#e2e8f0] text-[#334155]';
+                                  const noteText = sheetDesign.showNotes
+                                    ? (t.notes || '').trim()
+                                    : '';
+                                  const dateStr = t.completedAt
+                                    ? formatCaptureTimestamp(t.completedAt)
+                                    : exportDateLabel;
+                                  const timeStr = getResolvedTimeSpent(t.id) || '—';
+
+                                  return (
+                                    <Fragment key={t.id}>
+                                      {showGroupHeader && gMeta && (
+                                        <tr className="bg-[#E2E8F0] border-t border-b border-[#CBD5E1]">
+                                          <td
+                                            colSpan={textListColCount}
+                                            className={
+                                              isCompactSheet
+                                                ? 'px-[9px] py-[4.5px]'
+                                                : 'px-[11px] py-[5.5px]'
+                                            }
+                                          >
+                                            <div className="flex items-center justify-between gap-[10px]">
+                                              <span className="inline-flex items-center gap-[7px] min-w-0">
+                                                <span
+                                                  className="inline-block rounded-[3px] px-[6px] py-[1.5px] text-[9.5px] font-bold uppercase tracking-[0.08em] text-[#FFFFFF] whitespace-nowrap"
+                                                  style={{
+                                                    backgroundColor: activeTheme.kickerColor,
+                                                  }}
+                                                >
+                                                  Group {gMeta.groupNumber}
+                                                </span>
+                                                <span className="text-[11.5px] font-bold text-[#0F172A] truncate">
+                                                  {gMeta.groupLabel}
+                                                  {isContinuedGroup ? ' (Continued)' : ''}
+                                                </span>
+                                                <span className="text-[10.5px] font-medium text-[#475569] tabular-nums whitespace-nowrap">
+                                                  {gMeta.groupItemCount}{' '}
+                                                  {gMeta.groupItemCount === 1 ? 'task' : 'tasks'}
+                                                </span>
+                                              </span>
+                                              {sheetDesign.showTimeSpent &&
+                                                gMeta.groupTimeTotal && (
+                                                  <span className="text-[11px] font-bold text-[#0F172A] tabular-nums whitespace-nowrap">
+                                                    {gMeta.groupTimeTotal}
+                                                  </span>
+                                                )}
+                                            </div>
+                                          </td>
+                                        </tr>
                                       )}
-                                    </td>
-                                    <td className={`${cellPad} align-top whitespace-nowrap`}>
-                                      <span
-                                        className={`inline-block text-[10px] font-bold uppercase tracking-[0.04em] px-[7px] py-[2px] rounded-[4px] ${statusBadgeClass}`}
+                                      <tr
+                                        className={`border-b border-[#E2E8F0] ${
+                                          rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
+                                        }`}
                                       >
-                                        {statusLabel}
-                                      </span>
-                                    </td>
-                                    <td
-                                      className={`${cellPad} align-top text-[#475569] tabular-nums whitespace-nowrap`}
-                                    >
-                                      {dateStr}
-                                    </td>
-                                    {sheetDesign.showTimeSpent && (
-                                      <td
-                                        className={`${cellPad} align-top text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap`}
-                                      >
-                                        {timeStr}
-                                      </td>
-                                    )}
-                                  </tr>
-                                );
-                              })}
+                                        <td
+                                          className={`${cellPad} align-top text-[#64748B] tabular-nums`}
+                                        >
+                                          {globalIdx + 1}
+                                        </td>
+                                        <td className={`${cellPad} align-top`}>
+                                          <div className="font-semibold text-[#0F172A] leading-[1.35] break-words">
+                                            {t.title}
+                                          </div>
+                                          {noteText && (
+                                            <div className="mt-[3px] text-[11px] text-[#475569] leading-[1.4] whitespace-pre-wrap break-words font-normal">
+                                              {noteText}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td className={`${cellPad} align-top whitespace-nowrap`}>
+                                          <span
+                                            className={`inline-block text-[10px] font-bold uppercase tracking-[0.04em] px-[7px] py-[2px] rounded-[4px] ${statusBadgeClass}`}
+                                          >
+                                            {statusLabel}
+                                          </span>
+                                        </td>
+                                        <td
+                                          className={`${cellPad} align-top text-[#475569] tabular-nums whitespace-nowrap`}
+                                        >
+                                          {dateStr}
+                                        </td>
+                                        {sheetDesign.showTimeSpent && (
+                                          <td
+                                            className={`${cellPad} align-top text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap`}
+                                          >
+                                            {timeStr}
+                                          </td>
+                                        )}
+                                      </tr>
+                                    </Fragment>
+                                  );
+                                });
+                              })()}
                             </tbody>
                           </table>
                         </div>
@@ -4506,7 +5035,8 @@ export function BeforeAfterChangeSheetView({
                   </div>
                 </div>
               );
-            })}
+            });
+            })()}
           </div>
         )}
       </section>

@@ -2,6 +2,7 @@ import type { CaptureSlot } from '../types/models';
 import type {
   CadenceChangeSheetAccentTheme,
   CadenceChangeSheetDesignConfig,
+  CadenceChangeSheetGroupBy,
   CadenceExportChangeSheetPdfPayload,
   CadenceRegionSnipResult,
 } from '../types/desktop';
@@ -331,8 +332,22 @@ export type ChangeSheetDesignConfig = CadenceChangeSheetDesignConfig;
 
 export const CHANGE_SHEET_DESIGN_STORAGE_KEY = 'cadence_change_sheet_design_v1';
 
+export const CHANGE_SHEET_GROUP_BY_OPTIONS: ReadonlyArray<{
+  value: CadenceChangeSheetGroupBy;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'none', label: 'No Grouping (Standard)', shortLabel: 'None' },
+  { value: 'status', label: 'Group by Status', shortLabel: 'Status' },
+  { value: 'parent_task', label: 'Group by Parent Task', shortLabel: 'Parent Task' },
+  { value: 'priority', label: 'Group by Priority', shortLabel: 'Priority' },
+  { value: 'logged_date', label: 'Group by Logged Date', shortLabel: 'Logged Date' },
+  { value: 'billing', label: 'Group by Billing', shortLabel: 'Billing' },
+];
+
 export const DEFAULT_CHANGE_SHEET_DESIGN: ChangeSheetDesignConfig = {
   tasksPerSheet: 1,
+  groupBy: 'none',
   showCoverSheet: true,
   coverTitle: 'Before & After Change Summary',
   coverSubtitle: 'Project Task Delivery & Visual Verification Report',
@@ -461,6 +476,16 @@ export function normalizeChangeSheetDesign(
     merged.density = 'standard';
   }
   merged.tasksPerSheet = merged.tasksPerSheet === 2 ? 2 : 1;
+  if (
+    merged.groupBy !== 'none' &&
+    merged.groupBy !== 'status' &&
+    merged.groupBy !== 'parent_task' &&
+    merged.groupBy !== 'priority' &&
+    merged.groupBy !== 'logged_date' &&
+    merged.groupBy !== 'billing'
+  ) {
+    merged.groupBy = 'none';
+  }
   merged.coverTitle = String(merged.coverTitle ?? DEFAULT_CHANGE_SHEET_DESIGN.coverTitle).slice(
     0,
     90
@@ -503,6 +528,10 @@ export interface ChangeSheetTaskPrintItem {
   timeSpent?: string;
   completedAt?: string;
   status?: string;
+  groupKey?: string;
+  groupLabel?: string;
+  groupTimeTotal?: string;
+  groupItemCount?: number;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;
@@ -536,6 +565,7 @@ export function paginateCoverSheetItems<T>(
     showTotalRow: boolean;
     hasCoverNotes: boolean;
     getTitle: (item: T) => string;
+    getGroupKey?: (item: T) => string | undefined;
   }
 ): Array<PaginatedCoverPage<T>> {
   const {
@@ -545,6 +575,7 @@ export function paginateCoverSheetItems<T>(
     showTotalRow,
     hasCoverNotes,
     getTitle,
+    getGroupKey,
   } = options;
   if (!showCoverTaskList || items.length === 0) {
     return [{ entries: [], dense: false }];
@@ -554,6 +585,7 @@ export function paginateCoverSheetItems<T>(
   const dense = items.length > (isPortrait ? 14 : 8);
   const titleCharsPerLine = isPortrait ? 44 : 74;
   const baseRowPx = dense ? 27 : isCompact ? 30 : 34;
+  const groupHeaderPx = dense ? 25 : isCompact ? 27 : 30;
   const firstPageBudget = isPortrait
     ? isCompact
       ? 725
@@ -576,6 +608,20 @@ export function paginateCoverSheetItems<T>(
     return baseRowPx + (wrappedLines - 1) * 15;
   };
 
+  const computePageUsedPx = (entries: Array<PaginatedSheetEntry<T>>) => {
+    let used = 0;
+    let prevGroup: string | undefined = undefined;
+    for (let i = 0; i < entries.length; i++) {
+      const gk = getGroupKey ? getGroupKey(entries[i].item) : undefined;
+      if (gk && (i === 0 || gk !== prevGroup)) {
+        used += groupHeaderPx;
+      }
+      prevGroup = gk;
+      used += estimateRowHeight(entries[i].item);
+    }
+    return used;
+  };
+
   const pages: Array<{
     entries: Array<PaginatedSheetEntry<T>>;
     usedPx: number;
@@ -584,18 +630,23 @@ export function paginateCoverSheetItems<T>(
 
   let currentEntries: Array<PaginatedSheetEntry<T>> = [];
   let currentUsedPx = 0;
+  let currentLastGroup: string | undefined = undefined;
 
   for (let idx = 0; idx < items.length; idx++) {
     const item = items[idx];
-    const rowPx = estimateRowHeight(item);
+    const gk = getGroupKey ? getGroupKey(item) : undefined;
+    const needsGroupHeader = Boolean(gk) && (currentEntries.length === 0 || gk !== currentLastGroup);
+    const rowPx = estimateRowHeight(item) + (needsGroupHeader ? groupHeaderPx : 0);
     const budgetPx = pages.length === 0 ? firstPageBudget : contPageBudget;
 
     if (currentEntries.length > 0 && currentUsedPx + rowPx > budgetPx) {
       pages.push({ entries: currentEntries, usedPx: currentUsedPx, budgetPx });
       currentEntries = [{ item, globalIdx: idx }];
-      currentUsedPx = rowPx;
+      currentLastGroup = gk;
+      currentUsedPx = estimateRowHeight(item) + (gk ? groupHeaderPx : 0);
     } else {
       currentEntries.push({ item, globalIdx: idx });
+      currentLastGroup = gk;
       currentUsedPx += rowPx;
     }
   }
@@ -612,13 +663,13 @@ export function paginateCoverSheetItems<T>(
       const overflowEntries: Array<PaginatedSheetEntry<T>> = [];
       while (last.entries.length > 1 && last.usedPx + lastPageReserve > last.budgetPx) {
         const moved = last.entries.pop()!;
-        last.usedPx -= estimateRowHeight(moved.item);
+        last.usedPx = computePageUsedPx(last.entries);
         overflowEntries.unshift(moved);
       }
       if (overflowEntries.length > 0) {
         pages.push({
           entries: overflowEntries,
-          usedPx: overflowEntries.reduce((sum, e) => sum + estimateRowHeight(e.item), 0),
+          usedPx: computePageUsedPx(overflowEntries),
           budgetPx: contPageBudget,
         });
       }
@@ -641,15 +692,18 @@ export function paginateTextListItems<T>(
     hasTrailingNotes: boolean;
     getTitle: (item: T) => string;
     getNotes: (item: T) => string;
+    getGroupKey?: (item: T) => string | undefined;
   }
 ): Array<Array<PaginatedSheetEntry<T>>> {
-  const { orientation, isCompact, showNotes, hasTrailingNotes, getTitle, getNotes } = options;
+  const { orientation, isCompact, showNotes, hasTrailingNotes, getTitle, getNotes, getGroupKey } =
+    options;
   if (entries.length === 0) return [];
 
   const isPortrait = orientation === 'portrait';
   const titleCharsPerLine = isPortrait ? 48 : 80;
   const noteCharsPerLine = isPortrait ? 58 : 96;
   const baseRowPx = isCompact ? 32 : 38;
+  const groupHeaderPx = isCompact ? 27 : 31;
   const pageBudget = isPortrait
     ? isCompact
       ? 905
@@ -678,18 +732,37 @@ export function paginateTextListItems<T>(
     return height;
   };
 
+  const computePageUsedPx = (list: Array<PaginatedSheetEntry<T>>) => {
+    let used = 0;
+    let prevGroup: string | undefined = undefined;
+    for (let i = 0; i < list.length; i++) {
+      const gk = getGroupKey ? getGroupKey(list[i].item) : undefined;
+      if (gk && (i === 0 || gk !== prevGroup)) {
+        used += groupHeaderPx;
+      }
+      prevGroup = gk;
+      used += estimateRowHeight(list[i].item);
+    }
+    return used;
+  };
+
   const pages: Array<{ entries: Array<PaginatedSheetEntry<T>>; usedPx: number }> = [];
   let currentEntries: Array<PaginatedSheetEntry<T>> = [];
   let currentUsedPx = 0;
+  let currentLastGroup: string | undefined = undefined;
 
   for (const entry of entries) {
-    const rowPx = estimateRowHeight(entry.item);
+    const gk = getGroupKey ? getGroupKey(entry.item) : undefined;
+    const needsGroupHeader = Boolean(gk) && (currentEntries.length === 0 || gk !== currentLastGroup);
+    const rowPx = estimateRowHeight(entry.item) + (needsGroupHeader ? groupHeaderPx : 0);
     if (currentEntries.length > 0 && currentUsedPx + rowPx > pageBudget) {
       pages.push({ entries: currentEntries, usedPx: currentUsedPx });
       currentEntries = [entry];
-      currentUsedPx = rowPx;
+      currentLastGroup = gk;
+      currentUsedPx = estimateRowHeight(entry.item) + (gk ? groupHeaderPx : 0);
     } else {
       currentEntries.push(entry);
+      currentLastGroup = gk;
       currentUsedPx += rowPx;
     }
   }
@@ -704,13 +777,13 @@ export function paginateTextListItems<T>(
       const overflowEntries: Array<PaginatedSheetEntry<T>> = [];
       while (last.entries.length > 1 && last.usedPx + lastPageReserve > pageBudget) {
         const moved = last.entries.pop()!;
-        last.usedPx -= estimateRowHeight(moved.item);
+        last.usedPx = computePageUsedPx(last.entries);
         overflowEntries.unshift(moved);
       }
       if (overflowEntries.length > 0) {
         pages.push({
           entries: overflowEntries,
-          usedPx: overflowEntries.reduce((sum, e) => sum + estimateRowHeight(e.item), 0),
+          usedPx: computePageUsedPx(overflowEntries),
         });
       }
     }
@@ -788,6 +861,10 @@ export async function exportBeforeAfterChangeSheetPdf(
         timeSpent: item.timeSpent,
         completedAt: item.completedAt,
         status: item.status,
+        groupKey: item.groupKey,
+        groupLabel: item.groupLabel,
+        groupTimeTotal: item.groupTimeTotal,
+        groupItemCount: item.groupItemCount,
         beforeImagePath: item.beforeImagePath,
         beforeCaption: item.beforeCaption,
         beforeCapturedAt: item.beforeCapturedAt,
@@ -866,6 +943,8 @@ export async function exportBeforeAfterChangeSheetPdf(
     </div>`;
   };
 
+  const isGroupedPresentation =
+    design.groupBy !== 'none' && normalizedItems.some((item) => Boolean(item.groupKey));
   const capturedItems: ChangeSheetTaskPrintItem[] = [];
   const uncapturedItems: ChangeSheetTaskPrintItem[] = [];
   for (const item of normalizedItems) {
@@ -875,18 +954,81 @@ export async function exportBeforeAfterChangeSheetPdf(
       uncapturedItems.push(item);
     }
   }
-  const orderedItems = [...capturedItems, ...uncapturedItems];
+  const orderedItems = isGroupedPresentation
+    ? normalizedItems
+    : [...capturedItems, ...uncapturedItems];
   const taskCount = orderedItems.length;
   const tasksPerSheet = design.tasksPerSheet === 2 ? 2 : 1;
-  const taskPages: Array<Array<PaginatedSheetEntry<ChangeSheetTaskPrintItem>>> = [];
-  for (let i = 0; i < capturedItems.length; i += tasksPerSheet) {
-    taskPages.push(
-      capturedItems.slice(i, i + tasksPerSheet).map((item, offset) => ({
-        item,
-        globalIdx: i + offset,
-      }))
-    );
+
+  const indexedOrdered = orderedItems.map((item, globalIdx) => ({ item, globalIdx }));
+  const capturedEntries = indexedOrdered.filter(
+    ({ item }) => Boolean(safeDataUrl(item.beforeDataUrl) || safeDataUrl(item.afterDataUrl))
+  );
+  const uncapturedEntries = indexedOrdered.filter(
+    ({ item }) => !safeDataUrl(item.beforeDataUrl) && !safeDataUrl(item.afterDataUrl)
+  );
+
+  const uniqueGroupKeys: string[] = [];
+  if (isGroupedPresentation) {
+    for (const item of orderedItems) {
+      const gk = item.groupKey || '__other__';
+      if (!uniqueGroupKeys.includes(gk)) uniqueGroupKeys.push(gk);
+    }
   }
+  const groupNumberByKey = new Map(uniqueGroupKeys.map((k, idx) => [k, idx + 1]));
+  const totalGroupsCount = uniqueGroupKeys.length;
+
+  const taskPages: Array<{
+    entries: Array<PaginatedSheetEntry<ChangeSheetTaskPrintItem>>;
+    groupBanner: {
+      groupNumber: number;
+      totalGroups: number;
+      label: string;
+      itemCount: number;
+      timeTotal: string;
+    } | null;
+  }> = [];
+
+  if (isGroupedPresentation) {
+    const seenVisualGroups = new Set<string>();
+    let idx = 0;
+    while (idx < capturedEntries.length) {
+      const first = capturedEntries[idx];
+      const gk = first.item.groupKey || '__other__';
+      const chunk: Array<PaginatedSheetEntry<ChangeSheetTaskPrintItem>> = [first];
+      idx += 1;
+      while (
+        chunk.length < tasksPerSheet &&
+        idx < capturedEntries.length &&
+        (capturedEntries[idx].item.groupKey || '__other__') === gk
+      ) {
+        chunk.push(capturedEntries[idx]);
+        idx += 1;
+      }
+      const isFirstVisualOfGroup = !seenVisualGroups.has(gk);
+      seenVisualGroups.add(gk);
+      taskPages.push({
+        entries: chunk,
+        groupBanner: isFirstVisualOfGroup
+          ? {
+              groupNumber: groupNumberByKey.get(gk) ?? 1,
+              totalGroups: totalGroupsCount,
+              label: first.item.groupLabel || 'Group',
+              itemCount: first.item.groupItemCount ?? chunk.length,
+              timeTotal: (first.item.groupTimeTotal || '').trim(),
+            }
+          : null,
+      });
+    }
+  } else {
+    for (let i = 0; i < capturedEntries.length; i += tasksPerSheet) {
+      taskPages.push({
+        entries: capturedEntries.slice(i, i + tasksPerSheet),
+        groupBanner: null,
+      });
+    }
+  }
+
   const hasCoverSheet = Boolean(design.showCoverSheet);
   const coverNotesText = (payload.customNotes || '').trim();
   const resolvedOrientation: 'portrait' | 'landscape' = isPortrait ? 'portrait' : 'landscape';
@@ -898,13 +1040,9 @@ export async function exportBeforeAfterChangeSheetPdf(
         showTotalRow: design.showCoverTotalTime && design.showCoverTimePerTask,
         hasCoverNotes: Boolean(design.showCoverNotes && coverNotesText),
         getTitle: (it) => it.taskTitle,
+        getGroupKey: isGroupedPresentation ? (it) => it.groupKey || '__other__' : undefined,
       })
     : [];
-  const uncapturedEntries: Array<PaginatedSheetEntry<ChangeSheetTaskPrintItem>> =
-    uncapturedItems.map((item, idx) => ({
-      item,
-      globalIdx: capturedItems.length + idx,
-    }));
   const showTrailingNotesOnTextList = Boolean(
     design.showNotes &&
       coverNotesText &&
@@ -918,6 +1056,7 @@ export async function exportBeforeAfterChangeSheetPdf(
     hasTrailingNotes: showTrailingNotesOnTextList,
     getTitle: (it) => it.taskTitle,
     getNotes: (it) => it.taskNotes || '',
+    getGroupKey: isGroupedPresentation ? (it) => it.groupKey || '__other__' : undefined,
   });
   const totalPages = coverPages.length + taskPages.length + textListPages.length;
   const rawHeaderLabel = (design.sheetHeaderLabel || '').trim();
@@ -930,6 +1069,7 @@ export async function exportBeforeAfterChangeSheetPdf(
     (it) => it.status === 'done' || Boolean(it.completedAt)
   ).length;
 
+  const seenCoverGroups = new Set<string>();
   const coverSheetsHtml = coverPages
     .map((coverPage, coverPageIdx) => {
       const pageNumber = coverPageIdx + 1;
@@ -948,9 +1088,36 @@ export async function exportBeforeAfterChangeSheetPdf(
       }
       const showCoverFooterRow =
         design.showFooter && (design.showPreparedBy || coverFooterRightParts.length > 0);
+      const coverTableColCount =
+        3 + (design.showCoverCompletionTime ? 1 : 0) + (design.showCoverTimePerTask ? 1 : 0);
 
+      let prevPageGroupKey: string | undefined = undefined;
       const coverRowsHtml = coverPage.entries
         .map(({ item, globalIdx }) => {
+          const gk = isGroupedPresentation ? item.groupKey || '__other__' : undefined;
+          let groupHeaderHtml = '';
+          if (gk && gk !== prevPageGroupKey) {
+            const isContinuedGroup = seenCoverGroups.has(gk);
+            seenCoverGroups.add(gk);
+            const gNum = groupNumberByKey.get(gk) ?? 1;
+            const gLabel = item.groupLabel || 'Group';
+            const gCount = item.groupItemCount ?? 1;
+            const gTime = (item.groupTimeTotal || '').trim();
+            groupHeaderHtml = `<tr class="group-header-row">
+              <td colspan="${coverTableColCount}">
+                <div class="group-header-cell">
+                  <span class="group-header-left">
+                    <span class="group-index-badge">Group ${gNum}</span>
+                    <span class="group-header-title">${escapeHtmlSafe(gLabel)}${isContinuedGroup ? ' (Continued)' : ''}</span>
+                    <span class="group-header-count">${gCount} ${gCount === 1 ? 'task' : 'tasks'}</span>
+                  </span>
+                  ${design.showCoverTimePerTask && gTime ? `<span class="group-header-time">${escapeHtmlSafe(gTime)}</span>` : ''}
+                </div>
+              </td>
+            </tr>`;
+          }
+          prevPageGroupKey = gk;
+
           const statusLabel =
             item.status === 'done'
               ? 'Done'
@@ -967,7 +1134,7 @@ export async function exportBeforeAfterChangeSheetPdf(
                 : item.status === 'review'
                   ? 'status-review'
                   : 'status-todo';
-          return `<tr>
+          return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
           <td class="col-title">${escapeHtmlSafe(item.taskTitle)}</td>
           <td class="col-status"><span class="status-pill ${statusClass}">${statusLabel}</span></td>
@@ -1094,7 +1261,8 @@ export async function exportBeforeAfterChangeSheetPdf(
   const renderTaskSlot = (
     item: ChangeSheetTaskPrintItem,
     globalIdx: number,
-    isDualPage: boolean
+    isDualPage: boolean,
+    slotIdx: number
   ) => {
     const beforeImg = safeDataUrl(item.beforeDataUrl);
     const afterImg = safeDataUrl(item.afterDataUrl);
@@ -1205,7 +1373,11 @@ export async function exportBeforeAfterChangeSheetPdf(
         <div class="header-left">
           ${
             design.showKicker
-              ? `<div class="kicker">${escapeHtmlSafe(headerKickerText)}${
+              ? `<div class="kicker">${
+                  isGroupedPresentation && item.groupLabel
+                    ? `${escapeHtmlSafe(item.groupLabel)} · `
+                    : ''
+                }${escapeHtmlSafe(headerKickerText)}${
                   design.showItemCounter && taskCount > 1
                     ? ` · Item ${globalIdx + 1} of ${taskCount}`
                     : ''
@@ -1224,7 +1396,7 @@ export async function exportBeforeAfterChangeSheetPdf(
           }
         </div>
         ${
-          design.showExportDate && (!isDualPage || globalIdx % 2 === 0)
+          design.showExportDate && (!isDualPage || slotIdx === 0)
             ? `<div class="right">
           <div class="date-label">Export Date</div>
           <div class="date-val">${escapeHtmlSafe(payload.exportDate)}</div>
@@ -1276,7 +1448,7 @@ export async function exportBeforeAfterChangeSheetPdf(
   };
 
   const sheetsHtml = taskPages
-    .map((pageEntries, pageIdx) => {
+    .map(({ entries: pageEntries, groupBanner }, pageIdx) => {
       const pageNumber = coverPages.length + pageIdx + 1;
       const isDualPage = pageEntries.length > 1;
       const footerRightParts: string[] = [];
@@ -1293,12 +1465,25 @@ export async function exportBeforeAfterChangeSheetPdf(
         isDualPage && design.showNotes && payload.customNotes?.trim()
           ? `<div class="notes-box"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(payload.customNotes.trim())}</div></div>`
           : '';
+      const groupBannerHtml = groupBanner
+        ? `<div class="group-section-banner">
+            <div class="group-section-left">
+              <span class="group-index-badge">Group ${groupBanner.groupNumber}${groupBanner.totalGroups > 1 ? ` of ${groupBanner.totalGroups}` : ''}</span>
+              <span class="group-section-title">${escapeHtmlSafe(groupBanner.label)}</span>
+            </div>
+            <div class="group-section-meta">
+              <span>${groupBanner.itemCount} ${groupBanner.itemCount === 1 ? 'task' : 'tasks'}</span>
+              ${design.showTimeSpent && groupBanner.timeTotal ? `<span>· ${escapeHtmlSafe(groupBanner.timeTotal)}</span>` : ''}
+            </div>
+          </div>`
+        : '';
 
       return `
   <div class="sheet${isDualPage ? ' dual-sheet' : ''}">
+    ${groupBannerHtml}
     <div class="${isDualPage ? 'dual-slots' : 'single-slot-wrap'}">
       ${pageEntries
-        .map(({ item, globalIdx }) => renderTaskSlot(item, globalIdx, isDualPage))
+        .map(({ item, globalIdx }, slotIdx) => renderTaskSlot(item, globalIdx, isDualPage, slotIdx))
         .join('\n')}
     </div>
     ${sheetLevelNotes}
@@ -1318,6 +1503,7 @@ export async function exportBeforeAfterChangeSheetPdf(
     })
     .join('\n');
 
+  const seenTextListGroups = new Set<string>();
   const textListSheetsHtml = textListPages
     .map((pageEntries, listPageIdx) => {
       const pageNumber = coverPages.length + taskPages.length + listPageIdx + 1;
@@ -1332,9 +1518,35 @@ export async function exportBeforeAfterChangeSheetPdf(
       }
       const showFooterRow =
         design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
+      const textListColCount = 4 + (design.showTimeSpent ? 1 : 0);
 
+      let prevListGroupKey: string | undefined = undefined;
       const rowsHtml = pageEntries
         .map(({ item, globalIdx }) => {
+          const gk = isGroupedPresentation ? item.groupKey || '__other__' : undefined;
+          let groupHeaderHtml = '';
+          if (gk && gk !== prevListGroupKey) {
+            const isContinuedGroup = seenTextListGroups.has(gk);
+            seenTextListGroups.add(gk);
+            const gNum = groupNumberByKey.get(gk) ?? 1;
+            const gLabel = item.groupLabel || 'Group';
+            const gCount = item.groupItemCount ?? 1;
+            const gTime = (item.groupTimeTotal || '').trim();
+            groupHeaderHtml = `<tr class="group-header-row">
+              <td colspan="${textListColCount}">
+                <div class="group-header-cell">
+                  <span class="group-header-left">
+                    <span class="group-index-badge">Group ${gNum}</span>
+                    <span class="group-header-title">${escapeHtmlSafe(gLabel)}${isContinuedGroup ? ' (Continued)' : ''}</span>
+                    <span class="group-header-count">${gCount} ${gCount === 1 ? 'task' : 'tasks'}</span>
+                  </span>
+                  ${design.showTimeSpent && gTime ? `<span class="group-header-time">${escapeHtmlSafe(gTime)}</span>` : ''}
+                </div>
+              </td>
+            </tr>`;
+          }
+          prevListGroupKey = gk;
+
           const statusLabel =
             item.status === 'done'
               ? 'Done'
@@ -1354,7 +1566,7 @@ export async function exportBeforeAfterChangeSheetPdf(
           const noteText = design.showNotes ? (item.taskNotes || '').trim() : '';
           const dateText = (item.completedAt || '').trim() || payload.exportDate;
           const timeText = (item.timeSpent || '').trim() || '—';
-          return `<tr>
+          return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
           <td class="col-title">
             <div class="text-list-title">${escapeHtmlSafe(item.taskTitle)}</div>
@@ -1548,6 +1760,17 @@ export async function exportBeforeAfterChangeSheetPdf(
   .cover-table tfoot td { background: #f1f5f9; border-top: 1.5px solid #cbd5e1; border-bottom: none; font-weight: 700; color: #0f172a; }
   .cover-total-val { text-align: right; font-variant-numeric: tabular-nums; }
   .cover-spacer { flex: 1 1 0%; }
+  .group-header-row td { background: #e2e8f0 !important; border-top: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1; padding: ${isCompact ? '4.5px 9px' : '5.5px 11px'} !important; }
+  .group-header-cell { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .group-header-left { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+  .group-index-badge { display: inline-block; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; padding: 1.5px 6px; border-radius: 3px; background: ${theme.kickerColor}; color: #ffffff; white-space: nowrap; }
+  .group-header-title { font-size: 11.5px; font-weight: 700; color: #0f172a; }
+  .group-header-count { font-size: 10.5px; font-weight: 500; color: #475569; font-variant-numeric: tabular-nums; }
+  .group-header-time { font-size: 11px; font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .group-section-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: ${isCompact ? '4px 10px' : '5px 12px'}; margin-bottom: ${isCompact ? '6px' : '8px'}; border-radius: 5px; background: #f1f5f9; border: 1px solid #cbd5e1; border-left: 4px solid ${theme.kickerColor}; flex-shrink: 0; }
+  .group-section-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+  .group-section-title { font-size: 12.5px; font-weight: 700; color: #0f172a; }
+  .group-section-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>
 </head>
 <body>

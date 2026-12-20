@@ -455,6 +455,10 @@ export interface CadenceChangeSheetTaskItem {
   timeSpent?: string;
   completedAt?: string;
   status?: string;
+  groupKey?: string;
+  groupLabel?: string;
+  groupTimeTotal?: string;
+  groupItemCount?: number;
   beforeImagePath?: string;
   beforeCaption?: string;
   beforeCapturedAt?: string;
@@ -467,9 +471,17 @@ export type CadenceChangeSheetAccentTheme = 'blue' | 'monochrome' | 'emerald' | 
 export type CadenceChangeSheetImageFit = 'contain' | 'cover';
 export type CadenceChangeSheetDensity = 'standard' | 'compact';
 export type CadenceChangeSheetTasksPerSheet = 1 | 2;
+export type CadenceChangeSheetGroupBy =
+  | 'none'
+  | 'status'
+  | 'parent_task'
+  | 'priority'
+  | 'logged_date'
+  | 'billing';
 
 export interface CadenceChangeSheetDesignConfig {
   tasksPerSheet: CadenceChangeSheetTasksPerSheet;
+  groupBy: CadenceChangeSheetGroupBy;
   showCoverSheet: boolean;
   coverTitle: string;
   coverSubtitle: string;
