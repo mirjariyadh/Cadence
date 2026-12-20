@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <filter id="ds" x="-25%" y="-25%" width="160%" height="160%">
+      <feDropShadow dx="1.1" dy="1.9" stdDeviation="1.3" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+  <g filter="url(#ds)">
+    <path
+      d="M 4.5 18.2 L 4.5 4.8 C 4.5 3.4 6.1 2.7 7.2 3.7 L 17.6 12.9 C 18.7 13.9 18.1 15.8 16.6 15.9 L 13 16.1 C 11.3 16.2 9.8 17 8.7 18.4 L 7.2 20.1 C 6.2 21.2 4.5 20.5 4.5 18.2 Z"
+      fill="#FFFFFF"
+      stroke="#0B0D12"
+      stroke-width="2.3"
+      stroke-linejoin="round"
+      stroke-linecap="round"
+    />
+    <circle cx="19.5" cy="20.5" r="8" fill="#E01E1E" stroke="#0B0D12" stroke-width="2.3"/>
+    <circle cx="19.5" cy="20.5" r="4.3" fill="none" stroke="#FFFFFF" stroke-width="2.1"/>
+    <line x1="16.5" y1="23.5" x2="22.5" y2="17.5" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
+  </g>
+</svg>

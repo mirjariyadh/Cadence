@@ -13,14 +13,13 @@ import {
   DollarSign,
   FileDown,
   FileText,
-  Filter,
   Flag,
   FolderOpen,
   GripVertical,
   Layers,
+  ListChecks,
   Loader2,
   RefreshCw,
-  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -1457,14 +1456,13 @@ export function BeforeAfterChangeSheetView({
                 aria-expanded={showCustomFilterPanel}
                 className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[13px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   showCustomFilterPanel ||
-                  activeCustomFilterCount > 0 ||
                   (projectTasks.length > 0 && selectedTasks.length !== projectTasks.length)
                     ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
                     : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-bg text-slate-700 dark:text-cadence-text'
                 }`}
               >
-                <Filter className="w-3.5 h-3.5 shrink-0" />
-                <span>Custom Filter</span>
+                <ListChecks className="w-3.5 h-3.5 shrink-0" />
+                <span>Task Selection</span>
                 {projectTasks.length > 0 && (
                   <span className="text-[11.5px] font-mono tabular-nums opacity-80">
                     · {selectedTasks.length}/{projectTasks.length}
@@ -1660,9 +1658,12 @@ export function BeforeAfterChangeSheetView({
           const sortBadgeLabel =
             customFilter.capture !== 'all'
               ? 'Screenshots'
-              : taskSort !== 'manual'
-                ? CHANGE_SHEET_TASK_SORT_OPTIONS.find((o) => o.value === taskSort)?.label || 'Sorted'
-                : null;
+              : customFilter.keyword.trim()
+                ? 'Search'
+                : taskSort !== 'manual'
+                  ? CHANGE_SHEET_TASK_SORT_OPTIONS.find((o) => o.value === taskSort)?.label ||
+                    'Sorted'
+                  : null;
 
           const customizationTabs: ReadonlyArray<{
             id: TaskCustomizationTab;
@@ -2236,269 +2237,45 @@ export function BeforeAfterChangeSheetView({
                       </option>
                     </select>
                   </label>
+
+                  <div className="relative min-w-[200px] flex-1 max-w-[280px] ml-auto">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={customFilter.keyword}
+                      onChange={(e) => handleUpdateCustomFilter({ keyword: e.target.value })}
+                      placeholder="Search title, note, or caption..."
+                      aria-label="Search tasks by keyword"
+                      className="w-full h-7 pl-7 pr-2 text-[12px] bg-slate-50 dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] placeholder:text-slate-400 border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                    />
+                  </div>
                 </div>
               )}
             </div>
           );
         })()}
 
-        {/* Custom Filter & Task Checkbox Selection Panel */}
+        {/* Task Checkbox Selection Panel */}
         {showCustomFilterPanel && (
-          <div className="rounded-xl border border-slate-200 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel p-4 space-y-3.5">
+          <div className="rounded-xl border border-slate-200 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  Custom Filter &amp; Task Selection
+                  Task Selection
                 </span>
                 <span className="text-slate-400" aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                   {selectedTasks.length} selected · {visibleProjectTasks.length} of {projectTasks.length} shown
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                {activeCustomFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleResetCustomFilter}
-                    className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-[12px] font-medium text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    <span>Reset Filter</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowCustomFilterPanel(false)}
-                  aria-label="Close custom filter panel"
-                  className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
-              <div>
-                <label
-                  htmlFor="cf-task-status"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Task Status
-                </label>
-                <select
-                  id="cf-task-status"
-                  value={customFilter.status}
-                  onChange={(e) =>
-                    handleUpdateCustomFilter({
-                      status: e.target.value as CustomTaskFilterState['status'],
-                    })
-                  }
-                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="done">Completed</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="review">In Review</option>
-                  <option value="todo">To-Do</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cf-task-billable"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Billing
-                </label>
-                <select
-                  id="cf-task-billable"
-                  value={customFilter.billable}
-                  onChange={(e) =>
-                    handleUpdateCustomFilter({
-                      billable: e.target.value as TaskBillableFilter,
-                    })
-                  }
-                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                >
-                  <option value="all">All Tasks</option>
-                  <option value="billable">Billable</option>
-                  <option value="non_billable">Non-Billable</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cf-task-capture"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Screenshots
-                </label>
-                <select
-                  id="cf-task-capture"
-                  value={customFilter.capture}
-                  onChange={(e) =>
-                    handleUpdateCustomFilter({
-                      capture: e.target.value as CustomCaptureFilter,
-                    })
-                  }
-                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                >
-                  <option value="all">All</option>
-                  <option value="any">Has Screenshots</option>
-                  <option value="both">Before + After</option>
-                  <option value="single">Single Screenshot</option>
-                  <option value="none">No Screenshots</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cf-task-priority"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Priority
-                </label>
-                <select
-                  id="cf-task-priority"
-                  value={customFilter.priority}
-                  onChange={(e) =>
-                    handleUpdateCustomFilter({
-                      priority: e.target.value as CustomTaskFilterState['priority'],
-                    })
-                  }
-                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                >
-                  <option value="all">All Priorities</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cf-task-time"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Logged Hour
-                </label>
-                <select
-                  id="cf-task-time"
-                  value={customFilter.loggedTime}
-                  onChange={(e) =>
-                    handleUpdateCustomFilter({
-                      loggedTime: e.target.value as CustomLoggedTimeFilter,
-                    })
-                  }
-                  className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                >
-                  <option value="all">All</option>
-                  <option value="with_time">Yes</option>
-                  <option value="without_time">No</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cf-date-from"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Logged From
-                </label>
-                <input
-                  id="cf-date-from"
-                  type="date"
-                  value={
-                    customFilter.dateMode === 'range'
-                      ? customFilter.dateFrom
-                      : activeLoggedDateBounds && activeLoggedDateBounds.startKey !== '0000-01-01'
-                        ? activeLoggedDateBounds.startKey
-                        : ''
-                  }
-                  onChange={(e) => {
-                    const nextFrom = e.target.value;
-                    const currentTo =
-                      customFilter.dateMode === 'range'
-                        ? customFilter.dateTo
-                        : activeLoggedDateBounds && activeLoggedDateBounds.endKey !== '9999-12-31'
-                          ? activeLoggedDateBounds.endKey
-                          : '';
-                    handleUpdateCustomFilter({
-                      dateMode: nextFrom || currentTo ? 'range' : 'all',
-                      dateFrom: nextFrom,
-                      dateTo: currentTo,
-                    });
-                  }}
-                  className="w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cf-date-to"
-                  className="block text-[11.5px] font-medium text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Logged To
-                </label>
-                <input
-                  id="cf-date-to"
-                  type="date"
-                  value={
-                    customFilter.dateMode === 'range'
-                      ? customFilter.dateTo
-                      : activeLoggedDateBounds && activeLoggedDateBounds.endKey !== '9999-12-31'
-                        ? activeLoggedDateBounds.endKey
-                        : ''
-                  }
-                  onChange={(e) => {
-                    const nextTo = e.target.value;
-                    const currentFrom =
-                      customFilter.dateMode === 'range'
-                        ? customFilter.dateFrom
-                        : activeLoggedDateBounds && activeLoggedDateBounds.startKey !== '0000-01-01'
-                          ? activeLoggedDateBounds.startKey
-                          : '';
-                    handleUpdateCustomFilter({
-                      dateMode: currentFrom || nextTo ? 'range' : 'all',
-                      dateFrom: currentFrom,
-                      dateTo: nextTo,
-                    });
-                  }}
-                  className="w-full h-8 px-2 text-xs font-mono tabular-nums bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={customFilter.keyword}
-                  onChange={(e) => handleUpdateCustomFilter({ keyword: e.target.value })}
-                  placeholder="Search or filter tasks by title, note, or caption..."
-                  aria-label="Custom filter keyword"
-                  className="w-full h-8 pl-8 pr-2.5 text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                />
-              </div>
-              <label className="relative inline-flex items-center shrink-0">
-                <ArrowUpDown
-                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <select
-                  aria-label="Sort filtered tasks"
-                  value={taskSort}
-                  onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
-                  className="w-full sm:w-auto h-8 pl-8 pr-2.5 text-xs font-medium bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-md focus:outline-none focus:border-blue-500"
-                >
-                  {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      Sort: {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <button
+                type="button"
+                onClick={() => setShowCustomFilterPanel(false)}
+                aria-label="Close task selection panel"
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             {/* Draggable Task Checkbox Selection List */}
@@ -2985,7 +2762,7 @@ export function BeforeAfterChangeSheetView({
               No To-Dos selected for the Before &amp; After Change Sheet.
             </p>
             <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted">
-              Open Custom Filter to choose tasks from the checkbox list (Shift+click to select a range).
+              Open Task Selection to choose tasks from the checkbox list (Shift+click to select a range).
             </p>
             {!showCustomFilterPanel && projectTasks.length > 0 && (
               <div>
@@ -2994,8 +2771,8 @@ export function BeforeAfterChangeSheetView({
                   onClick={() => setShowCustomFilterPanel(true)}
                   className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-cadence-border bg-slate-50 dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg text-xs font-medium text-slate-700 dark:text-cadence-text transition-colors"
                 >
-                  <Filter className="w-3.5 h-3.5" />
-                  <span>Open Custom Filter</span>
+                  <ListChecks className="w-3.5 h-3.5" />
+                  <span>Open Task Selection</span>
                 </button>
               </div>
             )}

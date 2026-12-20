@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <filter id="ds" x="-30%" y="-25%" width="170%" height="160%">
+      <feDropShadow dx="1" dy="1.6" stdDeviation="1.15" flood-color="#000000" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+  <path
+    filter="url(#ds)"
+    d="M 11.4 5.5 H 20.6 C 21.6 5.5 22.2 6.2 22.2 7.1 C 22.2 8 21.6 8.7 20.6 8.7 H 17.7 V 23.3 H 20.6 C 21.6 23.3 22.2 24 22.2 24.9 C 22.2 25.8 21.6 26.5 20.6 26.5 H 11.4 C 10.4 26.5 9.8 25.8 9.8 24.9 C 9.8 24 10.4 23.3 11.4 23.3 H 14.3 V 8.7 H 11.4 C 10.4 8.7 9.8 8 9.8 7.1 C 9.8 6.2 10.4 5.5 11.4 5.5 Z"
+    fill="#FFFFFF"
+    stroke="#0B0D12"
+    stroke-width="2.1"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  />
+</svg>

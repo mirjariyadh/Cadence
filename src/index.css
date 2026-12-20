@@ -77,6 +77,105 @@
     background-color: #111821;
     color: #f0f5fa;
   }
+
+  /* ============================================================================
+     Custom Rounded Bold-Outline Cursor Theme
+     ============================================================================ */
+  :root {
+    --cadence-cursor-default: url("./assets/cursors/default.svg") 5 4, default;
+    --cadence-cursor-pointer: url("./assets/cursors/pointer.svg") 13 4, pointer;
+    --cadence-cursor-grab: url("./assets/cursors/grab.svg") 15 14, grab;
+    --cadence-cursor-grabbing: url("./assets/cursors/grabbing.svg") 15 15, grabbing;
+    --cadence-cursor-not-allowed: url("./assets/cursors/not-allowed.svg") 5 4, not-allowed;
+    --cadence-cursor-help: url("./assets/cursors/help.svg") 5 4, help;
+    --cadence-cursor-alias: url("./assets/cursors/alias.svg") 5 4, alias;
+    --cadence-cursor-copy: url("./assets/cursors/copy.svg") 5 4, copy;
+    --cadence-cursor-progress: url("./assets/cursors/progress.svg") 5 4, progress;
+    --cadence-cursor-text: url("./assets/cursors/text.svg") 16 16, text;
+  }
+
+  html,
+  body {
+    cursor: var(--cadence-cursor-default);
+  }
+
+  a[href],
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([aria-disabled="true"]),
+  [role="option"]:not([aria-disabled="true"]),
+  [role="switch"]:not([aria-disabled="true"]),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="range"]:not(:disabled),
+  input[type="color"]:not(:disabled),
+  input[type="button"]:not(:disabled),
+  input[type="submit"]:not(:disabled),
+  input[type="reset"]:not(:disabled),
+  label[for] {
+    cursor: var(--cadence-cursor-pointer);
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]):not(:disabled),
+  textarea:not(:disabled),
+  [contenteditable="true"] {
+    cursor: var(--cadence-cursor-text);
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled,
+  [aria-disabled="true"] {
+    cursor: var(--cadence-cursor-not-allowed);
+  }
+}
+
+/* Override Tailwind cursor-* utilities so custom cursor pack stays consistent everywhere */
+.cursor-default {
+  cursor: var(--cadence-cursor-default);
+}
+
+.cursor-pointer {
+  cursor: var(--cadence-cursor-pointer);
+}
+
+.cursor-grab {
+  cursor: var(--cadence-cursor-grab);
+}
+
+.cursor-grabbing,
+.active\:cursor-grabbing:active {
+  cursor: var(--cadence-cursor-grabbing);
+}
+
+.cursor-not-allowed,
+.disabled\:cursor-not-allowed:disabled {
+  cursor: var(--cadence-cursor-not-allowed);
+}
+
+.cursor-help {
+  cursor: var(--cadence-cursor-help);
+}
+
+.cursor-alias {
+  cursor: var(--cadence-cursor-alias);
+}
+
+.cursor-copy {
+  cursor: var(--cadence-cursor-copy);
+}
+
+.cursor-progress,
+.cursor-wait {
+  cursor: var(--cadence-cursor-progress);
+}
+
+.cursor-text {
+  cursor: var(--cadence-cursor-text);
 }
 
 .tabular-nums,
