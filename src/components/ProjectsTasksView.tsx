@@ -21,6 +21,7 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getProjectTrackingLockReason, parseMatchKeywords } from '../lib/autoTrackerUtils';
 import {
+  buildEarliestLoggedTimeByTaskMap,
   COMPLETED_TASK_SORT_OPTIONS,
   CURRENT_TASK_SORT_OPTIONS,
   loadCompletedTaskSort,
@@ -294,6 +295,11 @@ export function ProjectsTasksView({
     }
     return map;
   }, [timeEntries]);
+
+  const earliestLoggedByTask = useMemo(
+    () => buildEarliestLoggedTimeByTaskMap(timeEntries),
+    [timeEntries]
+  );
 
   const taskCountsByProject = useMemo(() => {
     const map = new Map<string, { open: number; total: number }>();
@@ -1714,20 +1720,29 @@ export function ProjectsTasksView({
           const splitCompletedFolder = statusFilter === 'all';
           const mainTasks =
             statusFilter === 'done'
-              ? sortCompletedTasks(filteredTasks, completedTaskSort, secondsByTask)
+              ? sortCompletedTasks(
+                  filteredTasks,
+                  completedTaskSort,
+                  secondsByTask,
+                  earliestLoggedByTask
+                )
               : sortCurrentTasks(
                   splitCompletedFolder
                     ? filteredTasks.filter((t) => t.status !== 'done')
                     : filteredTasks,
                   currentTaskSort,
                   secondsByTask,
-                  { preferStatusRankInManual: true }
+                  {
+                    preferStatusRankInManual: true,
+                    earliestLoggedByTask,
+                  }
                 );
           const folderCompletedTasks = splitCompletedFolder
             ? sortCompletedTasks(
                 filteredTasks.filter((t) => t.status === 'done'),
                 completedTaskSort,
-                secondsByTask
+                secondsByTask,
+                earliestLoggedByTask
               )
             : [];
 

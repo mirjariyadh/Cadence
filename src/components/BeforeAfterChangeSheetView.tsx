@@ -4,6 +4,7 @@ import {
   Calendar,
   Camera,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +18,7 @@ import {
   FolderOpen,
   GripVertical,
   Layers,
+  List,
   ListChecks,
   Loader2,
   RefreshCw,
@@ -33,6 +35,7 @@ import {
   toDateKey,
 } from '../lib/formatters';
 import {
+  buildEarliestLoggedTimeByTaskMap,
   CHANGE_SHEET_TASK_SORT_OPTIONS,
   loadChangeSheetTaskSort,
   saveChangeSheetTaskSort,
@@ -79,7 +82,14 @@ type ReportableSheetTask = Task & {
 type CustomCaptureFilter = 'all' | 'any' | 'both' | 'single' | 'none';
 type CustomLoggedTimeFilter = 'all' | 'with_time' | 'without_time';
 type TaskBillableFilter = 'all' | 'billable' | 'non_billable';
-type TaskCustomizationTab = 'date' | 'logged' | 'billing' | 'status' | 'priority' | 'sorting';
+type TaskCustomizationTab =
+  | 'date'
+  | 'logged'
+  | 'billing'
+  | 'status'
+  | 'priority'
+  | 'grouping'
+  | 'sorting';
 type CustomLoggedDateMode =
   | 'all'
   | 'today'
@@ -546,6 +556,11 @@ export function BeforeAfterChangeSheetView({
     [timeEntries, activeLoggedDateBounds]
   );
 
+  const earliestLoggedByTask = useMemo(
+    () => buildEarliestLoggedTimeByTaskMap(timeEntries, activeLoggedDateBounds),
+    [timeEntries, activeLoggedDateBounds]
+  );
+
   const entryDateKeysByTask = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const entry of timeEntries) {
@@ -690,13 +705,30 @@ export function BeforeAfterChangeSheetView({
     };
 
     const scoped = tasks.filter((t) => t.projectId === selectedProjId);
-    const sortedParents = sortChangeSheetTasks(scoped, taskSort, sortableSecondsByTask, manualCompare);
+    const sortedParents = sortChangeSheetTasks(
+      scoped,
+      taskSort,
+      sortableSecondsByTask,
+      manualCompare,
+      earliestLoggedByTask
+    );
 
     const expanded: ReportableSheetTask[] = [];
     for (const parent of sortedParents) {
       expanded.push(parent);
       if (parent.subTasks && parent.subTasks.length > 0) {
-        for (const sub of parent.subTasks) {
+        const orderedSubs =
+          taskSort === 'logged_asc'
+            ? [...parent.subTasks].sort((a, b) => {
+                const aKey = earliestLoggedByTask.get(`${parent.id}::sub::${a.id}`) || '';
+                const bKey = earliestLoggedByTask.get(`${parent.id}::sub::${b.id}`) || '';
+                if (aKey && !bKey) return -1;
+                if (!aKey && bKey) return 1;
+                if (aKey && bKey) return aKey.localeCompare(bKey);
+                return 0;
+              })
+            : parent.subTasks;
+        for (const sub of orderedSubs) {
           expanded.push({
             ...parent,
             id: `${parent.id}::sub::${sub.id}`,
@@ -722,7 +754,14 @@ export function BeforeAfterChangeSheetView({
       }
     }
     return expanded;
-  }, [tasks, selectedProjId, taskOrderByProject, taskSort, sortableSecondsByTask]);
+  }, [
+    tasks,
+    selectedProjId,
+    taskOrderByProject,
+    taskSort,
+    sortableSecondsByTask,
+    earliestLoggedByTask,
+  ]);
 
   const handleReorderProjectTask = (
     sourceId: string,
@@ -1332,7 +1371,8 @@ export function BeforeAfterChangeSheetView({
         }
         case 'logged_date': {
           const rawDates = entryDateKeysByTask.get(t.id);
-          let latestKey = '';
+          const pickOldest = taskSort === 'logged_asc';
+          let chosenKey = '';
           if (rawDates && rawDates.size > 0) {
             for (const dk of rawDates) {
               if (
@@ -1341,13 +1381,15 @@ export function BeforeAfterChangeSheetView({
               ) {
                 continue;
               }
-              if (!latestKey || dk > latestKey) latestKey = dk;
+              if (!chosenKey || (pickOldest ? dk < chosenKey : dk > chosenKey)) {
+                chosenKey = dk;
+              }
             }
           }
-          if (latestKey) {
+          if (chosenKey) {
             return {
-              key: `date:${latestKey}`,
-              label: formatShortDate(latestKey),
+              key: `date:${chosenKey}`,
+              label: formatShortDate(chosenKey),
               rank: 0,
             };
           }
@@ -1396,8 +1438,10 @@ export function BeforeAfterChangeSheetView({
     const sortedBuckets = Array.from(bucketMap.values()).sort((a, b) => {
       if (a.rank !== b.rank) return a.rank - b.rank;
       if (sheetDesign.groupBy === 'logged_date') {
-        // Descending by YYYY-MM-DD key
-        return b.key.localeCompare(a.key);
+        // Ascending by YYYY-MM-DD when sorting by Oldest Time Logged, otherwise descending
+        return taskSort === 'logged_asc'
+          ? a.key.localeCompare(b.key)
+          : b.key.localeCompare(a.key);
       }
       return a.firstSeenOrder - b.firstSeenOrder;
     });
@@ -1472,6 +1516,7 @@ export function BeforeAfterChangeSheetView({
     imageMap,
     isGroupedPresentation,
     sheetDesign.groupBy,
+    taskSort,
     entryDateKeysByTask,
     activeLoggedDateBounds,
     timeAllocationByTask,
@@ -1816,29 +1861,6 @@ export function BeforeAfterChangeSheetView({
                   <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                 )}
               </button>
-
-              <label className="relative inline-flex items-center">
-                <ArrowUpDown
-                  className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-2.5 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <select
-                  aria-label="Sort change sheet tasks"
-                  value={taskSort}
-                  onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
-                  className={`h-9 pl-8 pr-2.5 text-[13px] font-medium rounded-lg border transition-colors focus:outline-none focus:border-cadence-cyan ${
-                    taskSort !== 'manual'
-                      ? 'border-blue-500/60 dark:border-cadence-cyan/50 bg-blue-50/70 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan'
-                      : 'border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel text-slate-700 dark:text-cadence-text'
-                  }`}
-                >
-                  {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      Sort: {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
 
             <button
@@ -1967,6 +1989,11 @@ export function BeforeAfterChangeSheetView({
                 : customFilter.priority === 'medium'
                   ? 'Med'
                   : 'Low';
+          const groupByBadgeLabel =
+            sheetDesign.groupBy === 'none'
+              ? null
+              : CHANGE_SHEET_GROUP_BY_OPTIONS.find((opt) => opt.value === sheetDesign.groupBy)
+                  ?.shortLabel || 'Grouped';
           const sortBadgeLabel =
             customFilter.capture !== 'all'
               ? 'Screenshots'
@@ -2014,7 +2041,7 @@ export function BeforeAfterChangeSheetView({
             {
               id: 'status',
               label: 'Status',
-              icon: Layers,
+              icon: CheckCircle2,
               activeBadge: statusBadgeLabel,
               dotClass:
                 customFilter.status === 'done'
@@ -2034,6 +2061,13 @@ export function BeforeAfterChangeSheetView({
                   : customFilter.priority === 'medium'
                     ? 'bg-amber-500 dark:bg-[#F5B942]'
                     : 'bg-sky-500 dark:bg-[#42D5F5]',
+            },
+            {
+              id: 'grouping',
+              label: 'Group-Wise',
+              icon: Layers,
+              activeBadge: groupByBadgeLabel,
+              dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
             },
             {
               id: 'sorting',
@@ -2490,6 +2524,54 @@ export function BeforeAfterChangeSheetView({
                   />
                   <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
                     Filter by urgency level across all tasks
+                  </span>
+                </div>
+              )}
+
+              {taskCustomizationTab === 'grouping' && (
+                <div
+                  role="tabpanel"
+                  aria-label="Group-wise presentation"
+                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div
+                    role="group"
+                    aria-label="Group Change Sheet tasks by"
+                    className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                  >
+                    {CHANGE_SHEET_GROUP_BY_OPTIONS.map((opt) => {
+                      const active = sheetDesign.groupBy === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            handleUpdateSheetDesign({
+                              ...sheetDesign,
+                              groupBy: opt.value,
+                            })
+                          }
+                          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                              : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                          }`}
+                        >
+                          {opt.value === 'none' ? (
+                            <List className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Layers className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          )}
+                          <span>{opt.value === 'none' ? 'No Grouping' : opt.shortLabel}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-[#64748B]">
+                    {isGroupedPresentation
+                      ? `${presentationGroups.length} ${presentationGroups.length === 1 ? 'group' : 'groups'} across ${selectedTasks.length} ${selectedTasks.length === 1 ? 'task' : 'tasks'}`
+                      : 'Organize Change Sheet preview & PDF into group sections'}
                   </span>
                 </div>
               )}

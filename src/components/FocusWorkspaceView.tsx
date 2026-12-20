@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowUpDown,
@@ -60,6 +60,7 @@ import {
   resolveClientForProject,
 } from '../lib/productivityUtils';
 import {
+  buildEarliestLoggedTimeByTaskMap,
   COMPLETED_TASK_SORT_OPTIONS,
   FOCUS_TASK_SORT_OPTIONS,
   loadCompletedTaskSort,
@@ -92,8 +93,23 @@ import { EXPAND_SUBTASKS_EVENT, type TaskQuadMenuRequest } from './TaskQuadMenu'
 
 const FOCUS_FOLDER_PAGE_SIZE = 20;
 const FOCUS_TASK_GROUP_MODE_KEY = 'cadence:focus-task-group-mode';
+const FOCUS_TASK_GROUP_BY_KEY = 'cadence:focus-task-group-by';
 
 type ActiveTaskGroupStatus = Exclude<TaskStatus, 'done'>;
+type FocusTaskGroupBy = 'none' | 'status' | 'priority' | 'logged_date' | 'billing' | 'project';
+
+const FOCUS_TASK_GROUP_BY_OPTIONS: ReadonlyArray<{
+  value: FocusTaskGroupBy;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'none', label: 'No Grouping (List)', shortLabel: 'List' },
+  { value: 'status', label: 'Status', shortLabel: 'Status' },
+  { value: 'priority', label: 'Priority', shortLabel: 'Priority' },
+  { value: 'logged_date', label: 'Logged Date', shortLabel: 'Date' },
+  { value: 'billing', label: 'Billing', shortLabel: 'Billing' },
+  { value: 'project', label: 'Project', shortLabel: 'Project' },
+];
 
 const FOCUS_TASK_GROUPS: ReadonlyArray<{
   status: ActiveTaskGroupStatus;
@@ -141,14 +157,26 @@ const GROUP_STYLE_MAP: Record<ActiveTaskGroupStatus, (typeof FOCUS_TASK_GROUPS)[
   todo: FOCUS_TASK_GROUPS[2],
 };
 
-function loadFocusTaskGroupMode(): 'grouped' | 'flat' {
+function loadFocusTaskGroupBy(): FocusTaskGroupBy {
   try {
-    const raw = window.localStorage.getItem(FOCUS_TASK_GROUP_MODE_KEY);
-    if (raw === 'flat' || raw === 'grouped') return raw;
+    const saved = window.localStorage.getItem(FOCUS_TASK_GROUP_BY_KEY);
+    if (
+      saved === 'none' ||
+      saved === 'status' ||
+      saved === 'priority' ||
+      saved === 'logged_date' ||
+      saved === 'billing' ||
+      saved === 'project'
+    ) {
+      return saved;
+    }
+    const legacy = window.localStorage.getItem(FOCUS_TASK_GROUP_MODE_KEY);
+    if (legacy === 'flat') return 'none';
+    if (legacy === 'grouped') return 'status';
   } catch {
     // ignore storage errors
   }
-  return 'grouped';
+  return 'status';
 }
 
 type TaskDateFilterPreset =
@@ -162,7 +190,14 @@ type TaskDateFilterPreset =
 
 type TaskBillableFilter = 'all' | 'billable' | 'non_billable';
 type TaskLoggedHoursFilter = 'all' | 'yes' | 'no';
-type TaskCustomizationTab = 'date' | 'logged' | 'billing' | 'status' | 'priority' | 'sorting';
+type TaskCustomizationTab =
+  | 'date'
+  | 'logged'
+  | 'billing'
+  | 'status'
+  | 'priority'
+  | 'grouping'
+  | 'sorting';
 
 function isoToLocalDateKey(value?: string): string {
   if (!value) return '';
@@ -315,14 +350,15 @@ export function FocusWorkspaceView({
   const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
     'date'
   );
-  const [taskGroupMode, setTaskGroupMode] = useState<'grouped' | 'flat'>(() =>
-    loadFocusTaskGroupMode()
+  const [focusGroupBy, setFocusGroupBy] = useState<FocusTaskGroupBy>(() =>
+    loadFocusTaskGroupBy()
   );
   const [collapsedGroups, setCollapsedGroups] = useState<Record<ActiveTaskGroupStatus, boolean>>({
     in_progress: false,
     review: false,
     todo: false,
   });
+  const [collapsedDynamicGroups, setCollapsedDynamicGroups] = useState<Record<string, boolean>>({});
   const [dragOverGroupStatus, setDragOverGroupStatus] = useState<ActiveTaskGroupStatus | null>(
     null
   );
@@ -767,10 +803,15 @@ export function FocusWorkspaceView({
     );
   };
 
-  const handleTaskGroupModeChange = (mode: 'grouped' | 'flat') => {
-    setTaskGroupMode(mode);
+  const handleFocusGroupByChange = (mode: FocusTaskGroupBy) => {
+    setFocusGroupBy(mode);
+    setCompletedPage(1);
     try {
-      window.localStorage.setItem(FOCUS_TASK_GROUP_MODE_KEY, mode);
+      window.localStorage.setItem(FOCUS_TASK_GROUP_BY_KEY, mode);
+      window.localStorage.setItem(
+        FOCUS_TASK_GROUP_MODE_KEY,
+        mode === 'none' ? 'flat' : 'grouped'
+      );
     } catch {
       // ignore storage errors
     }
@@ -778,6 +819,10 @@ export function FocusWorkspaceView({
 
   const toggleGroupCollapsed = (status: ActiveTaskGroupStatus) => {
     setCollapsedGroups((prev) => ({ ...prev, [status]: !prev[status] }));
+  };
+
+  const toggleDynamicGroupCollapsed = (groupKey: string) => {
+    setCollapsedDynamicGroups((prev) => ({ ...prev, [groupKey]: !prev[groupKey] }));
   };
 
   const handleCurrentTaskSortChange = (next: CurrentTaskSort) => {
@@ -1110,23 +1155,34 @@ export function FocusWorkspaceView({
     [billableFilteredProjectTasks, taskPriorityFilter]
   );
 
+  const taskEarliestLoggedMap = useMemo(
+    () =>
+      buildEarliestLoggedTimeByTaskMap(timeEntries, taskDateBounds, {
+        activeTimer,
+        todayKey,
+      }),
+    [timeEntries, taskDateBounds, activeTimer, todayKey]
+  );
+
   const openTasks = useMemo(
     () =>
       sortCurrentTasks(
         fullyFilteredProjectTasks.filter((t) => !t.archived && t.status !== 'done'),
         currentTaskSort,
-        taskRecordedMap
+        taskRecordedMap,
+        { earliestLoggedByTask: taskEarliestLoggedMap }
       ),
-    [fullyFilteredProjectTasks, currentTaskSort, taskRecordedMap]
+    [fullyFilteredProjectTasks, currentTaskSort, taskRecordedMap, taskEarliestLoggedMap]
   );
   const completedTasks = useMemo(
     () =>
       sortCompletedTasks(
         fullyFilteredProjectTasks.filter((t) => !t.archived && t.status === 'done'),
         completedTaskSort,
-        taskRecordedMap
+        taskRecordedMap,
+        taskEarliestLoggedMap
       ),
-    [fullyFilteredProjectTasks, completedTaskSort, taskRecordedMap]
+    [fullyFilteredProjectTasks, completedTaskSort, taskRecordedMap, taskEarliestLoggedMap]
   );
   const archivedTasks = useMemo(
     () => fullyFilteredProjectTasks.filter((t) => Boolean(t.archived)),
@@ -1160,6 +1216,268 @@ export function FocusWorkspaceView({
           : tasksByGroup[taskCategoryFilter],
     [openTasks, taskCategoryFilter, tasksByGroup]
   );
+
+  const isDynamicGrouping = focusGroupBy !== 'none' && focusGroupBy !== 'status';
+
+  type DynamicFocusGroup = {
+    key: string;
+    label: string;
+    dotClass: string;
+    dotColor?: string;
+    headerBgClass: string;
+    timeTextClass: string;
+    tasks: Task[];
+    totalSeconds: number;
+  };
+
+  const { openDynamicGroups, completedDynamicGroups, displayCompletedTasks, completedGroupMetaByTaskId } =
+    useMemo(() => {
+      if (!isDynamicGrouping) {
+        return {
+          openDynamicGroups: [] as DynamicFocusGroup[],
+          completedDynamicGroups: [] as DynamicFocusGroup[],
+          displayCompletedTasks: completedTasks,
+          completedGroupMetaByTaskId: new Map<
+            string,
+            {
+              key: string;
+              label: string;
+              dotClass: string;
+              dotColor?: string;
+              count: number;
+              totalSeconds: number;
+            }
+          >(),
+        };
+      }
+
+      const yesterdayKey = shiftDateKey(todayKey, -1);
+
+      const resolveTaskBucket = (
+        task: Task,
+        oldestDateFirst = false
+      ): {
+        key: string;
+        label: string;
+        rank: number;
+        dotClass: string;
+        dotColor?: string;
+        headerBgClass: string;
+        timeTextClass: string;
+      } => {
+        switch (focusGroupBy) {
+          case 'priority': {
+            if (task.priority === 'high') {
+              return {
+                key: 'priority:high',
+                label: 'High Priority',
+                rank: 0,
+                dotClass: 'bg-red-500 dark:bg-red-400',
+                headerBgClass:
+                  'bg-red-50/70 dark:bg-red-500/[0.08] border-red-200/80 dark:border-red-500/25',
+                timeTextClass: 'text-red-600 dark:text-red-400 font-semibold',
+              };
+            }
+            if (task.priority === 'medium') {
+              return {
+                key: 'priority:medium',
+                label: 'Medium Priority',
+                rank: 1,
+                dotClass: 'bg-amber-500 dark:bg-cadence-warning',
+                headerBgClass:
+                  'bg-amber-50/70 dark:bg-cadence-warning/[0.07] border-amber-200/80 dark:border-cadence-warning/25',
+                timeTextClass: 'text-amber-600 dark:text-[#F5B942] font-semibold',
+              };
+            }
+            return {
+              key: 'priority:low',
+              label: 'Low Priority',
+              rank: 2,
+              dotClass: 'bg-sky-500 dark:bg-cadence-cyan',
+              headerBgClass:
+                'bg-sky-50/70 dark:bg-cadence-cyan/[0.06] border-sky-200/80 dark:border-cadence-cyan/20',
+              timeTextClass: 'text-sky-600 dark:text-[#42D5F5] font-semibold',
+            };
+          }
+          case 'billing': {
+            if (task.billable !== false) {
+              return {
+                key: 'billing:billable',
+                label: 'Billable',
+                rank: 0,
+                dotClass: 'bg-emerald-500 dark:bg-[#34D399]',
+                headerBgClass:
+                  'bg-emerald-50/70 dark:bg-[#34D399]/[0.07] border-emerald-200/80 dark:border-[#34D399]/25',
+                timeTextClass: 'text-emerald-600 dark:text-[#34D399] font-semibold',
+              };
+            }
+            return {
+              key: 'billing:non_billable',
+              label: 'Non-Billable',
+              rank: 1,
+              dotClass: 'bg-amber-500 dark:bg-[#F5B942]',
+              headerBgClass:
+                'bg-amber-50/70 dark:bg-[#F5B942]/[0.07] border-amber-200/80 dark:border-[#F5B942]/25',
+              timeTextClass: 'text-amber-600 dark:text-[#F5B942] font-semibold',
+            };
+          }
+          case 'logged_date': {
+            const dates = taskLoggedDatesMap.get(task.id);
+            const chosenKey =
+              dates && dates.length > 0
+                ? oldestDateFirst
+                  ? dates[dates.length - 1]
+                  : dates[0]
+                : '';
+            if (chosenKey) {
+              const formatted = formatShortDate(chosenKey);
+              const label =
+                chosenKey === todayKey
+                  ? `Today · ${formatted}`
+                  : chosenKey === yesterdayKey
+                    ? `Yesterday · ${formatted}`
+                    : formatted;
+              return {
+                key: `date:${chosenKey}`,
+                label,
+                rank: 0,
+                dotClass:
+                  chosenKey === todayKey
+                    ? 'bg-sky-500 dark:bg-cadence-cyan'
+                    : 'bg-indigo-500 dark:bg-indigo-400',
+                headerBgClass:
+                  chosenKey === todayKey
+                    ? 'bg-sky-50/70 dark:bg-cadence-cyan/[0.06] border-sky-200/80 dark:border-cadence-cyan/20'
+                    : 'bg-slate-100/80 dark:bg-cadence-panel/90 border-slate-200/80 dark:border-cadence-border',
+                timeTextClass: 'text-sky-600 dark:text-[#42D5F5] font-semibold',
+              };
+            }
+            return {
+              key: 'date:__none__',
+              label: 'No Logged Date',
+              rank: 1,
+              dotClass: 'bg-slate-400 dark:bg-cadence-muted',
+              headerBgClass:
+                'bg-slate-100/80 dark:bg-cadence-panel/90 border-slate-200/80 dark:border-cadence-border',
+              timeTextClass: 'text-slate-600 dark:text-[#CBD5E1] font-semibold',
+            };
+          }
+          case 'project': {
+            const proj = projectMap.get(task.projectId);
+            return {
+              key: `project:${task.projectId || '__none__'}`,
+              label: proj?.name || 'Unassigned Project',
+              rank: proj ? 0 : 1,
+              dotClass: 'bg-sky-500 dark:bg-cadence-cyan',
+              dotColor: proj?.color || undefined,
+              headerBgClass:
+                'bg-slate-100/80 dark:bg-cadence-panel/90 border-slate-200/80 dark:border-cadence-border',
+              timeTextClass: 'text-sky-600 dark:text-[#42D5F5] font-semibold',
+            };
+          }
+          default:
+            return {
+              key: 'all',
+              label: 'All Tasks',
+              rank: 0,
+              dotClass: 'bg-slate-400',
+              headerBgClass:
+                'bg-slate-100/80 dark:bg-cadence-panel/90 border-slate-200/80 dark:border-cadence-border',
+              timeTextClass: 'text-slate-700 dark:text-[#CBD5E1] font-semibold',
+            };
+        }
+      };
+
+      const buildGroups = (list: Task[], oldestDateFirst: boolean): DynamicFocusGroup[] => {
+        const bucketMap = new Map<
+          string,
+          DynamicFocusGroup & { rank: number; firstSeen: number }
+        >();
+        let seen = 0;
+        for (const task of list) {
+          const info = resolveTaskBucket(task, oldestDateFirst);
+          let bucket = bucketMap.get(info.key);
+          if (!bucket) {
+            bucket = {
+              key: info.key,
+              label: info.label,
+              dotClass: info.dotClass,
+              dotColor: info.dotColor,
+              headerBgClass: info.headerBgClass,
+              timeTextClass: info.timeTextClass,
+              tasks: [],
+              totalSeconds: 0,
+              rank: info.rank,
+              firstSeen: seen++,
+            };
+            bucketMap.set(info.key, bucket);
+          }
+          bucket.tasks.push(task);
+          bucket.totalSeconds += taskRecordedMap.get(task.id) || 0;
+        }
+
+        return Array.from(bucketMap.values())
+          .sort((a, b) => {
+            if (a.rank !== b.rank) return a.rank - b.rank;
+            if (focusGroupBy === 'logged_date') {
+              return oldestDateFirst
+                ? a.key.localeCompare(b.key)
+                : b.key.localeCompare(a.key);
+            }
+            if (focusGroupBy === 'project') {
+              return a.label.localeCompare(b.label);
+            }
+            return a.firstSeen - b.firstSeen;
+          })
+          .map(({ rank: _rank, firstSeen: _firstSeen, ...rest }) => rest);
+      };
+
+      const openBuilt = buildGroups(filteredOpenTasks, currentTaskSort === 'logged_asc');
+      const completedBuilt = buildGroups(completedTasks, completedTaskSort === 'logged_asc');
+      const flatCompleted: Task[] = [];
+      const metaMap = new Map<
+        string,
+        {
+          key: string;
+          label: string;
+          dotClass: string;
+          dotColor?: string;
+          count: number;
+          totalSeconds: number;
+        }
+      >();
+      for (const grp of completedBuilt) {
+        for (const t of grp.tasks) {
+          flatCompleted.push(t);
+          metaMap.set(t.id, {
+            key: grp.key,
+            label: grp.label,
+            dotClass: grp.dotClass,
+            dotColor: grp.dotColor,
+            count: grp.tasks.length,
+            totalSeconds: grp.totalSeconds,
+          });
+        }
+      }
+
+      return {
+        openDynamicGroups: openBuilt,
+        completedDynamicGroups: completedBuilt,
+        displayCompletedTasks: flatCompleted,
+        completedGroupMetaByTaskId: metaMap,
+      };
+    }, [
+      isDynamicGrouping,
+      focusGroupBy,
+      filteredOpenTasks,
+      completedTasks,
+      currentTaskSort,
+      completedTaskSort,
+      taskLoggedDatesMap,
+      todayKey,
+      projectMap,
+      taskRecordedMap,
+    ]);
 
   const progressSummary = useMemo(() => {
     let inProgress = 0;
@@ -1363,7 +1681,7 @@ export function FocusWorkspaceView({
     const targetTask = openTasks.find((t) => t.id === targetTaskId);
     if (!sourceTask || !targetTask) return;
 
-    if (sourceTask.status !== targetTask.status) {
+    if (focusGroupBy === 'status' && sourceTask.status !== targetTask.status) {
       await setTaskStatus(sourceId, targetTask.status);
     }
 
@@ -2712,9 +3030,15 @@ export function FocusWorkspaceView({
                       : taskPriorityFilter === 'medium'
                         ? 'Med'
                         : 'Low';
+                const groupBadgeLabel =
+                  focusGroupBy === 'status'
+                    ? null
+                    : FOCUS_TASK_GROUP_BY_OPTIONS.find((opt) => opt.value === focusGroupBy)
+                        ?.shortLabel ?? null;
                 const sortBadgeLabel =
-                  currentTaskSort !== 'manual' || taskGroupMode !== 'grouped'
-                    ? `${taskGroupMode === 'flat' ? 'List' : 'Grouped'}`
+                  currentTaskSort !== 'manual'
+                    ? FOCUS_TASK_SORT_OPTIONS.find((opt) => opt.value === currentTaskSort)?.label ??
+                      'Sorted'
                     : null;
 
                 const customizationTabs: ReadonlyArray<{
@@ -2754,7 +3078,7 @@ export function FocusWorkspaceView({
                   {
                     id: 'status',
                     label: 'Status',
-                    icon: Layers,
+                    icon: CheckCircle2,
                     activeBadge: statusBadgeLabel,
                     dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
                   },
@@ -2769,6 +3093,13 @@ export function FocusWorkspaceView({
                         : taskPriorityFilter === 'medium'
                           ? 'bg-amber-500 dark:bg-[#F5B942]'
                           : 'bg-sky-500 dark:bg-[#42D5F5]',
+                  },
+                  {
+                    id: 'grouping',
+                    label: 'Group By',
+                    icon: Layers,
+                    activeBadge: groupBadgeLabel,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
                   },
                   {
                     id: 'sorting',
@@ -3248,51 +3579,124 @@ export function FocusWorkspaceView({
                       </div>
                     )}
 
+                    {taskCustomizationTab === 'grouping' && (() => {
+                      const activeGroupCount =
+                        focusGroupBy === 'status'
+                          ? FOCUS_TASK_GROUPS.filter((g) => tasksByGroup[g.status].length > 0).length
+                          : isDynamicGrouping
+                            ? openDynamicGroups.length
+                            : 0;
+                      const allActiveCollapsed =
+                        focusGroupBy === 'status'
+                          ? FOCUS_TASK_GROUPS.filter((g) => tasksByGroup[g.status].length > 0).every(
+                              (g) => collapsedGroups[g.status]
+                            )
+                          : isDynamicGrouping && openDynamicGroups.length > 0
+                            ? openDynamicGroups.every((g) => Boolean(collapsedDynamicGroups[g.key]))
+                            : false;
+
+                      const handleToggleAllGroups = () => {
+                        const nextCollapsed = !allActiveCollapsed;
+                        if (focusGroupBy === 'status') {
+                          setCollapsedGroups({
+                            in_progress: nextCollapsed,
+                            review: nextCollapsed,
+                            todo: nextCollapsed,
+                          });
+                        } else if (isDynamicGrouping) {
+                          const nextMap: Record<string, boolean> = {};
+                          for (const g of openDynamicGroups) {
+                            nextMap[g.key] = nextCollapsed;
+                          }
+                          setCollapsedDynamicGroups(nextMap);
+                        }
+                      };
+
+                      return (
+                        <div
+                          role="tabpanel"
+                          aria-label="Group-wise presentation"
+                          className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div
+                            role="group"
+                            aria-label="Group tasks by"
+                            className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                          >
+                            {FOCUS_TASK_GROUP_BY_OPTIONS.map((opt) => {
+                              const active = focusGroupBy === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => handleFocusGroupByChange(opt.value)}
+                                  className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                                    active
+                                      ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
+                                      : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                                  }`}
+                                >
+                                  {opt.value === 'none' ? (
+                                    <List className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  ) : (
+                                    <Layers className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  )}
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {focusGroupBy !== 'none' && activeGroupCount > 0 && (
+                            <div className="inline-flex items-center gap-2 shrink-0">
+                              <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-[#64748B]">
+                                {activeGroupCount}{' '}
+                                {activeGroupCount === 1 ? 'group' : 'groups'}
+                                {isDynamicGrouping && completedDynamicGroups.length > 0
+                                  ? ` · ${completedDynamicGroups.length} in Completed`
+                                  : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleToggleAllGroups}
+                                className="h-6.5 px-2 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-[11px] font-medium text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors whitespace-nowrap"
+                              >
+                                {allActiveCollapsed ? 'Expand all' : 'Collapse all'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {taskCustomizationTab === 'sorting' && (
                       <div
                         role="tabpanel"
                         aria-label="Sorting and layout customization"
                         className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center gap-3"
                       >
-                        {taskCategoryFilter === 'all' && (
-                          <div className="inline-flex items-center gap-1.5">
-                            <span className="text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
-                              View
-                            </span>
-                            <div
-                              role="group"
-                              aria-label="Task list layout"
-                              className="inline-flex items-center p-0.5 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-100/90 dark:bg-[#0B0F14]"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => handleTaskGroupModeChange('grouped')}
-                                title="Group by category"
-                                className={`h-6 px-2 inline-flex items-center gap-1 rounded-[3px] text-[11.5px] font-medium transition-colors ${
-                                  taskGroupMode === 'grouped'
-                                    ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#42D5F5] shadow-2xs'
-                                    : 'text-slate-500 dark:text-[#9BB0C6] hover:text-slate-800 dark:hover:text-[#F0F5FA]'
-                                }`}
+                        <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                          <span>Group By</span>
+                          <select
+                            aria-label="Group tasks by"
+                            value={focusGroupBy}
+                            onChange={(e) =>
+                              handleFocusGroupByChange(e.target.value as FocusTaskGroupBy)
+                            }
+                            className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                          >
+                            {FOCUS_TASK_GROUP_BY_OPTIONS.map((opt) => (
+                              <option
+                                key={opt.value}
+                                value={opt.value}
+                                className="bg-white dark:bg-[#111821]"
                               >
-                                <Layers className="w-3 h-3" />
-                                <span>Grouped</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleTaskGroupModeChange('flat')}
-                                title="Flat list"
-                                className={`h-6 px-2 inline-flex items-center gap-1 rounded-[3px] text-[11.5px] font-medium transition-colors ${
-                                  taskGroupMode === 'flat'
-                                    ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#42D5F5] shadow-2xs'
-                                    : 'text-slate-500 dark:text-[#9BB0C6] hover:text-slate-800 dark:hover:text-[#F0F5FA]'
-                                }`}
-                              >
-                                <List className="w-3 h-3" />
-                                <span>List</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
 
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
                           <span>Open Sort</span>
@@ -3721,15 +4125,16 @@ export function FocusWorkspaceView({
                       );
                     };
 
-                    const showGroupedSections =
-                      taskGroupMode === 'grouped' && taskCategoryFilter === 'all';
+                    const showStatusGroupedSections =
+                      focusGroupBy === 'status' && taskCategoryFilter === 'all';
+                    const showDynamicGroupedSections = isDynamicGrouping;
                     const visibleGroups = FOCUS_TASK_GROUPS.filter(
                       (g) => tasksByGroup[g.status].length > 0 || Boolean(draggedTaskId)
                     );
 
                     return (
                       <div>
-                        {showGroupedSections ? (
+                        {showStatusGroupedSections ? (
                           visibleGroups.length === 0 ? (
                             <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
                               <p className="text-[13px] text-slate-500 dark:text-cadence-muted">
@@ -3862,6 +4267,113 @@ export function FocusWorkspaceView({
                             });
                             })()}
                           </div>
+                          )
+                        ) : showDynamicGroupedSections ? (
+                          openDynamicGroups.length === 0 ? (
+                            <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
+                              <p className="text-[13px] text-slate-500 dark:text-cadence-muted">
+                                No{' '}
+                                {taskBillableFilter === 'billable'
+                                  ? 'billable '
+                                  : taskBillableFilter === 'non_billable'
+                                    ? 'non-billable '
+                                    : ''}
+                                {taskPriorityFilter !== 'all'
+                                  ? `${taskPriorityFilter}-priority `
+                                  : ''}
+                                tasks match the current filter.
+                              </p>
+                              {hasActiveTaskFilter && (
+                                <button
+                                  type="button"
+                                  onClick={resetAllTaskFilters}
+                                  className="mt-2 text-[12px] font-medium text-sky-600 dark:text-cadence-cyan hover:underline"
+                                >
+                                  Clear task filters
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="space-y-3.5">
+                              {(() => {
+                                let openDisplaySerial = 0;
+                                return openDynamicGroups.map((group, grpIdx) => {
+                                  const isCollapsed = Boolean(collapsedDynamicGroups[group.key]);
+                                  return (
+                                    <div
+                                      key={group.key}
+                                      className="rounded-xl border border-slate-200/90 dark:border-cadence-border bg-slate-50/70 dark:bg-cadence-panel/80 transition-colors"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleDynamicGroupCollapsed(group.key)}
+                                        aria-expanded={!isCollapsed}
+                                        className={`w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left border-b transition-colors ${
+                                          isCollapsed
+                                            ? 'rounded-xl border-transparent'
+                                            : 'rounded-t-xl border-slate-200/70 dark:border-cadence-border/70'
+                                        } ${group.headerBgClass}`}
+                                      >
+                                        <span className="flex items-center gap-2 min-w-0">
+                                          <span
+                                            className={`w-2 h-2 rounded-full shrink-0 ${group.dotColor ? '' : group.dotClass}`}
+                                            style={
+                                              group.dotColor
+                                                ? { backgroundColor: group.dotColor }
+                                                : undefined
+                                            }
+                                            aria-hidden="true"
+                                          />
+                                          <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-[#0B0F14]/70 text-slate-600 dark:text-[#9BB0C6] shrink-0">
+                                            G{grpIdx + 1}
+                                          </span>
+                                          <span className="text-[12.5px] font-semibold uppercase tracking-wider font-mono text-slate-700 dark:text-cadence-text truncate">
+                                            {group.label}
+                                          </span>
+                                          <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted shrink-0">
+                                            {group.tasks.length}
+                                          </span>
+                                        </span>
+                                        <span className="flex items-center gap-2 shrink-0">
+                                          <span
+                                            title={`${formatDecimalHours(group.totalSeconds, 2)} total${taskDateBounds ? ' in selected date range' : ''}`}
+                                            className={`text-[12px] font-mono tabular-nums ${
+                                              group.totalSeconds > 0
+                                                ? group.timeTextClass
+                                                : 'text-slate-400 dark:text-[#64748B]'
+                                            }`}
+                                          >
+                                            {group.totalSeconds > 0
+                                              ? formatHoursMinutes(group.totalSeconds)
+                                              : '0h'}
+                                          </span>
+                                          <span className="text-slate-400 dark:text-cadence-muted">
+                                            {isCollapsed ? (
+                                              <ChevronRight className="w-4 h-4" />
+                                            ) : (
+                                              <ChevronDown className="w-4 h-4" />
+                                            )}
+                                          </span>
+                                        </span>
+                                      </button>
+
+                                      {!isCollapsed && (
+                                        <ul className="p-2 space-y-2">
+                                          {group.tasks.map((task) => {
+                                            openDisplaySerial += 1;
+                                            return renderOpenTaskRow(
+                                              task,
+                                              false,
+                                              openDisplaySerial
+                                            );
+                                          })}
+                                        </ul>
+                                      )}
+                                    </div>
+                                  );
+                                });
+                              })()}
+                            </div>
                           )
                         ) : filteredOpenTasks.length === 0 ? (
                           <div className="py-8 text-center rounded-xl bg-white dark:bg-cadence-card border border-dashed border-slate-200 dark:border-cadence-border">
@@ -4030,14 +4542,36 @@ export function FocusWorkspaceView({
                             </label>
                           </div>
                           <ul className="p-2 space-y-1.5">
-                            {completedTasks
-                              .slice(
-                                (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE,
+                            {(() => {
+                              const pageStart = (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE;
+                              const pageSlice = displayCompletedTasks.slice(
+                                pageStart,
                                 completedPage * FOCUS_FOLDER_PAGE_SIZE
-                              )
-                              .map((task, idx) => {
-                                const completedSerial =
-                                  (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE + idx + 1;
+                              );
+                              const prevPageLastKey =
+                                isDynamicGrouping && pageStart > 0
+                                  ? completedGroupMetaByTaskId.get(
+                                      displayCompletedTasks[pageStart - 1].id
+                                    )?.key
+                                  : undefined;
+                              let prevRenderedGroupKey: string | undefined = undefined;
+
+                              return pageSlice.map((task, idx) => {
+                                const completedSerial = pageStart + idx + 1;
+                                const gMeta = isDynamicGrouping
+                                  ? completedGroupMetaByTaskId.get(task.id)
+                                  : undefined;
+                                const showGroupDivider = Boolean(
+                                  gMeta && gMeta.key !== prevRenderedGroupKey
+                                );
+                                const isContinuedFromPrevPage = Boolean(
+                                  showGroupDivider &&
+                                    idx === 0 &&
+                                    gMeta &&
+                                    gMeta.key === prevPageLastKey
+                                );
+                                prevRenderedGroupKey = gMeta?.key;
+
                                 const taskBreakdown = taskTimeBreakdownMap.get(task.id);
                                 const recordedSecs = taskBreakdown?.totalSeconds || 0;
                                 const completedLoggedDatesMeta = formatLoggedDatesMeta(
@@ -4059,33 +4593,68 @@ export function FocusWorkspaceView({
                                   expandedSubTaskIds[task.id]
                                 );
                                 return (
-                                  <li
-                                    key={task.id}
-                                    onClick={() => {
-                                      if (completedSubCount > 0) {
-                                        toggleSubTaskExpanded(task.id);
+                                  <Fragment key={task.id}>
+                                    {showGroupDivider && gMeta && (
+                                      <li
+                                        aria-label={`Group ${gMeta.label}`}
+                                        className={`px-2.5 py-1.5 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-100/90 dark:bg-[#111821] flex items-center justify-between gap-2 ${
+                                          idx > 0 ? 'mt-2.5' : ''
+                                        }`}
+                                      >
+                                        <span className="inline-flex items-center gap-2 min-w-0">
+                                          <span
+                                            className={`w-2 h-2 rounded-full shrink-0 ${gMeta.dotColor ? '' : gMeta.dotClass}`}
+                                            style={
+                                              gMeta.dotColor
+                                                ? { backgroundColor: gMeta.dotColor }
+                                                : undefined
+                                            }
+                                            aria-hidden="true"
+                                          />
+                                          <span className="text-[11.5px] font-mono font-semibold uppercase tracking-wider text-slate-700 dark:text-cadence-text truncate">
+                                            {gMeta.label}
+                                            {isContinuedFromPrevPage ? ' (Continued)' : ''}
+                                          </span>
+                                          <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted shrink-0">
+                                            {gMeta.count}
+                                          </span>
+                                        </span>
+                                        <span
+                                          title={`${formatDecimalHours(gMeta.totalSeconds, 2)} total`}
+                                          className="text-[11.5px] font-mono tabular-nums font-semibold text-emerald-600 dark:text-[#34D399] shrink-0"
+                                        >
+                                          {gMeta.totalSeconds > 0
+                                            ? formatHoursMinutes(gMeta.totalSeconds)
+                                            : '0h'}
+                                        </span>
+                                      </li>
+                                    )}
+                                    <li
+                                      onClick={() => {
+                                        if (completedSubCount > 0) {
+                                          toggleSubTaskExpanded(task.id);
+                                        }
+                                      }}
+                                      onContextMenu={(e) => {
+                                        if (!onOpenTaskQuadMenu) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        onOpenTaskQuadMenu({
+                                          x: e.clientX,
+                                          y: e.clientY,
+                                          taskId: task.id,
+                                        });
+                                      }}
+                                      title={
+                                        completedSubCount > 0
+                                          ? 'Click to toggle sub-tasks · Right-click for options'
+                                          : 'Right-click for options'
                                       }
-                                    }}
-                                    onContextMenu={(e) => {
-                                      if (!onOpenTaskQuadMenu) return;
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      onOpenTaskQuadMenu({
-                                        x: e.clientX,
-                                        y: e.clientY,
-                                        taskId: task.id,
-                                      });
-                                    }}
-                                    title={
-                                      completedSubCount > 0
-                                        ? 'Click to toggle sub-tasks · Right-click for options'
-                                        : 'Right-click for options'
-                                    }
-                                    className={`group flex flex-col py-2 px-3 rounded-[4px] bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45 transition-colors ${
-                                      completedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-3 h-[38px]">
+                                      className={`group flex flex-col py-2 px-3 rounded-[4px] bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45 transition-colors ${
+                                        completedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-3 h-[38px]">
                                       {/* Left-Side Priority Flag */}
                                       {(() => {
                                         const pMeta =
@@ -4204,9 +4773,11 @@ export function FocusWorkspaceView({
                                       </div>
                                     </div>
                                     {renderSubTaskList(task, completedSerial)}
-                                  </li>
+                                    </li>
+                                  </Fragment>
                                 );
-                              })}
+                              });
+                            })()}
                           </ul>
                           <PaginationBar
                             page={completedPage}

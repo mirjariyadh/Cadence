@@ -1,10 +1,19 @@
-import type { SubTaskSortMode, Task, TaskPriority, TaskStatus, TaskSubItem } from '../types/models';
+import type {
+  ActiveTimer,
+  SubTaskSortMode,
+  Task,
+  TaskPriority,
+  TaskStatus,
+  TaskSubItem,
+  TimeEntry,
+} from '../types/models';
 
 export type CurrentTaskSort =
   | 'manual'
   | 'number_asc'
   | 'time_desc'
   | 'time_asc'
+  | 'logged_asc'
   | 'newest'
   | 'oldest'
   | 'priority_desc'
@@ -19,6 +28,7 @@ export type CompletedTaskSort =
   | 'completed_asc'
   | 'time_desc'
   | 'time_asc'
+  | 'logged_asc'
   | 'priority_desc'
   | 'created_desc'
   | 'title_asc'
@@ -32,6 +42,7 @@ export const CURRENT_TASK_SORT_OPTIONS: ReadonlyArray<{
   { value: 'number_asc', label: 'Task Number' },
   { value: 'time_desc', label: 'Most Time Tracked' },
   { value: 'time_asc', label: 'Least Time Tracked' },
+  { value: 'logged_asc', label: 'Oldest Time Logged' },
   { value: 'newest', label: 'Newest' },
   { value: 'oldest', label: 'Oldest' },
   { value: 'priority_desc', label: 'Priority (High → Low)' },
@@ -50,6 +61,7 @@ export const FOCUS_TASK_SORT_OPTIONS: ReadonlyArray<{
   { value: 'number_asc', label: 'Task Number' },
   { value: 'time_desc', label: 'Most Time Tracked' },
   { value: 'time_asc', label: 'Least Time Tracked' },
+  { value: 'logged_asc', label: 'Oldest Time Logged' },
   { value: 'newest', label: 'Newest' },
   { value: 'oldest', label: 'Oldest' },
 ];
@@ -73,6 +85,7 @@ export const COMPLETED_TASK_SORT_OPTIONS: ReadonlyArray<{
   { value: 'completed_asc', label: 'Oldest Completed' },
   { value: 'time_desc', label: 'Most Time Logged' },
   { value: 'time_asc', label: 'Least Time Logged' },
+  { value: 'logged_asc', label: 'Oldest Time Logged' },
   { value: 'priority_desc', label: 'Priority (High → Low)' },
   { value: 'created_desc', label: 'Newest Created' },
   { value: 'title_asc', label: 'Name (A → Z)' },
@@ -186,13 +199,68 @@ function compareManualFallback(a: Task, b: Task): number {
   return (b.createdAt || '').localeCompare(a.createdAt || '');
 }
 
+export function buildEarliestLoggedTimeByTaskMap(
+  timeEntries: ReadonlyArray<
+    Pick<TimeEntry, 'taskId' | 'subTaskId' | 'dateKey' | 'startTime' | 'archived'>
+  >,
+  dateBounds?: { startKey: string; endKey: string } | null,
+  liveTimer?: { activeTimer: ActiveTimer | null; todayKey: string }
+): Map<string, string> {
+  const map = new Map<string, string>();
+
+  const recordKey = (id: string, sortKey: string) => {
+    if (!id || !sortKey) return;
+    const prev = map.get(id);
+    if (!prev || sortKey < prev) {
+      map.set(id, sortKey);
+    }
+  };
+
+  for (const entry of timeEntries) {
+    if (entry.archived || !entry.taskId) continue;
+    const dk = entry.dateKey || '';
+    if (dateBounds) {
+      if (!dk || dk < dateBounds.startKey || dk > dateBounds.endKey) continue;
+    }
+    const sortKey = dk ? `${dk}|${entry.startTime || ''}` : entry.startTime || '';
+    if (!sortKey) continue;
+    recordKey(entry.taskId, sortKey);
+    if (entry.subTaskId) {
+      recordKey(`${entry.taskId}::sub::${entry.subTaskId}`, sortKey);
+    }
+  }
+
+  if (liveTimer?.activeTimer?.taskId) {
+    const { activeTimer, todayKey } = liveTimer;
+    const inBounds =
+      !dateBounds || (todayKey >= dateBounds.startKey && todayKey <= dateBounds.endKey);
+    if (inBounds) {
+      const liveStartIso =
+        typeof activeTimer.startedAtMs === 'number' && Number.isFinite(activeTimer.startedAtMs)
+          ? new Date(activeTimer.startedAtMs).toISOString()
+          : activeTimer.createdAt || '';
+      const sortKey = `${todayKey}|${liveStartIso}`;
+      recordKey(activeTimer.taskId, sortKey);
+      if (activeTimer.subTaskId) {
+        recordKey(`${activeTimer.taskId}::sub::${activeTimer.subTaskId}`, sortKey);
+      }
+    }
+  }
+
+  return map;
+}
+
 export function sortCurrentTasks(
   tasks: Task[],
   sortBy: CurrentTaskSort,
   secondsByTask: Map<string, number>,
-  options?: { preferStatusRankInManual?: boolean }
+  options?: {
+    preferStatusRankInManual?: boolean;
+    earliestLoggedByTask?: Map<string, string>;
+  }
 ): Task[] {
   const preferStatusRank = Boolean(options?.preferStatusRankInManual);
+  const earliestLoggedByTask = options?.earliestLoggedByTask;
 
   return [...tasks].sort((a, b) => {
     switch (sortBy) {
@@ -244,6 +312,17 @@ export function sortCurrentTasks(
       case 'time_asc': {
         const diff = (secondsByTask.get(a.id) ?? 0) - (secondsByTask.get(b.id) ?? 0);
         return diff !== 0 ? diff : compareManualFallback(a, b);
+      }
+      case 'logged_asc': {
+        const aKey = earliestLoggedByTask?.get(a.id) || '';
+        const bKey = earliestLoggedByTask?.get(b.id) || '';
+        if (aKey && !bKey) return -1;
+        if (!aKey && bKey) return 1;
+        if (aKey && bKey) {
+          const cmp = aKey.localeCompare(bKey);
+          if (cmp !== 0) return cmp;
+        }
+        return compareManualFallback(a, b);
       }
       case 'estimate_desc': {
         const diff = (b.estimatedMinutes || 0) - (a.estimatedMinutes || 0);
@@ -309,7 +388,8 @@ export function sortSubTasks(
 export function sortCompletedTasks(
   tasks: Task[],
   sortBy: CompletedTaskSort,
-  secondsByTask: Map<string, number>
+  secondsByTask: Map<string, number>,
+  earliestLoggedByTask?: Map<string, string>
 ): Task[] {
   return [...tasks].sort((a, b) => {
     const aDoneAt = a.completedAt || a.createdAt || '';
@@ -331,6 +411,17 @@ export function sortCompletedTasks(
       case 'time_asc': {
         const diff = (secondsByTask.get(a.id) ?? 0) - (secondsByTask.get(b.id) ?? 0);
         return diff !== 0 ? diff : bDoneAt.localeCompare(aDoneAt);
+      }
+      case 'logged_asc': {
+        const aKey = earliestLoggedByTask?.get(a.id) || '';
+        const bKey = earliestLoggedByTask?.get(b.id) || '';
+        if (aKey && !bKey) return -1;
+        if (!aKey && bKey) return 1;
+        if (aKey && bKey) {
+          const cmp = aKey.localeCompare(bKey);
+          if (cmp !== 0) return cmp;
+        }
+        return aDoneAt.localeCompare(bDoneAt);
       }
       case 'priority_desc': {
         const cmp = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
@@ -363,6 +454,7 @@ export type ChangeSheetTaskSort =
   | 'due_asc'
   | 'time_desc'
   | 'time_asc'
+  | 'logged_asc'
   | 'estimate_desc'
   | 'title_asc'
   | 'title_desc';
@@ -381,6 +473,7 @@ export const CHANGE_SHEET_TASK_SORT_OPTIONS: ReadonlyArray<{
   { value: 'due_asc', label: 'Due Date (Earliest)' },
   { value: 'time_desc', label: 'Most Time Logged' },
   { value: 'time_asc', label: 'Least Time Logged' },
+  { value: 'logged_asc', label: 'Oldest Time Logged' },
   { value: 'estimate_desc', label: 'Highest Estimate' },
   { value: 'title_asc', label: 'Name (A → Z)' },
   { value: 'title_desc', label: 'Name (Z → A)' },
@@ -415,7 +508,8 @@ export function sortChangeSheetTasks(
   tasks: Task[],
   sortBy: ChangeSheetTaskSort,
   secondsByTask: Map<string, number>,
-  manualFallbackCompare: (a: Task, b: Task) => number
+  manualFallbackCompare: (a: Task, b: Task) => number,
+  earliestLoggedByTask?: Map<string, string>
 ): Task[] {
   return [...tasks].sort((a, b) => {
     switch (sortBy) {
@@ -468,6 +562,17 @@ export function sortChangeSheetTasks(
       case 'time_asc': {
         const diff = (secondsByTask.get(a.id) ?? 0) - (secondsByTask.get(b.id) ?? 0);
         return diff !== 0 ? diff : manualFallbackCompare(a, b);
+      }
+      case 'logged_asc': {
+        const aKey = earliestLoggedByTask?.get(a.id) || '';
+        const bKey = earliestLoggedByTask?.get(b.id) || '';
+        if (aKey && !bKey) return -1;
+        if (!aKey && bKey) return 1;
+        if (aKey && bKey) {
+          const cmp = aKey.localeCompare(bKey);
+          if (cmp !== 0) return cmp;
+        }
+        return manualFallbackCompare(a, b);
       }
       case 'estimate_desc': {
         const diff = (b.estimatedMinutes || 0) - (a.estimatedMinutes || 0);
