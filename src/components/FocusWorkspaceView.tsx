@@ -1294,6 +1294,19 @@ export function FocusWorkspaceView({
     taskPriorityFilter !== 'all' ||
     taskCategoryFilter !== 'all';
 
+  const hasTaskCustomizationChanges =
+    hasActiveTaskFilter ||
+    focusGroupBy !== 'status' ||
+    currentTaskSort !== 'manual' ||
+    completedTaskSort !== 'completed_desc';
+
+  const resetTaskCustomization = () => {
+    resetAllTaskFilters();
+    handleFocusGroupByChange('status');
+    handleCurrentTaskSortChange('manual');
+    handleCompletedTaskSortChange('completed_desc');
+  };
+
   // Logged Hour (Yes / No) counts across all date-filtered task groups
   const allGroupLoggedHoursCounts = useMemo(() => {
     let yes = 0;
@@ -3460,28 +3473,36 @@ export function FocusWorkspaceView({
 
                       <div className="flex items-center gap-2 shrink-0">
                         {hasActiveTaskFilter && (
-                          <>
-                            <span
-                              title={`${formatDecimalHours(groupSecondsMap.allVisible, 2)} total across matching tasks`}
-                              className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
-                            >
-                              {fullyFilteredProjectTasks.length}/{projectTasks.length} ·{' '}
-                              <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
-                                {groupSecondsMap.allVisible > 0
-                                  ? formatHoursMinutes(groupSecondsMap.allVisible)
-                                  : '0h'}
-                              </span>
+                          <span
+                            title={`${formatDecimalHours(groupSecondsMap.allVisible, 2)} total across matching tasks`}
+                            className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+                          >
+                            {fullyFilteredProjectTasks.length}/{projectTasks.length} ·{' '}
+                            <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                              {groupSecondsMap.allVisible > 0
+                                ? formatHoursMinutes(groupSecondsMap.allVisible)
+                                : '0h'}
                             </span>
-                            <button
-                              type="button"
-                              onClick={resetAllTaskFilters}
-                              className="h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-[11px] font-medium text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                            >
-                              <X className="w-3 h-3" />
-                              <span>Clear</span>
-                            </button>
-                          </>
+                          </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={resetTaskCustomization}
+                          disabled={!hasTaskCustomizationChanges}
+                          title={
+                            hasTaskCustomizationChanges
+                              ? 'Reset all task customization settings to default'
+                              : 'Task customization is at default'
+                          }
+                          className={`h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border text-[11px] font-medium transition-colors ${
+                            hasTaskCustomizationChanges
+                              ? 'border-sky-300/90 dark:border-[#42D5F5]/45 bg-sky-50/80 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100 dark:hover:bg-[#42D5F5]/20 hover:border-sky-400 dark:hover:border-[#42D5F5]/70'
+                              : 'border-slate-200/80 dark:border-[#293746] bg-white/70 dark:bg-[#0B0F14]/60 text-slate-400 dark:text-[#64748B] opacity-60 cursor-not-allowed'
+                          }`}
+                        >
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          <span>Reset</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
