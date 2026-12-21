@@ -288,6 +288,17 @@ export function WeeklyReportView({
     ]
   );
 
+  const subTaskBillableMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const t of tasks) {
+      if (!t.subTasks?.length) continue;
+      for (const sub of t.subTasks) {
+        map.set(`${t.id}:${sub.id}`, (sub.billable ?? t.billable) !== false);
+      }
+    }
+    return map;
+  }, [tasks]);
+
   // Scoped non-archived tasks & logged seconds in active period (for Focus-style cascading counts & Logged Hour Yes/No)
   const taskLoggedSecondsInPeriod = useMemo(() => {
     const map = new Map<string, number>();
@@ -300,8 +311,11 @@ export function WeeklyReportView({
         }
       }
       if (!workTypeSet.has(entry.workType)) continue;
-      if (billableFilter === 'billable' && !entry.billable) continue;
-      if (billableFilter === 'non_billable' && entry.billable) continue;
+      const effectiveBillable =
+        entry.billable !== false &&
+        !(entry.subTaskId && subTaskBillableMap.get(`${entry.taskId}:${entry.subTaskId}`) === false);
+      if (billableFilter === 'billable' && !effectiveBillable) continue;
+      if (billableFilter === 'non_billable' && effectiveBillable) continue;
       const proj = projectMap.get(entry.projectId);
       if (effectiveClientId !== 'all' && !projectMatchesClient(proj, effectiveClientId, clients)) {
         continue;
@@ -320,6 +334,7 @@ export function WeeklyReportView({
     report.weekEnd,
     selectedWorkTypes,
     billableFilter,
+    subTaskBillableMap,
     projectMap,
     effectiveClientId,
     effectiveProjectId,

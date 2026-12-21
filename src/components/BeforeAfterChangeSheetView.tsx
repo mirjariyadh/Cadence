@@ -217,9 +217,34 @@ function resolveLoggedDateBounds(
   return { startKey, endKey };
 }
 
+function isSheetEntryEffectivelyBillable(
+  entry: Pick<TimeEntry, 'taskId' | 'subTaskId' | 'billable'>,
+  subTaskBillableMap: Map<string, boolean>
+): boolean {
+  if (entry.billable === false) return false;
+  if (entry.taskId && entry.subTaskId) {
+    if (subTaskBillableMap.get(`${entry.taskId}:${entry.subTaskId}`) === false) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesSheetEntryBillableFilter(
+  entry: Pick<TimeEntry, 'taskId' | 'subTaskId' | 'billable'>,
+  billableFilter: TaskBillableFilter,
+  subTaskBillableMap: Map<string, boolean>
+): boolean {
+  if (billableFilter === 'all') return true;
+  const effectiveBillable = isSheetEntryEffectivelyBillable(entry, subTaskBillableMap);
+  return billableFilter === 'billable' ? effectiveBillable : !effectiveBillable;
+}
+
 function buildLoggedSecondsByTaskMap(
   entries: TimeEntry[],
-  bounds: LoggedDateBounds | null
+  bounds: LoggedDateBounds | null,
+  billableFilter: TaskBillableFilter = 'all',
+  subTaskBillableMap: Map<string, boolean> = new Map()
 ): Map<string, number> {
   const map = new Map<string, number>();
   for (const entry of entries) {
@@ -229,10 +254,43 @@ function buildLoggedSecondsByTaskMap(
         continue;
       }
     }
+    if (!matchesSheetEntryBillableFilter(entry, billableFilter, subTaskBillableMap)) {
+      continue;
+    }
     map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
     if (entry.subTaskId) {
       const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
       map.set(subKey, (map.get(subKey) ?? 0) + entry.durationSeconds);
+    }
+  }
+  return map;
+}
+
+function buildEntryDateKeysByTaskMap(
+  entries: TimeEntry[],
+  billableFilter: TaskBillableFilter = 'all',
+  subTaskBillableMap: Map<string, boolean> = new Map()
+): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const entry of entries) {
+    if (entry.archived || !entry.taskId || !entry.dateKey) continue;
+    if (!matchesSheetEntryBillableFilter(entry, billableFilter, subTaskBillableMap)) {
+      continue;
+    }
+    let set = map.get(entry.taskId);
+    if (!set) {
+      set = new Set<string>();
+      map.set(entry.taskId, set);
+    }
+    set.add(entry.dateKey);
+    if (entry.subTaskId) {
+      const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
+      let subSet = map.get(subKey);
+      if (!subSet) {
+        subSet = new Set<string>();
+        map.set(subKey, subSet);
+      }
+      subSet.add(entry.dateKey);
     }
   }
   return map;
@@ -551,38 +609,42 @@ export function BeforeAfterChangeSheetView({
     });
   };
 
-  const loggedSecondsByTask = useMemo(
-    () => buildLoggedSecondsByTaskMap(timeEntries, activeLoggedDateBounds),
-    [timeEntries, activeLoggedDateBounds]
-  );
-
-  const earliestLoggedByTask = useMemo(
-    () => buildEarliestLoggedTimeByTaskMap(timeEntries, activeLoggedDateBounds),
-    [timeEntries, activeLoggedDateBounds]
-  );
-
-  const entryDateKeysByTask = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const entry of timeEntries) {
-      if (entry.archived || !entry.taskId || !entry.dateKey) continue;
-      let set = map.get(entry.taskId);
-      if (!set) {
-        set = new Set<string>();
-        map.set(entry.taskId, set);
-      }
-      set.add(entry.dateKey);
-      if (entry.subTaskId) {
-        const subKey = `${entry.taskId}::sub::${entry.subTaskId}`;
-        let subSet = map.get(subKey);
-        if (!subSet) {
-          subSet = new Set<string>();
-          map.set(subKey, subSet);
-        }
-        subSet.add(entry.dateKey);
+  const subTaskBillableMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const t of tasks) {
+      if (!t.subTasks?.length) continue;
+      for (const sub of t.subTasks) {
+        map.set(`${t.id}:${sub.id}`, (sub.billable ?? t.billable) !== false);
       }
     }
     return map;
-  }, [timeEntries]);
+  }, [tasks]);
+
+  const loggedSecondsByTask = useMemo(
+    () =>
+      buildLoggedSecondsByTaskMap(
+        timeEntries,
+        activeLoggedDateBounds,
+        customFilter.billable,
+        subTaskBillableMap
+      ),
+    [timeEntries, activeLoggedDateBounds, customFilter.billable, subTaskBillableMap]
+  );
+
+  const earliestLoggedByTask = useMemo(() => {
+    const scopedEntries =
+      customFilter.billable === 'all'
+        ? timeEntries
+        : timeEntries.filter((entry) =>
+            matchesSheetEntryBillableFilter(entry, customFilter.billable, subTaskBillableMap)
+          );
+    return buildEarliestLoggedTimeByTaskMap(scopedEntries, activeLoggedDateBounds);
+  }, [timeEntries, activeLoggedDateBounds, customFilter.billable, subTaskBillableMap]);
+
+  const entryDateKeysByTask = useMemo(
+    () => buildEntryDateKeysByTaskMap(timeEntries, customFilter.billable, subTaskBillableMap),
+    [timeEntries, customFilter.billable, subTaskBillableMap]
+  );
 
   const getAutoTimeLabel = (taskId: string): string =>
     formatTaskLoggedTime(loggedSecondsByTask.get(taskId) ?? 0);
@@ -736,6 +798,7 @@ export function BeforeAfterChangeSheetView({
             notes: sub.notes || '',
             status: sub.status ?? (sub.completed ? 'done' : parent.status),
             priority: sub.priority ?? parent.priority,
+            billable: sub.billable ?? parent.billable,
             completedAt: sub.completedAt || '',
             beforeImagePath: sub.beforeImagePath,
             beforeCaption: sub.beforeCaption,
@@ -817,7 +880,17 @@ export function BeforeAfterChangeSheetView({
 
     // Immediately sync task selection to match the updated custom filter criteria
     const nextBounds = resolveLoggedDateBounds(nextFilter, workweekStart);
-    const nextLoggedSeconds = buildLoggedSecondsByTaskMap(timeEntries, nextBounds);
+    const nextLoggedSeconds = buildLoggedSecondsByTaskMap(
+      timeEntries,
+      nextBounds,
+      nextFilter.billable,
+      subTaskBillableMap
+    );
+    const nextEntryDateKeys = buildEntryDateKeysByTaskMap(
+      timeEntries,
+      nextFilter.billable,
+      subTaskBillableMap
+    );
     const matchingIds = projectTasks
       .filter((t) =>
         matchesCustomTaskFilter(
@@ -825,7 +898,7 @@ export function BeforeAfterChangeSheetView({
           nextFilter,
           nextBounds,
           nextLoggedSeconds,
-          entryDateKeysByTask
+          nextEntryDateKeys
         )
       )
       .map((t) => t.id);

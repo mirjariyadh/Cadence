@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowUpDown,
@@ -82,6 +82,7 @@ import {
   type Task,
   type TaskPriority,
   type TaskStatus,
+  type TaskSubItem,
   type TimeEntry,
   type TimerMode,
 } from '../types/models';
@@ -453,6 +454,71 @@ export function FocusWorkspaceView({
     return { startKey: rawStart, endKey: rawEnd };
   }, [taskDatePreset, todayKey, settings.workweekStart, taskSingleDate, taskDateFrom, taskDateTo]);
 
+  // Lookup effective billability per sub-task (`${taskId}:${subTaskId}` -> sub.billable ?? task.billable)
+  const subTaskBillableMap = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const t of tasks) {
+      if (!t.subTasks?.length) continue;
+      for (const sub of t.subTasks) {
+        map.set(`${t.id}:${sub.id}`, (sub.billable ?? t.billable) !== false);
+      }
+    }
+    return map;
+  }, [tasks]);
+
+  // An entry/timer is effectively billable only if both the entry AND its sub-task (if any) are billable
+  const isEntryEffectivelyBillable = useCallback(
+    (entry: { taskId?: string; subTaskId?: string; billable: boolean }): boolean => {
+      if (entry.billable === false) return false;
+      if (entry.taskId && entry.subTaskId) {
+        const subBillable = subTaskBillableMap.get(`${entry.taskId}:${entry.subTaskId}`);
+        if (subBillable === false) return false;
+      }
+      return true;
+    },
+    [subTaskBillableMap]
+  );
+
+  const matchesEntryBillableFilter = useCallback(
+    (entry: { taskId?: string; subTaskId?: string; billable: boolean }): boolean => {
+      if (taskBillableFilter === 'all') return true;
+      const effectiveBillable = isEntryEffectivelyBillable(entry);
+      return taskBillableFilter === 'billable' ? effectiveBillable : !effectiveBillable;
+    },
+    [taskBillableFilter, isEntryEffectivelyBillable]
+  );
+
+  // Per-task billable vs non-billable logged seconds (used for accurate Billing filter counts/matching)
+  const { taskBillableSecondsMap, taskNonBillableSecondsMap } = useMemo(() => {
+    const billableMap = new Map<string, number>();
+    const nonBillableMap = new Map<string, number>();
+    const matchesBounds = (dateKey?: string) =>
+      !taskDateBounds ||
+      (Boolean(dateKey) &&
+        dateKey! >= taskDateBounds.startKey &&
+        dateKey! <= taskDateBounds.endKey);
+    const addEntry = (
+      entry: { taskId?: string; subTaskId?: string; billable: boolean },
+      seconds: number
+    ) => {
+      if (!entry.taskId || seconds <= 0) return;
+      const target = isEntryEffectivelyBillable(entry) ? billableMap : nonBillableMap;
+      target.set(entry.taskId, (target.get(entry.taskId) ?? 0) + seconds);
+    };
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId) continue;
+      if (!matchesBounds(entry.dateKey)) continue;
+      addEntry(entry, entry.durationSeconds);
+    }
+    if (activeTimer?.taskId && elapsedSeconds > 0 && matchesBounds(todayKey)) {
+      addEntry(activeTimer, elapsedSeconds);
+    }
+    return {
+      taskBillableSecondsMap: billableMap,
+      taskNonBillableSecondsMap: nonBillableMap,
+    };
+  }, [timeEntries, activeTimer, elapsedSeconds, taskDateBounds, todayKey, isEntryEffectivelyBillable]);
+
   // Single-pass breakdown per parent task: each log/live timer counts ONCE as either direct parent OR sub-task (never duplicated)
   const taskTimeBreakdownMap = useMemo(() => {
     const map = new Map<
@@ -478,13 +544,19 @@ export function FocusWorkspaceView({
     for (const entry of timeEntries) {
       if (entry.archived || !entry.taskId) continue;
       if (!matchesBounds(entry.dateKey)) continue;
+      if (!matchesEntryBillableFilter(entry)) continue;
       addSeconds(entry.taskId, entry.durationSeconds, Boolean(entry.subTaskId));
     }
-    if (activeTimer?.taskId && elapsedSeconds > 0 && matchesBounds(todayKey)) {
+    if (
+      activeTimer?.taskId &&
+      elapsedSeconds > 0 &&
+      matchesBounds(todayKey) &&
+      matchesEntryBillableFilter(activeTimer)
+    ) {
       addSeconds(activeTimer.taskId, elapsedSeconds, Boolean(activeTimer.subTaskId));
     }
     return map;
-  }, [timeEntries, activeTimer, elapsedSeconds, taskDateBounds, todayKey]);
+  }, [timeEntries, activeTimer, elapsedSeconds, taskDateBounds, todayKey, matchesEntryBillableFilter]);
 
   const subTaskRecordedMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -496,17 +568,23 @@ export function FocusWorkspaceView({
     for (const entry of timeEntries) {
       if (entry.archived || !entry.taskId || !entry.subTaskId) continue;
       if (!matchesBounds(entry.dateKey)) continue;
+      if (!matchesEntryBillableFilter(entry)) continue;
       const key = `${entry.taskId}:${entry.subTaskId}`;
       map.set(key, (map.get(key) || 0) + entry.durationSeconds);
     }
-    if (activeTimer?.taskId && activeTimer.subTaskId && matchesBounds(todayKey)) {
+    if (
+      activeTimer?.taskId &&
+      activeTimer.subTaskId &&
+      matchesBounds(todayKey) &&
+      matchesEntryBillableFilter(activeTimer)
+    ) {
       const key = `${activeTimer.taskId}:${activeTimer.subTaskId}`;
       map.set(key, (map.get(key) || 0) + elapsedSeconds);
     }
     return map;
-  }, [timeEntries, activeTimer, elapsedSeconds, taskDateBounds, todayKey]);
+  }, [timeEntries, activeTimer, elapsedSeconds, taskDateBounds, todayKey, matchesEntryBillableFilter]);
 
-  // Unique logged time-entry dates (newest first) per Task and per Sub-task, respecting active date filter
+  // Unique logged time-entry dates (newest first) per Task and per Sub-task, respecting active date & billing filters
   const { taskLoggedDatesMap, subTaskLoggedDatesMap } = useMemo(() => {
     const taskSetMap = new Map<string, Set<string>>();
     const subSetMap = new Map<string, Set<string>>();
@@ -529,13 +607,14 @@ export function FocusWorkspaceView({
     for (const entry of timeEntries) {
       if (entry.archived || !entry.taskId || !entry.dateKey) continue;
       if (!matchesBounds(entry.dateKey)) continue;
+      if (!matchesEntryBillableFilter(entry)) continue;
       recordDate(taskSetMap, entry.taskId, entry.dateKey);
       if (entry.subTaskId) {
         recordDate(subSetMap, `${entry.taskId}:${entry.subTaskId}`, entry.dateKey);
       }
     }
 
-    if (activeTimer?.taskId && matchesBounds(todayKey)) {
+    if (activeTimer?.taskId && matchesBounds(todayKey) && matchesEntryBillableFilter(activeTimer)) {
       recordDate(taskSetMap, activeTimer.taskId, todayKey);
       if (activeTimer.subTaskId) {
         recordDate(subSetMap, `${activeTimer.taskId}:${activeTimer.subTaskId}`, todayKey);
@@ -557,7 +636,13 @@ export function FocusWorkspaceView({
       taskLoggedDatesMap: toSortedMap(taskSetMap),
       subTaskLoggedDatesMap: toSortedMap(subSetMap),
     };
-  }, [timeEntries, activeTimer?.taskId, activeTimer?.subTaskId, taskDateBounds, todayKey]);
+  }, [
+    timeEntries,
+    activeTimer,
+    taskDateBounds,
+    todayKey,
+    matchesEntryBillableFilter,
+  ]);
 
   const handleDropSubTask = async (
     task: Task,
@@ -616,8 +701,25 @@ export function FocusWorkspaceView({
     return best ? { taskId, subTaskId: best.id, position: best.position } : null;
   };
 
-  const renderSubTaskList = (task: Task, parentSerialNumber: number) => {
+  const getVisibleSubTasksForTask = (task: Task): TaskSubItem[] => {
     const rawSubs = task.subTasks ?? [];
+    if (taskBillableFilter === 'all') return rawSubs;
+    if (taskBillableFilter === 'billable') {
+      return rawSubs.filter((sub) => {
+        const effectiveSubBillable = (sub.billable ?? task.billable) !== false;
+        if (effectiveSubBillable) return true;
+        return (subTaskRecordedMap.get(`${task.id}:${sub.id}`) ?? 0) > 0;
+      });
+    }
+    return rawSubs.filter((sub) => {
+      const effectiveSubBillable = (sub.billable ?? task.billable) !== false;
+      if (!effectiveSubBillable) return true;
+      return (subTaskRecordedMap.get(`${task.id}:${sub.id}`) ?? 0) > 0;
+    });
+  };
+
+  const renderSubTaskList = (task: Task, parentSerialNumber: number) => {
+    const rawSubs = getVisibleSubTasksForTask(task);
     if (rawSubs.length === 0 || !expandedSubTaskIds[task.id]) return null;
 
     const sortedSubs = sortSubTasks(
@@ -1120,11 +1222,12 @@ export function FocusWorkspaceView({
     });
   }, [tasks, scopedProjectIds, projectMap]);
 
-  // Logged date keys per task (used by the Focus > Tasks date selection filter)
+  // Logged date keys per task (used by the Focus > Tasks date selection filter, respecting active billing filter)
   const taskActivityDateKeysMap = useMemo(() => {
     const map = new Map<string, Set<string>>();
     for (const entry of timeEntries) {
       if (entry.archived || !entry.taskId || !entry.dateKey) continue;
+      if (!matchesEntryBillableFilter(entry)) continue;
       let dates = map.get(entry.taskId);
       if (!dates) {
         dates = new Set<string>();
@@ -1132,7 +1235,7 @@ export function FocusWorkspaceView({
       }
       dates.add(entry.dateKey);
     }
-    if (activeTimer?.taskId) {
+    if (activeTimer?.taskId && matchesEntryBillableFilter(activeTimer)) {
       let dates = map.get(activeTimer.taskId);
       if (!dates) {
         dates = new Set<string>();
@@ -1141,7 +1244,7 @@ export function FocusWorkspaceView({
       dates.add(todayKey);
     }
     return map;
-  }, [timeEntries, activeTimer?.taskId, todayKey]);
+  }, [timeEntries, activeTimer, todayKey, matchesEntryBillableFilter]);
 
   const dateFilteredProjectTasks = useMemo(() => {
     if (!taskDateBounds) return projectTasks;
@@ -1211,23 +1314,42 @@ export function FocusWorkspaceView({
     );
   }, [dateFilteredProjectTasks, taskLoggedHoursFilter, taskRecordedMap]);
 
+  const taskMatchesBillableScope = useCallback(
+    (task: Task, mode: 'billable' | 'non_billable'): boolean => {
+      if (mode === 'billable') {
+        return (
+          task.billable !== false ||
+          Boolean(task.subTasks?.some((s) => s.billable === true)) ||
+          (taskBillableSecondsMap.get(task.id) ?? 0) > 0
+        );
+      }
+      return (
+        task.billable === false ||
+        Boolean(task.subTasks?.some((s) => s.billable === false)) ||
+        (taskNonBillableSecondsMap.get(task.id) ?? 0) > 0
+      );
+    },
+    [taskBillableSecondsMap, taskNonBillableSecondsMap]
+  );
+
   // Billable vs Non-Billable counts across all date + logged-hour filtered task groups
   const allGroupBillableCounts = useMemo(() => {
     let billable = 0;
     let nonBillable = 0;
     for (const task of loggedHoursFilteredProjectTasks) {
-      if (task.billable === false) nonBillable += 1;
-      else billable += 1;
+      if (taskMatchesBillableScope(task, 'billable')) billable += 1;
+      if (taskMatchesBillableScope(task, 'non_billable')) nonBillable += 1;
     }
     return { all: loggedHoursFilteredProjectTasks.length, billable, nonBillable };
-  }, [loggedHoursFilteredProjectTasks]);
+  }, [loggedHoursFilteredProjectTasks, taskMatchesBillableScope]);
 
   // Apply Billable / Non-Billable filter across ALL groups (In Progress, In Review, To Do, Completed, Archived)
   const billableFilteredProjectTasks = useMemo(() => {
     if (taskBillableFilter === 'all') return loggedHoursFilteredProjectTasks;
-    const wantBillable = taskBillableFilter === 'billable';
-    return loggedHoursFilteredProjectTasks.filter((t) => (t.billable !== false) === wantBillable);
-  }, [loggedHoursFilteredProjectTasks, taskBillableFilter]);
+    return loggedHoursFilteredProjectTasks.filter((t) =>
+      taskMatchesBillableScope(t, taskBillableFilter)
+    );
+  }, [loggedHoursFilteredProjectTasks, taskBillableFilter, taskMatchesBillableScope]);
 
   // Priority counts across all date + billable filtered task groups (open, completed, archived)
   const allGroupPriorityCounts = useMemo<Record<TaskPriority, number>>(() => {
@@ -1247,14 +1369,18 @@ export function FocusWorkspaceView({
     [billableFilteredProjectTasks, taskPriorityFilter]
   );
 
-  const taskEarliestLoggedMap = useMemo(
-    () =>
-      buildEarliestLoggedTimeByTaskMap(timeEntries, taskDateBounds, {
-        activeTimer,
-        todayKey,
-      }),
-    [timeEntries, taskDateBounds, activeTimer, todayKey]
-  );
+  const taskEarliestLoggedMap = useMemo(() => {
+    const scopedEntries =
+      taskBillableFilter === 'all'
+        ? timeEntries
+        : timeEntries.filter((entry) => matchesEntryBillableFilter(entry));
+    const scopedTimer =
+      activeTimer && matchesEntryBillableFilter(activeTimer) ? activeTimer : null;
+    return buildEarliestLoggedTimeByTaskMap(scopedEntries, taskDateBounds, {
+      activeTimer: scopedTimer,
+      todayKey,
+    });
+  }, [timeEntries, taskDateBounds, activeTimer, todayKey, taskBillableFilter, matchesEntryBillableFilter]);
 
   const openTasks = useMemo(
     () =>
@@ -4024,7 +4150,8 @@ export function FocusWorkspaceView({
                         taskDropTarget?.id === task.id ? taskDropTarget.position : null;
                       const numberLabel =
                         task.issueNumber?.trim() || String(serialNumber).padStart(2, '0');
-                      const subCount = (task.subTasks ?? []).length;
+                      const visibleSubTasks = getVisibleSubTasksForTask(task);
+                      const subCount = visibleSubTasks.length;
                       const isSubsExpanded = Boolean(expandedSubTaskIds[task.id]);
 
                       return (
@@ -4249,7 +4376,7 @@ export function FocusWorkspaceView({
                                 orderedSubTasks={
                                   subCount > 0 && !task.beforeImagePath && !task.afterImagePath
                                     ? sortSubTasks(
-                                        task.subTasks ?? [],
+                                        visibleSubTasks,
                                         task.subTaskSortMode ?? 'manual',
                                         subTaskRecordedMap,
                                         task.id
@@ -4962,7 +5089,8 @@ export function FocusWorkspaceView({
                                 const completedNumberLabel =
                                   task.issueNumber?.trim() ||
                                   String(completedSerial).padStart(2, '0');
-                                const completedSubCount = (task.subTasks ?? []).length;
+                                const visibleCompletedSubTasks = getVisibleSubTasksForTask(task);
+                                const completedSubCount = visibleCompletedSubTasks.length;
                                 const isCompletedSubsExpanded = Boolean(
                                   expandedSubTaskIds[task.id]
                                 );
@@ -5124,7 +5252,7 @@ export function FocusWorkspaceView({
                                             !task.beforeImagePath &&
                                             !task.afterImagePath
                                               ? sortSubTasks(
-                                                  task.subTasks ?? [],
+                                                  visibleCompletedSubTasks,
                                                   task.subTaskSortMode ?? 'manual',
                                                   subTaskRecordedMap,
                                                   task.id
@@ -5233,7 +5361,8 @@ export function FocusWorkspaceView({
                                 const archivedNumberLabel =
                                   task.issueNumber?.trim() ||
                                   String(archivedSerial).padStart(2, '0');
-                                const archivedSubCount = (task.subTasks ?? []).length;
+                                const visibleArchivedSubTasks = getVisibleSubTasksForTask(task);
+                                const archivedSubCount = visibleArchivedSubTasks.length;
                                 const isArchivedSubsExpanded = Boolean(
                                   expandedSubTaskIds[task.id]
                                 );
@@ -5346,7 +5475,7 @@ export function FocusWorkspaceView({
                                             !task.beforeImagePath &&
                                             !task.afterImagePath
                                               ? sortSubTasks(
-                                                  task.subTasks ?? [],
+                                                  visibleArchivedSubTasks,
                                                   task.subTaskSortMode ?? 'manual',
                                                   subTaskRecordedMap,
                                                   task.id

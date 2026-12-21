@@ -314,9 +314,23 @@ export function buildWeeklyReport(
     projectMap.set(p.id, p);
   }
   const taskMap = new Map<string, Task>();
+  const subTaskBillableMap = new Map<string, boolean>();
   for (const t of tasks) {
     taskMap.set(t.id, t);
+    if (t.subTasks?.length) {
+      for (const sub of t.subTasks) {
+        subTaskBillableMap.set(`${t.id}:${sub.id}`, (sub.billable ?? t.billable) !== false);
+      }
+    }
   }
+
+  const isEntryEffectivelyBillable = (e: TimeEntry): boolean => {
+    if (e.billable === false) return false;
+    if (e.taskId && e.subTaskId) {
+      if (subTaskBillableMap.get(`${e.taskId}:${e.subTaskId}`) === false) return false;
+    }
+    return true;
+  };
 
   // Lifetime hours per project across ALL non-archived entries (for accurate fixed-price effective rate & budget burn)
   const activeEntries = entries.filter((e) => !e.archived);
@@ -364,8 +378,9 @@ export function buildWeeklyReport(
     } else if (workTypeFilter !== 'all' && e.workType !== workTypeFilter) {
       return false;
     }
-    if (billableFilter === 'billable' && !e.billable) return false;
-    if (billableFilter === 'non_billable' && e.billable) return false;
+    const entryBillable = isEntryEffectivelyBillable(e);
+    if (billableFilter === 'billable' && !entryBillable) return false;
+    if (billableFilter === 'non_billable' && entryBillable) return false;
 
     if (taskStatusFilter !== 'all') {
       const linkedTask = e.taskId ? taskMap.get(e.taskId) : undefined;
@@ -569,7 +584,9 @@ export function buildWeeklyReport(
   };
 
   const entryValue = (e: TimeEntry): number =>
-    e.billable ? (e.durationSeconds / 3600) * getEffectiveProjectRate(e.projectId) : 0;
+    isEntryEffectivelyBillable(e)
+      ? (e.durationSeconds / 3600) * getEffectiveProjectRate(e.projectId)
+      : 0;
 
   const weekEntries = attributeFilteredEntries
     .filter((e) =>
@@ -616,7 +633,7 @@ export function buildWeeklyReport(
   let billableAmount = 0;
 
   for (const e of weekEntries) {
-    if (e.billable) {
+    if (isEntryEffectivelyBillable(e)) {
       billableSeconds += e.durationSeconds;
       const rate = getEffectiveProjectRate(e.projectId);
       billableAmount += (e.durationSeconds / 3600) * rate;
@@ -917,7 +934,7 @@ export function buildWeeklyReport(
       activityDurationSeconds: 0,
     };
     existing.seconds += e.durationSeconds;
-    if (e.billable) {
+    if (isEntryEffectivelyBillable(e)) {
       existing.billableSeconds += e.durationSeconds;
       const rate = getEffectiveProjectRate(e.projectId);
       existing.billableAmount += (e.durationSeconds / 3600) * rate;
@@ -1021,7 +1038,7 @@ export function buildWeeklyReport(
     };
     existing.seconds += e.durationSeconds;
     existing.sessionCount += 1;
-    if (e.billable) {
+    if (isEntryEffectivelyBillable(e)) {
       const rate = getEffectiveProjectRate(e.projectId);
       existing.billableAmount += (e.durationSeconds / 3600) * rate;
     }
@@ -1356,9 +1373,16 @@ export function buildWeeklyCsv(
   const rows = report.weekEntries.map((entry) => {
     const project = projectMap.get(entry.projectId);
     const task = entry.taskId ? taskMap.get(entry.taskId) : undefined;
+    const subTask =
+      entry.subTaskId && task?.subTasks
+        ? task.subTasks.find((s) => s.id === entry.subTaskId)
+        : undefined;
+    const effectiveBillable =
+      entry.billable !== false &&
+      !(subTask && (subTask.billable ?? task?.billable) === false);
     const hours = entry.durationSeconds / 3600;
     const rate = allocationRateMap.get(entry.projectId) ?? project?.hourlyRate ?? 0;
-    const value = entry.billable ? hours * rate : 0;
+    const value = effectiveBillable ? hours * rate : 0;
     const act = entry.activity;
     const actPct =
       act && entry.durationSeconds > 0
@@ -1372,7 +1396,7 @@ export function buildWeeklyCsv(
       task?.title ?? '',
       WORK_TYPE_META[entry.workType].label,
       entry.description,
-      entry.billable ? 'Yes' : 'No',
+      effectiveBillable ? 'Yes' : 'No',
       hours.toFixed(2),
       rate.toFixed(2),
       value.toFixed(2),
