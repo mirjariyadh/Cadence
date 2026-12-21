@@ -5893,6 +5893,10 @@ ipcMain.handle('cadence:inbox-hub-read-open-thread', async (_event, payload) => 
   return agentBrowserHub.readOpenThread(payload || {});
 });
 
+ipcMain.handle('cadence:open-external-url', async (_event, url) => {
+  return agentBrowserHub.openExternalUrl(url);
+});
+
 ipcMain.handle('cadence:gmail-imap-get-config', async () => {
   return gmailImapClient.getConfig();
 });

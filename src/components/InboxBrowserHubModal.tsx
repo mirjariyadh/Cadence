@@ -13,6 +13,7 @@ import {
   KeyRound,
   Loader2,
   Mail,
+  MessageSquareText,
   RefreshCw,
   RotateCw,
   ShieldCheck,
@@ -22,13 +23,14 @@ import {
 import { useAgentInbox } from '../context/AgentInboxContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
-  AGENT_PLATFORM_LIST,
   AGENT_PLATFORM_MAP,
   buildOpenInboxMessageFromGmailImap,
+  EMBEDDED_AGENT_PLATFORM_LIST,
   extractOpenInboxMessage,
+  openExternalMarketplaceUrl,
   summarizeExtractedInboxMessage,
   summarizeOpenInboxMessage,
-  type AgentPlatform,
+  type EmbeddedAgentPlatform,
   type OpenInboxExtractedMessage,
   type OpenInboxSummaryResult,
 } from '../lib/agentInboxService';
@@ -37,6 +39,7 @@ import type {
   CadenceInboxHubAuthStatus,
   CadenceInboxHubBounds,
 } from '../types/desktop';
+import { ClientMessagesPane } from './ClientMessagesPane';
 import { StructuredSummaryCard } from './StructuredSummaryCard';
 
 const GmailImapPane = lazy(() =>
@@ -56,20 +59,29 @@ export function InboxBrowserHubModal({
   const {
     isDesktopHubAvailable,
     hubOpen,
-    activePlatform,
+    activeHubTab,
     platformStatuses,
     gmailImapConfig,
+    clientMessages,
+    unreadClientMessageCount,
     unreadAlertCountByPlatform,
+    isBackgroundChecking,
+    lastBackgroundCheckAt,
     pendingFocusTarget,
-    selectHubPlatform,
+    selectHubTab,
     closeInboxHub,
     refreshHubStatus,
     refreshGmailImapConfig,
+    runBackgroundInboxCheck,
+    ingestGmailImapMessages,
+    markClientMessageRead,
+    markAllClientMessagesRead,
     clearPendingFocusTarget,
   } = useAgentInbox();
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const lastBoundsRef = useRef<CadenceInboxHubBounds | null>(null);
+  const autoCheckedOnOpenRef = useRef(false);
   const [authStatus, setAuthStatus] = useState<CadenceInboxHubAuthStatus | null>(null);
   const [isLaunchingExternal, setIsLaunchingExternal] = useState(false);
   const [isImportingCookies, setIsImportingCookies] = useState(false);
@@ -77,9 +89,9 @@ export function InboxBrowserHubModal({
   const [selectedGmailImapMsg, setSelectedGmailImapMsg] =
     useState<CadenceGmailImapMessage | null>(null);
 
-  // On-demand "Summarize Open Mail" & "Ready Reply" side panel state (per platform tab)
+  // On-demand "Summarize Open Mail" & "Ready Reply" side panel state (per embedded email tab)
   const [summaryByPlatform, setSummaryByPlatform] = useState<
-    Partial<Record<AgentPlatform, OpenInboxSummaryResult>>
+    Partial<Record<EmbeddedAgentPlatform, OpenInboxSummaryResult>>
   >({});
   const [summaryCardOpen, setSummaryCardOpen] = useState(false);
   const [isSummarizingOpen, setIsSummarizingOpen] = useState(false);
@@ -90,11 +102,22 @@ export function InboxBrowserHubModal({
   } | null>(null);
   const [showRawOpenBody, setShowRawOpenBody] = useState(false);
 
-  const activeSummary = summaryByPlatform[activePlatform] || null;
+  const isClientMessagesTab = activeHubTab === 'client_messages';
+  const activeEmailPlatform: EmbeddedAgentPlatform =
+    activeHubTab === 'zoho' ? 'zoho' : 'gmail';
+  const activeSummary = !isClientMessagesTab ? summaryByPlatform[activeEmailPlatform] || null : null;
+
   const useNativeGmailImap =
     isDesktopHubAvailable &&
-    activePlatform === 'gmail' &&
+    activeHubTab === 'gmail' &&
     (Boolean(gmailImapConfig?.configured) || showGmailAppPassSetup);
+
+  const shouldEmbedWebview =
+    isDesktopHubAvailable && !isClientMessagesTab && !useNativeGmailImap;
+
+  const gmailConnected = Boolean(
+    gmailImapConfig?.configured || platformStatuses?.gmail?.loggedIn
+  );
 
   const measureBounds = useCallback((): CadenceInboxHubBounds | null => {
     const el = viewportRef.current;
@@ -107,18 +130,45 @@ export function InboxBrowserHubModal({
     return { x, y, width, height };
   }, []);
 
-  // Reset transient error / raw preview toggle when switching platform tabs
+  // Reset transient error / raw preview toggle when switching tabs
   useEffect(() => {
     setOpenMailError(null);
     setShowRawOpenBody(false);
-  }, [activePlatform]);
+  }, [activeHubTab]);
 
-  // Open or switch the Electron WebContentsView whenever hubOpen or activePlatform changes
-  // (Hide WebContentsView completely when rendering the native Gmail App Password reader)
+  // Trigger a quiet Gmail scan once when opening Client Messages if no scan has run yet
+  useEffect(() => {
+    if (!hubOpen) {
+      autoCheckedOnOpenRef.current = false;
+      return;
+    }
+    if (
+      isDesktopHubAvailable &&
+      isClientMessagesTab &&
+      gmailConnected &&
+      !lastBackgroundCheckAt &&
+      !isBackgroundChecking &&
+      !autoCheckedOnOpenRef.current
+    ) {
+      autoCheckedOnOpenRef.current = true;
+      void runBackgroundInboxCheck();
+    }
+  }, [
+    hubOpen,
+    isDesktopHubAvailable,
+    isClientMessagesTab,
+    gmailConnected,
+    lastBackgroundCheckAt,
+    isBackgroundChecking,
+    runBackgroundInboxCheck,
+  ]);
+
+  // Open or switch the Electron WebContentsView strictly for Gmail/Zoho webview tabs
+  // (Hide WebContentsView completely for Client Messages feed and native Gmail IMAP reader)
   useEffect(() => {
     if (!hubOpen || !isDesktopHubAvailable) return;
 
-    if (useNativeGmailImap) {
+    if (!shouldEmbedWebview) {
       if (window.cadenceDesktop?.inboxHubClose) {
         void window.cadenceDesktop.inboxHubClose();
       }
@@ -134,7 +184,7 @@ export function InboxBrowserHubModal({
       if (!bounds || cancelled) return;
       lastBoundsRef.current = bounds;
       await window.cadenceDesktop?.inboxHubOpen?.({
-        platform: activePlatform,
+        platform: activeEmailPlatform,
         bounds,
       });
 
@@ -151,17 +201,23 @@ export function InboxBrowserHubModal({
       cancelled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [hubOpen, activePlatform, isDesktopHubAvailable, useNativeGmailImap, measureBounds, refreshHubStatus]);
+  }, [
+    hubOpen,
+    activeEmailPlatform,
+    isDesktopHubAvailable,
+    shouldEmbedWebview,
+    measureBounds,
+    refreshHubStatus,
+  ]);
 
-  // Open the exact chat/email thread when triggered from a notification
+  // Open the exact email thread when triggered from a notification
   const handledFocusNonceRef = useRef<number | null>(null);
   useEffect(() => {
     if (
       !hubOpen ||
-      !isDesktopHubAvailable ||
-      useNativeGmailImap ||
+      !shouldEmbedWebview ||
       !pendingFocusTarget ||
-      pendingFocusTarget.platform !== activePlatform ||
+      pendingFocusTarget.platform !== activeEmailPlatform ||
       !window.cadenceDesktop?.inboxHubFocusThread
     ) {
       return;
@@ -197,9 +253,8 @@ export function InboxBrowserHubModal({
     };
   }, [
     hubOpen,
-    activePlatform,
-    isDesktopHubAvailable,
-    useNativeGmailImap,
+    activeEmailPlatform,
+    shouldEmbedWebview,
     pendingFocusTarget,
     measureBounds,
     clearPendingFocusTarget,
@@ -207,12 +262,7 @@ export function InboxBrowserHubModal({
 
   // Keep native Electron WebContentsView bounds aligned on window/container resize
   useEffect(() => {
-    if (
-      !hubOpen ||
-      !isDesktopHubAvailable ||
-      useNativeGmailImap ||
-      !window.cadenceDesktop?.inboxHubSetBounds
-    ) {
+    if (!hubOpen || !shouldEmbedWebview || !window.cadenceDesktop?.inboxHubSetBounds) {
       return;
     }
     const el = viewportRef.current;
@@ -243,7 +293,7 @@ export function InboxBrowserHubModal({
       observer.disconnect();
       window.removeEventListener('resize', pushBounds);
     };
-  }, [hubOpen, isDesktopHubAvailable, useNativeGmailImap, measureBounds]);
+  }, [hubOpen, shouldEmbedWebview, measureBounds]);
 
   // Listen for Google block detection and external Chrome/Edge cookie sync updates
   useEffect(() => {
@@ -288,12 +338,7 @@ export function InboxBrowserHubModal({
 
   // Re-sync native WebContentsView bounds whenever banners or the summary side panel toggle
   useEffect(() => {
-    if (
-      !hubOpen ||
-      !isDesktopHubAvailable ||
-      useNativeGmailImap ||
-      !window.cadenceDesktop?.inboxHubSetBounds
-    ) {
+    if (!hubOpen || !shouldEmbedWebview || !window.cadenceDesktop?.inboxHubSetBounds) {
       return;
     }
     const rafId = window.requestAnimationFrame(() => {
@@ -305,8 +350,7 @@ export function InboxBrowserHubModal({
     return () => window.cancelAnimationFrame(rafId);
   }, [
     hubOpen,
-    isDesktopHubAvailable,
-    useNativeGmailImap,
+    shouldEmbedWebview,
     authStatus,
     summaryCardOpen,
     activeSummary,
@@ -325,15 +369,22 @@ export function InboxBrowserHubModal({
 
   if (!hubOpen) return null;
 
-  const currentMeta = AGENT_PLATFORM_MAP[activePlatform];
-  const currentStatus = platformStatuses?.[activePlatform];
+  const currentMeta = AGENT_PLATFORM_MAP[activeEmailPlatform];
+  const currentStatus = platformStatuses?.[activeEmailPlatform];
   const showSidePanel =
-    summaryCardOpen && (Boolean(activeSummary) || isSummarizingOpen || Boolean(openMailError));
+    !isClientMessagesTab &&
+    summaryCardOpen &&
+    (Boolean(activeSummary) || isSummarizingOpen || Boolean(openMailError));
+
+  const clientMessagesUnreadBadge = Math.max(
+    unreadClientMessageCount,
+    (unreadAlertCountByPlatform.upwork || 0) + (unreadAlertCountByPlatform.fiverr || 0)
+  );
 
   const handleNav = (action: 'back' | 'reload' | 'home' | 'open_external' | 'reset_google_auth') => {
     if (!window.cadenceDesktop?.inboxHubNavigate) return;
     void window.cadenceDesktop.inboxHubNavigate({
-      platform: activePlatform,
+      platform: activeEmailPlatform,
       action,
     });
   };
@@ -343,12 +394,12 @@ export function InboxBrowserHubModal({
     setIsLaunchingExternal(true);
     try {
       const res = await window.cadenceDesktop.inboxHubStartExternalLogin({
-        platform: activePlatform,
+        platform: activeEmailPlatform,
       });
       if (!res?.ok && res?.error) {
         setAuthStatus({
           state: 'error',
-          platform: activePlatform,
+          platform: activeEmailPlatform,
           message: res.error,
         });
       }
@@ -362,12 +413,12 @@ export function InboxBrowserHubModal({
     setIsImportingCookies(true);
     try {
       const res = await window.cadenceDesktop.inboxHubFinishExternalLogin({
-        platform: activePlatform,
+        platform: activeEmailPlatform,
       });
       if (!res?.ok && res?.error) {
         setAuthStatus({
           state: 'error',
-          platform: activePlatform,
+          platform: activeEmailPlatform,
           message: res.error,
         });
       }
@@ -377,8 +428,8 @@ export function InboxBrowserHubModal({
   };
 
   const handleSummarizeOpenMail = async () => {
-    if (isSummarizingOpen || !isDesktopHubAvailable) return;
-    const targetPlatform = activePlatform;
+    if (isSummarizingOpen || !isDesktopHubAvailable || isClientMessagesTab) return;
+    const targetPlatform = activeEmailPlatform;
     setSummaryCardOpen(true);
     setOpenMailError(null);
     setShowRawOpenBody(false);
@@ -388,7 +439,9 @@ export function InboxBrowserHubModal({
       let result: OpenInboxSummaryResult;
       if (useNativeGmailImap) {
         if (!selectedGmailImapMsg) {
-          throw new Error('Select a Gmail email from the list on the left first, then click Summarize Open Mail.');
+          throw new Error(
+            'Select a Gmail email from the list on the left first, then click Summarize Open Mail.'
+          );
         }
         const extracted = buildOpenInboxMessageFromGmailImap(
           selectedGmailImapMsg,
@@ -425,25 +478,27 @@ export function InboxBrowserHubModal({
     setShowRawOpenBody(false);
     setSummaryByPlatform((prev) => {
       const next = { ...prev };
-      delete next[activePlatform];
+      delete next[activeEmailPlatform];
       return next;
     });
   };
 
   const handleDirectReadyReply = async () => {
-    if (isPreparingDirectReply || !isDesktopHubAvailable) return;
+    if (isPreparingDirectReply || !isDesktopHubAvailable || isClientMessagesTab) return;
     setOpenMailError(null);
     setIsPreparingDirectReply(true);
     try {
       let extracted: OpenInboxExtractedMessage;
       if (useNativeGmailImap) {
         if (!selectedGmailImapMsg) {
-          throw new Error('Select a Gmail email from the list on the left first, then click Ready Reply.');
+          throw new Error(
+            'Select a Gmail email from the list on the left first, then click Ready Reply.'
+          );
         }
         extracted = buildOpenInboxMessageFromGmailImap(selectedGmailImapMsg, clients, projects);
       } else {
         extracted = await extractOpenInboxMessage({
-          platform: activePlatform,
+          platform: activeEmailPlatform,
           clients,
           projects,
         });
@@ -457,7 +512,7 @@ export function InboxBrowserHubModal({
       const message =
         err instanceof Error
           ? err.message
-          : 'Open a specific email or chat thread first, then click Ready Reply.';
+          : 'Open a specific email thread first, then click Ready Reply.';
       setSummaryCardOpen(true);
       setOpenMailError({ message });
     } finally {
@@ -468,21 +523,52 @@ export function InboxBrowserHubModal({
   return (
     <section
       aria-label="Inbox Browser Hub"
-      className="flex-1 min-h-0 w-full flex flex-col bg-white dark:bg-[#0F1219] no-print"
+      className="flex-1 min-h-0 w-full flex flex-col bg-white dark:bg-[#0B0F14] no-print"
     >
-      {/* Docked Full-Width Top Bar: Platform Switcher + Summarize Open Mail + Ready Reply */}
-      <div className="px-4 py-2 border-b border-slate-200/80 dark:border-white/[0.08] bg-slate-50/95 dark:bg-[#131722] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        {/* Left: 4 Quick-Launch Platform Tabs */}
+      {/* Docked Full-Width Top Bar: Client Messages + Email Tabs + Quick External Launchers */}
+      <div className="px-4 py-2 border-b border-slate-200/80 dark:border-[#293746] bg-slate-50/95 dark:bg-[#111821] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        {/* Left: Client Messages Feed + Embedded Email Tabs + Quick External Upwork/Fiverr Launchers */}
         <div className="flex items-center flex-wrap gap-2 min-w-0">
           <div
-            className="flex items-center flex-wrap gap-1 p-1 rounded-xl bg-slate-200/75 dark:bg-[#0B0D12] border border-slate-200/80 dark:border-white/[0.07]"
+            className="flex items-center flex-wrap gap-1 p-1 rounded-[4px] bg-slate-200/75 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
             role="tablist"
-            aria-label="Inbox platforms"
+            aria-label="Inbox views"
           >
-            {AGENT_PLATFORM_LIST.map((plat) => {
-              const isSelected = activePlatform === plat.id;
-              const st = platformStatuses?.[plat.id as AgentPlatform];
-              const newAlertCount = unreadAlertCountByPlatform[plat.id as AgentPlatform] || 0;
+            {/* Unified Client Messages Feed Tab (Upwork & Fiverr via Gmail) */}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isClientMessagesTab}
+              onClick={() => selectHubTab('client_messages')}
+              className={`h-8 px-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium rounded-[4px] transition-all whitespace-nowrap ${
+                isClientMessagesTab
+                  ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border border-slate-300/70 dark:border-[#293746]'
+                  : clientMessagesUnreadBadge > 0
+                    ? 'bg-sky-500/12 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border border-sky-500/35 dark:border-[#42D5F5]/40'
+                    : 'text-slate-600 dark:text-[#93A4B7] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  clientMessagesUnreadBadge > 0
+                    ? 'bg-sky-500 dark:bg-[#42D5F5] animate-pulse'
+                    : 'bg-emerald-500 dark:bg-[#34D399]'
+                }`}
+              />
+              <MessageSquareText className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              <span>Client Messages</span>
+              {clientMessagesUnreadBadge > 0 && (
+                <span className="ml-0.5 px-1.5 py-0.2 rounded-[3px] text-[10.5px] font-mono tabular-nums font-bold bg-sky-600 dark:bg-[#42D5F5] text-white dark:text-[#070A10]">
+                  {clientMessagesUnreadBadge}
+                </span>
+              )}
+            </button>
+
+            {/* Embedded Email Tabs ONLY (Gmail & Zoho Mail — Upwork/Fiverr never embedded) */}
+            {EMBEDDED_AGENT_PLATFORM_LIST.map((plat) => {
+              const isSelected = activeHubTab === plat.id;
+              const st = platformStatuses?.[plat.id];
+              const newAlertCount = unreadAlertCountByPlatform[plat.id] || 0;
               const unreadCount = Math.max(st?.unreadCount || 0, newAlertCount);
               return (
                 <button
@@ -490,21 +576,21 @@ export function InboxBrowserHubModal({
                   type="button"
                   role="tab"
                   aria-selected={isSelected}
-                  onClick={() => selectHubPlatform(plat.id)}
-                  className={`h-8 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium rounded-lg transition-all whitespace-nowrap ${
+                  onClick={() => selectHubTab(plat.id as EmbeddedAgentPlatform)}
+                  className={`h-8 px-3 inline-flex items-center gap-1.5 text-[12.5px] font-medium rounded-[4px] transition-all whitespace-nowrap ${
                     isSelected
-                      ? 'bg-white dark:bg-[#1B2030] text-slate-900 dark:text-slate-100 shadow-xs'
+                      ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border border-slate-300/70 dark:border-[#293746]'
                       : newAlertCount > 0
-                        ? 'bg-blue-600/12 dark:bg-blue-500/20 text-blue-700 dark:text-blue-200 ring-1 ring-blue-500/45 shadow-[0_0_12px_rgba(59,130,246,0.4)]'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        ? 'bg-sky-500/12 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border border-sky-500/35 dark:border-[#42D5F5]/40'
+                        : 'text-slate-600 dark:text-[#93A4B7] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
                   }`}
                 >
                   <span
                     className={`w-2 h-2 rounded-full shrink-0 ${
                       newAlertCount > 0
-                        ? 'bg-blue-500 animate-pulse shadow-[0_0_8px_rgba(59,130,246,0.9)]'
+                        ? 'bg-sky-500 dark:bg-[#42D5F5] animate-pulse'
                         : st?.loggedIn
-                          ? 'bg-emerald-500'
+                          ? 'bg-emerald-500 dark:bg-[#34D399]'
                           : st?.activated
                             ? plat.dotClass
                             : 'bg-slate-400/70 dark:bg-slate-600'
@@ -522,10 +608,10 @@ export function InboxBrowserHubModal({
                   <span>{plat.label}</span>
                   {unreadCount > 0 && (
                     <span
-                      className={`ml-0.5 px-1.5 py-0.2 rounded-full text-[11px] font-mono tabular-nums ${
+                      className={`ml-0.5 px-1.5 py-0.2 rounded-[3px] text-[10.5px] font-mono tabular-nums ${
                         newAlertCount > 0
-                          ? 'bg-blue-600 text-white shadow-[0_0_8px_rgba(59,130,246,0.85)]'
-                          : 'bg-blue-600/15 text-blue-700 dark:text-blue-300'
+                          ? 'bg-sky-600 dark:bg-[#42D5F5] text-white dark:text-[#070A10] font-bold'
+                          : 'bg-sky-500/15 text-sky-700 dark:text-[#42D5F5]'
                       }`}
                     >
                       {unreadCount}
@@ -536,15 +622,42 @@ export function InboxBrowserHubModal({
             })}
           </div>
 
-          {/* Compact Browser Navigation Controls (hidden in native Gmail App Password view) */}
-          {!useNativeGmailImap && (
-            <div className="flex items-center gap-0.5 pl-1 border-l border-slate-200/90 dark:border-white/[0.08]">
+          {/* Quick External Browser Launchers for Upwork & Fiverr (never embedded in Electron) */}
+          <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200/90 dark:border-[#293746]">
+            <button
+              type="button"
+              onClick={() => void openExternalMarketplaceUrl(AGENT_PLATFORM_MAP.upwork.url)}
+              title="Open Upwork Messages in your system desktop browser (Firefox) — never embedded in Electron"
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-lime-500/35 bg-lime-500/10 hover:bg-lime-500/18 text-[12px] font-medium text-lime-700 dark:text-lime-300 transition-colors whitespace-nowrap"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-lime-500 shrink-0" />
+              <span className="hidden xl:inline">Open Upwork in Browser</span>
+              <span className="xl:hidden">Upwork</span>
+              <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void openExternalMarketplaceUrl(AGENT_PLATFORM_MAP.fiverr.url)}
+              title="Open Fiverr Inbox in your system desktop browser (Firefox) — never embedded in Electron"
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-emerald-500/35 dark:border-[#34D399]/35 bg-emerald-500/10 dark:bg-[#34D399]/10 hover:bg-emerald-500/18 dark:hover:bg-[#34D399]/18 text-[12px] font-medium text-emerald-700 dark:text-[#34D399] transition-colors whitespace-nowrap"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-[#34D399] shrink-0" />
+              <span className="hidden xl:inline">Open Fiverr in Browser</span>
+              <span className="xl:hidden">Fiverr</span>
+              <ExternalLink className="w-3 h-3 shrink-0 opacity-75" />
+            </button>
+          </div>
+
+          {/* Compact Browser Navigation Controls (only on embedded Gmail/Zoho webview tabs) */}
+          {shouldEmbedWebview && (
+            <div className="flex items-center gap-0.5 pl-1.5 border-l border-slate-200/90 dark:border-[#293746]">
               <button
                 type="button"
                 disabled={!isDesktopHubAvailable}
                 onClick={() => handleNav('back')}
                 title="Back"
-                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.07] disabled:opacity-40"
+                className="p-1.5 rounded-[4px] text-slate-500 hover:text-slate-900 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA] hover:bg-slate-200/70 dark:hover:bg-[#151E28] disabled:opacity-40"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
               </button>
@@ -553,7 +666,7 @@ export function InboxBrowserHubModal({
                 disabled={!isDesktopHubAvailable}
                 onClick={() => handleNav('reload')}
                 title="Reload tab"
-                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.07] disabled:opacity-40"
+                className="p-1.5 rounded-[4px] text-slate-500 hover:text-slate-900 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA] hover:bg-slate-200/70 dark:hover:bg-[#151E28] disabled:opacity-40"
               >
                 <RotateCw className="w-3.5 h-3.5" />
               </button>
@@ -562,7 +675,7 @@ export function InboxBrowserHubModal({
                 disabled={!isDesktopHubAvailable}
                 onClick={() => handleNav('home')}
                 title={`Go to ${currentMeta.label} Inbox`}
-                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.07] disabled:opacity-40"
+                className="p-1.5 rounded-[4px] text-slate-500 hover:text-slate-900 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA] hover:bg-slate-200/70 dark:hover:bg-[#151E28] disabled:opacity-40"
               >
                 <Home className="w-3.5 h-3.5" />
               </button>
@@ -570,16 +683,16 @@ export function InboxBrowserHubModal({
           )}
         </div>
 
-        {/* Right: Primary On-Demand Actions + Sign-In + Close Hub */}
+        {/* Right: Primary On-Demand Email Actions + Sign-In + Close Hub */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isDesktopHubAvailable && (
+          {isDesktopHubAvailable && !isClientMessagesTab && (
             <>
               <button
                 type="button"
                 disabled={isSummarizingOpen}
                 onClick={() => void handleSummarizeOpenMail()}
-                title={`Summarize the currently opened ${currentMeta.label} email or chat thread in structured Bengali + English`}
-                className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg text-[12.5px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
+                title={`Summarize the currently opened ${currentMeta.label} email thread in structured Bengali + English`}
+                className="h-8 px-3 inline-flex items-center gap-1.5 rounded-[4px] text-[12px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
               >
                 {isSummarizingOpen ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -594,7 +707,7 @@ export function InboxBrowserHubModal({
                 disabled={isPreparingDirectReply}
                 onClick={() => void handleDirectReadyReply()}
                 title="Extract the currently open message, switch to Email Reply with matched Client/Project, and draft a reply immediately"
-                className="h-8 px-3.5 inline-flex items-center gap-1.5 rounded-lg text-[12.5px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
+                className="h-8 px-3 inline-flex items-center gap-1.5 rounded-[4px] text-[12px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-60 transition-colors whitespace-nowrap"
               >
                 {isPreparingDirectReply ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -608,23 +721,23 @@ export function InboxBrowserHubModal({
                 <button
                   type="button"
                   onClick={() => setSummaryCardOpen(true)}
-                  className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/18 transition-colors whitespace-nowrap"
+                  className="h-8 px-2.5 inline-flex items-center gap-1 rounded-[4px] text-[12px] font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/18 transition-colors whitespace-nowrap"
                 >
                   <span>Show Summary</span>
                 </button>
               )}
 
-              <span className="h-5 w-px bg-slate-200 dark:bg-white/[0.1] hidden sm:inline-block" />
+              <span className="h-5 w-px bg-slate-200 dark:bg-[#293746] hidden sm:inline-block" />
 
-              {activePlatform === 'gmail' && !gmailImapConfig?.configured && (
+              {activeHubTab === 'gmail' && !gmailImapConfig?.configured && (
                 <button
                   type="button"
                   onClick={() => setShowGmailAppPassSetup((v) => !v)}
                   title="Connect Gmail with a Google App Password so Gmail never signs out"
-                  className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[12px] font-semibold transition-colors whitespace-nowrap ${
+                  className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-[4px] border text-[12px] font-semibold transition-colors whitespace-nowrap ${
                     showGmailAppPassSetup
-                      ? 'bg-blue-600 text-white border-blue-500'
-                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/40 hover:bg-amber-500/25'
+                      ? 'bg-sky-600 text-white border-sky-500'
+                      : 'bg-amber-500/15 dark:bg-[#F5B942]/15 text-amber-800 dark:text-[#F5B942] border-amber-500/40 dark:border-[#F5B942]/40 hover:bg-amber-500/25'
                   }`}
                 >
                   <KeyRound className="w-3.5 h-3.5 shrink-0" />
@@ -632,16 +745,16 @@ export function InboxBrowserHubModal({
                 </button>
               )}
 
-              {!useNativeGmailImap && (
+              {shouldEmbedWebview && (
                 <>
                   <button
                     type="button"
                     disabled={isLaunchingExternal || isImportingCookies}
                     onClick={() => void handleStartExternalLogin()}
-                    className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[12px] font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
+                    className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-[4px] border text-[12px] font-medium transition-colors whitespace-nowrap disabled:opacity-60 ${
                       authStatus?.state === 'google_blocked'
                         ? 'bg-amber-500 text-slate-950 border-amber-400 hover:bg-amber-400 shadow-xs'
-                        : 'bg-white dark:bg-[#1B2030] text-slate-700 dark:text-slate-200 border-slate-300 dark:border-white/[0.1] hover:bg-slate-100 dark:hover:bg-slate-800'
+                        : 'bg-white dark:bg-[#151E28] text-slate-700 dark:text-[#D5E1EC] border-slate-300 dark:border-[#293746] hover:bg-slate-100 dark:hover:bg-[#1B2634]'
                     }`}
                     title="Sign in via your real Chrome or Edge browser and import session cookies into persist:cadence-agent"
                   >
@@ -657,7 +770,7 @@ export function InboxBrowserHubModal({
                   <button
                     type="button"
                     onClick={() => handleNav('open_external')}
-                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                    className="h-8 w-8 inline-flex items-center justify-center rounded-[4px] text-slate-500 hover:text-slate-900 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA] hover:bg-slate-200/70 dark:hover:bg-[#151E28]"
                     title="Open current URL in system browser"
                     aria-label="Open current URL in system browser"
                   >
@@ -673,7 +786,7 @@ export function InboxBrowserHubModal({
             onClick={closeInboxHub}
             title="Close Inbox Hub and return to workspace"
             aria-label="Close Inbox Browser Hub"
-            className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white hover:bg-slate-200/75 dark:hover:bg-white/[0.09] transition-colors"
+            className="h-8 px-2.5 inline-flex items-center gap-1 rounded-[4px] text-[12px] font-medium text-slate-600 hover:text-slate-900 dark:text-[#D5E1EC] dark:hover:text-white hover:bg-slate-200/75 dark:hover:bg-[#151E28] transition-colors"
           >
             <X className="w-4 h-4 shrink-0" />
             <span className="hidden md:inline">Close</span>
@@ -683,20 +796,20 @@ export function InboxBrowserHubModal({
 
       {/* Helpful one-click banner on Gmail web view when App Password isn't connected yet */}
       {isDesktopHubAvailable &&
-        activePlatform === 'gmail' &&
+        activeHubTab === 'gmail' &&
         !gmailImapConfig?.configured &&
         !showGmailAppPassSetup && (
           <div className="px-4 py-2 border-b bg-blue-50/90 dark:bg-blue-950/35 border-blue-200/80 dark:border-blue-500/25 text-[12.5px] text-blue-950 dark:text-blue-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <KeyRound className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
               <span>
-                Gmail keeps signing out? Connect a <strong>Google App Password</strong> so Gmail stays signed in permanently and checks reliably in the background.
+                Gmail keeps signing out? Connect a <strong>Google App Password</strong> so Gmail stays signed in permanently and detects Upwork/Fiverr email alerts reliably in the background.
               </span>
             </div>
             <button
               type="button"
               onClick={() => setShowGmailAppPassSetup(true)}
-              className="px-2.5 py-1 rounded-md text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap"
+              className="px-2.5 py-1 rounded-[4px] text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap"
             >
               Connect with App Password
             </button>
@@ -704,7 +817,7 @@ export function InboxBrowserHubModal({
         )}
 
       {/* Inline External Browser Sign-In Status Banner (above WebContentsView bounds so always visible) */}
-      {isDesktopHubAvailable && !useNativeGmailImap && authStatus && authStatus.state !== 'signed_in' && (
+      {shouldEmbedWebview && authStatus && authStatus.state !== 'signed_in' && (
         <div
           className={`px-4 py-2 border-b text-[12.5px] flex flex-wrap items-center justify-between gap-2.5 shrink-0 ${
             authStatus.state === 'google_blocked'
@@ -735,7 +848,7 @@ export function InboxBrowserHubModal({
                 type="button"
                 disabled={isLaunchingExternal}
                 onClick={() => void handleStartExternalLogin()}
-                className="px-2.5 py-1 rounded-md text-[12px] font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors whitespace-nowrap"
+                className="px-2.5 py-1 rounded-[4px] text-[12px] font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors whitespace-nowrap"
               >
                 Open Chrome / Edge to Sign In
               </button>
@@ -745,7 +858,7 @@ export function InboxBrowserHubModal({
                 type="button"
                 disabled={isImportingCookies}
                 onClick={() => void handleFinishExternalLogin()}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] text-[12px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap disabled:opacity-60"
               >
                 {isImportingCookies ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -769,14 +882,35 @@ export function InboxBrowserHubModal({
         </div>
       )}
 
-      {/* Full-Height Split Workspace: Native Gmail IMAP Reader OR Embedded Browser + Crisp Right-Hand Summary Panel */}
+      {/* Full-Height Workspace: Client Messages Feed OR Native Gmail IMAP Reader OR Embedded Email Webview */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {useNativeGmailImap ? (
+        {isClientMessagesTab ? (
+          <ClientMessagesPane
+            messages={clientMessages}
+            unreadCount={unreadClientMessageCount}
+            isDesktopHubAvailable={isDesktopHubAvailable}
+            isChecking={isBackgroundChecking}
+            lastCheckedAt={lastBackgroundCheckAt}
+            gmailConnected={gmailConnected}
+            gmailImapConfigured={Boolean(gmailImapConfig?.configured)}
+            onRefreshGmail={async () => {
+              await runBackgroundInboxCheck();
+            }}
+            onMarkRead={markClientMessageRead}
+            onMarkAllRead={markAllClientMessagesRead}
+            onDraftReply={onReadyReply}
+            onConnectGmailAppPassword={() => {
+              selectHubTab('gmail');
+              setShowGmailAppPassSetup(true);
+            }}
+            onOpenGmailTab={() => selectHubTab('gmail')}
+          />
+        ) : useNativeGmailImap ? (
           <Suspense
             fallback={
-              <div className="flex-1 min-w-0 min-h-0 flex items-center justify-center bg-slate-100 dark:bg-[#090B10]">
-                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+              <div className="flex-1 min-w-0 min-h-0 flex items-center justify-center bg-slate-100 dark:bg-[#0B0F14]">
+                <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-[#93A4B7]">
+                  <Loader2 className="w-4 h-4 animate-spin text-sky-500 dark:text-[#42D5F5]" />
                   <span>Loading Gmail IMAP reader...</span>
                 </div>
               </div>
@@ -794,6 +928,7 @@ export function InboxBrowserHubModal({
                 }
               }}
               onSelectMessage={setSelectedGmailImapMsg}
+              onMessagesLoaded={ingestGmailImapMessages}
               onUseBrowserFallback={
                 !gmailImapConfig?.configured
                   ? () => setShowGmailAppPassSetup(false)
@@ -802,18 +937,18 @@ export function InboxBrowserHubModal({
             />
           </Suspense>
         ) : (
-          /* Embedded Electron WebContentsView Anchor Region */
+          /* Embedded Electron WebContentsView Anchor Region (strictly Gmail / Zoho Mail) */
           <div
             ref={viewportRef}
-            className="flex-1 min-w-0 min-h-0 relative bg-slate-100 dark:bg-[#090B10] flex items-center justify-center"
+            className="flex-1 min-w-0 min-h-0 relative bg-slate-100 dark:bg-[#0B0F14] flex items-center justify-center"
           >
             {isDesktopHubAvailable ? (
               <div className="text-center px-6 py-8 max-w-md space-y-2 pointer-events-none select-none">
-                <Loader2 className="w-5 h-5 animate-spin text-blue-500 mx-auto" />
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                <Loader2 className="w-5 h-5 animate-spin text-sky-500 dark:text-[#42D5F5] mx-auto" />
+                <p className="text-sm font-medium text-slate-700 dark:text-[#F0F5FA]">
                   Loading {currentMeta.label} inside persistent session...
                 </p>
-                <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                <p className="text-[12.5px] text-slate-500 dark:text-[#93A4B7]">
                   Session cookies stay saved locally in <span className="font-mono">persist:cadence-agent</span> across restarts.
                 </p>
                 {currentStatus?.url && (
@@ -824,36 +959,54 @@ export function InboxBrowserHubModal({
               </div>
             ) : (
               <div className="text-center px-6 py-10 max-w-lg space-y-4">
-                <div className="w-11 h-11 rounded-xl bg-blue-500/12 border border-blue-500/25 text-blue-500 flex items-center justify-center mx-auto">
+                <div className="w-11 h-11 rounded-[4px] bg-sky-500/12 border border-sky-500/25 text-sky-500 dark:text-[#42D5F5] flex items-center justify-center mx-auto">
                   <Globe className="w-5 h-5" />
                 </div>
                 <div className="space-y-1.5">
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    Desktop App Required for Embedded Persistent Tabs
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-[#F0F5FA]">
+                    Desktop App Required for Persistent Email Tabs
                   </h3>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    In the Cadence Electron desktop app, this full-screen workspace embeds live Gmail,
-                    Zoho Mail, Fiverr, and Upwork tabs under the persistent{' '}
-                    <span className="font-mono text-slate-800 dark:text-slate-200">
+                  <p className="text-sm text-slate-600 dark:text-[#93A4B7] leading-relaxed">
+                    In the Cadence Electron desktop app, Gmail and Zoho Mail run inside the
+                    persistent{' '}
+                    <span className="font-mono text-slate-800 dark:text-[#F0F5FA]">
                       persist:cadence-agent
                     </span>{' '}
-                    session with one-click structured Bengali + English summaries.
+                    session while Upwork and Fiverr alerts are extracted safely from Gmail
+                    notifications and opened in your normal system browser.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                  {AGENT_PLATFORM_LIST.map((plat) => (
-                    <a
+                  {EMBEDDED_AGENT_PLATFORM_LIST.map((plat) => (
+                    <button
                       key={plat.id}
-                      href={plat.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#151924] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                      type="button"
+                      onClick={() => void openExternalMarketplaceUrl(plat.url)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-[4px] border border-slate-300 dark:border-[#293746] bg-white dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] hover:bg-slate-50 dark:hover:bg-[#1B2634] transition-colors"
                     >
                       <span className={`w-2 h-2 rounded-full ${plat.dotClass}`} />
                       <span>{plat.label}</span>
                       <ExternalLink className="w-3 h-3 opacity-60" />
-                    </a>
+                    </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => void openExternalMarketplaceUrl(AGENT_PLATFORM_MAP.upwork.url)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-[4px] border border-lime-500/35 bg-lime-500/10 text-lime-700 dark:text-lime-300 hover:bg-lime-500/18 transition-colors"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-lime-500" />
+                    <span>Open Upwork in Browser</span>
+                    <ExternalLink className="w-3 h-3 opacity-70" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void openExternalMarketplaceUrl(AGENT_PLATFORM_MAP.fiverr.url)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-[4px] border border-emerald-500/35 dark:border-[#34D399]/35 bg-emerald-500/10 dark:bg-[#34D399]/10 text-emerald-700 dark:text-[#34D399] hover:bg-emerald-500/18 transition-colors"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-[#34D399]" />
+                    <span>Open Fiverr in Browser</span>
+                    <ExternalLink className="w-3 h-3 opacity-70" />
+                  </button>
                 </div>
               </div>
             )}
@@ -864,16 +1017,16 @@ export function InboxBrowserHubModal({
         {showSidePanel && (
           <aside
             aria-label="Open mail summary"
-            className="w-[380px] xl:w-[430px] shrink-0 border-l border-slate-200/90 dark:border-white/[0.09] bg-slate-50/95 dark:bg-[#10141F] flex flex-col overflow-hidden"
+            className="w-[380px] xl:w-[430px] shrink-0 border-l border-slate-200/90 dark:border-[#293746] bg-slate-50/95 dark:bg-[#111821] flex flex-col overflow-hidden"
           >
-            <div className="px-4 py-3 border-b border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#141926] flex items-center justify-between gap-2 shrink-0">
+            <div className="px-4 py-3 border-b border-slate-200/80 dark:border-[#293746] bg-white/80 dark:bg-[#151E28] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <h3 className="text-[13.5px] font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <h3 className="text-[13.5px] font-semibold text-slate-900 dark:text-[#F0F5FA] truncate">
                   Open Mail Summary
                 </h3>
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold shrink-0 ${currentMeta.pillClass}`}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border text-[11px] font-semibold shrink-0 ${currentMeta.pillClass}`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${currentMeta.dotClass}`} />
                   <span>{currentMeta.label}</span>
@@ -885,7 +1038,7 @@ export function InboxBrowserHubModal({
                   disabled={isSummarizingOpen}
                   onClick={() => void handleSummarizeOpenMail()}
                   title="Re-read and summarize the currently open thread"
-                  className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] disabled:opacity-50"
+                  className="p-1.5 rounded-[4px] text-slate-500 hover:text-slate-900 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA] hover:bg-slate-200/70 dark:hover:bg-[#1B2634] disabled:opacity-50"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isSummarizingOpen ? 'animate-spin' : ''}`} />
                 </button>
@@ -893,7 +1046,7 @@ export function InboxBrowserHubModal({
                   type="button"
                   onClick={() => setSummaryCardOpen(false)}
                   aria-label="Collapse summary panel"
-                  className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                  className="p-1.5 rounded-[4px] text-slate-500 hover:text-slate-900 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA] hover:bg-slate-200/70 dark:hover:bg-[#1B2634]"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -904,15 +1057,15 @@ export function InboxBrowserHubModal({
               {isSummarizingOpen ? (
                 <div className="py-12 text-center space-y-2.5">
                   <Loader2 className="w-5 h-5 animate-spin text-indigo-500 mx-auto" />
-                  <p className="text-[14px] font-medium text-slate-800 dark:text-slate-100">
+                  <p className="text-[14px] font-medium text-slate-800 dark:text-[#F0F5FA]">
                     Reading open {currentMeta.label} thread...
                   </p>
-                  <p className="text-[12.5px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12.5px] text-slate-500 dark:text-[#93A4B7]">
                     Generating structured Bengali + English key points &amp; action items
                   </p>
                 </div>
               ) : openMailError ? (
-                <div className="rounded-xl border border-amber-300/80 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3 text-[13.5px] text-amber-900 dark:text-amber-200">
+                <div className="rounded-[4px] border border-amber-300/80 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-4 space-y-3 text-[13.5px] text-amber-900 dark:text-amber-200">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <p className="leading-relaxed">{openMailError.message}</p>
@@ -921,7 +1074,7 @@ export function InboxBrowserHubModal({
                     <button
                       type="button"
                       onClick={onOpenSettings}
-                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[12.5px] font-semibold transition-colors"
+                      className="h-8 px-3 inline-flex items-center gap-1.5 rounded-[4px] bg-amber-600 hover:bg-amber-700 text-white text-[12.5px] font-semibold transition-colors"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       <span>Open Settings</span>
@@ -934,7 +1087,7 @@ export function InboxBrowserHubModal({
                     !/^(\(open thread\)|fiverr conversation|upwork conversation)$/i.test(
                       activeSummary.subject.trim()
                     ) && (
-                      <p className="text-[13px] font-semibold text-slate-700 dark:text-slate-200 leading-snug px-0.5">
+                      <p className="text-[13px] font-semibold text-slate-700 dark:text-[#D5E1EC] leading-snug px-0.5">
                         {activeSummary.subject}
                       </p>
                     )}
@@ -956,7 +1109,7 @@ export function InboxBrowserHubModal({
                     <button
                       type="button"
                       onClick={() => setShowRawOpenBody((prev) => !prev)}
-                      className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                      className="inline-flex items-center gap-1 text-[12px] font-medium text-slate-500 hover:text-slate-800 dark:text-[#93A4B7] dark:hover:text-[#F0F5FA]"
                     >
                       {showRawOpenBody ? (
                         <>
@@ -971,7 +1124,7 @@ export function InboxBrowserHubModal({
                       )}
                     </button>
                     {showRawOpenBody && (
-                      <p className="mt-2 p-3 rounded-lg bg-white dark:bg-[#0B0D12] border border-slate-200 dark:border-white/[0.08] text-[12.5px] text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-wrap max-h-56 overflow-y-auto">
+                      <p className="mt-2 p-3 rounded-[4px] bg-white dark:bg-[#0B0F14] border border-slate-200 dark:border-[#293746] text-[12.5px] text-slate-600 dark:text-[#D5E1EC] leading-relaxed whitespace-pre-wrap max-h-56 overflow-y-auto">
                         {activeSummary.messageBody}
                       </p>
                     )}
@@ -980,8 +1133,8 @@ export function InboxBrowserHubModal({
               ) : null}
             </div>
 
-            <div className="px-4 py-2.5 border-t border-slate-200/80 dark:border-white/[0.08] text-[11.5px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 shrink-0">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <div className="px-4 py-2.5 border-t border-slate-200/80 dark:border-[#293746] text-[11.5px] text-slate-500 dark:text-[#93A4B7] flex items-center gap-1.5 shrink-0">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 dark:text-[#34D399] shrink-0" />
               <span>Read-only · Replies are drafted inside Email Reply and never auto-sent.</span>
             </div>
           </aside>

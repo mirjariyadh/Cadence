@@ -171,6 +171,10 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:inbox-hub-read-open-thread', payload || {});
   },
 
+  openExternalUrl(url) {
+    return ipcRenderer.invoke('cadence:open-external-url', url);
+  },
+
   gmailImapGetConfig() {
     return ipcRenderer.invoke('cadence:gmail-imap-get-config');
   },

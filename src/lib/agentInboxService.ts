@@ -16,6 +16,12 @@ import type {
 import type { Client, Project } from '../types/models';
 
 export type AgentPlatform = CadenceAgentPlatform;
+export type EmbeddedAgentPlatform = 'gmail' | 'zoho';
+export type MarketplacePlatform = 'upwork' | 'fiverr';
+export type ClientMessageCategory = 'MESSAGE' | 'OFFER' | 'ORDER' | 'HOURLY' | 'ALERT';
+
+export const EMBEDDED_AGENT_PLATFORMS: EmbeddedAgentPlatform[] = ['gmail', 'zoho'];
+export const EXTERNAL_MARKETPLACE_PLATFORMS: MarketplacePlatform[] = ['upwork', 'fiverr'];
 
 export interface AgentPlatformMeta {
   id: AgentPlatform;
@@ -23,6 +29,7 @@ export interface AgentPlatformMeta {
   shortLabel: string;
   url: string;
   isChatPlatform: boolean;
+  externalOnly?: boolean;
   pillClass: string;
   dotClass: string;
 }
@@ -34,6 +41,7 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Gmail',
     url: 'https://mail.google.com/mail/u/0/#inbox',
     isChatPlatform: false,
+    externalOnly: false,
     pillClass: 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/30',
     dotClass: 'bg-red-500',
   },
@@ -43,6 +51,7 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Zoho Mail',
     url: 'https://mail.zoho.com/zm/#mail/folder/inbox',
     isChatPlatform: false,
+    externalOnly: false,
     pillClass: 'bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/30',
     dotClass: 'bg-amber-500',
   },
@@ -52,6 +61,7 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Fiverr',
     url: 'https://www.fiverr.com/inbox',
     isChatPlatform: true,
+    externalOnly: true,
     pillClass: 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
     dotClass: 'bg-emerald-500',
   },
@@ -61,10 +71,15 @@ export const AGENT_PLATFORM_LIST: AgentPlatformMeta[] = [
     shortLabel: 'Upwork',
     url: 'https://www.upwork.com/ab/messages/rooms/',
     isChatPlatform: true,
+    externalOnly: true,
     pillClass: 'bg-lime-500/12 text-lime-700 dark:text-lime-300 border-lime-500/30',
     dotClass: 'bg-lime-500',
   },
 ];
+
+export const EMBEDDED_AGENT_PLATFORM_LIST: AgentPlatformMeta[] = AGENT_PLATFORM_LIST.filter(
+  (p) => !p.externalOnly
+);
 
 export const AGENT_PLATFORM_MAP: Record<AgentPlatform, AgentPlatformMeta> = {
   gmail: AGENT_PLATFORM_LIST[0],
@@ -72,6 +87,295 @@ export const AGENT_PLATFORM_MAP: Record<AgentPlatform, AgentPlatformMeta> = {
   fiverr: AGENT_PLATFORM_LIST[2],
   upwork: AGENT_PLATFORM_LIST[3],
 };
+
+export interface ClientMarketplaceMessage {
+  id: string;
+  threadHash: string;
+  platform: MarketplacePlatform;
+  category: ClientMessageCategory;
+  clientName: string;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  snippet: string;
+  messageBody: string;
+  timestamp: string;
+  isUnread: boolean;
+  directThreadUrl: string;
+  gmailThreadUrl?: string;
+  gmailUid?: number;
+  matchedClientId?: string;
+  matchedClientName?: string;
+  matchedProjectId?: string;
+  matchedProjectName?: string;
+  matchedKeyword?: string;
+}
+
+/**
+ * Opens an external HTTPS URL in the user's normal desktop browser (e.g. Firefox)
+ * via Electron's shell.openExternal, with a safe anchor fallback in browser preview.
+ */
+export async function openExternalMarketplaceUrl(rawUrl: string): Promise<boolean> {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+
+  if (window.cadenceDesktop?.openExternalUrl) {
+    try {
+      const res = await window.cadenceDesktop.openExternalUrl(parsed.toString());
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  try {
+    const a = document.createElement('a');
+    a.href = parsed.toString();
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.click();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function detectMarketplacePlatformFromEmail(msg: {
+  sender?: string;
+  senderEmail?: string;
+}): MarketplacePlatform | null {
+  const blob = `${msg.sender || ''} ${msg.senderEmail || ''}`.toLowerCase();
+  if (blob.includes('upwork.com')) return 'upwork';
+  if (blob.includes('fiverr.com')) return 'fiverr';
+  return null;
+}
+
+export function isMarketplaceMarketingEmail(msg: {
+  sender?: string;
+  senderEmail?: string;
+  subject?: string;
+  preview?: string;
+  bodyText?: string;
+}): boolean {
+  const subject = (msg.subject || '').toLowerCase();
+  const combined = `${msg.sender || ''} ${subject} ${msg.preview || ''}`.toLowerCase();
+  return /(weekly digest|job digest|jobs you might like|recommended jobs|special offer|limited[- ]time offer|\b\d{1,2}%\s*off\b|webinar|boost your profile|promoted gig|seller plus|tips for freelancers|newsletter|marketing|black friday|cyber monday|referral bonus|survey|take a quick survey)/i.test(
+    combined
+  );
+}
+
+export function classifyMarketplaceEmailCategory(
+  subject: string,
+  snippet: string
+): ClientMessageCategory {
+  const combined = `${subject || ''} ${snippet || ''}`.toLowerCase();
+  if (/(contract offer|job offer|made you an offer|sent you an offer|interview invitation|invited you to|hourly offer|custom offer|hired you)/i.test(combined)) {
+    return 'OFFER';
+  }
+  if (/(hourly|work diary|timesheet|weekly summary|hours logged|billing cycle|manual time)/i.test(combined)) {
+    return 'HOURLY';
+  }
+  if (/(order update|order #|delivery|revision|milestone|requirements|gig order|completed your order)/i.test(combined)) {
+    return 'ORDER';
+  }
+  if (/(new message|sent you a message|replied|inbox|unread message|direct message|room)/i.test(combined)) {
+    return 'MESSAGE';
+  }
+  return 'ALERT';
+}
+
+export function extractMarketplaceClientName(
+  sender: string,
+  subject: string,
+  platform: MarketplacePlatform
+): string {
+  const cleanSender = String(sender || '')
+    .replace(/\(via\s+(upwork|fiverr)\)/gi, '')
+    .replace(/\bvia\s+(upwork|fiverr)\b/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const isGenericSender =
+    !cleanSender ||
+    /^(upwork|fiverr|upwork team|fiverr team|upwork notifications?|fiverr notifications?|donotreply|do-not-reply|noreply|no-reply|notifications?|messages?|support|info)$/i.test(
+      cleanSender
+    ) ||
+    cleanSender.includes('@');
+
+  if (!isGenericSender) {
+    return cleanSender.slice(0, 80);
+  }
+
+  const cleanSubject = String(subject || '').replace(/\s+/g, ' ').trim();
+  const patterns = [
+    /(?:new\s+)?message\s+from\s+([^:–—\-|()]{2,60})/i,
+    /offer\s+from\s+([^:–—\-|()]{2,60})/i,
+    /invitation\s+from\s+([^:–—\-|()]{2,60})/i,
+    /^([A-Z][^:–—\-|]{1,45})\s+(?:sent you|replied|left you|messaged|invited)/,
+  ];
+  for (const re of patterns) {
+    const m = cleanSubject.match(re);
+    if (m && m[1]) {
+      const candidate = m[1].replace(/[.,!]+$/, '').trim();
+      if (candidate.length >= 2 && !/^(upwork|fiverr)$/i.test(candidate)) {
+        return candidate.slice(0, 80);
+      }
+    }
+  }
+
+  return platform === 'upwork' ? 'Upwork Client' : 'Fiverr Client';
+}
+
+export function extractDirectMarketplaceThreadUrl(
+  msg: {
+    marketplaceUrl?: string;
+    threadUrl?: string;
+    bodyText?: string;
+    preview?: string;
+  },
+  platform: MarketplacePlatform
+): string {
+  const fallback = AGENT_PLATFORM_MAP[platform].url;
+  const matchesHost = (hostname: string) => {
+    const host = hostname.toLowerCase();
+    return platform === 'upwork'
+      ? host === 'upwork.com' || host.endsWith('.upwork.com')
+      : host === 'fiverr.com' || host.endsWith('.fiverr.com');
+  };
+
+  const tryValidate = (candidate?: string): string | null => {
+    if (!candidate) return null;
+    try {
+      const parsed = new URL(candidate.trim());
+      if (parsed.protocol !== 'https:') return null;
+      if (!matchesHost(parsed.hostname)) return null;
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = tryValidate(msg.marketplaceUrl) || tryValidate(msg.threadUrl);
+  if (direct) return direct;
+
+  const text = `${msg.bodyText || ''} ${msg.preview || ''}`;
+  const urls = text.match(/https:\/\/[^\s<>"')]+/gi) || [];
+  let bestUrl = '';
+  let bestScore = -1;
+  for (const raw of urls) {
+    const cleaned = raw.replace(/[.,;:!?)]+$/, '');
+    const valid = tryValidate(cleaned);
+    if (!valid) continue;
+    const lower = valid.toLowerCase();
+    if (/unsubscribe|email[-_]?pref|privacy|terms|legal|help\.|support\.|\.(png|jpg|gif|svg)/i.test(lower)) {
+      continue;
+    }
+    let score = 10;
+    if (platform === 'upwork') {
+      if (/\/messages\/rooms\/|\/ab\/messages\/|\/nx\/messages\//i.test(lower)) score += 100;
+      else if (/\/offers\/|\/contracts\/|\/nx\/wm\/workroom\/|\/proposals\//i.test(lower)) score += 80;
+    } else {
+      if (/\/inbox\/|\/conversations\//i.test(lower)) score += 100;
+      else if (/\/manage_orders\/|\/orders\//i.test(lower)) score += 85;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = valid;
+    }
+  }
+
+  return bestUrl || fallback;
+}
+
+export function buildClientMarketplaceMessage(
+  msg: CadenceScannedInboxMessage,
+  clients: Client[],
+  projects: Project[]
+): ClientMarketplaceMessage | null {
+  const platform = detectMarketplacePlatformFromEmail(msg);
+  if (!platform) return null;
+
+  const match = matchMessageToWorkspace(msg, clients, projects);
+  if (!match.client && !match.project && !match.matchedKeyword && isMarketplaceMarketingEmail(msg)) {
+    return null;
+  }
+
+  const clientName = extractMarketplaceClientName(msg.sender || '', msg.subject || '', platform);
+  const subject = (msg.subject || '').trim() || (platform === 'upwork' ? 'Upwork Notification' : 'Fiverr Notification');
+  const rawSnippet = (msg.preview || msg.bodyText || subject)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  const messageBody = (msg.bodyText || msg.preview || subject).trim();
+  const category = classifyMarketplaceEmailCategory(subject, rawSnippet);
+  const directThreadUrl = extractDirectMarketplaceThreadUrl(msg, platform);
+  const threadHash = buildAgentThreadHash({
+    platform,
+    sender: msg.sender || clientName,
+    subject,
+    preview: rawSnippet,
+    threadKey: msg.threadKey,
+  });
+
+  return {
+    id: threadHash,
+    threadHash,
+    platform,
+    category,
+    clientName,
+    sender: (msg.sender || clientName).trim(),
+    ...(msg.senderEmail ? { senderEmail: msg.senderEmail } : {}),
+    subject,
+    snippet: rawSnippet,
+    messageBody,
+    timestamp: (msg.timestamp || '').trim() || new Date().toISOString(),
+    isUnread: Boolean(msg.isUnread),
+    directThreadUrl,
+    ...(msg.threadUrl && !/upwork\.com|fiverr\.com/i.test(msg.threadUrl)
+      ? { gmailThreadUrl: msg.threadUrl }
+      : {}),
+    ...(typeof msg.gmailUid === 'number' ? { gmailUid: msg.gmailUid } : {}),
+    ...(match.client ? { matchedClientId: match.client.id, matchedClientName: match.client.name } : {}),
+    ...(match.project ? { matchedProjectId: match.project.id, matchedProjectName: match.project.name } : {}),
+    ...(match.matchedKeyword ? { matchedKeyword: match.matchedKeyword } : {}),
+  };
+}
+
+export function buildOpenInboxMessageFromMarketplace(
+  item: ClientMarketplaceMessage
+): OpenInboxExtractedMessage {
+  return {
+    platform: item.platform,
+    sender: item.clientName || item.sender,
+    senderEmail: item.senderEmail,
+    subject: item.subject,
+    preview: item.snippet,
+    messageBody: item.messageBody || item.snippet,
+    incomingMessage: formatScannedMessageForEmailReply({
+      platform: item.platform,
+      sender: item.clientName || item.sender,
+      senderEmail: item.senderEmail,
+      subject: item.subject,
+      preview: item.snippet,
+      messageBody: item.messageBody || item.snippet,
+    }),
+    threadKey: item.threadHash,
+    threadUrl: item.directThreadUrl,
+    matchedClientId: item.matchedClientId,
+    matchedClientName: item.matchedClientName,
+    matchedProjectId: item.matchedProjectId,
+    matchedProjectName: item.matchedProjectName,
+    matchedKeyword: item.matchedKeyword,
+  };
+}
 
 export interface AgentInboxSummary {
   id: string;
@@ -118,10 +422,44 @@ export const PROCESSED_AGENT_IDS_STORAGE_KEY = 'cadence_processed_agent_ids_v1';
 export const AGENT_SUMMARIES_STORAGE_KEY = 'cadence_agent_summaries_v1';
 export const AGENT_SUMMARY_DELETED_IDS_STORAGE_KEY = 'cadence_agent_summary_deleted_ids_v1';
 export const AGENT_AUTO_SCAN_STORAGE_KEY = 'cadence_agent_auto_scan_v1';
+export const CLIENT_MARKETPLACE_MESSAGES_STORAGE_KEY = 'cadence_client_marketplace_messages_v1';
 export const AGENT_INBOX_UPDATED_EVENT = 'cadence:agent-inbox-updated';
 
 export const MAX_PROCESSED_AGENT_IDS = 3000;
 export const MAX_AGENT_SUMMARIES = 250;
+export const MAX_CLIENT_MARKETPLACE_MESSAGES = 80;
+
+export function getStoredClientMarketplaceMessages(): ClientMarketplaceMessage[] {
+  try {
+    const raw = window.localStorage.getItem(CLIENT_MARKETPLACE_MESSAGES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (m): m is ClientMarketplaceMessage =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          (m.platform === 'upwork' || m.platform === 'fiverr') &&
+          typeof m.id === 'string' &&
+          typeof m.directThreadUrl === 'string'
+      )
+      .slice(0, MAX_CLIENT_MARKETPLACE_MESSAGES);
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredClientMarketplaceMessages(items: ClientMarketplaceMessage[]): void {
+  try {
+    window.localStorage.setItem(
+      CLIENT_MARKETPLACE_MESSAGES_STORAGE_KEY,
+      JSON.stringify(items.slice(0, MAX_CLIENT_MARKETPLACE_MESSAGES))
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function notifyAgentInboxUpdated(): void {
   try {
@@ -717,16 +1055,13 @@ export function isLikelyPromotionalOrAutomated(
     return false;
   }
 
-  // 3. Fiverr & Upwork direct inbox threads are almost always real client chats/offers
-  if (msg.platform === 'fiverr' || msg.platform === 'upwork') {
-    const isMarketplacePromo =
-      /(fiverr team|upwork team|weekly digest|special offer|limited time offer|\b\d{1,2}%\s*off\b|unsubscribe|promotional|webinar invite)/i.test(
-        combinedAll
-      );
-    return isMarketplacePromo;
+  // 3. Upwork & Fiverr notifications relayed through Gmail/Zoho (sender contains upwork.com or fiverr.com)
+  const detectedMarketplace = detectMarketplacePlatformFromEmail(msg);
+  if (msg.platform === 'fiverr' || msg.platform === 'upwork' || detectedMarketplace) {
+    return isMarketplaceMarketingEmail(msg);
   }
 
-  // 4. For email platforms (Gmail, Zoho Mail), keep Fiverr/Upwork client/offer alerts if genuine
+  // 4. For email platforms (Gmail, Zoho Mail), keep genuine client work emails
   const isClientWorkOpportunity =
     /(sent you a message|new message from|replied to your|project update|job offer|interview invitation|proposal|contract offer|milestone|order update|revision request|quote request|rfq|cad|bim|revit|autocad|shop drawing|floor plan|3d model|mep)/i.test(
       combinedAll
@@ -770,12 +1105,14 @@ export interface InboxNewMessageAlert {
   threadHash: string;
   platform: AgentPlatform;
   platformLabel: string;
+  sourceEmailPlatform?: EmbeddedAgentPlatform;
   sender: string;
   senderEmail?: string;
   subject: string;
   preview: string;
   threadKey?: string;
   threadUrl?: string;
+  directThreadUrl?: string;
   matchedProjectName?: string;
   matchedClientName?: string;
   detectedAt: string;
@@ -785,6 +1122,7 @@ export interface BackgroundInboxCheckResult {
   scannedPlatformCount: number;
   loggedInPlatformCount: number;
   newAlerts: InboxNewMessageAlert[];
+  clientMessages: ClientMarketplaceMessage[];
   skippedAlreadySeen: number;
   skippedPromotional: number;
   statuses?: Record<AgentPlatform, CadenceInboxHubPlatformStatus>;
@@ -793,10 +1131,9 @@ export interface BackgroundInboxCheckResult {
 let activeBackgroundAlertCheckPromise: Promise<BackgroundInboxCheckResult> | null = null;
 
 /**
- * Lightweight background check (~7 min + jitter) across logged-in Gmail, Zoho Mail,
- * Fiverr, and Upwork tabs. Detects new unread non-promotional messages without calling
- * Gemini, plays notification sound, triggers a native desktop pop-up notification, and
- * returns new alerts so Inbox Hub can show a glowing badge and in-app pop-up.
+ * Lightweight background check (~7 min + jitter) across logged-in Gmail & Zoho Mail.
+ * NEVER polls upwork.com or fiverr.com directly; detects Upwork & Fiverr messages
+ * safely from Gmail notifications (sender contains upwork.com or fiverr.com).
  */
 export async function checkInboxesForNewAlerts(params: {
   clients: Client[];
@@ -813,15 +1150,30 @@ export async function checkInboxesForNewAlerts(params: {
         scannedPlatformCount: 0,
         loggedInPlatformCount: 0,
         newAlerts: [],
+        clientMessages: [],
         skippedAlreadySeen: 0,
         skippedPromotional: 0,
       };
     }
 
-    const requestedPlatforms: AgentPlatform[] =
+    // Strictly restrict polling to email platforms (never direct upwork.com / fiverr.com)
+    const requestedPlatforms: EmbeddedAgentPlatform[] =
       params.platforms && params.platforms.length > 0
-        ? params.platforms.filter((p) => Boolean(AGENT_PLATFORM_MAP[p]))
-        : AGENT_PLATFORM_LIST.map((p) => p.id);
+        ? params.platforms.filter((p): p is EmbeddedAgentPlatform =>
+            EMBEDDED_AGENT_PLATFORMS.includes(p as EmbeddedAgentPlatform)
+          )
+        : EMBEDDED_AGENT_PLATFORMS;
+
+    if (requestedPlatforms.length === 0) {
+      return {
+        scannedPlatformCount: 0,
+        loggedInPlatformCount: 0,
+        newAlerts: [],
+        clientMessages: [],
+        skippedAlreadySeen: 0,
+        skippedPromotional: 0,
+      };
+    }
 
     const scanRes = await window.cadenceDesktop.inboxHubScanAll({
       platforms: requestedPlatforms,
@@ -833,11 +1185,43 @@ export async function checkInboxesForNewAlerts(params: {
     }
 
     const scannedPlatforms = (scanRes.scannedPlatforms || []).filter((p) =>
-      Boolean(AGENT_PLATFORM_MAP[p.platform])
+      EMBEDDED_AGENT_PLATFORMS.includes(p.platform as EmbeddedAgentPlatform)
     );
     const loggedInPlatformCount = scannedPlatforms.filter((p) => p.loggedIn).length;
     const rawMessages = (scanRes.messages || []).filter((m) =>
-      Boolean(AGENT_PLATFORM_MAP[m.platform])
+      EMBEDDED_AGENT_PLATFORMS.includes(m.platform as EmbeddedAgentPlatform)
+    );
+
+    // Collect unified Upwork & Fiverr Client Messages detected via Gmail/email
+    const rawMarketplacePool: CadenceScannedInboxMessage[] = [
+      ...(scanRes.marketplaceMessages || []),
+      ...rawMessages.filter((m) => Boolean(detectMarketplacePlatformFromEmail(m))),
+    ];
+    const clientMessagesByHash = new Map<string, ClientMarketplaceMessage>();
+    for (const rawMp of rawMarketplacePool) {
+      const built = buildClientMarketplaceMessage(rawMp, params.clients, params.projects);
+      if (!built) continue;
+      const existing = clientMessagesByHash.get(built.threadHash);
+      if (!existing) {
+        clientMessagesByHash.set(built.threadHash, built);
+      } else {
+        clientMessagesByHash.set(built.threadHash, {
+          ...existing,
+          isUnread: existing.isUnread || built.isUnread,
+          directThreadUrl:
+            built.directThreadUrl !== AGENT_PLATFORM_MAP[built.platform].url
+              ? built.directThreadUrl
+              : existing.directThreadUrl,
+          messageBody:
+            built.messageBody.length > existing.messageBody.length
+              ? built.messageBody
+              : existing.messageBody,
+        });
+      }
+    }
+    const clientMessages = Array.from(clientMessagesByHash.values()).slice(
+      0,
+      MAX_CLIENT_MARKETPLACE_MESSAGES
     );
 
     const processedIds = getStoredProcessedAgentIds();
@@ -848,7 +1232,19 @@ export async function checkInboxesForNewAlerts(params: {
     const nowIso = new Date().toISOString();
 
     for (const msg of rawMessages) {
-      const threadHash = buildAgentThreadHash(msg);
+      const detectedMarketplace = detectMarketplacePlatformFromEmail(msg);
+      const effectivePlatform: AgentPlatform = detectedMarketplace || msg.platform;
+      const effectiveSender = detectedMarketplace
+        ? extractMarketplaceClientName(msg.sender || '', msg.subject || '', detectedMarketplace)
+        : (msg.sender || 'New Message').trim();
+
+      const threadHash = buildAgentThreadHash({
+        platform: effectivePlatform,
+        sender: msg.sender,
+        subject: msg.subject,
+        preview: msg.preview,
+        threadKey: msg.threadKey,
+      });
       if (processedSet.has(threadHash)) {
         skippedAlreadySeen += 1;
         continue;
@@ -862,23 +1258,28 @@ export async function checkInboxesForNewAlerts(params: {
       }
 
       processedSet.add(threadHash);
-      const platformMeta = AGENT_PLATFORM_MAP[msg.platform];
+      const platformMeta = AGENT_PLATFORM_MAP[effectivePlatform];
       const preview = (msg.preview || msg.bodyText || msg.subject || '')
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 220);
+      const directThreadUrl = detectedMarketplace
+        ? extractDirectMarketplaceThreadUrl(msg, detectedMarketplace)
+        : undefined;
 
       newAlerts.push({
         id: `alert_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         threadHash,
-        platform: msg.platform,
+        platform: effectivePlatform,
         platformLabel: platformMeta.label,
-        sender: (msg.sender || 'New Message').trim(),
+        ...(detectedMarketplace ? { sourceEmailPlatform: msg.platform as EmbeddedAgentPlatform } : {}),
+        sender: effectiveSender,
         ...(msg.senderEmail ? { senderEmail: msg.senderEmail } : {}),
         subject: (msg.subject || '').trim() || '(New Message)',
         preview,
         ...(msg.threadKey ? { threadKey: msg.threadKey } : {}),
         ...(msg.threadUrl ? { threadUrl: msg.threadUrl } : {}),
+        ...(directThreadUrl ? { directThreadUrl } : {}),
         ...(match.project ? { matchedProjectName: match.project.name } : {}),
         ...(match.client ? { matchedClientName: match.client.name } : {}),
         detectedAt: nowIso,
@@ -904,7 +1305,7 @@ export async function checkInboxesForNewAlerts(params: {
 
         void window.cadenceDesktop?.showDesktopNotification?.({
           title: `New message on ${alert.platformLabel} from ${alert.sender}`,
-          body: (bodyParts.join(' — ') || 'Open Inbox Hub to read and summarize.').slice(0, 220),
+          body: (bodyParts.join(' — ') || 'Open Inbox Hub to read and reply.').slice(0, 220),
           platform: alert.platform,
           summaryId: alert.id,
           silent: true,
@@ -915,7 +1316,7 @@ export async function checkInboxesForNewAlerts(params: {
         const extra = newAlerts.length - 2;
         void window.cadenceDesktop?.showDesktopNotification?.({
           title: `${newAlerts.length} new messages in Inbox Hub`,
-          body: `Plus ${extra} more unread messages across your logged-in inboxes.`,
+          body: `Plus ${extra} more unread messages across your email inboxes.`,
           platform: newAlerts[0].platform,
           summaryId: newAlerts[0].id,
           silent: true,
@@ -927,6 +1328,7 @@ export async function checkInboxesForNewAlerts(params: {
       scannedPlatformCount: scannedPlatforms.length,
       loggedInPlatformCount,
       newAlerts,
+      clientMessages,
       skippedAlreadySeen,
       skippedPromotional,
       statuses: scanRes.statuses,

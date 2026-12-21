@@ -14,28 +14,33 @@ const AGENT_PLATFORMS = {
     label: 'Gmail',
     url: 'https://mail.google.com/mail/u/0/#inbox',
     hostHints: ['mail.google.com'],
+    externalOnly: false,
   },
   zoho: {
     id: 'zoho',
     label: 'Zoho Mail',
     url: 'https://mail.zoho.com/zm/#mail/folder/inbox',
     hostHints: ['mail.zoho.com', 'mail.zoho.in', 'mail.zoho.eu', 'mail.zoho.com.au'],
+    externalOnly: false,
   },
   fiverr: {
     id: 'fiverr',
     label: 'Fiverr',
     url: 'https://www.fiverr.com/inbox',
     hostHints: ['fiverr.com'],
+    externalOnly: true,
   },
   upwork: {
     id: 'upwork',
     label: 'Upwork',
     url: 'https://www.upwork.com/ab/messages/rooms/',
     hostHints: ['upwork.com'],
+    externalOnly: true,
   },
 };
 
 const PLATFORM_IDS = Object.keys(AGENT_PLATFORMS);
+const EMBEDDED_PLATFORM_IDS = PLATFORM_IDS.filter((id) => !AGENT_PLATFORMS[id].externalOnly);
 
 function getChromeVersionInfo() {
   const full = String((process.versions && process.versions.chrome) || '134.0.6998.179').trim();
@@ -676,8 +681,6 @@ function isAuthPopupUrl(rawUrl) {
       host.endsWith('.zoho.com') ||
       host.endsWith('.zoho.in') ||
       host.endsWith('.zoho.eu') ||
-      host.endsWith('.fiverr.com') ||
-      host.endsWith('.upwork.com') ||
       host.endsWith('.apple.com') ||
       host.endsWith('.facebook.com') ||
       host.endsWith('.microsoftonline.com') ||
@@ -708,6 +711,7 @@ function buildDomScannerScript(platformId, options = {}) {
         /accounts\\.google\\.com|accounts\\.zoho\\.|\\/login\\b|\\/signin\\b|\\/sign-in\\b|account-security\\/login/i.test(lowerHref);
 
       const messages = [];
+      const marketplaceMessages = [];
       const bankAlerts = [];
       let loggedIn = !isLoginUrl;
 
@@ -836,9 +840,127 @@ function buildDomScannerScript(platformId, options = {}) {
             }
           }
 
+          // Collect recent Upwork & Fiverr notification emails (both unread and read) from Gmail inbox rows
+          const allInboxRows = Array.from(document.querySelectorAll('tr.zA')).slice(0, 40);
+          const pickOpenMarketplaceLink = (platformKind) => {
+            const links = Array.from(document.querySelectorAll('div.a3s a[href]'))
+              .map((a) => String(a.getAttribute('href') || '').trim())
+              .filter((u) => /^https:\/\//i.test(u));
+            let bestUrl = '';
+            let bestScore = -1;
+            for (const u of links) {
+              try {
+                const parsed = new URL(u);
+                const host = parsed.hostname.toLowerCase();
+                const matchesHost =
+                  platformKind === 'upwork'
+                    ? host === 'upwork.com' || host.endsWith('.upwork.com')
+                    : host === 'fiverr.com' || host.endsWith('.fiverr.com');
+                if (!matchesHost) continue;
+                const full = (host + parsed.pathname + parsed.search).toLowerCase();
+                if (/unsubscribe|email[-_]?pref|privacy|terms|legal|help\.|support\.|blog\.|\.(png|jpg|gif|svg)/i.test(full)) {
+                  continue;
+                }
+                let score = 10;
+                if (platformKind === 'upwork') {
+                  if (/\/messages\/rooms\/|\/ab\/messages\/|\/nx\/messages\//i.test(full)) score += 100;
+                  else if (/\/offers\/|\/contracts\/|\/nx\/wm\/workroom\/|\/proposals\//i.test(full)) score += 80;
+                } else {
+                  if (/\/inbox\/|\/conversations\//i.test(full)) score += 100;
+                  else if (/\/manage_orders\/|\/orders\//i.test(full)) score += 85;
+                }
+                if (score > bestScore) {
+                  bestScore = score;
+                  bestUrl = u;
+                }
+              } catch {
+                // Ignore malformed link
+              }
+            }
+            return bestUrl || undefined;
+          };
+
+          for (const row of allInboxRows) {
+            const rowClasses = String(row.className || '').toLowerCase();
+            if (
+              rowClasses.includes('a2m') ||
+              row.querySelector('[data-tooltip="Ad"], [aria-label="Ad"], .ast, .a3E')
+            ) {
+              continue;
+            }
+            const senderEl =
+              row.querySelector('.yX .yW span[email]') ||
+              row.querySelector('.yX .yW span[name]') ||
+              row.querySelector('.yX .yW .zF') ||
+              row.querySelector('.yX .yW span');
+            const senderName = clean(senderEl?.getAttribute('name') || senderEl?.textContent || '', 120);
+            const senderEmail = clean(senderEl?.getAttribute('email') || '', 140);
+            const senderBlob = (senderName + ' ' + senderEmail).toLowerCase();
+            const mpKind = senderBlob.includes('upwork.com')
+              ? 'upwork'
+              : senderBlob.includes('fiverr.com')
+                ? 'fiverr'
+                : null;
+            if (!mpKind) continue;
+
+            const subject = clean(
+              row.querySelector('.bog')?.textContent ||
+              row.querySelector('.bqe')?.textContent ||
+              row.querySelector('span[data-thread-id]')?.textContent ||
+              '',
+              220
+            );
+            const rawPreview = clean(row.querySelector('.y2')?.textContent || '', 450)
+              .replace(/^[-–—\\s]+/, '')
+              .trim();
+            const legacyEl = row.querySelector('[data-legacy-thread-id]');
+            const threadEl = legacyEl || row.querySelector('[data-thread-id]');
+            const legacyThreadId = clean(
+              row.getAttribute('data-legacy-thread-id') ||
+              legacyEl?.getAttribute('data-legacy-thread-id') ||
+              '',
+              120
+            );
+            const rawThreadId = clean(
+              row.getAttribute('data-thread-id') ||
+              threadEl?.getAttribute('data-thread-id') ||
+              '',
+              120
+            );
+            const threadKey = legacyThreadId || rawThreadId;
+            const threadUrl =
+              legacyThreadId && /^[a-f0-9]{10,32}$/i.test(legacyThreadId)
+                ? window.location.origin + window.location.pathname + '#inbox/' + legacyThreadId
+                : undefined;
+            const timestamp = clean(
+              row.querySelector('td.xW span[title]')?.getAttribute('title') ||
+              row.querySelector('td.xW')?.textContent ||
+              '',
+              80
+            );
+            const isUnread = row.classList.contains('zE');
+            const isCurrentlyOpen = Boolean(openSubject && subject && openSubject.toLowerCase() === subject.toLowerCase());
+            const bodyText = isCurrentlyOpen && latestOpenBody ? latestOpenBody : rawPreview;
+            const marketplaceUrl = isCurrentlyOpen ? pickOpenMarketplaceLink(mpKind) : undefined;
+
+            marketplaceMessages.push({
+              platform: 'gmail',
+              sender: senderName || senderEmail || (mpKind === 'upwork' ? 'Upwork' : 'Fiverr'),
+              senderEmail: senderEmail || undefined,
+              subject: subject || '(No subject)',
+              preview: rawPreview || bodyText.slice(0, 240),
+              bodyText: bodyText || subject,
+              threadKey: threadKey || undefined,
+              threadUrl,
+              marketplaceUrl,
+              timestamp: timestamp || undefined,
+              isUnread,
+            });
+          }
+
           // Unified Gmail Bank Alert extraction (Prime Bank, UCB, DBBL) for Finance tab — replaces IMAP
           if (includeBankAlerts) {
-            const allRows = Array.from(document.querySelectorAll('tr.zA')).slice(0, 40);
+            const allRows = allInboxRows;
             const bankRe = /(prime\\s*bank|primebank|ucb|united\\s*commercial\\s*bank|ucbplc|dbbl|dutch[\\s-]*bangla|nexuspay)/i;
             for (const row of allRows) {
               const senderEl =
@@ -948,158 +1070,6 @@ function buildDomScannerScript(platformId, options = {}) {
             }
           }
         }
-      } else if (platform === 'fiverr') {
-        loggedIn =
-          !isLoginUrl &&
-          /fiverr\\.com/i.test(lowerHref) &&
-          !document.querySelector('form[action*="login"], input[name="login"]');
-
-        if (loggedIn) {
-          const candidates = Array.from(
-            document.querySelectorAll(
-              '.contact-item, [data-testid*="conversation"], [class*="contact-item"], [class*="conversation-item"], aside [role="listitem"]'
-            )
-          );
-          const unreadItems = candidates
-            .filter((el) => {
-              const cls = String(el.className || '').toLowerCase();
-              if (cls.includes('unread')) return true;
-              return Boolean(
-                el.querySelector(
-                  '[class*="unread"], [data-testid*="unread"], [aria-label*="unread" i]'
-                )
-              );
-            })
-            .slice(0, 20);
-
-          const openMsgs = Array.from(
-            document.querySelectorAll('.message-body, [class*="message-content"], [data-testid="message-text"]')
-          )
-            .map((el) => clean(el.textContent || '', 600))
-            .filter(Boolean);
-          const lastOpenMsg = openMsgs.length > 0 ? openMsgs[openMsgs.length - 1] : '';
-
-          for (const item of unreadItems) {
-            const sender = clean(
-              item.querySelector('.username, [class*="username"], [class*="sender"], strong, h4, h3')?.textContent || '',
-              120
-            );
-            const preview = clean(
-              item.querySelector('.last-message, [class*="snippet"], [class*="preview"], [class*="message"], p')?.textContent || '',
-              450
-            );
-            const fallback = clean(item.textContent || '', 300);
-            const rawHref =
-              item.querySelector('a[href*="/inbox"]')?.getAttribute('href') ||
-              item.closest('a')?.getAttribute('href') ||
-              item.querySelector('a')?.getAttribute('href') ||
-              '';
-            let threadUrl;
-            if (rawHref) {
-              try {
-                threadUrl = new URL(rawHref, window.location.origin).toString();
-              } catch {
-                threadUrl = undefined;
-              }
-            }
-            const threadKey = clean(
-              item.getAttribute('data-conversation-id') ||
-              item.getAttribute('data-id') ||
-              rawHref ||
-              '',
-              140
-            );
-            if (sender || preview || fallback) {
-              messages.push({
-                platform: 'fiverr',
-                sender: sender || 'Fiverr Client',
-                subject: 'Fiverr Inbox Message',
-                preview: preview || fallback.slice(0, 240),
-                bodyText: preview || lastOpenMsg || fallback,
-                threadKey: threadKey || undefined,
-                threadUrl,
-              });
-            }
-          }
-        }
-      } else if (platform === 'upwork') {
-        loggedIn =
-          !isLoginUrl &&
-          /upwork\\.com/i.test(lowerHref) &&
-          !document.querySelector('input#login_username, form[name="login"]');
-
-        if (loggedIn) {
-          const candidates = Array.from(
-            document.querySelectorAll(
-              '.room-list-item, [data-test="room-list-item"], [class*="room-list-item"], [class*="room-item"], [role="listitem"]'
-            )
-          );
-          const unreadItems = candidates
-            .filter((el) => {
-              const cls = String(el.className || '').toLowerCase();
-              if (cls.includes('unread')) return true;
-              return Boolean(
-                el.querySelector(
-                  '[data-test*="unread"], [class*="unread"], [aria-label*="unread" i], .air3-badge'
-                )
-              );
-            })
-            .slice(0, 20);
-
-          const openMsgs = Array.from(
-            document.querySelectorAll('[data-test="story-message"], .story-message, [class*="message-text"]')
-          )
-            .map((el) => clean(el.textContent || '', 600))
-            .filter(Boolean);
-          const lastOpenMsg = openMsgs.length > 0 ? openMsgs[openMsgs.length - 1] : '';
-
-          for (const item of unreadItems) {
-            const sender = clean(
-              item.querySelector('[data-test="room-name"], .room-name, [class*="room-name"], [class*="title"], strong')?.textContent || '',
-              120
-            );
-            const subtitle = clean(
-              item.querySelector('[data-test="room-topic"], .room-topic, [class*="topic"], [class*="subtitle"]')?.textContent || '',
-              160
-            );
-            const preview = clean(
-              item.querySelector('[data-test="last-message"], .last-message, [class*="snippet"], [class*="preview"], p')?.textContent || '',
-              450
-            );
-            const fallback = clean(item.textContent || '', 300);
-            const rawHref =
-              item.querySelector('a[href*="/messages/"]')?.getAttribute('href') ||
-              item.closest('a')?.getAttribute('href') ||
-              item.querySelector('a')?.getAttribute('href') ||
-              '';
-            const roomId = clean(
-              item.getAttribute('data-room-id') || item.getAttribute('data-id') || '',
-              120
-            );
-            let threadUrl;
-            if (rawHref) {
-              try {
-                threadUrl = new URL(rawHref, window.location.origin).toString();
-              } catch {
-                threadUrl = undefined;
-              }
-            } else if (roomId && /^room_[a-zA-Z0-9_-]+$/.test(roomId)) {
-              threadUrl = window.location.origin + '/ab/messages/rooms/' + roomId;
-            }
-            const threadKey = clean(roomId || rawHref || '', 140);
-            if (sender || preview || fallback) {
-              messages.push({
-                platform: 'upwork',
-                sender: sender || 'Upwork Client',
-                subject: subtitle || 'Upwork Message',
-                preview: preview || fallback.slice(0, 240),
-                bodyText: preview || lastOpenMsg || fallback,
-                threadKey: threadKey || undefined,
-                threadUrl,
-              });
-            }
-          }
-        }
       }
 
       return {
@@ -1109,6 +1079,7 @@ function buildDomScannerScript(platformId, options = {}) {
         url: href,
         title,
         messages,
+        marketplaceMessages,
         bankAlerts,
       };
     } catch (err) {
@@ -1119,6 +1090,7 @@ function buildDomScannerScript(platformId, options = {}) {
         url: String(window.location.href || ''),
         title: String(document.title || ''),
         messages: [],
+        marketplaceMessages: [],
         bankAlerts: [],
         error: err && err.message ? String(err.message) : 'DOM reader failed',
       };
@@ -1265,73 +1237,6 @@ function buildOpenThreadReaderScript(platformId) {
         }
 
         bodyText = cleanBlock(parts.join('\\n\\n---\\n\\n'), 4200);
-      } else if (platform === 'fiverr') {
-        sender = cleanLine(
-          document.querySelector(
-            '[class*="conversation-header"] [class*="username"], [class*="chat-header"] [class*="username"], [class*="conversation-header"] a, [class*="conversation-header"] h2, [class*="conversation-header"] h3, main header h2, main header h3, main header strong'
-          )?.textContent || '',
-          120
-        );
-        subject = 'Fiverr Conversation';
-
-        const msgNodes = Array.from(
-          document.querySelectorAll(
-            '.message-body, [class*="message-content"], [data-testid="message-text"], [class*="chat-message"] p, [class*="message-text"]'
-          )
-        ).filter((el) => el.offsetHeight > 0);
-
-        const lines = [];
-        for (const node of msgNodes.slice(-10)) {
-          const txt = cleanBlock(node.innerText || node.textContent || '', 700);
-          if (!txt) continue;
-          const wrap = node.closest('[class*="message-item"], [class*="message-row"], li, article');
-          const author = cleanLine(
-            wrap?.querySelector('[class*="username"], [class*="sender"], strong')?.textContent || '',
-            60
-          );
-          lines.push(author ? (author + ': ' + txt) : txt);
-        }
-        bodyText = cleanBlock(lines.join('\\n'), 4200);
-        const pathMatch = href.match(/\\/inbox\\/([^/?#]+)/i);
-        if (pathMatch) {
-          threadKey = pathMatch[1];
-          if (!sender) sender = pathMatch[1];
-        }
-      } else if (platform === 'upwork') {
-        sender = cleanLine(
-          document.querySelector(
-            '[data-test="room-header-title"], [data-test="room-title"], .room-header h1, .room-header h2, .room-header h3, [class*="room-header"] [class*="title"], [class*="room-header"] strong'
-          )?.textContent || '',
-          140
-        );
-        subject =
-          cleanLine(
-            document.querySelector(
-              '[data-test="room-header-subtitle"], [data-test="room-topic"], [class*="room-header"] [class*="subtitle"], [class*="room-header"] [class*="topic"]'
-            )?.textContent || '',
-            200
-          ) || 'Upwork Conversation';
-
-        const msgNodes = Array.from(
-          document.querySelectorAll(
-            '[data-test="story-message"], .story-message, [data-test="message-text"], [class*="story-content"], [class*="message-text"]'
-          )
-        ).filter((el) => el.offsetHeight > 0);
-
-        const lines = [];
-        for (const node of msgNodes.slice(-10)) {
-          const txt = cleanBlock(node.innerText || node.textContent || '', 700);
-          if (!txt) continue;
-          const wrap = node.closest('[data-test="story"], .story-wrapper, [class*="story-item"], li, article');
-          const author = cleanLine(
-            wrap?.querySelector('[data-test="story-author"], [class*="author"], [class*="sender"], strong')?.textContent || '',
-            60
-          );
-          lines.push(author ? (author + ': ' + txt) : txt);
-        }
-        bodyText = cleanBlock(lines.join('\\n'), 4200);
-        const roomMatch = href.match(/\\/rooms\\/(room_[a-zA-Z0-9_-]+)/i);
-        if (roomMatch) threadKey = roomMatch[1];
       }
 
       // Universal fallback: if the user highlighted specific message text on screen, use it
@@ -1519,80 +1424,6 @@ function buildLocateThreadScript({
         return { found: false, needsRetry: true };
       }
 
-      if (platform === 'fiverr') {
-        const rows = Array.from(
-          document.querySelectorAll(
-            '.contact-item, [data-testid*="conversation"], [class*="contact-item"], [class*="conversation-item"], aside [role="listitem"], aside a[href*="/inbox"]'
-          )
-        );
-        let bestRow = null;
-        let bestScore = 0;
-        for (const r of rows) {
-          let score = 0;
-          const href = r.getAttribute('href') || r.querySelector('a')?.getAttribute('href') || '';
-          const cid = r.getAttribute('data-conversation-id') || r.getAttribute('data-id') || '';
-          if (targetKeyLower && ((cid && cid.toLowerCase() === targetKeyLower) || (href && href.toLowerCase().includes(targetKeyLower)))) {
-            score += 200;
-          }
-          const uname =
-            r.querySelector('.username, [class*="username"], [class*="sender"], strong, h4, h3')?.textContent || '';
-          score += scoreRowText(r.textContent || '', uname);
-          if (score > bestScore) {
-            bestScore = score;
-            bestRow = r;
-          }
-        }
-
-        if (bestRow && bestScore >= 45) {
-          const clickEl =
-            bestRow.querySelector('a[href*="/inbox"], a, [class*="username"]') || bestRow;
-          const pt = await extractRectPoint(clickEl);
-          if (pt) return { found: true, x: pt.x, y: pt.y };
-        }
-
-        if (attemptNum >= 2 && targetUrl && /^https:\\/\\/([^/]*\\.)?fiverr\\.com\\/inbox/i.test(targetUrl)) {
-          return { found: false, fallbackUrl: targetUrl };
-        }
-        return { found: false, needsRetry: true };
-      }
-
-      if (platform === 'upwork') {
-        const rows = Array.from(
-          document.querySelectorAll(
-            '.room-list-item, [data-test="room-list-item"], [class*="room-list-item"], [class*="room-item"], [role="listitem"], a[href*="/messages/rooms/"]'
-          )
-        );
-        let bestRow = null;
-        let bestScore = 0;
-        for (const r of rows) {
-          let score = 0;
-          const href = r.getAttribute('href') || r.querySelector('a')?.getAttribute('href') || '';
-          const rid = r.getAttribute('data-room-id') || r.getAttribute('data-id') || '';
-          if (targetKeyLower && ((rid && rid.toLowerCase() === targetKeyLower) || (href && href.toLowerCase().includes(targetKeyLower)))) {
-            score += 200;
-          }
-          const roomName =
-            r.querySelector('[data-test="room-name"], .room-name, [class*="room-name"], [class*="title"], strong')?.textContent || '';
-          score += scoreRowText(r.textContent || '', roomName);
-          if (score > bestScore) {
-            bestScore = score;
-            bestRow = r;
-          }
-        }
-
-        if (bestRow && bestScore >= 45) {
-          const clickEl =
-            bestRow.querySelector('a[href*="/messages/"], a, [data-test="room-name"]') || bestRow;
-          const pt = await extractRectPoint(clickEl);
-          if (pt) return { found: true, x: pt.x, y: pt.y };
-        }
-
-        if (attemptNum >= 2 && targetUrl && /^https:\\/\\/([^/]*\\.)?upwork\\.com\\/ab\\/messages\\//i.test(targetUrl)) {
-          return { found: false, fallbackUrl: targetUrl };
-        }
-        return { found: false, needsRetry: true };
-      }
-
       if (platform === 'zoho') {
         const rows = Array.from(
           document.querySelectorAll(
@@ -1652,7 +1483,8 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
       const raw = fs.readFileSync(stateFilePath(), 'utf8');
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.filter((id) => PLATFORM_IDS.includes(id));
+        // Strictly restrict embedded persisted platforms to email clients (never Upwork/Fiverr)
+        return parsed.filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
       }
     } catch {
       // First run — no persisted activated platforms yet
@@ -1661,7 +1493,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   }
 
   function saveActivatedPlatform(platformId) {
-    if (!PLATFORM_IDS.includes(platformId)) return;
+    if (!EMBEDDED_PLATFORM_IDS.includes(platformId)) return;
     try {
       const current = new Set(loadActivatedPlatforms());
       current.add(platformId);
@@ -1779,8 +1611,8 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   }
 
   function ensurePlatformView(platformId) {
-    if (!PLATFORM_IDS.includes(platformId)) {
-      throw new Error(`Unsupported platform: ${platformId}`);
+    if (!EMBEDDED_PLATFORM_IDS.includes(platformId)) {
+      throw new Error(`Embedded view disabled for ${platformId}; use external system browser instead.`);
     }
     ensureAgentSessionConfigured();
 
@@ -1968,7 +1800,10 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   }
 
   async function startExternalBrowserLogin({ platform } = {}) {
-    const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+    const target = EMBEDDED_PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+    if (!EMBEDDED_PLATFORM_IDS.includes(target)) {
+      return { ok: false, error: 'External browser login is only used for embedded email tabs.' };
+    }
     const browser = findInstalledRealBrowser();
     if (!browser) {
       const msg =
@@ -2051,7 +1886,10 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   }
 
   async function finishExternalBrowserLogin({ platform } = {}) {
-    const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+    const target = EMBEDDED_PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+    if (!EMBEDDED_PLATFORM_IDS.includes(target)) {
+      return { ok: false, error: 'External browser login is only used for embedded email tabs.' };
+    }
 
     if (externalLoginSession) {
       const sessionObj = externalLoginSession;
@@ -2112,8 +1950,34 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     }
   }
 
+  async function openExternalUrl(rawUrl) {
+    try {
+      const parsed = new URL(String(rawUrl || '').trim());
+      if (parsed.protocol !== 'https:') {
+        return { ok: false, error: 'Only HTTPS URLs can be opened externally.' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Invalid external URL.',
+      };
+    }
+  }
+
   function openHub({ platform, bounds } = {}) {
-    const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform || 'gmail';
+    if (platform && !EMBEDDED_PLATFORM_IDS.includes(platform)) {
+      isHubOpen = false;
+      activePlatform = null;
+      applyBoundsToActiveView();
+      return getStatus();
+    }
+    const target = EMBEDDED_PLATFORM_IDS.includes(platform)
+      ? platform
+      : EMBEDDED_PLATFORM_IDS.includes(activePlatform)
+        ? activePlatform
+        : 'gmail';
     activePlatform = target;
     if (bounds && typeof bounds === 'object') {
       currentBounds = bounds;
@@ -2149,6 +2013,14 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   async function navigate({ platform, action } = {}) {
     const target = PLATFORM_IDS.includes(platform) ? platform : activePlatform;
     if (!target) return { ok: false };
+    if (AGENT_PLATFORMS[target]?.externalOnly) {
+      if (action === 'open_external') {
+        const url = AGENT_PLATFORMS[target].url;
+        await openExternalUrl(url);
+        return { ok: true, url };
+      }
+      return { ok: false };
+    }
     const rec = ensurePlatformView(target);
     const wc = rec.view.webContents;
     if (wc.isDestroyed()) return { ok: false };
@@ -2161,7 +2033,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
       void wc.loadURL(AGENT_PLATFORMS[target].url, { userAgent: getStandardChromeUserAgent() });
     } else if (action === 'open_external') {
       const url = wc.getURL() || AGENT_PLATFORMS[target].url;
-      void shell.openExternal(url);
+      await openExternalUrl(url);
     } else if (action === 'reset_google_auth') {
       const ses = session.fromPartition(AGENT_PARTITION);
       await clearGoogleAuthCookies(ses);
@@ -2192,16 +2064,17 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
 
   async function scanPlatforms({ platforms, includeBankAlerts } = {}) {
     const activated = loadActivatedPlatforms();
-    const openedIds = Array.from(views.keys());
+    const openedIds = Array.from(views.keys()).filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
     const gmailImapConfigured = Boolean(gmailImapClient && gmailImapClient.getConfig().configured);
 
+    // Strictly restrict polling to email platforms (never poll Upwork or Fiverr directly)
     let targetIds;
     if (Array.isArray(platforms) && platforms.length > 0) {
-      targetIds = platforms.filter((id) => PLATFORM_IDS.includes(id));
+      targetIds = platforms.filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
     } else {
       targetIds = Array.from(
         new Set([...openedIds, ...activated, ...(gmailImapConfigured ? ['gmail'] : [])])
-      );
+      ).filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
     }
 
     if (targetIds.length === 0) {
@@ -2209,12 +2082,14 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
         ok: true,
         scannedPlatforms: [],
         messages: [],
+        marketplaceMessages: [],
         bankAlerts: [],
         statuses: getStatus().platforms,
       };
     }
 
     const allMessages = [];
+    const allMarketplaceMessages = [];
     const allBankAlerts = [];
     const scannedPlatforms = [];
 
@@ -2223,6 +2098,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
         try {
           const imapRes = await gmailImapClient.scanUnreadForHub({
             includeBankAlerts: Boolean(includeBankAlerts),
+            includeMarketplaceFeed: true,
           });
           if (imapRes) {
             lastImapGmailState = {
@@ -2233,6 +2109,9 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
             };
             if (Array.isArray(imapRes.messages) && imapRes.messages.length > 0) {
               allMessages.push(...imapRes.messages);
+            }
+            if (Array.isArray(imapRes.marketplaceMessages) && imapRes.marketplaceMessages.length > 0) {
+              allMarketplaceMessages.push(...imapRes.marketplaceMessages);
             }
             if (Array.isArray(imapRes.bankAlerts) && imapRes.bankAlerts.length > 0) {
               allBankAlerts.push(...imapRes.bankAlerts);
@@ -2274,6 +2153,9 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
           const msgs = Array.isArray(result.messages) ? result.messages : [];
           rec.unreadCount = msgs.length;
           allMessages.push(...msgs);
+          if (Array.isArray(result.marketplaceMessages) && result.marketplaceMessages.length > 0) {
+            allMarketplaceMessages.push(...result.marketplaceMessages);
+          }
           if (Array.isArray(result.bankAlerts) && result.bankAlerts.length > 0) {
             allBankAlerts.push(...result.bankAlerts);
           }
@@ -2297,6 +2179,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
       ok: true,
       scannedPlatforms,
       messages: allMessages,
+      marketplaceMessages: allMarketplaceMessages,
       bankAlerts: allBankAlerts,
       statuses: getStatus().platforms,
     };
@@ -2330,7 +2213,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     threadUrl,
     bounds,
   } = {}) {
-    const target = PLATFORM_IDS.includes(platform) ? platform : 'gmail';
+    const target = EMBEDDED_PLATFORM_IDS.includes(platform) ? platform : 'gmail';
     showMainWindow();
     openHub({ platform: target, bounds });
     const rec = views.get(target);
@@ -2382,7 +2265,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
 
   async function readOpenThread({ platform } = {}) {
     const candidate = platform || activePlatform || 'gmail';
-    const id = AGENT_PLATFORMS[candidate] ? candidate : 'gmail';
+    const id = EMBEDDED_PLATFORM_IDS.includes(candidate) ? candidate : 'gmail';
     const rec = views.get(id);
     if (!rec || !rec.view || rec.view.webContents.isDestroyed()) {
       return {
@@ -2452,12 +2335,29 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     const gmailImapCfg = gmailImapClient ? gmailImapClient.getConfig() : null;
     const platforms = {};
     for (const id of PLATFORM_IDS) {
+      if (AGENT_PLATFORMS[id].externalOnly) {
+        platforms[id] = {
+          id,
+          label: AGENT_PLATFORMS[id].label,
+          url: AGENT_PLATFORMS[id].url,
+          title: `${AGENT_PLATFORMS[id].label} (External Browser)`,
+          externalOnly: true,
+          opened: false,
+          activated: false,
+          loaded: false,
+          loggedIn: false,
+          unreadCount: 0,
+          lastScannedAt: null,
+        };
+        continue;
+      }
       if (id === 'gmail' && gmailImapCfg && gmailImapCfg.configured) {
         platforms[id] = {
           id,
           label: AGENT_PLATFORMS[id].label,
           url: 'imap://imap.gmail.com',
           title: gmailImapCfg.email || 'Gmail (App Password)',
+          externalOnly: false,
           opened: true,
           activated: true,
           loaded: true,
@@ -2473,6 +2373,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
         label: AGENT_PLATFORMS[id].label,
         url: rec?.url || AGENT_PLATFORMS[id].url,
         title: rec?.title || AGENT_PLATFORMS[id].label,
+        externalOnly: false,
         opened: Boolean(rec),
         activated: activated.has(id) || Boolean(rec),
         loaded: Boolean(rec?.loaded),
@@ -2519,6 +2420,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     setBounds,
     closeHub,
     navigate,
+    openExternalUrl,
     startExternalBrowserLogin,
     finishExternalBrowserLogin,
     scanPlatforms,

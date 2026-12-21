@@ -10,11 +10,18 @@ import React, {
 import { useWorkspace } from './WorkspaceContext';
 import {
   AGENT_INBOX_UPDATED_EVENT,
+  buildClientMarketplaceMessage,
   checkInboxesForNewAlerts,
+  detectMarketplacePlatformFromEmail,
   getStoredAgentAutoScanEnabled,
+  getStoredClientMarketplaceMessages,
+  MAX_CLIENT_MARKETPLACE_MESSAGES,
   saveStoredAgentAutoScanEnabled,
+  saveStoredClientMarketplaceMessages,
   type AgentPlatform,
   type AgentReadyReplyRequest,
+  type ClientMarketplaceMessage,
+  type EmbeddedAgentPlatform,
   type InboxNewMessageAlert,
   type OpenInboxExtractedMessage,
 } from '../lib/agentInboxService';
@@ -29,8 +36,11 @@ import {
 } from '../lib/devicePrefsService';
 import type {
   CadenceGmailImapConfig,
+  CadenceGmailImapMessage,
   CadenceInboxHubPlatformStatus,
 } from '../types/desktop';
+
+export type InboxHubTab = 'client_messages' | EmbeddedAgentPlatform;
 
 export interface PendingHubFocusTarget {
   platform: AgentPlatform;
@@ -47,7 +57,8 @@ interface AgentInboxContextValue {
   isDesktopHubAvailable: boolean;
   platformStatuses: Record<AgentPlatform, CadenceInboxHubPlatformStatus> | null;
   hubOpen: boolean;
-  activePlatform: AgentPlatform;
+  activeHubTab: InboxHubTab;
+  activePlatform: EmbeddedAgentPlatform;
   pendingFocusTarget: PendingHubFocusTarget | null;
   readyReplyRequest: AgentReadyReplyRequest | null;
   autoScanEnabled: boolean;
@@ -55,6 +66,8 @@ interface AgentInboxContextValue {
   autoScanJitterSeconds: number;
   isBackgroundChecking: boolean;
   lastBackgroundCheckAt: string | null;
+  clientMessages: ClientMarketplaceMessage[];
+  unreadClientMessageCount: number;
   unreadAlerts: InboxNewMessageAlert[];
   unreadAlertCount: number;
   unreadAlertCountByPlatform: Record<AgentPlatform, number>;
@@ -63,9 +76,13 @@ interface AgentInboxContextValue {
   setAutoScanIntervalMinutes: (minutes: number) => void;
   setAutoScanJitterSeconds: (seconds: number) => void;
   runBackgroundInboxCheck: () => Promise<{ newCount: number; loggedInCount: number; error?: string }>;
-  openInboxHub: (platform?: AgentPlatform) => void;
+  ingestGmailImapMessages: (messages: CadenceGmailImapMessage[]) => void;
+  markClientMessageRead: (messageId: string) => void;
+  markAllClientMessagesRead: () => void;
+  openInboxHub: (platform?: AgentPlatform | 'client_messages') => void;
   openAlertInInboxHub: (alert: InboxNewMessageAlert) => void;
   closeInboxHub: () => void;
+  selectHubTab: (tab: InboxHubTab) => void;
   selectHubPlatform: (platform: AgentPlatform) => void;
   dismissPopupAlert: () => void;
   clearPendingFocusTarget: () => void;
@@ -79,12 +96,93 @@ interface AgentInboxContextValue {
 const AgentInboxContext = createContext<AgentInboxContextValue | null>(null);
 
 const POPUP_AUTO_DISMISS_MS = 14000;
+const READ_CLIENT_MSG_HASHES_KEY = 'cadence_read_client_msg_hashes_v1';
+
+function getStoredReadClientHashes(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(READ_CLIENT_MSG_HASHES_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(-400));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveStoredReadClientHashes(hashes: Set<string>): void {
+  try {
+    window.localStorage.setItem(
+      READ_CLIENT_MSG_HASHES_KEY,
+      JSON.stringify(Array.from(hashes).slice(-400))
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function computeNextAutoScanDelayMs(intervalMinutes: number, jitterSeconds: number): number {
   const baseMs = clampAgentScanIntervalMinutes(intervalMinutes) * 60 * 1000;
   const jitterMs = clampAgentScanJitterSeconds(jitterSeconds) * 1000;
   const offset = jitterMs > 0 ? Math.round((Math.random() * 2 - 1) * jitterMs) : 0;
   return Math.max(60_000, baseMs + offset);
+}
+
+function toTimestampMs(ts?: string): number {
+  if (!ts) return 0;
+  const d = new Date(ts);
+  return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+}
+
+function mergeClientMessageLists(
+  existing: ClientMarketplaceMessage[],
+  incoming: ClientMarketplaceMessage[],
+  readHashes: Set<string>
+): ClientMarketplaceMessage[] {
+  const byHash = new Map<string, ClientMarketplaceMessage>();
+
+  for (const item of existing) {
+    byHash.set(item.threadHash, {
+      ...item,
+      isUnread: readHashes.has(item.threadHash) ? false : item.isUnread,
+    });
+  }
+
+  for (const fresh of incoming) {
+    const prev = byHash.get(fresh.threadHash);
+    const locallyRead = readHashes.has(fresh.threadHash);
+    if (!prev) {
+      byHash.set(fresh.threadHash, {
+        ...fresh,
+        isUnread: locallyRead ? false : fresh.isUnread,
+      });
+    } else {
+      byHash.set(fresh.threadHash, {
+        ...prev,
+        ...fresh,
+        // Respect both Gmail's current unread state and local mark-read actions
+        isUnread: locallyRead ? false : fresh.isUnread,
+        directThreadUrl:
+          fresh.directThreadUrl.length > prev.directThreadUrl.length
+            ? fresh.directThreadUrl
+            : prev.directThreadUrl,
+        messageBody:
+          fresh.messageBody.length >= prev.messageBody.length
+            ? fresh.messageBody
+            : prev.messageBody,
+      });
+    }
+  }
+
+  const merged = Array.from(byHash.values());
+  merged.sort((a, b) => {
+    if (a.isUnread !== b.isUnread) return a.isUnread ? -1 : 1;
+    const diff = toTimestampMs(b.timestamp) - toTimestampMs(a.timestamp);
+    if (diff !== 0) return diff;
+    return b.timestamp.localeCompare(a.timestamp);
+  });
+
+  return merged.slice(0, MAX_CLIENT_MARKETPLACE_MESSAGES);
 }
 
 export function AgentInboxProvider({ children }: { children: React.ReactNode }) {
@@ -97,7 +195,8 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
   > | null>(null);
   const [gmailImapConfig, setGmailImapConfig] = useState<CadenceGmailImapConfig | null>(null);
   const [hubOpen, setHubOpen] = useState(false);
-  const [activePlatform, setActivePlatform] = useState<AgentPlatform>('gmail');
+  const [activeHubTab, setActiveHubTab] = useState<InboxHubTab>('client_messages');
+  const [activePlatform, setActivePlatform] = useState<EmbeddedAgentPlatform>('gmail');
   const [pendingFocusTarget, setPendingFocusTarget] = useState<PendingHubFocusTarget | null>(null);
   const [readyReplyRequest, setReadyReplyRequest] = useState<AgentReadyReplyRequest | null>(null);
   const [autoScanEnabled, setAutoScanEnabledState] = useState<boolean>(() =>
@@ -111,14 +210,23 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
   );
   const [isBackgroundChecking, setIsBackgroundChecking] = useState(false);
   const [lastBackgroundCheckAt, setLastBackgroundCheckAt] = useState<string | null>(null);
+  const [clientMessages, setClientMessages] = useState<ClientMarketplaceMessage[]>(() => {
+    const readHashes = getStoredReadClientHashes();
+    return getStoredClientMarketplaceMessages().map((m) =>
+      readHashes.has(m.threadHash) ? { ...m, isUnread: false } : m
+    );
+  });
   const [unreadAlerts, setUnreadAlerts] = useState<InboxNewMessageAlert[]>([]);
   const [activePopupAlert, setActivePopupAlert] = useState<InboxNewMessageAlert | null>(null);
 
   const clientsRef = useRef(clients);
   const projectsRef = useRef(projects);
   const hubOpenRef = useRef(hubOpen);
+  const activeHubTabRef = useRef(activeHubTab);
   const activePlatformRef = useRef(activePlatform);
   const unreadAlertsRef = useRef(unreadAlerts);
+  const clientMessagesRef = useRef(clientMessages);
+  const readClientHashesRef = useRef<Set<string>>(getStoredReadClientHashes());
   const isCheckingRef = useRef(false);
 
   useEffect(() => {
@@ -134,12 +242,20 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
   }, [hubOpen]);
 
   useEffect(() => {
+    activeHubTabRef.current = activeHubTab;
+  }, [activeHubTab]);
+
+  useEffect(() => {
     activePlatformRef.current = activePlatform;
   }, [activePlatform]);
 
   useEffect(() => {
     unreadAlertsRef.current = unreadAlerts;
   }, [unreadAlerts]);
+
+  useEffect(() => {
+    clientMessagesRef.current = clientMessages;
+  }, [clientMessages]);
 
   // Keep autoScanEnabled, scan interval & jitter synced across events/storage
   useEffect(() => {
@@ -158,7 +274,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     };
   }, []);
 
-  // Auto-hide the floating in-app toast after 14s (Inbox Hub glowing badge stays lit until opened)
+  // Auto-hide the floating in-app toast after 14s (Inbox Hub glowing badge stays lit until read)
   useEffect(() => {
     if (!activePopupAlert) return;
     const timer = window.setTimeout(() => {
@@ -202,6 +318,86 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     setActivePopupAlert((curr) => (curr?.platform === platform ? null : curr));
   }, []);
 
+  const mergeIncomingClientMessages = useCallback((incoming: ClientMarketplaceMessage[]) => {
+    if (!incoming || incoming.length === 0) return;
+    setClientMessages((prev) => {
+      const next = mergeClientMessageLists(prev, incoming, readClientHashesRef.current);
+      saveStoredClientMarketplaceMessages(next);
+      return next;
+    });
+  }, []);
+
+  const ingestGmailImapMessages = useCallback(
+    (messages: CadenceGmailImapMessage[]) => {
+      if (!Array.isArray(messages) || messages.length === 0) return;
+      const detected: ClientMarketplaceMessage[] = [];
+      for (const m of messages) {
+        if (!detectMarketplacePlatformFromEmail(m)) continue;
+        const built = buildClientMarketplaceMessage(
+          {
+            platform: 'gmail',
+            sender: m.sender,
+            senderEmail: m.senderEmail,
+            subject: m.subject,
+            preview: m.preview,
+            bodyText: m.bodyText || m.preview,
+            threadKey: `imap_uid_${m.uid}`,
+            threadUrl: m.threadUrl,
+            marketplaceUrl: m.marketplaceUrl,
+            timestamp: m.date,
+            isUnread: m.isUnread,
+            gmailUid: m.uid,
+          },
+          clientsRef.current,
+          projectsRef.current
+        );
+        if (built) detected.push(built);
+      }
+      if (detected.length > 0) {
+        mergeIncomingClientMessages(detected);
+      }
+    },
+    [mergeIncomingClientMessages]
+  );
+
+  const markClientMessageRead = useCallback((messageId: string) => {
+    const target = clientMessagesRef.current.find(
+      (m) => m.id === messageId || m.threadHash === messageId
+    );
+    const hash = target?.threadHash || messageId;
+    readClientHashesRef.current.add(hash);
+    saveStoredReadClientHashes(readClientHashesRef.current);
+
+    setClientMessages((prev) => {
+      const next = prev.map((m) =>
+        m.id === messageId || m.threadHash === hash ? { ...m, isUnread: false } : m
+      );
+      saveStoredClientMarketplaceMessages(next);
+      return next;
+    });
+
+    setUnreadAlerts((prev) => prev.filter((a) => a.threadHash !== hash));
+    setActivePopupAlert((curr) => (curr?.threadHash === hash ? null : curr));
+  }, []);
+
+  const markAllClientMessagesRead = useCallback(() => {
+    for (const m of clientMessagesRef.current) {
+      readClientHashesRef.current.add(m.threadHash);
+    }
+    saveStoredReadClientHashes(readClientHashesRef.current);
+
+    setClientMessages((prev) => {
+      const next = prev.map((m) => ({ ...m, isUnread: false }));
+      saveStoredClientMarketplaceMessages(next);
+      return next;
+    });
+
+    setUnreadAlerts((prev) => prev.filter((a) => a.platform !== 'upwork' && a.platform !== 'fiverr'));
+    setActivePopupAlert((curr) =>
+      curr && (curr.platform === 'upwork' || curr.platform === 'fiverr') ? null : curr
+    );
+  }, []);
+
   const setAutoScanEnabled = useCallback((enabled: boolean) => {
     setAutoScanEnabledState(enabled);
     saveStoredAgentAutoScanEnabled(enabled);
@@ -242,13 +438,23 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       if (res.statuses) {
         setPlatformStatuses(res.statuses);
       }
+      if (res.clientMessages && res.clientMessages.length > 0) {
+        mergeIncomingClientMessages(res.clientMessages);
+      }
       setLastBackgroundCheckAt(new Date().toISOString());
 
       if (res.newAlerts.length > 0) {
-        // Ignore badge/toast only for the currently visible platform if the user is actively looking at it inside Inbox Hub
-        const relevantAlerts = res.newAlerts.filter(
-          (alert) => !(hubOpenRef.current && activePlatformRef.current === alert.platform)
-        );
+        // Ignore popup toast only if the user is actively looking at that exact tab inside Inbox Hub
+        const relevantAlerts = res.newAlerts.filter((alert) => {
+          if (!hubOpenRef.current) return true;
+          if (
+            (alert.platform === 'upwork' || alert.platform === 'fiverr') &&
+            activeHubTabRef.current === 'client_messages'
+          ) {
+            return false;
+          }
+          return activeHubTabRef.current !== alert.platform;
+        });
         if (relevantAlerts.length > 0) {
           setUnreadAlerts((prev) => {
             const seenHashes = new Set(prev.map((p) => p.threadHash));
@@ -273,9 +479,10 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       isCheckingRef.current = false;
       setIsBackgroundChecking(false);
     }
-  }, []);
+  }, [mergeIncomingClientMessages]);
 
-  // Background check every 5–10 minutes (user-configurable) with user-configurable random jitter when enabled
+  // Background check every 5–10 minutes (user-configurable) with random jitter when enabled
+  // Strictly checks Gmail & Zoho Mail only (never Upwork/Fiverr directly)
   useEffect(() => {
     if (!autoScanEnabled || !isDesktopHubAvailable) return;
     let cancelled = false;
@@ -316,18 +523,79 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     }
   }, []);
 
+  const selectHubTab = useCallback(
+    (tab: InboxHubTab) => {
+      setActiveHubTab(tab);
+      if (tab === 'gmail' || tab === 'zoho') {
+        setActivePlatform(tab);
+        clearAlertsForPlatform(tab);
+      } else {
+        // Dismiss marketplace popup toast when opening Client Messages feed
+        setActivePopupAlert((curr) =>
+          curr && (curr.platform === 'upwork' || curr.platform === 'fiverr') ? null : curr
+        );
+      }
+    },
+    [clearAlertsForPlatform]
+  );
+
+  const selectHubPlatform = useCallback(
+    (platform: AgentPlatform) => {
+      if (platform === 'upwork' || platform === 'fiverr') {
+        selectHubTab('client_messages');
+        return;
+      }
+      selectHubTab(platform);
+    },
+    [selectHubTab]
+  );
+
   const openInboxHub = useCallback(
-    (platform?: AgentPlatform) => {
-      const targetPlatform = platform || unreadAlertsRef.current[0]?.platform || activePlatformRef.current;
-      setActivePlatform(targetPlatform);
+    (platform?: AgentPlatform | 'client_messages') => {
+      let targetTab: InboxHubTab;
+      if (platform === 'client_messages' || platform === 'upwork' || platform === 'fiverr') {
+        targetTab = 'client_messages';
+      } else if (platform === 'gmail' || platform === 'zoho') {
+        targetTab = platform;
+      } else {
+        const firstAlert = unreadAlertsRef.current[0];
+        const hasUnreadClientMsgs = clientMessagesRef.current.some((m) => m.isUnread);
+        if (
+          hasUnreadClientMsgs ||
+          firstAlert?.platform === 'upwork' ||
+          firstAlert?.platform === 'fiverr'
+        ) {
+          targetTab = 'client_messages';
+        } else if (firstAlert?.platform === 'gmail' || firstAlert?.platform === 'zoho') {
+          targetTab = firstAlert.platform;
+        } else {
+          targetTab = activeHubTabRef.current;
+        }
+      }
+
+      setActiveHubTab(targetTab);
+      if (targetTab === 'gmail' || targetTab === 'zoho') {
+        setActivePlatform(targetTab);
+        clearAlertsForPlatform(targetTab);
+      } else {
+        setActivePopupAlert((curr) =>
+          curr && (curr.platform === 'upwork' || curr.platform === 'fiverr') ? null : curr
+        );
+      }
       setHubOpen(true);
-      clearAlertsForPlatform(targetPlatform);
     },
     [clearAlertsForPlatform]
   );
 
   const openAlertInInboxHub = useCallback(
     (alert: InboxNewMessageAlert) => {
+      if (alert.platform === 'upwork' || alert.platform === 'fiverr') {
+        setActiveHubTab('client_messages');
+        setHubOpen(true);
+        setActivePopupAlert((curr) => (curr?.id === alert.id ? null : curr));
+        return;
+      }
+      setActiveHubTab(alert.platform);
       setActivePlatform(alert.platform);
       setPendingFocusTarget({
         platform: alert.platform,
@@ -345,15 +613,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     [clearAlertsForPlatform]
   );
 
-  const selectHubPlatform = useCallback(
-    (platform: AgentPlatform) => {
-      setActivePlatform(platform);
-      clearAlertsForPlatform(platform);
-    },
-    [clearAlertsForPlatform]
-  );
-
-  // Clicking a Windows desktop notification opens Inbox Hub directly to that platform
+  // Clicking a Windows desktop notification opens Inbox Hub directly to that tab/feed
   useEffect(() => {
     if (!window.cadenceDesktop?.onOpenAgentInbox) return;
     return window.cadenceDesktop.onOpenAgentInbox((payload) => {
@@ -399,28 +659,55 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     []
   );
 
+  const unreadClientMessageCount = useMemo(
+    () => clientMessages.filter((m) => m.isUnread).length,
+    [clientMessages]
+  );
+
   const unreadAlertCountByPlatform = useMemo<Record<AgentPlatform, number>>(() => {
-    const counts: Record<AgentPlatform, number> = {
-      gmail: 0,
-      zoho: 0,
-      fiverr: 0,
-      upwork: 0,
+    const hashesByPlatform: Record<AgentPlatform, Set<string>> = {
+      gmail: new Set(),
+      zoho: new Set(),
+      fiverr: new Set(),
+      upwork: new Set(),
     };
     for (const alert of unreadAlerts) {
-      if (counts[alert.platform] !== undefined) {
-        counts[alert.platform] += 1;
+      if (hashesByPlatform[alert.platform]) {
+        hashesByPlatform[alert.platform].add(alert.threadHash);
       }
     }
-    return counts;
-  }, [unreadAlerts]);
+    for (const msg of clientMessages) {
+      if (msg.isUnread && hashesByPlatform[msg.platform]) {
+        hashesByPlatform[msg.platform].add(msg.threadHash);
+      }
+    }
+    return {
+      gmail: hashesByPlatform.gmail.size,
+      zoho: hashesByPlatform.zoho.size,
+      fiverr: hashesByPlatform.fiverr.size,
+      upwork: hashesByPlatform.upwork.size,
+    };
+  }, [unreadAlerts, clientMessages]);
 
-  const unreadAlertCount = unreadAlerts.length;
+  const unreadAlertCount = useMemo(() => {
+    const uniqueHashes = new Set<string>();
+    for (const alert of unreadAlerts) {
+      uniqueHashes.add(alert.threadHash);
+    }
+    for (const msg of clientMessages) {
+      if (msg.isUnread) {
+        uniqueHashes.add(msg.threadHash);
+      }
+    }
+    return uniqueHashes.size;
+  }, [unreadAlerts, clientMessages]);
 
   const value = useMemo<AgentInboxContextValue>(
     () => ({
       isDesktopHubAvailable,
       platformStatuses,
       hubOpen,
+      activeHubTab,
       activePlatform,
       pendingFocusTarget,
       readyReplyRequest,
@@ -429,6 +716,8 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       autoScanJitterSeconds,
       isBackgroundChecking,
       lastBackgroundCheckAt,
+      clientMessages,
+      unreadClientMessageCount,
       unreadAlerts,
       unreadAlertCount,
       unreadAlertCountByPlatform,
@@ -437,9 +726,13 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       setAutoScanIntervalMinutes,
       setAutoScanJitterSeconds,
       runBackgroundInboxCheck,
+      ingestGmailImapMessages,
+      markClientMessageRead,
+      markAllClientMessagesRead,
       openInboxHub,
       openAlertInInboxHub,
       closeInboxHub,
+      selectHubTab,
       selectHubPlatform,
       dismissPopupAlert: () => setActivePopupAlert(null),
       clearPendingFocusTarget: () => setPendingFocusTarget(null),
@@ -453,6 +746,7 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       isDesktopHubAvailable,
       platformStatuses,
       hubOpen,
+      activeHubTab,
       activePlatform,
       pendingFocusTarget,
       readyReplyRequest,
@@ -461,6 +755,8 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       autoScanJitterSeconds,
       isBackgroundChecking,
       lastBackgroundCheckAt,
+      clientMessages,
+      unreadClientMessageCount,
       unreadAlerts,
       unreadAlertCount,
       unreadAlertCountByPlatform,
@@ -469,9 +765,13 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
       setAutoScanIntervalMinutes,
       setAutoScanJitterSeconds,
       runBackgroundInboxCheck,
+      ingestGmailImapMessages,
+      markClientMessageRead,
+      markAllClientMessagesRead,
       openInboxHub,
       openAlertInInboxHub,
       closeInboxHub,
+      selectHubTab,
       selectHubPlatform,
       refreshHubStatus,
       gmailImapConfig,

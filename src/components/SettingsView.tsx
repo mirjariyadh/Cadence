@@ -2321,7 +2321,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                           Inbox Agent Summaries &amp; New Messages
                         </p>
                         <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
-                          Alert on new unread Gmail, Zoho Mail, Fiverr, or Upwork client threads.
+                          Alert on new unread Gmail, Zoho Mail, and Gmail-detected Upwork or Fiverr client messages.
                         </p>
                       </div>
                       <ToggleSwitch
@@ -3422,7 +3422,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                       <Globe className="w-4 h-4 text-sky-600 dark:text-cadence-cyan shrink-0" />
                       <div>
                         <h3 className="text-[14px] font-semibold text-slate-900 dark:text-cadence-text">
-                          Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)
+                          Inbox Browser Hub (Gmail, Zoho Mail &amp; Client Messages)
                         </h3>
                       </div>
                     </div>
@@ -3435,7 +3435,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                         Background Unread Monitoring
                       </p>
                       <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
-                        Checks logged-in Gmail, Zoho Mail, Fiverr, and Upwork sessions quietly in the background.
+                        Checks Gmail and Zoho Mail quietly in the background and tags Upwork &amp; Fiverr notifications from Gmail (never polls Upwork/Fiverr directly).
                       </p>
                     </div>
                     <ToggleSwitch

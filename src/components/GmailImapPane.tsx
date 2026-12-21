@@ -24,6 +24,7 @@ interface GmailImapPaneProps {
   onClearPendingFocusTarget: () => void;
   onConfigChanged: () => Promise<void>;
   onSelectMessage: (msg: CadenceGmailImapMessage | null) => void;
+  onMessagesLoaded?: (messages: CadenceGmailImapMessage[]) => void;
   onUseBrowserFallback?: () => void;
 }
 
@@ -71,6 +72,7 @@ export function GmailImapPane({
   onClearPendingFocusTarget,
   onConfigChanged,
   onSelectMessage,
+  onMessagesLoaded,
   onUseBrowserFallback,
 }: GmailImapPaneProps) {
   // Setup form state (used when App Password is not yet connected)
@@ -113,13 +115,15 @@ export function GmailImapPane({
           setListError(res.error || 'Could not load Gmail inbox.');
           return;
         }
-        setMessages(res.messages || []);
+        const loadedMessages = res.messages || [];
+        setMessages(loadedMessages);
         setUnreadCount(res.unreadCount || 0);
+        onMessagesLoaded?.(loadedMessages);
 
-        if ((res.messages || []).length > 0) {
-          const stillPresent = res.messages.some((m) => m.uid === selectedUidRef.current);
+        if (loadedMessages.length > 0) {
+          const stillPresent = loadedMessages.some((m) => m.uid === selectedUidRef.current);
           if (!stillPresent) {
-            setSelectedUid(res.messages[0].uid);
+            setSelectedUid(loadedMessages[0].uid);
           }
         } else {
           setSelectedUid(null);
@@ -130,7 +134,7 @@ export function GmailImapPane({
         setLoadingList(false);
       }
     },
-    [filterMode]
+    [filterMode, onMessagesLoaded]
   );
 
   // Load Gmail messages whenever configured or filter switches

@@ -79,6 +79,94 @@ function htmlToPlainText(html) {
   return text;
 }
 
+function detectMarketplaceDomain(sender, senderEmail) {
+  const blob = `${sender || ''} ${senderEmail || ''}`.toLowerCase();
+  if (blob.includes('upwork.com')) return 'upwork';
+  if (blob.includes('fiverr.com')) return 'fiverr';
+  return null;
+}
+
+function isHostForMarketplace(hostname, platform) {
+  const host = String(hostname || '').toLowerCase();
+  if (platform === 'upwork') {
+    return host === 'upwork.com' || host.endsWith('.upwork.com');
+  }
+  if (platform === 'fiverr') {
+    return host === 'fiverr.com' || host.endsWith('.fiverr.com');
+  }
+  return false;
+}
+
+function scoreMarketplaceLink(urlStr, platform) {
+  let parsed;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    return -1;
+  }
+  if (parsed.protocol !== 'https:') return -1;
+  if (!isHostForMarketplace(parsed.hostname, platform)) return -1;
+
+  const full = `${parsed.hostname}${parsed.pathname}${parsed.search}`.toLowerCase();
+  if (
+    /unsubscribe|email[-_]?pref|notification[-_]?setting|privacy|terms|legal|help\.|support\.|community\.|blog\.|careers|logo|icon|pixel|track\/open|\.(png|jpg|jpeg|gif|svg|webp|ico|css|js)(\?|$)/i.test(
+      full
+    )
+  ) {
+    return -1;
+  }
+
+  let score = 10;
+  if (platform === 'upwork') {
+    if (/\/messages\/rooms\/|\/ab\/messages\/|\/nx\/messages\//i.test(full)) score += 100;
+    else if (/\/offers\/|\/contracts\/|\/nx\/wm\/workroom\/|\/proposals\//i.test(full)) score += 80;
+    else if (/\/jobs\/|\/nx\/find-work\//i.test(full)) score += 50;
+    else if (parsed.pathname && parsed.pathname !== '/' && parsed.pathname.length > 3) score += 25;
+  } else if (platform === 'fiverr') {
+    if (/\/inbox\/|\/conversations\//i.test(full)) score += 100;
+    else if (/\/manage_orders\/|\/orders\//i.test(full)) score += 85;
+    else if (/\/users\/[^/]+/i.test(full)) score += 45;
+    else if (parsed.pathname && parsed.pathname !== '/' && parsed.pathname.length > 3) score += 25;
+  }
+  return score;
+}
+
+function extractMarketplaceThreadUrl(html, plainText, sender, senderEmail) {
+  const platform = detectMarketplaceDomain(sender, senderEmail);
+  if (!platform) return '';
+
+  const candidates = new Set();
+  if (html) {
+    const hrefRe = /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+    let m;
+    while ((m = hrefRe.exec(html)) !== null) {
+      const raw = decodeHtmlEntities(m[1] || m[2] || m[3] || '').trim();
+      if (raw && /^https:\/\//i.test(raw)) {
+        candidates.add(raw);
+      }
+    }
+  }
+  if (plainText) {
+    const urlRe = /https:\/\/[^\s<>"')]+/gi;
+    let m;
+    while ((m = urlRe.exec(plainText)) !== null) {
+      const raw = m[0].replace(/[.,;:!?)]+$/, '');
+      candidates.add(raw);
+    }
+  }
+
+  let bestUrl = '';
+  let bestScore = -1;
+  for (const candidate of candidates) {
+    const score = scoreMarketplaceLink(candidate, platform);
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = candidate;
+    }
+  }
+  return bestUrl;
+}
+
 function decodeQuotedPrintableToBuffer(str) {
   const cleaned = String(str || '').replace(/=\r?\n/g, '');
   const bytes = [];
@@ -318,6 +406,13 @@ function parseRawMimeMessage(rawMessage) {
     }
   }
 
+  const marketplaceUrl = extractMarketplaceThreadUrl(
+    extracted.html || '',
+    extracted.plain || bodyText,
+    from.name,
+    from.email
+  );
+
   return {
     sender: from.name,
     senderEmail: from.email,
@@ -327,6 +422,7 @@ function parseRawMimeMessage(rawMessage) {
     messageId,
     preview,
     bodyText,
+    ...(marketplaceUrl ? { marketplaceUrl } : {}),
   };
 }
 
@@ -759,6 +855,7 @@ function createGmailImapClient({ app, safeStorage }) {
             threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
               parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
             )}`,
+            ...(parsed.marketplaceUrl ? { marketplaceUrl: parsed.marketplaceUrl } : {}),
           });
         }
 
@@ -827,6 +924,7 @@ function createGmailImapClient({ app, safeStorage }) {
             threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
               parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
             )}`,
+            ...(parsed.marketplaceUrl ? { marketplaceUrl: parsed.marketplaceUrl } : {}),
           };
         }
         return null;
@@ -872,21 +970,23 @@ function createGmailImapClient({ app, safeStorage }) {
    * Used by agentBrowserHub.scanPlatforms() whenever Gmail App Password is configured,
    * so both background inbox alerts and Finance bank alert scans never suffer Gmail sign-outs.
    */
-  async function scanUnreadForHub({ includeBankAlerts = false } = {}) {
+  async function scanUnreadForHub({ includeBankAlerts = false, includeMarketplaceFeed = true } = {}) {
     const creds = readStoredCredentials();
     if (!creds) {
       return null;
     }
 
+    const fetchAllRecent = Boolean(includeBankAlerts || includeMarketplaceFeed);
     const res = await listMessages({
-      limit: includeBankAlerts ? 40 : 20,
-      unreadOnly: !includeBankAlerts,
+      limit: includeBankAlerts ? 40 : 35,
+      unreadOnly: !fetchAllRecent,
     });
     if (!res.ok) {
       return {
         loggedIn: false,
         unreadCount: 0,
         messages: [],
+        marketplaceMessages: [],
         bankAlerts: [],
         error: res.error,
       };
@@ -896,6 +996,7 @@ function createGmailImapClient({ app, safeStorage }) {
       /(prime\s*bank|primebank|ucb|united\s*commercial\s*bank|ucbplc|dbbl|dutch[\s-]*bangla|nexuspay)/i;
 
     const messages = [];
+    const marketplaceMessages = [];
     const bankAlerts = [];
 
     for (const m of res.messages) {
@@ -925,17 +1026,28 @@ function createGmailImapClient({ app, safeStorage }) {
         });
       }
 
+      const detectedMarketplace = detectMarketplaceDomain(m.sender, m.senderEmail);
+      const scannedItem = {
+        platform: 'gmail',
+        sender: m.sender,
+        senderEmail: m.senderEmail,
+        subject: m.subject,
+        preview: m.preview,
+        bodyText: m.bodyText || m.preview,
+        threadKey: `imap_uid_${m.uid}`,
+        threadUrl: m.threadUrl,
+        timestamp: m.date || undefined,
+        isUnread: Boolean(m.isUnread),
+        gmailUid: m.uid,
+        ...(m.marketplaceUrl ? { marketplaceUrl: m.marketplaceUrl } : {}),
+      };
+
       if (m.isUnread) {
-        messages.push({
-          platform: 'gmail',
-          sender: m.sender,
-          senderEmail: m.senderEmail,
-          subject: m.subject,
-          preview: m.preview,
-          bodyText: m.bodyText || m.preview,
-          threadKey: `imap_uid_${m.uid}`,
-          threadUrl: m.threadUrl,
-        });
+        messages.push(scannedItem);
+      }
+
+      if (includeMarketplaceFeed && detectedMarketplace) {
+        marketplaceMessages.push(scannedItem);
       }
     }
 
@@ -944,6 +1056,7 @@ function createGmailImapClient({ app, safeStorage }) {
       email: creds.email,
       unreadCount: res.unreadCount,
       messages,
+      marketplaceMessages,
       bankAlerts,
     };
   }

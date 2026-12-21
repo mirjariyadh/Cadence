@@ -138,6 +138,7 @@ export interface CadenceInboxHubPlatformStatus {
   label: string;
   url: string;
   title: string;
+  externalOnly?: boolean;
   opened: boolean;
   activated: boolean;
   loaded: boolean;
@@ -162,7 +163,10 @@ export interface CadenceScannedInboxMessage {
   bodyText: string;
   threadKey?: string;
   threadUrl?: string;
+  marketplaceUrl?: string;
   timestamp?: string;
+  isUnread?: boolean;
+  gmailUid?: number;
 }
 
 export interface CadenceScannedGmailBankAlert {
@@ -183,6 +187,7 @@ export interface CadenceInboxHubScanResult {
     error?: string;
   }>;
   messages: CadenceScannedInboxMessage[];
+  marketplaceMessages?: CadenceScannedInboxMessage[];
   bankAlerts: CadenceScannedGmailBankAlert[];
   statuses: Record<CadenceAgentPlatform, CadenceInboxHubPlatformStatus>;
   error?: string;
@@ -336,6 +341,7 @@ export interface CadenceDesktopBridge {
   inboxHubReadOpenThread?: (payload?: {
     platform?: CadenceAgentPlatform;
   }) => Promise<CadenceOpenThreadReadResult>;
+  openExternalUrl?: (url: string) => Promise<{ ok: boolean; error?: string }>;
   gmailImapGetConfig?: () => Promise<CadenceGmailImapConfig>;
   gmailImapSaveConfig?: (payload: {
     email: string;
@@ -576,6 +582,7 @@ export interface CadenceGmailImapMessage {
   preview: string;
   bodyText: string;
   threadUrl: string;
+  marketplaceUrl?: string;
 }
 
 export interface CadenceGmailImapListResult {
