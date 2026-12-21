@@ -558,6 +558,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const webBucketStartMsRef = useRef<number>(0);
   const webBucketHasInputRef = useRef<boolean>(false);
   const desktopGlobalClicksKeysRef = useRef<boolean>(false);
+  const desktopMouseActiveRef = useRef<boolean>(false);
+  const desktopBucketsActiveRef = useRef<boolean>(false);
   const [telemetryMode, setTelemetryMode] = useState<'global' | 'window'>(() =>
     typeof window !== 'undefined' && window.cadenceDesktop?.isDesktop ? 'global' : 'window'
   );
@@ -749,12 +751,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, [store.settings.desktopIdleWatts, store.settings.desktopMaxWatts]);
 
-  const consumePendingActivity = useCallback((closePartialBucket = false): ActivityMetrics => {
-    const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
-    if (closePartialBucket && !isDesktopApp && webBucketStartMsRef.current > 0) {
+  const consumePendingActivity = useCallback((closePartialBucket = true): ActivityMetrics => {
+    const useLocalBuckets = !desktopBucketsActiveRef.current;
+    if (closePartialBucket && webBucketStartMsRef.current > 0) {
       const elapsedMs = Date.now() - webBucketStartMsRef.current;
       const bucketMs = CONCENTRATION_BUCKET_SECONDS * 1000;
-      if (elapsedMs >= bucketMs) {
+      if (useLocalBuckets && elapsedMs >= bucketMs) {
         const completed = Math.floor(elapsedMs / bucketMs);
         pendingActivityRef.current.totalBuckets =
           (pendingActivityRef.current.totalBuckets ?? 0) + completed;
@@ -763,6 +765,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             (pendingActivityRef.current.activeBuckets ?? 0) + 1;
         }
       } else if (elapsedMs >= 1000 || webBucketHasInputRef.current) {
+        // Close the final partial 15s bucket immediately on pause/stop/switch so IPC timing never drops it
         pendingActivityRef.current.totalBuckets =
           (pendingActivityRef.current.totalBuckets ?? 0) + 1;
         if (webBucketHasInputRef.current) {
@@ -779,6 +782,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const mergeActivity = mergeActivityMetrics;
+
+  const updateLiveActivityIfChanged = useCallback(
+    (base: ActivityMetrics | undefined, pending: ActivityMetrics) => {
+      const next = mergeActivity(base, pending);
+      setLiveActivity((prev) => {
+        if (
+          prev.mouseMoves === next.mouseMoves &&
+          prev.mouseDistancePx === next.mouseDistancePx &&
+          prev.mouseClicks === next.mouseClicks &&
+          prev.keyPresses === next.keyPresses &&
+          prev.activeSeconds === next.activeSeconds &&
+          (prev.activeBuckets ?? 0) === (next.activeBuckets ?? 0) &&
+          (prev.totalBuckets ?? 0) === (next.totalBuckets ?? 0)
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [mergeActivity]
+  );
 
   const dismissReminder = useCallback(() => {
     setActiveReminder(null);
@@ -805,41 +829,43 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  // Live 1-second timer ticker
+  // Live 1-second timer ticker (kept stable on activeTimer id/pause/start so intervals never churn)
   useEffect(() => {
-    if (!store.activeTimer) {
+    const timer = storeRef.current.activeTimer;
+    if (!timer) {
       setElapsedSeconds(0);
       setLiveActivity(createEmptyActivityMetrics());
       pendingActivityRef.current = createEmptyActivityMetrics();
       lastMousePosRef.current = null;
       webBucketStartMsRef.current = 0;
       webBucketHasInputRef.current = false;
+      desktopBucketsActiveRef.current = false;
       return;
     }
-    setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
-    setLiveActivity(
-      mergeActivity(store.activeTimer.activity, pendingActivityRef.current)
-    );
-    if (store.activeTimer.isPaused) {
+    setElapsedSeconds(computeElapsedSeconds(timer));
+    updateLiveActivityIfChanged(timer.activity, pendingActivityRef.current);
+    if (timer.isPaused) {
       webBucketStartMsRef.current = 0;
       webBucketHasInputRef.current = false;
       return;
     }
 
-    const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
-    if (!isDesktopApp && webBucketStartMsRef.current === 0) {
+    if (webBucketStartMsRef.current === 0) {
       webBucketStartMsRef.current = Date.now();
       webBucketHasInputRef.current = false;
     }
 
+    let tickCount = 0;
     const interval = window.setInterval(() => {
+      const currentTimer = storeRef.current.activeTimer;
+      if (!currentTimer || currentTimer.isPaused) return;
       const nowMs = Date.now();
-      setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
-      // In web mode, count 1 active second if any input occurred within the last 5 seconds
-      // and roll 15-second concentration buckets.
-      // In Electron desktop mode, OS-wide powerMonitor & cursor polling tracks both across all displays.
-      if (!isDesktopApp) {
-        if (nowMs - lastInputAtMsRef.current <= 5000) {
+      tickCount += 1;
+      setElapsedSeconds(computeElapsedSeconds(currentTimer));
+
+      // Roll local 15-second concentration buckets & active seconds whenever desktop global buckets aren't driving them
+      if (!desktopBucketsActiveRef.current) {
+        if (!desktopMouseActiveRef.current && nowMs - lastInputAtMsRef.current <= 5000) {
           pendingActivityRef.current.activeSeconds += 1;
         }
         if (webBucketStartMsRef.current === 0) {
@@ -860,18 +886,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           }
         }
       }
-      setLiveActivity(
-        mergeActivity(store.activeTimer?.activity, pendingActivityRef.current)
-      );
+
+      // Push liveActivity snapshot to React UI at most every 2 seconds (and only if values actually changed)
+      if (tickCount % 2 === 0) {
+        updateLiveActivityIfChanged(currentTimer.activity, pendingActivityRef.current);
+      }
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [store.activeTimer]);
+  }, [
+    store.activeTimer?.id,
+    store.activeTimer?.isPaused,
+    store.activeTimer?.startedAtMs,
+    store.activeTimer?.accumulatedSeconds,
+    updateLiveActivityIfChanged,
+  ]);
 
   // Privacy-safe input activity listeners (counts & 15s activity buckets only; never logs keys/content)
+  // Pending counts stay strictly in memory (zero per-second setStore / localStorage / Firestore writes)
+  // and flush cleanly on pause, stop, switch, or app close.
   useEffect(() => {
     const isRunning = Boolean(store.activeTimer && !store.activeTimer.isPaused);
     if (!isRunning) {
       desktopGlobalClicksKeysRef.current = false;
+      desktopMouseActiveRef.current = false;
+      desktopBucketsActiveRef.current = false;
       setTelemetryMode(
         typeof window !== 'undefined' && window.cadenceDesktop?.isDesktop ? 'global' : 'window'
       );
@@ -879,16 +917,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
 
     const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
+    desktopGlobalClicksKeysRef.current = false;
+    desktopMouseActiveRef.current = false;
+    desktopBucketsActiveRef.current = false;
     setTelemetryMode(isDesktopApp ? 'global' : 'window');
 
     const handleMouseMove = (e: MouseEvent) => {
-      // On desktop, Electron's main process tracks cursor motion across ALL displays (1, 2, 3+)
-      if (isDesktopApp) return;
+      // Once Electron main confirms global multi-display cursor tracking, let it own mouse moves with zero double-counting
+      if (isDesktopApp && desktopMouseActiveRef.current) return;
       const now = Date.now();
       const prev = lastMousePosRef.current;
       if (prev) {
         const dist = Math.hypot(e.clientX - prev.x, e.clientY - prev.y);
-        if (dist >= 6) {
+        if (dist >= 4) {
           pendingActivityRef.current.mouseDistancePx += Math.round(dist);
           if (now - lastMoveSampleMsRef.current >= 150) {
             pendingActivityRef.current.mouseMoves += 1;
@@ -901,6 +942,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       } else {
         lastMousePosRef.current = { x: e.clientX, y: e.clientY };
       }
+    };
+
+    const handleWheel = () => {
+      if (isDesktopApp && desktopMouseActiveRef.current) return;
+      const now = Date.now();
+      if (now - lastMoveSampleMsRef.current >= 200) {
+        pendingActivityRef.current.mouseMoves += 1;
+        lastMoveSampleMsRef.current = now;
+      }
+      webBucketHasInputRef.current = true;
+      lastInputAtMsRef.current = now;
     };
 
     const handleMouseDown = () => {
@@ -919,17 +971,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       lastInputAtMsRef.current = Date.now();
     };
 
-    if (!isDesktopApp) {
-      window.addEventListener('mousemove', handleMouseMove, { passive: true });
-    }
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('wheel', handleWheel, { passive: true });
     window.addEventListener('mousedown', handleMouseDown, { passive: true });
     window.addEventListener('keydown', handleKeyDown, { passive: true });
 
     const unsubscribeDesktop = window.cadenceDesktop?.onActivityDelta?.((delta) => {
+      if (typeof delta.globalMouseActive === 'boolean') {
+        desktopMouseActiveRef.current = delta.globalMouseActive;
+      } else if ((delta.mouseMoves ?? 0) > 0 || (delta.mouseDistancePx ?? 0) > 0) {
+        desktopMouseActiveRef.current = true;
+      }
+
       if (typeof delta.globalClicksKeysActive === 'boolean') {
         desktopGlobalClicksKeysRef.current = delta.globalClicksKeysActive;
-        setTelemetryMode(delta.globalClicksKeysActive ? 'global' : 'window');
+        setTelemetryMode(
+          delta.globalClicksKeysActive || desktopMouseActiveRef.current ? 'global' : 'window'
+        );
+      } else if (desktopMouseActiveRef.current) {
+        setTelemetryMode('global');
       }
+
       pendingActivityRef.current.mouseMoves += Math.max(0, Math.round(delta.mouseMoves || 0));
       pendingActivityRef.current.mouseDistancePx += Math.max(
         0,
@@ -946,6 +1008,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           (pendingActivityRef.current.activeBuckets ?? 0) + Math.round(delta.activeBuckets);
       }
       if (typeof delta.totalBuckets === 'number' && delta.totalBuckets > 0) {
+        desktopBucketsActiveRef.current = true;
+        webBucketStartMsRef.current = Date.now();
+        webBucketHasInputRef.current = false;
         pendingActivityRef.current.totalBuckets =
           (pendingActivityRef.current.totalBuckets ?? 0) + Math.round(delta.totalBuckets);
       }
@@ -955,47 +1020,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         delta.keyPresses > 0 ||
         delta.activeSeconds > 0
       ) {
+        webBucketHasInputRef.current = true;
         lastInputAtMsRef.current = Date.now();
       }
     });
 
-    // Periodically flush pending counts into in-memory activeTimer state (never writes per-second to Firestore/monthly-logs)
-    const flushInterval = window.setInterval(() => {
-      const p = pendingActivityRef.current;
-      if (
-        p.mouseMoves === 0 &&
-        p.mouseDistancePx === 0 &&
-        p.mouseClicks === 0 &&
-        p.keyPresses === 0 &&
-        p.activeSeconds === 0 &&
-        (p.activeBuckets ?? 0) === 0 &&
-        (p.totalBuckets ?? 0) === 0
-      ) {
-        return;
-      }
-      const delta = consumePendingActivity(false);
-      setStore((prev) => {
-        if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
-        return {
-          ...prev,
-          activeTimer: {
-            ...prev.activeTimer,
-            activity: mergeActivity(prev.activeTimer.activity, delta),
-          },
-        };
-      });
-    }, 2500);
-
     return () => {
-      if (!isDesktopApp) {
-        window.removeEventListener('mousemove', handleMouseMove);
-      }
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('wheel', handleWheel);
       window.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('keydown', handleKeyDown);
       unsubscribeDesktop?.();
-      window.clearInterval(flushInterval);
     };
-  }, [store.activeTimer?.id, store.activeTimer?.isPaused, consumePendingActivity]);
+  }, [store.activeTimer?.id, store.activeTimer?.isPaused]);
 
   // 1-Minute System-Wide Auto-Pause & Auto-Resume Timer (Electron powerMonitor IPC + web fallback)
   useEffect(() => {
@@ -5437,6 +5474,73 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       unsubscribeDesktopClose?.();
     };
   }, [verifiedFirebaseUid, firestoreAutoSyncEnabled, consumePendingActivity]);
+
+  // Always-on Electron Desktop IPC sync: keeps Main Process global multi-display activity monitor,
+  // system-wide idle detector, Tray icon, and native Mini-Timer synchronized even when FloatingTimerOverlay is closed.
+  useEffect(() => {
+    const desktop = window.cadenceDesktop;
+    if (!desktop?.isDesktop || !desktop.syncTimerState) return;
+
+    const timer = store.activeTimer;
+    if (!timer) {
+      desktop.syncTimerState({
+        active: false,
+        isPaused: false,
+        elapsedSeconds: 0,
+        projectName: 'Cadence',
+        taskTitle: '',
+        projectColor: '#2563EB',
+      });
+      return;
+    }
+
+    const activeProj = store.projects.find((p) => p.id === timer.projectId);
+    const activeTask = timer.taskId ? store.tasks.find((t) => t.id === timer.taskId) : undefined;
+    const activeSub =
+      activeTask && timer.subTaskId
+        ? (activeTask.subTasks ?? []).find((s) => s.id === timer.subTaskId)
+        : undefined;
+
+    desktop.syncTimerState({
+      active: true,
+      isPaused: Boolean(timer.isPaused),
+      elapsedSeconds,
+      projectName: activeProj?.name || 'Active Project',
+      taskTitle: activeTask
+        ? activeSub
+          ? `${activeTask.title} › ${activeSub.title}`
+          : activeTask.title
+        : timer.description || 'Focused session',
+      projectColor: activeProj?.color || '#2563EB',
+    });
+  }, [
+    store.activeTimer?.id,
+    store.activeTimer?.isPaused,
+    store.activeTimer?.projectId,
+    store.activeTimer?.taskId,
+    store.activeTimer?.subTaskId,
+    store.activeTimer?.description,
+    store.projects,
+    store.tasks,
+    elapsedSeconds,
+  ]);
+
+  // Always-on Electron Desktop tray & native mini-timer command listener
+  useEffect(() => {
+    const desktop = window.cadenceDesktop;
+    if (!desktop?.isDesktop || !desktop.onTimerCommand) return;
+
+    return desktop.onTimerCommand((command) => {
+      if (!storeRef.current.activeTimer) return;
+      if (command === 'pause') {
+        void pauseTimer();
+      } else if (command === 'resume') {
+        void resumeTimer();
+      } else if (command === 'stop') {
+        void stopAndSaveTimer();
+      }
+    });
+  }, [pauseTimer, resumeTimer, stopAndSaveTimer]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({

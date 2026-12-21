@@ -18,6 +18,7 @@ export interface CadenceDesktopActivityDelta {
   activeBuckets?: number;
   totalBuckets?: number;
   globalClicksKeysActive?: boolean;
+  globalMouseActive?: boolean;
   displayCount?: number;
 }
 

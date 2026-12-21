@@ -71,6 +71,11 @@ let activityPollInterval = null;
 let globalInputChild = null;
 let globalInputStdoutBuf = '';
 let globalClicksKeysActive = false;
+let globalMouseTrackingActive = false;
+let globalInputHelperFailed = false;
+let isInputHelperCompiling = false;
+let inputHelperExePath = null;
+let inputHelperCompileFailed = false;
 let lastCursorPoint = null;
 let pendingDesktopActivity = {
   mouseMoves: 0,
@@ -351,86 +356,51 @@ function getConnectedDisplayCount() {
   }
 }
 
-function stopGlobalInputHelper() {
-  if (globalInputChild) {
-    try {
-      globalInputChild.kill();
-    } catch {
-      // Ignore already exited child
-    }
-    globalInputChild = null;
-  }
-  globalInputStdoutBuf = '';
-  if (globalClicksKeysActive) {
-    globalClicksKeysActive = false;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('cadence:activity-delta', {
-        mouseMoves: 0,
-        mouseDistancePx: 0,
-        mouseClicks: 0,
-        keyPresses: 0,
-        activeSeconds: 0,
-        globalClicksKeysActive: false,
-        displayCount: getConnectedDisplayCount(),
-      });
-    }
-  }
-}
-
-function handleGlobalInputLine(rawLine) {
-  const line = String(rawLine || '').trim();
-  if (!line || !line.startsWith('{')) return;
+function getWindowsInputHelperExePath() {
+  if (inputHelperExePath) return inputHelperExePath;
   try {
-    const msg = JSON.parse(line);
-    if (msg.ready === true) {
-      const supported = Boolean(msg.supported);
-      globalClicksKeysActive = supported;
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('cadence:activity-delta', {
-          mouseMoves: 0,
-          mouseDistancePx: 0,
-          mouseClicks: 0,
-          keyPresses: 0,
-          activeSeconds: 0,
-          globalClicksKeysActive: supported,
-          displayCount: getConnectedDisplayCount(),
-        });
-      }
-      if (!supported) {
-        stopGlobalInputHelper();
-      }
-      return;
-    }
-
-    const clicks = Math.max(0, Math.round(Number(msg.clicks) || 0));
-    const keys = Math.max(0, Math.round(Number(msg.keys) || 0));
-    if (clicks > 0 || keys > 0) {
-      pendingDesktopActivity.mouseClicks += clicks;
-      pendingDesktopActivity.keyPresses += keys;
-      currentBucketHasActivity = true;
-      lastDesktopInputMs = Date.now();
-    }
+    inputHelperExePath = path.join(app.getPath('userData'), 'cadence-input-telemetry-v2.exe');
   } catch {
-    // Ignore malformed helper output
+    inputHelperExePath = path.join(app.getPath('temp'), 'cadence-input-telemetry-v2.exe');
   }
+  return inputHelperExePath;
 }
 
-function startGlobalInputHelper() {
-  if (globalInputChild) return;
-
-  if (process.platform === 'win32') {
-    // Privacy-safe system-wide click & keypress counter across ALL connected displays.
-    // Uses Win32 GetAsyncKeyState polling (no global hooks, never logs key identities or coordinates).
-    const psScript = `
-$code = @"
+const WINDOWS_INPUT_COUNTER_CSHARP = `
 using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
 public static class CadenceInputCounter {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LASTINPUTINFO {
+        public uint cbSize;
+        public uint dwTime;
+    }
+
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+    public static void Main(string[] args) {
+        int parentPid = 0;
+        if (args != null && args.Length > 0) {
+            int.TryParse(args[0], out parentPid);
+        }
+        Run(parentPid);
+    }
 
     public static void Run(int parentPid) {
         int[] mouseKeys = new int[] { 0x01, 0x02, 0x04, 0x05, 0x06 };
@@ -442,15 +412,56 @@ public static class CadenceInputCounter {
             wasDown[vk] = (s & 0x8000) != 0;
         }
 
-        Console.Out.WriteLine("{\\"ready\\":true,\\"supported\\":true}");
+        POINT prevPt;
+        bool hasPrevPt = GetCursorPos(out prevPt);
+
+        LASTINPUTINFO prevLii = new LASTINPUTINFO();
+        prevLii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+        uint prevInputTick = GetLastInputInfo(ref prevLii) ? prevLii.dwTime : 0;
+
+        Console.Out.WriteLine("{\\"ready\\":true,\\"supported\\":true,\\"tracksMouse\\":true}");
         Console.Out.Flush();
 
         int clicks = 0;
         int keys = 0;
+        int moves = 0;
+        long distPx = 0;
+        bool otherInput = false;
+
         Stopwatch sw = Stopwatch.StartNew();
         long lastEmitMs = 0;
+        long lastMoveSampleMs = -1000;
+        long lastParentCheckMs = 0;
 
         while (true) {
+            long nowMs = sw.ElapsedMilliseconds;
+
+            // 1. Track physical virtual-desktop cursor movement across ALL connected displays
+            // (supports 2, 3, 4+ displays, mixed DPI scaling, negative X/Y coordinates, and elevated CAD/BIM apps)
+            POINT currPt;
+            if (GetCursorPos(out currPt)) {
+                if (hasPrevPt) {
+                    double dx = (double)currPt.X - (double)prevPt.X;
+                    double dy = (double)currPt.Y - (double)prevPt.Y;
+                    double dist = Math.Sqrt(dx * dx + dy * dy);
+                    // Ignore tiny optical sensor jitter (<4px) and artificial plug/unplug teleports (>15000px in 25ms)
+                    if (dist >= 4.0 && dist <= 15000.0) {
+                        distPx += (long)Math.Round(dist);
+                        if (nowMs - lastMoveSampleMs >= 150) {
+                            moves++;
+                            lastMoveSampleMs = nowMs;
+                        }
+                        prevPt = currPt;
+                    } else if (dist > 15000.0) {
+                        prevPt = currPt;
+                    }
+                } else {
+                    prevPt = currPt;
+                    hasPrevPt = true;
+                }
+            }
+
+            // 2. Count anonymous mouse clicks across all displays
             for (int i = 0; i < mouseKeys.Length; i++) {
                 int vk = mouseKeys[i];
                 short state = GetAsyncKeyState(vk);
@@ -462,8 +473,8 @@ public static class CadenceInputCounter {
                 wasDown[vk] = down;
             }
 
+            // 3. Count anonymous key presses across all displays (never records key identities)
             for (int vk = 0x08; vk <= 0xFE; vk++) {
-                // Skip left/right specific modifier VKs (0xA0..0xA5) since 0x10/0x11/0x12 cover them
                 if (vk >= 0xA0 && vk <= 0xA5) continue;
                 short state = GetAsyncKeyState(vk);
                 bool down = (state & 0x8000) != 0;
@@ -474,30 +485,248 @@ public static class CadenceInputCounter {
                 wasDown[vk] = down;
             }
 
-            long nowMs = sw.ElapsedMilliseconds;
-            if (nowMs - lastEmitMs >= 1000) {
-                try {
-                    using (Process p = Process.GetProcessById(parentPid)) {
-                        if (p.HasExited) break;
-                    }
-                } catch {
-                    break;
-                }
+            // 4. Detect wheel/touchpad/SpaceMouse/stylus input via GetLastInputInfo
+            LASTINPUTINFO lii = new LASTINPUTINFO();
+            lii.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
+            if (GetLastInputInfo(ref lii) && lii.dwTime != prevInputTick) {
+                prevInputTick = lii.dwTime;
+                otherInput = true;
+            }
 
-                if (clicks > 0 || keys > 0) {
-                    Console.Out.WriteLine("{\\"clicks\\":" + clicks + ",\\"keys\\":" + keys + "}");
+            if (nowMs - lastParentCheckMs >= 5000) {
+                lastParentCheckMs = nowMs;
+                if (parentPid > 0) {
+                    try {
+                        using (Process p = Process.GetProcessById(parentPid)) {
+                            if (p.HasExited) break;
+                        }
+                    } catch {
+                        break;
+                    }
+                }
+            }
+
+            if (nowMs - lastEmitMs >= 1000) {
+                if (clicks > 0 || keys > 0 || moves > 0 || distPx > 0 || otherInput) {
+                    Console.Out.WriteLine(
+                        "{\\"clicks\\":" + clicks +
+                        ",\\"keys\\":" + keys +
+                        ",\\"moves\\":" + moves +
+                        ",\\"dist\\":" + distPx +
+                        ",\\"active\\":" + (otherInput ? "true" : "false") + "}"
+                    );
                     Console.Out.Flush();
                     clicks = 0;
                     keys = 0;
+                    moves = 0;
+                    distPx = 0;
+                    otherInput = false;
                 }
                 lastEmitMs = nowMs;
             }
 
-            Thread.Sleep(25);
+            Thread.Sleep(50);
         }
     }
 }
-"@
+`;
+
+function ensureWindowsInputHelperCompiled() {
+  if (process.platform !== 'win32') return;
+  if (isInputHelperCompiling || inputHelperCompileFailed) return;
+
+  const exePath = getWindowsInputHelperExePath();
+  fs.promises
+    .access(exePath, fs.constants.F_OK)
+    .then(() => {
+      // Already compiled and cached on disk
+    })
+    .catch(() => {
+      if (isInputHelperCompiling || inputHelperCompileFailed) return;
+      isInputHelperCompiling = true;
+
+      const escapedOutPath = exePath.replace(/'/g, "''");
+      const psCompileScript = `
+$ErrorActionPreference = 'Stop'
+$code = @'
+${WINDOWS_INPUT_COUNTER_CSHARP}
+'@
+Add-Type -TypeDefinition $code -Language CSharp -OutputAssembly '${escapedOutPath}' -OutputType ConsoleApplication
+`;
+      const encoded = Buffer.from(psCompileScript, 'utf16le').toString('base64');
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-WindowStyle',
+          'Hidden',
+          '-EncodedCommand',
+          encoded,
+        ],
+        {
+          windowsHide: true,
+          timeout: 20000,
+          maxBuffer: 256 * 1024,
+        },
+        (err) => {
+          isInputHelperCompiling = false;
+          if (err) {
+            inputHelperCompileFailed = true;
+          }
+        }
+      );
+    });
+}
+
+function stopGlobalInputHelper() {
+  if (globalInputChild) {
+    try {
+      globalInputChild.kill();
+    } catch {
+      // Ignore already exited child
+    }
+    globalInputChild = null;
+  }
+  globalInputStdoutBuf = '';
+  const wasActive = globalClicksKeysActive || globalMouseTrackingActive;
+  globalClicksKeysActive = false;
+  globalMouseTrackingActive = false;
+  if (wasActive && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('cadence:activity-delta', {
+      mouseMoves: 0,
+      mouseDistancePx: 0,
+      mouseClicks: 0,
+      keyPresses: 0,
+      activeSeconds: 0,
+      globalClicksKeysActive: false,
+      globalMouseActive: Boolean(activityPollInterval),
+      displayCount: getConnectedDisplayCount(),
+    });
+  }
+}
+
+function handleGlobalInputLine(rawLine) {
+  const line = String(rawLine || '').trim();
+  if (!line || !line.startsWith('{')) return;
+  try {
+    const msg = JSON.parse(line);
+    if (msg.ready === true) {
+      const supported = Boolean(msg.supported);
+      globalClicksKeysActive = supported;
+      globalMouseTrackingActive = Boolean(msg.tracksMouse && supported);
+      globalInputHelperFailed = !supported;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('cadence:activity-delta', {
+          mouseMoves: 0,
+          mouseDistancePx: 0,
+          mouseClicks: 0,
+          keyPresses: 0,
+          activeSeconds: 0,
+          globalClicksKeysActive: supported,
+          globalMouseActive: Boolean(globalMouseTrackingActive || activityPollInterval),
+          displayCount: getConnectedDisplayCount(),
+        });
+      }
+      if (!supported) {
+        stopGlobalInputHelper();
+      }
+      return;
+    }
+
+    const clicks = Math.max(0, Math.round(Number(msg.clicks) || 0));
+    const keys = Math.max(0, Math.round(Number(msg.keys) || 0));
+    const moves = Math.max(0, Math.round(Number(msg.moves) || 0));
+    const dist = Math.max(0, Math.round(Number(msg.dist) || 0));
+    const otherActive = Boolean(msg.active);
+
+    if (clicks > 0 || keys > 0 || moves > 0 || dist > 0 || otherActive) {
+      pendingDesktopActivity.mouseClicks += clicks;
+      pendingDesktopActivity.keyPresses += keys;
+      if (moves > 0) {
+        pendingDesktopActivity.mouseMoves += moves;
+      }
+      if (dist > 0) {
+        pendingDesktopActivity.mouseDistancePx += dist;
+      }
+      currentBucketHasActivity = true;
+      lastDesktopInputMs = Date.now();
+    }
+  } catch {
+    // Ignore malformed helper output
+  }
+}
+
+function attachGlobalInputChildListeners(child) {
+  globalInputStdoutBuf = '';
+  child.stdout.on('data', (chunk) => {
+    globalInputStdoutBuf += chunk.toString('utf8');
+    const lines = globalInputStdoutBuf.split(/\r?\n/);
+    globalInputStdoutBuf = lines.pop() || '';
+    for (const line of lines) {
+      handleGlobalInputLine(line);
+    }
+  });
+
+  child.on('error', () => {
+    if (globalInputChild !== child) return;
+    globalInputHelperFailed = true;
+    stopGlobalInputHelper();
+  });
+
+  child.on('exit', () => {
+    if (globalInputChild !== child) return;
+    globalInputChild = null;
+    const wasActive = globalClicksKeysActive || globalMouseTrackingActive;
+    globalClicksKeysActive = false;
+    globalMouseTrackingActive = false;
+    if (latestTimerState.active && !latestTimerState.isPaused) {
+      globalInputHelperFailed = true;
+    }
+    if (wasActive && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cadence:activity-delta', {
+        mouseMoves: 0,
+        mouseDistancePx: 0,
+        mouseClicks: 0,
+        keyPresses: 0,
+        activeSeconds: 0,
+        globalClicksKeysActive: false,
+        globalMouseActive: Boolean(activityPollInterval),
+        displayCount: getConnectedDisplayCount(),
+      });
+    }
+  });
+}
+
+function startGlobalInputHelper() {
+  if (globalInputChild) return;
+  globalInputHelperFailed = false;
+
+  if (process.platform === 'win32') {
+    const exePath = getWindowsInputHelperExePath();
+    if (fs.existsSync(exePath)) {
+      // Instant (<30ms) launch of pre-compiled native Win32 multi-display telemetry helper
+      try {
+        globalInputChild = spawn(exePath, [String(process.pid)], {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        attachGlobalInputChildListeners(globalInputChild);
+        return;
+      } catch {
+        globalInputChild = null;
+      }
+    }
+
+    // Kick off async compilation for future instant launches, and fall back to inline PowerShell now
+    ensureWindowsInputHelperCompiled();
+
+    const psScript = `
+$code = @'
+${WINDOWS_INPUT_COUNTER_CSHARP}
+'@
 Add-Type -TypeDefinition $code -Language CSharp
 [CadenceInputCounter]::Run(${process.pid})
 `;
@@ -520,12 +749,14 @@ Add-Type -TypeDefinition $code -Language CSharp
           stdio: ['ignore', 'pipe', 'pipe'],
         }
       );
+      attachGlobalInputChildListeners(globalInputChild);
     } catch {
       globalInputChild = null;
+      globalInputHelperFailed = true;
       return;
     }
   } else if (process.platform === 'darwin') {
-    // Privacy-safe system-wide click & keypress counter across ALL connected macOS displays
+    // Privacy-safe system-wide click, keypress & scroll/drag counter across ALL connected macOS displays
     // using CoreGraphics monotonic event counters (returns counts only — never key characters).
     const jxaScript = `
 ObjC.import('CoreGraphics');
@@ -542,8 +773,12 @@ function writeLine(str) {
 var COMBINED = 0;
 var LEFT_DOWN = 1;
 var RIGHT_DOWN = 3;
-var OTHER_DOWN = 25;
+var MOUSE_MOVED = 5;
+var LEFT_DRAG = 6;
+var RIGHT_DRAG = 7;
 var KEY_DOWN = 10;
+var SCROLL_WHEEL = 22;
+var OTHER_DOWN = 25;
 
 function readCounters() {
   var clicks =
@@ -551,26 +786,31 @@ function readCounters() {
     Number($.CGEventSourceCounterForEventType(COMBINED, RIGHT_DOWN)) +
     Number($.CGEventSourceCounterForEventType(COMBINED, OTHER_DOWN));
   var keys = Number($.CGEventSourceCounterForEventType(COMBINED, KEY_DOWN));
-  return { clicks: clicks, keys: keys };
+  var motion =
+    Number($.CGEventSourceCounterForEventType(COMBINED, MOUSE_MOVED)) +
+    Number($.CGEventSourceCounterForEventType(COMBINED, LEFT_DRAG)) +
+    Number($.CGEventSourceCounterForEventType(COMBINED, RIGHT_DRAG)) +
+    Number($.CGEventSourceCounterForEventType(COMBINED, SCROLL_WHEEL));
+  return { clicks: clicks, keys: keys, motion: motion };
 }
 
 var supported = false;
-var prev = { clicks: 0, keys: 0 };
+var prev = { clicks: 0, keys: 0, motion: 0 };
 try {
   if (typeof $.CGEventSourceCounterForEventType === 'function') {
     prev = readCounters();
-    supported = (prev.clicks > 0 || prev.keys > 0);
+    supported = (prev.clicks > 0 || prev.keys > 0 || prev.motion > 0);
   }
 } catch (e) {
   supported = false;
 }
 
-writeLine(JSON.stringify({ ready: true, supported: supported }));
+writeLine(JSON.stringify({ ready: true, supported: supported, tracksMouse: false }));
 
 if (supported) {
   var parentPid = ${process.pid};
   while (true) {
-    $.NSThread.sleepForTimeInterval(1.0);
+    $.NSThread.sleepForTimeInterval(0.75);
     try {
       var parentApp = $.NSRunningApplication.runningApplicationWithProcessIdentifier(parentPid);
       if (!parentApp || parentApp.isNil()) break;
@@ -580,9 +820,10 @@ if (supported) {
     var curr = readCounters();
     var dClicks = curr.clicks >= prev.clicks ? (curr.clicks - prev.clicks) : 0;
     var dKeys = curr.keys >= prev.keys ? (curr.keys - prev.keys) : 0;
+    var dMotion = curr.motion >= prev.motion ? (curr.motion - prev.motion) : 0;
     prev = curr;
-    if (dClicks > 0 || dKeys > 0) {
-      writeLine(JSON.stringify({ clicks: dClicks, keys: dKeys }));
+    if (dClicks > 0 || dKeys > 0 || dMotion > 0) {
+      writeLine(JSON.stringify({ clicks: dClicks, keys: dKeys, active: dMotion > 0 }));
     }
   }
 }
@@ -591,45 +832,16 @@ if (supported) {
       globalInputChild = spawn('osascript', ['-l', 'JavaScript', '-e', jxaScript], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
+      attachGlobalInputChildListeners(globalInputChild);
     } catch {
       globalInputChild = null;
+      globalInputHelperFailed = true;
       return;
     }
   } else {
+    globalInputHelperFailed = true;
     return;
   }
-
-  globalInputStdoutBuf = '';
-  globalInputChild.stdout.on('data', (chunk) => {
-    globalInputStdoutBuf += chunk.toString('utf8');
-    const lines = globalInputStdoutBuf.split(/\r?\n/);
-    globalInputStdoutBuf = lines.pop() || '';
-    for (const line of lines) {
-      handleGlobalInputLine(line);
-    }
-  });
-
-  globalInputChild.on('error', () => {
-    stopGlobalInputHelper();
-  });
-
-  globalInputChild.on('exit', () => {
-    globalInputChild = null;
-    if (globalClicksKeysActive) {
-      globalClicksKeysActive = false;
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('cadence:activity-delta', {
-          mouseMoves: 0,
-          mouseDistancePx: 0,
-          mouseClicks: 0,
-          keyPresses: 0,
-          activeSeconds: 0,
-          globalClicksKeysActive: false,
-          displayCount: getConnectedDisplayCount(),
-        });
-      }
-    }
-  });
 }
 
 function closeDesktopActivityBucket(forcePartial = false) {
@@ -690,11 +902,19 @@ function flushDesktopActivity(forceClosePartialBucket = false) {
     pendingDesktopActivity.totalBuckets > 0;
   if (!hasDelta) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('cadence:activity-delta', {
+    const payload = {
       ...pendingDesktopActivity,
-      globalClicksKeysActive,
+      globalMouseActive: Boolean(globalMouseTrackingActive || activityPollInterval),
       displayCount: getConnectedDisplayCount(),
-    });
+    };
+    // Only report globalClicksKeysActive once confirmed active OR confirmed failed
+    // (avoid prematurely downgrading to WINDOW ONLY while the helper starts up).
+    if (globalClicksKeysActive) {
+      payload.globalClicksKeysActive = true;
+    } else if (globalInputHelperFailed) {
+      payload.globalClicksKeysActive = false;
+    }
+    mainWindow.webContents.send('cadence:activity-delta', payload);
   }
   pendingDesktopActivity = {
     mouseMoves: 0,
@@ -716,7 +936,7 @@ function syncDesktopActivityMonitor() {
     return;
   }
 
-  // Ensure OS-wide click & keypress helper is running across all connected displays
+  // Ensure OS-wide multi-display cursor, click & keypress helper is running across ALL connected displays
   startGlobalInputHelper();
 
   if (activityPollInterval) return;
@@ -732,7 +952,21 @@ function syncDesktopActivityMonitor() {
   currentBucketHasActivity = false;
   lastDesktopInputMs = 0;
 
-  // Track cursor movement across the ENTIRE multi-display virtual desktop (1, 2, 3+ displays)
+  // Notify renderer immediately that desktop multi-display cursor monitoring is active
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('cadence:activity-delta', {
+      mouseMoves: 0,
+      mouseDistancePx: 0,
+      mouseClicks: 0,
+      keyPresses: 0,
+      activeSeconds: 0,
+      globalMouseActive: true,
+      ...(globalClicksKeysActive ? { globalClicksKeysActive: true } : {}),
+      displayCount: getConnectedDisplayCount(),
+    });
+  }
+
+  // Track cursor movement & active seconds across the ENTIRE multi-display virtual desktop (1, 2, 3+ displays)
   // regardless of which display or window is currently focused.
   activityPollInterval = setInterval(() => {
     if (!latestTimerState.active || latestTimerState.isPaused) {
@@ -742,23 +976,32 @@ function syncDesktopActivityMonitor() {
     }
 
     try {
-      const pt = screen.getCursorScreenPoint();
-      if (lastCursorPoint) {
-        const dist = Math.hypot(pt.x - lastCursorPoint.x, pt.y - lastCursorPoint.y);
-        // Ignore tiny jitter (<6px) and artificial jumps from monitor plug/unplug (>5000px per 200ms)
-        if (dist >= 6 && dist <= 5000) {
-          pendingDesktopActivity.mouseMoves += 1;
-          pendingDesktopActivity.mouseDistancePx += Math.round(dist);
-          currentBucketHasActivity = true;
-          lastDesktopInputMs = Date.now();
+      // When native Win32 GetCursorPos tracking is active in the helper, let it handle physical
+      // multi-monitor cursor distance & move counts without double-counting. Otherwise poll Electron screen API.
+      if (!globalMouseTrackingActive) {
+        const pt = screen.getCursorScreenPoint();
+        if (lastCursorPoint) {
+          const dist = Math.hypot(pt.x - lastCursorPoint.x, pt.y - lastCursorPoint.y);
+          // Ignore tiny jitter (<4px) and artificial jumps from monitor plug/unplug (>12000px per 200ms)
+          if (dist >= 4 && dist <= 12000) {
+            pendingDesktopActivity.mouseMoves += 1;
+            pendingDesktopActivity.mouseDistancePx += Math.round(dist);
+            currentBucketHasActivity = true;
+            lastDesktopInputMs = Date.now();
+          }
         }
+        lastCursorPoint = pt;
       }
-      lastCursorPoint = pt;
 
       // Track active engagement seconds system-wide across all displays & input devices
       const nowSec = Math.floor(Date.now() / 1000);
       if (nowSec > lastActiveTickSec) {
-        const idleSecs = powerMonitor.getSystemIdleTime();
+        let idleSecs = 999;
+        try {
+          idleSecs = powerMonitor.getSystemIdleTime();
+        } catch {
+          idleSecs = 999;
+        }
         const recentHelperInput = Date.now() - lastDesktopInputMs <= 3000;
         if (idleSecs <= 2 || recentHelperInput) {
           pendingDesktopActivity.activeSeconds += Math.min(3, nowSec - lastActiveTickSec);
@@ -773,10 +1016,10 @@ function syncDesktopActivityMonitor() {
       // Ignore transient OS display query errors
     }
 
-    if (Date.now() - lastActivityFlushMs >= 1000) {
+    if (Date.now() - lastActivityFlushMs >= 1500) {
       flushDesktopActivity(false);
     }
-  }, 200);
+  }, 300);
 }
 
 function getEffectiveSystemIdleSeconds() {
@@ -5797,6 +6040,7 @@ if (!gotLock) {
     createMainWindow();
     createTray();
     startPowerMonitor();
+    ensureWindowsInputHelperCompiled();
     if (shouldRunDisplayContextMonitor()) {
       startDisplayContextMonitor();
     }

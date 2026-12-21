@@ -298,44 +298,16 @@ export function FloatingTimerOverlay({
     };
   }, []);
 
-  // Desktop (Electron): Sync live timer state to System Tray & Native Floating Mini-Timer
+  // Desktop (Electron): Track native mini-timer visibility (timer state sync & commands live in WorkspaceProvider)
   useEffect(() => {
     const desktop = window.cadenceDesktop;
     if (!desktop?.isDesktop) return;
-
-    desktop.syncTimerState({
-      active: Boolean(activeTimer),
-      isPaused: Boolean(activeTimer?.isPaused),
-      elapsedSeconds,
-      projectName,
-      taskTitle,
-      projectColor,
-    });
-  }, [activeTimer, elapsedSeconds, projectName, taskTitle, projectColor]);
-
-  // Desktop (Electron): Listen for Pause/Resume/Stop commands from native mini-timer & System Tray
-  useEffect(() => {
-    const desktop = window.cadenceDesktop;
-    if (!desktop?.isDesktop) return;
-
-    const unsubCommand = desktop.onTimerCommand((command) => {
-      const current = latestRef.current;
-      if (!current.activeTimer) return;
-      if (command === 'pause') {
-        void current.pauseTimer();
-      } else if (command === 'resume') {
-        void current.resumeTimer();
-      } else if (command === 'stop') {
-        void current.stopAndSaveTimer();
-      }
-    });
 
     const unsubVisibility = desktop.onMiniTimerVisibility((isOpen) => {
       setPipActive(isOpen);
     });
 
     return () => {
-      unsubCommand();
       unsubVisibility();
     };
   }, []);

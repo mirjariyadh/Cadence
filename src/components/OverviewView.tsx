@@ -320,6 +320,12 @@ export function OverviewView({
     clients,
   ]);
 
+  // Quantize live duration to 5s steps so WorkConcentrationCard doesn't recompute on every 1s clock tick
+  const quantizedLiveSeconds =
+    activeTimer && elapsedSeconds > 0
+      ? Math.max(1, Math.floor(elapsedSeconds / 5) * 5 || elapsedSeconds)
+      : 0;
+
   // Concentration telemetry samples for the active scope & period (saved logs + live running session)
   const concentrationEntries = useMemo<TelemetrySampleEntry[]>(() => {
     const samples: TelemetrySampleEntry[] = report.weekEntries.map((entry) => ({
@@ -333,7 +339,7 @@ export function OverviewView({
 
     if (
       activeTimer &&
-      elapsedSeconds > 0 &&
+      quantizedLiveSeconds > 0 &&
       todayKey >= report.weekStart &&
       todayKey <= report.weekEnd &&
       (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))
@@ -344,7 +350,7 @@ export function OverviewView({
         taskId: activeTimer.taskId,
         subTaskId: activeTimer.subTaskId,
         description: activeTimer.description,
-        durationSeconds: elapsedSeconds,
+        durationSeconds: quantizedLiveSeconds,
         activity: hasLiveStats ? liveActivity : undefined,
         isLive: true,
       });
@@ -356,7 +362,7 @@ export function OverviewView({
     report.weekStart,
     report.weekEnd,
     activeTimer,
-    elapsedSeconds,
+    quantizedLiveSeconds,
     todayKey,
     scopedProjectIds,
     liveActivity,
@@ -1310,12 +1316,14 @@ export function OverviewView({
                       stackId="hours"
                       fill="#42D5F5"
                       radius={[3, 3, 0, 0]}
+                      isAnimationActive={false}
                     />
                     <Bar
                       dataKey="miscHours"
                       stackId="hours"
                       fill="#F5B942"
                       radius={[3, 3, 0, 0]}
+                      isAnimationActive={false}
                     />
                   </BarChart>
                 </ResponsiveContainer>

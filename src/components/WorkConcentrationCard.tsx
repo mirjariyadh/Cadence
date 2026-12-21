@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Activity, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import {
   buildWorkConcentrationSummary,
@@ -34,7 +34,7 @@ function formatRate(val: number): string {
   return val >= 10 ? String(Math.round(val)) : val.toFixed(1);
 }
 
-export function WorkConcentrationCard({
+export const WorkConcentrationCard = memo(function WorkConcentrationCard({
   entries,
   projects,
   tasks,
@@ -394,4 +394,4 @@ export function WorkConcentrationCard({
       </div>
     </section>
   );
-}
+});
