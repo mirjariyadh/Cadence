@@ -475,6 +475,10 @@
           "maxLength": 120,
           "description": "Optional originating device identifier."
         },
+        "activity": {
+          "type": "object",
+          "description": "Optional privacy-safe aggregated input concentration telemetry counters (clicks, keypresses, 15s activeBuckets/totalBuckets, concentrationScore)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

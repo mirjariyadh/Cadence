@@ -78,9 +78,13 @@ let pendingDesktopActivity = {
   mouseClicks: 0,
   keyPresses: 0,
   activeSeconds: 0,
+  activeBuckets: 0,
+  totalBuckets: 0,
 };
 let lastActivityFlushMs = 0;
 let lastActiveTickSec = 0;
+let currentBucketStartMs = 0;
+let currentBucketHasActivity = false;
 let autoDisplayTrackingEnabled = true;
 let autoMeetingMinutesEnabled = true;
 let displayContextInterval = null;
@@ -403,6 +407,7 @@ function handleGlobalInputLine(rawLine) {
     if (clicks > 0 || keys > 0) {
       pendingDesktopActivity.mouseClicks += clicks;
       pendingDesktopActivity.keyPresses += keys;
+      currentBucketHasActivity = true;
       lastDesktopInputMs = Date.now();
     }
   } catch {
@@ -627,6 +632,29 @@ if (supported) {
   });
 }
 
+function closeDesktopActivityBucket(forcePartial = false) {
+  if (!currentBucketStartMs) return;
+  const nowMs = Date.now();
+  const elapsedMs = nowMs - currentBucketStartMs;
+  const BUCKET_MS = 15000;
+  if (elapsedMs >= BUCKET_MS) {
+    const completed = Math.floor(elapsedMs / BUCKET_MS);
+    pendingDesktopActivity.totalBuckets += completed;
+    if (currentBucketHasActivity) {
+      pendingDesktopActivity.activeBuckets += 1;
+    }
+    currentBucketStartMs += completed * BUCKET_MS;
+    currentBucketHasActivity = false;
+  } else if (forcePartial && (elapsedMs >= 1000 || currentBucketHasActivity)) {
+    pendingDesktopActivity.totalBuckets += 1;
+    if (currentBucketHasActivity) {
+      pendingDesktopActivity.activeBuckets += 1;
+    }
+    currentBucketStartMs = 0;
+    currentBucketHasActivity = false;
+  }
+}
+
 function stopDesktopActivityMonitor() {
   if (activityPollInterval) {
     clearInterval(activityPollInterval);
@@ -635,22 +663,31 @@ function stopDesktopActivityMonitor() {
   stopGlobalInputHelper();
   lastCursorPoint = null;
   lastDesktopInputMs = 0;
+  currentBucketStartMs = 0;
+  currentBucketHasActivity = false;
   pendingDesktopActivity = {
     mouseMoves: 0,
     mouseDistancePx: 0,
     mouseClicks: 0,
     keyPresses: 0,
     activeSeconds: 0,
+    activeBuckets: 0,
+    totalBuckets: 0,
   };
 }
 
-function flushDesktopActivity() {
+function flushDesktopActivity(forceClosePartialBucket = false) {
+  if (forceClosePartialBucket) {
+    closeDesktopActivityBucket(true);
+  }
   const hasDelta =
     pendingDesktopActivity.mouseMoves > 0 ||
     pendingDesktopActivity.mouseDistancePx > 0 ||
     pendingDesktopActivity.mouseClicks > 0 ||
     pendingDesktopActivity.keyPresses > 0 ||
-    pendingDesktopActivity.activeSeconds > 0;
+    pendingDesktopActivity.activeSeconds > 0 ||
+    pendingDesktopActivity.activeBuckets > 0 ||
+    pendingDesktopActivity.totalBuckets > 0;
   if (!hasDelta) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('cadence:activity-delta', {
@@ -665,6 +702,8 @@ function flushDesktopActivity() {
     mouseClicks: 0,
     keyPresses: 0,
     activeSeconds: 0,
+    activeBuckets: 0,
+    totalBuckets: 0,
   };
   lastActivityFlushMs = Date.now();
 }
@@ -672,7 +711,7 @@ function flushDesktopActivity() {
 function syncDesktopActivityMonitor() {
   const shouldTrack = Boolean(latestTimerState.active && !latestTimerState.isPaused);
   if (!shouldTrack) {
-    flushDesktopActivity();
+    flushDesktopActivity(true);
     stopDesktopActivityMonitor();
     return;
   }
@@ -689,13 +728,15 @@ function syncDesktopActivityMonitor() {
   }
   lastActivityFlushMs = Date.now();
   lastActiveTickSec = Math.floor(Date.now() / 1000);
+  currentBucketStartMs = Date.now();
+  currentBucketHasActivity = false;
   lastDesktopInputMs = 0;
 
   // Track cursor movement across the ENTIRE multi-display virtual desktop (1, 2, 3+ displays)
   // regardless of which display or window is currently focused.
   activityPollInterval = setInterval(() => {
     if (!latestTimerState.active || latestTimerState.isPaused) {
-      flushDesktopActivity();
+      flushDesktopActivity(true);
       stopDesktopActivityMonitor();
       return;
     }
@@ -708,6 +749,7 @@ function syncDesktopActivityMonitor() {
         if (dist >= 6 && dist <= 5000) {
           pendingDesktopActivity.mouseMoves += 1;
           pendingDesktopActivity.mouseDistancePx += Math.round(dist);
+          currentBucketHasActivity = true;
           lastDesktopInputMs = Date.now();
         }
       }
@@ -720,15 +762,19 @@ function syncDesktopActivityMonitor() {
         const recentHelperInput = Date.now() - lastDesktopInputMs <= 3000;
         if (idleSecs <= 2 || recentHelperInput) {
           pendingDesktopActivity.activeSeconds += Math.min(3, nowSec - lastActiveTickSec);
+          currentBucketHasActivity = true;
         }
         lastActiveTickSec = nowSec;
       }
+
+      // Roll 15-second concentration buckets
+      closeDesktopActivityBucket(false);
     } catch {
       // Ignore transient OS display query errors
     }
 
     if (Date.now() - lastActivityFlushMs >= 1000) {
-      flushDesktopActivity();
+      flushDesktopActivity(false);
     }
   }, 200);
 }

@@ -199,6 +199,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidActivityMetrics(act) {
+      return act is map
+        && act.keys().hasOnly([
+          'mouseMoves', 'mouseDistancePx', 'mouseClicks', 'keyPresses',
+          'activeSeconds', 'activeBuckets', 'totalBuckets', 'concentrationScore'
+        ])
+        && (!('mouseMoves' in act) || (act.mouseMoves is number && act.mouseMoves >= 0 && act.mouseMoves <= 10000000))
+        && (!('mouseDistancePx' in act) || (act.mouseDistancePx is number && act.mouseDistancePx >= 0 && act.mouseDistancePx <= 1000000000))
+        && (!('mouseClicks' in act) || (act.mouseClicks is number && act.mouseClicks >= 0 && act.mouseClicks <= 10000000))
+        && (!('keyPresses' in act) || (act.keyPresses is number && act.keyPresses >= 0 && act.keyPresses <= 10000000))
+        && (!('activeSeconds' in act) || (act.activeSeconds is number && act.activeSeconds >= 0 && act.activeSeconds <= 86400))
+        && (!('activeBuckets' in act) || (act.activeBuckets is number && act.activeBuckets >= 0 && act.activeBuckets <= 100000))
+        && (!('totalBuckets' in act) || (act.totalBuckets is number && act.totalBuckets >= 0 && act.totalBuckets <= 100000))
+        && (!('concentrationScore' in act) || (act.concentrationScore is number && act.concentrationScore >= 0 && act.concentrationScore <= 100));
+    }
+
     function isValidTimeEntry(data) {
       return data.keys().hasAll([
           'userId', 'projectId', 'taskId', 'description', 'workType', 'billable',
@@ -207,7 +223,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'userId', 'projectId', 'taskId', 'subTaskId', 'description', 'workType',
           'billable', 'dateKey', 'startTime', 'endTime', 'durationSeconds',
-          'archived', 'deviceId', 'createdAt', 'updatedAt'
+          'archived', 'deviceId', 'activity', 'createdAt', 'updatedAt'
         ])
         && data.userId == request.auth.uid
         && isValidId(data.projectId)
@@ -222,6 +238,7 @@ service cloud.firestore {
         && data.durationSeconds is number && data.durationSeconds >= 1 && data.durationSeconds <= 86400
         && (!('archived' in data) || data.archived is bool)
         && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 120))
+        && (!('activity' in data) || isValidActivityMetrics(data.activity))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -442,7 +459,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'projectId', 'taskId', 'subTaskId', 'description', 'workType',
               'billable', 'dateKey', 'startTime', 'endTime', 'durationSeconds',
-              'archived', 'deviceId', 'updatedAt'
+              'archived', 'deviceId', 'activity', 'updatedAt'
             ])
             && (incoming().projectId == existing().projectId || ownsProject(incoming().projectId))
             && (incoming().taskId == '' || incoming().taskId == existing().taskId || ownsTask(incoming().taskId))

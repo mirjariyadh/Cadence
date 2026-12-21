@@ -17,6 +17,7 @@ import {
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   clampNumber,
+  cleanActivityMetrics,
   cleanAiInsightsLanguage,
   cleanDateKey,
   cleanHexColor,
@@ -346,7 +347,8 @@ function buildTimeEntryFields(
   const safeSubTaskId = safeTaskId ? cleanOptionalId(e.subTaskId) : '';
   const startTime = (e.startTime || new Date().toISOString()).slice(0, 40);
   const endTime = (e.endTime || startTime).slice(0, 40);
-  return {
+  const cleanedActivity = cleanActivityMetrics(e.activity);
+  const fields: Record<string, unknown> = {
     userId: uid,
     projectId: e.projectId,
     taskId: safeTaskId,
@@ -367,6 +369,10 @@ function buildTimeEntryFields(
     archived: Boolean(e.archived),
     deviceId: typeof e.deviceId === 'string' ? cleanText(e.deviceId, 120) : '',
   };
+  if (cleanedActivity) {
+    fields.activity = cleanedActivity;
+  }
+  return fields;
 }
 
 function buildWeeklyReportFields(uid: string, r: WeeklyReportSnapshot): Record<string, unknown> {
@@ -598,6 +604,10 @@ function mapDocToTimeEntry(id: string, uid: string, data: DocumentData): TimeEnt
     ),
     archived: Boolean(data.archived),
     deviceId: typeof data.deviceId === 'string' && data.deviceId ? data.deviceId : undefined,
+    activity:
+      data.activity && typeof data.activity === 'object'
+        ? cleanActivityMetrics(data.activity as Partial<TimeEntry['activity']>)
+        : undefined,
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };

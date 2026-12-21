@@ -218,6 +218,9 @@ export interface ActivityMetrics {
   mouseClicks: number;
   keyPresses: number;
   activeSeconds: number;
+  activeBuckets?: number;
+  totalBuckets?: number;
+  concentrationScore?: number;
 }
 
 export interface TimeEntry {

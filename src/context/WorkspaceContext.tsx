@@ -20,6 +20,10 @@ import {
   type FirestoreRemoteIndex,
 } from '../lib/firestoreSyncService';
 import {
+  CONCENTRATION_BUCKET_SECONDS,
+  finalizeActivityWithConcentration,
+} from '../lib/concentrationTelemetry';
+import {
   clearStoredActiveTimerHeartbeat,
   getStoredActiveTimerHeartbeatMs,
   getStoredFirestoreAutoSyncEnabled,
@@ -175,6 +179,7 @@ interface WorkspaceContextValue {
   weeklySnapshots: WeeklyReportSnapshot[];
   elapsedSeconds: number;
   liveActivity: ActivityMetrics;
+  telemetryMode: 'global' | 'window';
   activeReminder: ActiveReminder | null;
   syncingJson: boolean;
   deviceId: string;
@@ -370,12 +375,15 @@ function mergeActivityMetrics(
   base: ActivityMetrics | undefined,
   delta: ActivityMetrics | undefined
 ): ActivityMetrics {
+  const activeBuckets = (base?.activeBuckets ?? 0) + (delta?.activeBuckets ?? 0);
+  const totalBuckets = (base?.totalBuckets ?? 0) + (delta?.totalBuckets ?? 0);
   return {
     mouseMoves: (base?.mouseMoves ?? 0) + (delta?.mouseMoves ?? 0),
     mouseDistancePx: (base?.mouseDistancePx ?? 0) + (delta?.mouseDistancePx ?? 0),
     mouseClicks: (base?.mouseClicks ?? 0) + (delta?.mouseClicks ?? 0),
     keyPresses: (base?.keyPresses ?? 0) + (delta?.keyPresses ?? 0),
     activeSeconds: (base?.activeSeconds ?? 0) + (delta?.activeSeconds ?? 0),
+    ...(totalBuckets > 0 || activeBuckets > 0 ? { activeBuckets, totalBuckets } : {}),
   };
 }
 
@@ -448,9 +456,10 @@ function finalizeActiveTimerInState(
 
     const endDate = new Date(endMs);
     const startDate = new Date(endMs - totalSecs * 1000);
-    const finalActivity = cleanActivityMetrics(
+    const mergedActivity = cleanActivityMetrics(
       mergeActivityMetrics(prev.activeTimer.activity, options?.flushedActivity)
     );
+    const finalizedActivity = finalizeActivityWithConcentration(mergedActivity, totalSecs);
 
     const newEntry: TimeEntry = {
       id: createValidId('entry'),
@@ -470,12 +479,7 @@ function finalizeActiveTimerInState(
         FIELD_LIMITS.MAX_DURATION_SECONDS
       ),
       deviceId: getCurrentDeviceId(),
-      activity: finalActivity
-        ? {
-            ...finalActivity,
-            activeSeconds: Math.min(Math.round(totalSecs), finalActivity.activeSeconds),
-          }
-        : undefined,
+      activity: finalizedActivity,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -551,7 +555,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const lastInputAtMsRef = useRef<number>(0);
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
   const lastMoveSampleMsRef = useRef<number>(0);
+  const webBucketStartMsRef = useRef<number>(0);
+  const webBucketHasInputRef = useRef<boolean>(false);
   const desktopGlobalClicksKeysRef = useRef<boolean>(false);
+  const [telemetryMode, setTelemetryMode] = useState<'global' | 'window'>(() =>
+    typeof window !== 'undefined' && window.cadenceDesktop?.isDesktop ? 'global' : 'window'
+  );
   const fastCloudPushRef = useRef<boolean>(false);
   const [activeReminder, setActiveReminder] = useState<ActiveReminder | null>(null);
   const [syncingJson, setSyncingJson] = useState(false);
@@ -740,7 +749,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, [store.settings.desktopIdleWatts, store.settings.desktopMaxWatts]);
 
-  const consumePendingActivity = useCallback((): ActivityMetrics => {
+  const consumePendingActivity = useCallback((closePartialBucket = false): ActivityMetrics => {
+    const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
+    if (closePartialBucket && !isDesktopApp && webBucketStartMsRef.current > 0) {
+      const elapsedMs = Date.now() - webBucketStartMsRef.current;
+      const bucketMs = CONCENTRATION_BUCKET_SECONDS * 1000;
+      if (elapsedMs >= bucketMs) {
+        const completed = Math.floor(elapsedMs / bucketMs);
+        pendingActivityRef.current.totalBuckets =
+          (pendingActivityRef.current.totalBuckets ?? 0) + completed;
+        if (webBucketHasInputRef.current) {
+          pendingActivityRef.current.activeBuckets =
+            (pendingActivityRef.current.activeBuckets ?? 0) + 1;
+        }
+      } else if (elapsedMs >= 1000 || webBucketHasInputRef.current) {
+        pendingActivityRef.current.totalBuckets =
+          (pendingActivityRef.current.totalBuckets ?? 0) + 1;
+        if (webBucketHasInputRef.current) {
+          pendingActivityRef.current.activeBuckets =
+            (pendingActivityRef.current.activeBuckets ?? 0) + 1;
+        }
+      }
+      webBucketStartMsRef.current = 0;
+      webBucketHasInputRef.current = false;
+    }
     const pending = { ...pendingActivityRef.current };
     pendingActivityRef.current = createEmptyActivityMetrics();
     return pending;
@@ -780,22 +812,53 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setLiveActivity(createEmptyActivityMetrics());
       pendingActivityRef.current = createEmptyActivityMetrics();
       lastMousePosRef.current = null;
+      webBucketStartMsRef.current = 0;
+      webBucketHasInputRef.current = false;
       return;
     }
     setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
     setLiveActivity(
       mergeActivity(store.activeTimer.activity, pendingActivityRef.current)
     );
-    if (store.activeTimer.isPaused) return;
+    if (store.activeTimer.isPaused) {
+      webBucketStartMsRef.current = 0;
+      webBucketHasInputRef.current = false;
+      return;
+    }
 
     const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
+    if (!isDesktopApp && webBucketStartMsRef.current === 0) {
+      webBucketStartMsRef.current = Date.now();
+      webBucketHasInputRef.current = false;
+    }
 
     const interval = window.setInterval(() => {
+      const nowMs = Date.now();
       setElapsedSeconds(computeElapsedSeconds(store.activeTimer));
-      // In web mode, count 1 active second if any input occurred within the last 5 seconds.
-      // In Electron desktop mode, OS-wide powerMonitor tracks activeSeconds across all displays.
-      if (!isDesktopApp && Date.now() - lastInputAtMsRef.current <= 5000) {
-        pendingActivityRef.current.activeSeconds += 1;
+      // In web mode, count 1 active second if any input occurred within the last 5 seconds
+      // and roll 15-second concentration buckets.
+      // In Electron desktop mode, OS-wide powerMonitor & cursor polling tracks both across all displays.
+      if (!isDesktopApp) {
+        if (nowMs - lastInputAtMsRef.current <= 5000) {
+          pendingActivityRef.current.activeSeconds += 1;
+        }
+        if (webBucketStartMsRef.current === 0) {
+          webBucketStartMsRef.current = nowMs;
+        } else {
+          const bucketMs = CONCENTRATION_BUCKET_SECONDS * 1000;
+          const elapsedBucketMs = nowMs - webBucketStartMsRef.current;
+          if (elapsedBucketMs >= bucketMs) {
+            const completed = Math.floor(elapsedBucketMs / bucketMs);
+            pendingActivityRef.current.totalBuckets =
+              (pendingActivityRef.current.totalBuckets ?? 0) + completed;
+            if (webBucketHasInputRef.current) {
+              pendingActivityRef.current.activeBuckets =
+                (pendingActivityRef.current.activeBuckets ?? 0) + 1;
+            }
+            webBucketStartMsRef.current += completed * bucketMs;
+            webBucketHasInputRef.current = false;
+          }
+        }
       }
       setLiveActivity(
         mergeActivity(store.activeTimer?.activity, pendingActivityRef.current)
@@ -804,15 +867,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(interval);
   }, [store.activeTimer]);
 
-  // Privacy-safe input activity listeners (counts & cursor distance only; never logs keys/content)
+  // Privacy-safe input activity listeners (counts & 15s activity buckets only; never logs keys/content)
   useEffect(() => {
     const isRunning = Boolean(store.activeTimer && !store.activeTimer.isPaused);
     if (!isRunning) {
       desktopGlobalClicksKeysRef.current = false;
+      setTelemetryMode(
+        typeof window !== 'undefined' && window.cadenceDesktop?.isDesktop ? 'global' : 'window'
+      );
       return;
     }
 
     const isDesktopApp = Boolean(window.cadenceDesktop?.onActivityDelta);
+    setTelemetryMode(isDesktopApp ? 'global' : 'window');
 
     const handleMouseMove = (e: MouseEvent) => {
       // On desktop, Electron's main process tracks cursor motion across ALL displays (1, 2, 3+)
@@ -827,6 +894,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             pendingActivityRef.current.mouseMoves += 1;
             lastMoveSampleMsRef.current = now;
           }
+          webBucketHasInputRef.current = true;
           lastInputAtMsRef.current = now;
           lastMousePosRef.current = { x: e.clientX, y: e.clientY };
         }
@@ -839,6 +907,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       // Avoid double-counting once the desktop OS-wide multi-display counter is active
       if (isDesktopApp && desktopGlobalClicksKeysRef.current) return;
       pendingActivityRef.current.mouseClicks += 1;
+      webBucketHasInputRef.current = true;
       lastInputAtMsRef.current = Date.now();
     };
 
@@ -846,6 +915,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (e.repeat) return;
       if (isDesktopApp && desktopGlobalClicksKeysRef.current) return;
       pendingActivityRef.current.keyPresses += 1;
+      webBucketHasInputRef.current = true;
       lastInputAtMsRef.current = Date.now();
     };
 
@@ -858,6 +928,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const unsubscribeDesktop = window.cadenceDesktop?.onActivityDelta?.((delta) => {
       if (typeof delta.globalClicksKeysActive === 'boolean') {
         desktopGlobalClicksKeysRef.current = delta.globalClicksKeysActive;
+        setTelemetryMode(delta.globalClicksKeysActive ? 'global' : 'window');
       }
       pendingActivityRef.current.mouseMoves += Math.max(0, Math.round(delta.mouseMoves || 0));
       pendingActivityRef.current.mouseDistancePx += Math.max(
@@ -870,6 +941,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         0,
         Math.round(delta.activeSeconds || 0)
       );
+      if (typeof delta.activeBuckets === 'number' && delta.activeBuckets > 0) {
+        pendingActivityRef.current.activeBuckets =
+          (pendingActivityRef.current.activeBuckets ?? 0) + Math.round(delta.activeBuckets);
+      }
+      if (typeof delta.totalBuckets === 'number' && delta.totalBuckets > 0) {
+        pendingActivityRef.current.totalBuckets =
+          (pendingActivityRef.current.totalBuckets ?? 0) + Math.round(delta.totalBuckets);
+      }
       if (
         delta.mouseMoves > 0 ||
         delta.mouseClicks > 0 ||
@@ -880,7 +959,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    // Periodically flush pending counts into persisted activeTimer state
+    // Periodically flush pending counts into in-memory activeTimer state (never writes per-second to Firestore/monthly-logs)
     const flushInterval = window.setInterval(() => {
       const p = pendingActivityRef.current;
       if (
@@ -888,11 +967,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         p.mouseDistancePx === 0 &&
         p.mouseClicks === 0 &&
         p.keyPresses === 0 &&
-        p.activeSeconds === 0
+        p.activeSeconds === 0 &&
+        (p.activeBuckets ?? 0) === 0 &&
+        (p.totalBuckets ?? 0) === 0
       ) {
         return;
       }
-      const delta = consumePendingActivity();
+      const delta = consumePendingActivity(false);
       setStore((prev) => {
         if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
         return {
@@ -1106,14 +1187,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (currentSecs >= 10 && prev.activeTimer.projectId) {
             const endDate = new Date(nowMs);
             const startDate = new Date(nowMs - currentSecs * 1000);
-            const finalActivity = cleanActivityMetrics(
+            const mergedActivity = cleanActivityMetrics(
               mergeActivity(prev.activeTimer.activity, flushedDelta)
             );
+            const finalizedActivity = finalizeActivityWithConcentration(mergedActivity, currentSecs);
             const savedEntry: TimeEntry = {
               id: createValidId('entry'),
               userId: LOCAL_USER_ID,
               projectId: prev.activeTimer.projectId,
               taskId: prev.activeTimer.taskId || '',
+              ...(prev.activeTimer.subTaskId ? { subTaskId: prev.activeTimer.subTaskId } : {}),
               description: prev.activeTimer.description || 'Focused work session',
               workType: prev.activeTimer.workType,
               billable: prev.activeTimer.billable,
@@ -1126,12 +1209,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 FIELD_LIMITS.MAX_DURATION_SECONDS
               ),
               deviceId: getCurrentDeviceId(),
-              activity: finalActivity
-                ? {
-                    ...finalActivity,
-                    activeSeconds: Math.min(Math.round(currentSecs), finalActivity.activeSeconds),
-                  }
-                : undefined,
+              activity: finalizedActivity,
               createdAt: nowIso,
               updatedAt: nowIso,
             };
@@ -1894,9 +1972,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           if (targetProjectId) {
             const endDate = new Date();
             const startDate = new Date(endDate.getTime() - currentSecs * 1000);
-            const finalActivity = cleanActivityMetrics(
+            const mergedActivity = cleanActivityMetrics(
               mergeActivity(prev.activeTimer.activity, flushedDelta)
             );
+            const finalizedActivity = finalizeActivityWithConcentration(mergedActivity, currentSecs);
             const savedEntry: TimeEntry = {
               id: createValidId('entry'),
               userId: LOCAL_USER_ID,
@@ -1915,12 +1994,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
                 FIELD_LIMITS.MAX_DURATION_SECONDS
               ),
               deviceId: getCurrentDeviceId(),
-              activity: finalActivity
-                ? {
-                    ...finalActivity,
-                    activeSeconds: Math.min(Math.round(currentSecs), finalActivity.activeSeconds),
-                  }
-                : undefined,
+              activity: finalizedActivity,
               createdAt: nowIso,
               updatedAt: nowIso,
             };
@@ -2014,7 +2088,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [consumePendingActivity]);
 
   const pauseTimer = useCallback(async () => {
-    const flushedDelta = consumePendingActivity();
+    const flushedDelta = consumePendingActivity(true);
     setStore((prev) => {
       if (!prev.activeTimer || prev.activeTimer.isPaused) return prev;
       const total = computeElapsedSeconds(prev.activeTimer);
@@ -2136,7 +2210,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const stopAndSaveTimer = useCallback(async (overrideProjectId?: string) => {
-    const flushedDelta = consumePendingActivity();
+    const flushedDelta = consumePendingActivity(true);
     lastMousePosRef.current = null;
     fastCloudPushRef.current = true;
     setStore((prev) =>
@@ -5376,6 +5450,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       weeklySnapshots: store.weeklySnapshots,
       elapsedSeconds,
       liveActivity,
+      telemetryMode,
       activeReminder,
       syncingJson,
       deviceId,
@@ -5464,6 +5539,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       store,
       elapsedSeconds,
       liveActivity,
+      telemetryMode,
       activeReminder,
       syncingJson,
       deviceId,

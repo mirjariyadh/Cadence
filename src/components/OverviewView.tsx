@@ -43,6 +43,10 @@ import {
   resolveClientForProject,
 } from '../lib/productivityUtils';
 import {
+  hasActivityTelemetry,
+  type TelemetrySampleEntry,
+} from '../lib/concentrationTelemetry';
+import {
   type CheckInDraftRequest,
   type InspectableEntity,
   type Task,
@@ -51,9 +55,11 @@ import {
 } from '../types/models';
 import { PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import type { TaskQuadMenuRequest } from './TaskQuadMenu';
+import { WorkConcentrationCard } from './WorkConcentrationCard';
 
 interface OverviewViewProps {
   selectedProjectId: string | 'all';
+  selectedClientId?: string | null;
   onNavigate: (tab: WorkspaceTab) => void;
   onFocusProject?: (projectId: string) => void;
   onOpenManualEntry: (entry?: TimeEntry | null) => void;
@@ -127,6 +133,7 @@ function KpiCornerReticles() {
 
 export function OverviewView({
   selectedProjectId,
+  selectedClientId = null,
   onNavigate,
   onFocusProject,
   onOpenManualEntry,
@@ -146,6 +153,8 @@ export function OverviewView({
     timeEntries,
     activeTimer,
     elapsedSeconds,
+    liveActivity,
+    telemetryMode,
     pauseTimer,
     resumeTimer,
     stopAndSaveTimer,
@@ -175,6 +184,44 @@ export function OverviewView({
     () => resolveClientForProject(scopedProject, clients),
     [scopedProject, clients]
   );
+  const selectedSidebarClient = useMemo(() => {
+    if (scopedProject || !selectedClientId || selectedClientId === '__unassigned__') return null;
+    return clients.find((c) => c.id === selectedClientId) || null;
+  }, [scopedProject, selectedClientId, clients]);
+  const isUnassignedClientScope = !scopedProject && selectedClientId === '__unassigned__';
+  const effectiveClientFilter =
+    !scopedProject && selectedClientId ? selectedClientId : 'all';
+
+  const scopedProjectIds = useMemo(() => {
+    if (scopedProject) return new Set<string>([scopedProject.id]);
+    if (selectedSidebarClient) {
+      const ids = new Set<string>();
+      for (const proj of projects) {
+        if (resolveClientForProject(proj, clients)?.id === selectedSidebarClient.id) {
+          ids.add(proj.id);
+        }
+      }
+      return ids;
+    }
+    if (isUnassignedClientScope) {
+      const ids = new Set<string>();
+      for (const proj of projects) {
+        if (!resolveClientForProject(proj, clients)) {
+          ids.add(proj.id);
+        }
+      }
+      return ids;
+    }
+    return null; // All Projects
+  }, [scopedProject, selectedSidebarClient, isUnassignedClientScope, projects, clients]);
+
+  const concentrationScopeLabel = scopedProject
+    ? scopedProject.name
+    : selectedSidebarClient
+      ? selectedSidebarClient.name
+      : isUnassignedClientScope
+        ? 'Personal / Internal'
+        : 'All Projects';
 
   const [replyHistoryVersion, setReplyHistoryVersion] = useState(0);
   useEffect(() => {
@@ -249,6 +296,7 @@ export function OverviewView({
       periodMode: effectiveMode,
       customStart,
       customEnd,
+      clientId: effectiveClientFilter,
       projectId: isAllScope ? 'all' : selectedProjectId,
       clients,
     });
@@ -266,9 +314,52 @@ export function OverviewView({
     monthRangeStart,
     monthRangeEnd,
     todayKey,
+    effectiveClientFilter,
     isAllScope,
     selectedProjectId,
     clients,
+  ]);
+
+  // Concentration telemetry samples for the active scope & period (saved logs + live running session)
+  const concentrationEntries = useMemo<TelemetrySampleEntry[]>(() => {
+    const samples: TelemetrySampleEntry[] = report.weekEntries.map((entry) => ({
+      projectId: entry.projectId,
+      taskId: entry.taskId,
+      subTaskId: entry.subTaskId,
+      description: entry.description,
+      durationSeconds: entry.durationSeconds,
+      activity: entry.activity,
+    }));
+
+    if (
+      activeTimer &&
+      elapsedSeconds > 0 &&
+      todayKey >= report.weekStart &&
+      todayKey <= report.weekEnd &&
+      (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))
+    ) {
+      const hasLiveStats = hasActivityTelemetry(liveActivity);
+      samples.unshift({
+        projectId: activeTimer.projectId,
+        taskId: activeTimer.taskId,
+        subTaskId: activeTimer.subTaskId,
+        description: activeTimer.description,
+        durationSeconds: elapsedSeconds,
+        activity: hasLiveStats ? liveActivity : undefined,
+        isLive: true,
+      });
+    }
+
+    return samples;
+  }, [
+    report.weekEntries,
+    report.weekStart,
+    report.weekEnd,
+    activeTimer,
+    elapsedSeconds,
+    todayKey,
+    scopedProjectIds,
+    liveActivity,
   ]);
 
   // KPI 1: Today's total hours in current scope (saved + live)
@@ -277,20 +368,20 @@ export function OverviewView({
     let sessions = 0;
     for (const entry of timeEntries) {
       if (entry.archived || entry.dateKey !== todayKey) continue;
-      if (!isAllScope && entry.projectId !== selectedProjectId) continue;
+      if (scopedProjectIds && !scopedProjectIds.has(entry.projectId)) continue;
       seconds += entry.durationSeconds;
       sessions += 1;
     }
     const isLiveInScope = Boolean(
       activeTimer &&
         !activeTimer.isPaused &&
-        (isAllScope || activeTimer.projectId === selectedProjectId)
+        (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))
     );
-    if (activeTimer && (isAllScope || activeTimer.projectId === selectedProjectId)) {
+    if (activeTimer && (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))) {
       seconds += elapsedSeconds;
     }
     return { seconds, sessions, isLiveInScope };
-  }, [timeEntries, todayKey, isAllScope, selectedProjectId, activeTimer, elapsedSeconds]);
+  }, [timeEntries, todayKey, scopedProjectIds, activeTimer, elapsedSeconds]);
 
   // KPI 2: Weekly Target % (respects project/client weekly cap when set, else settings.weeklyTargetHours)
   const weeklyTargetStats = useMemo(() => {
@@ -307,10 +398,10 @@ export function OverviewView({
     for (const entry of timeEntries) {
       if (entry.archived) continue;
       if (entry.dateKey < startKey || entry.dateKey > endKey) continue;
-      if (!isAllScope && entry.projectId !== selectedProjectId) continue;
+      if (scopedProjectIds && !scopedProjectIds.has(entry.projectId)) continue;
       weekSeconds += entry.durationSeconds;
     }
-    if (activeTimer && (isAllScope || activeTimer.projectId === selectedProjectId)) {
+    if (activeTimer && (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))) {
       weekSeconds += elapsedSeconds;
     }
     const targetHours = Math.max(1, settings.weeklyTargetHours || 40);
@@ -327,8 +418,7 @@ export function OverviewView({
     settings.workweekStart,
     settings.weeklyTargetHours,
     timeEntries,
-    isAllScope,
-    selectedProjectId,
+    scopedProjectIds,
     activeTimer,
     elapsedSeconds,
   ]);
@@ -336,8 +426,14 @@ export function OverviewView({
   // KPI 4: Active running projects count
   const activeRunningProjectsCount = useMemo(
     () =>
-      projects.filter((p) => p.status === 'active' && !p.completed && !p.isSystemMisc).length,
-    [projects]
+      projects.filter(
+        (p) =>
+          p.status === 'active' &&
+          !p.completed &&
+          !p.isSystemMisc &&
+          (!scopedProjectIds || scopedProjectIds.has(p.id))
+      ).length,
+    [projects, scopedProjectIds]
   );
 
   // Stacked chart data: Active/Billable Project Hours (#42D5F5) vs Misc Hours (#F5B942)
@@ -381,7 +477,7 @@ export function OverviewView({
     return tasks
       .filter((t) => {
         if (t.archived || t.status === 'done') return false;
-        if (!isAllScope && t.projectId !== selectedProjectId) return false;
+        if (scopedProjectIds && !scopedProjectIds.has(t.projectId)) return false;
         if (isAllScope) {
           const proj = projectMap.get(t.projectId);
           if (proj?.status === 'archived' || proj?.completed) return false;
@@ -395,7 +491,7 @@ export function OverviewView({
         return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
       })
       .slice(0, 6);
-  }, [tasks, projectMap, isAllScope, selectedProjectId]);
+  }, [tasks, projectMap, isAllScope, scopedProjectIds]);
 
   const scopedTaskBreakdown = useMemo(() => {
     if (!scopedProject) {
@@ -441,11 +537,15 @@ export function OverviewView({
     };
   }, [scopedProject, tasks, todayKey]);
 
-  // Compact list of active projects with deadlines or high priority (All Projects view only)
+  // Compact list of active projects with deadlines or high priority (All / Client view)
   const priorityProjects = useMemo(() => {
     if (!isAllScope) return [];
     const activeRunning = projects.filter(
-      (p) => p.status === 'active' && !p.completed && !p.isSystemMisc
+      (p) =>
+        p.status === 'active' &&
+        !p.completed &&
+        !p.isSystemMisc &&
+        (!scopedProjectIds || scopedProjectIds.has(p.id))
     );
 
     const evaluated = activeRunning
@@ -470,7 +570,7 @@ export function OverviewView({
       });
 
     return evaluated.slice(0, 4);
-  }, [isAllScope, projects]);
+  }, [isAllScope, projects, scopedProjectIds]);
 
   const dailyGoalHours = settings?.dailyTargetHours ?? 8;
 
@@ -590,7 +690,11 @@ export function OverviewView({
             </button>
           ) : (
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
-              Overview
+              {selectedSidebarClient
+                ? selectedSidebarClient.name
+                : isUnassignedClientScope
+                  ? 'Personal / Internal'
+                  : 'Overview'}
             </h1>
           )}
 
@@ -600,6 +704,12 @@ export function OverviewView({
                 <span className="text-slate-700 dark:text-cadence-text">
                   {scopedProject.client || 'Personal'}
                 </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            {!scopedProject && (selectedSidebarClient || isUnassignedClientScope) && (
+              <>
+                <span className="text-slate-700 dark:text-cadence-text">Client Scope</span>
                 <span aria-hidden="true">·</span>
               </>
             )}
@@ -1087,6 +1197,18 @@ export function OverviewView({
           )}
         </div>
       </section>
+
+      {/* 2.5. Privacy-Safe Work Concentration Telemetry */}
+      <WorkConcentrationCard
+        entries={concentrationEntries}
+        projects={projects}
+        tasks={tasks}
+        clients={clients}
+        scopeLabel={concentrationScopeLabel}
+        periodLabel={report.weekLabel}
+        telemetryMode={telemetryMode}
+        isSingleProjectScope={Boolean(scopedProject)}
+      />
 
       {/* 3. Middle Row: Daily/Weekly Hours Chart (Cyan vs Misc Amber) + Compact Recent Sessions & Priority Queue */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

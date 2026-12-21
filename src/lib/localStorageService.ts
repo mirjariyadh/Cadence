@@ -127,11 +127,13 @@ export function createEmptyActivityMetrics(): ActivityMetrics {
     mouseClicks: 0,
     keyPresses: 0,
     activeSeconds: 0,
+    activeBuckets: 0,
+    totalBuckets: 0,
   };
 }
 
 export function cleanActivityMetrics(
-  raw?: Partial<ActivityMetrics> | null
+  raw?: (Partial<ActivityMetrics> & { clicks?: number; keypresses?: number }) | null
 ): ActivityMetrics | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const mouseMoves = clampNumber(Math.round(Number(raw.mouseMoves ?? 0)), 0, 10_000_000);
@@ -140,15 +142,38 @@ export function cleanActivityMetrics(
     0,
     1_000_000_000
   );
-  const mouseClicks = clampNumber(Math.round(Number(raw.mouseClicks ?? 0)), 0, 10_000_000);
-  const keyPresses = clampNumber(Math.round(Number(raw.keyPresses ?? 0)), 0, 10_000_000);
+  const mouseClicks = clampNumber(
+    Math.round(Number(raw.mouseClicks ?? raw.clicks ?? 0)),
+    0,
+    10_000_000
+  );
+  const keyPresses = clampNumber(
+    Math.round(Number(raw.keyPresses ?? raw.keypresses ?? 0)),
+    0,
+    10_000_000
+  );
   const activeSeconds = clampNumber(Math.round(Number(raw.activeSeconds ?? 0)), 0, 86400);
+  const totalBuckets = clampNumber(Math.round(Number(raw.totalBuckets ?? 0)), 0, 100_000);
+  const activeBuckets = clampNumber(
+    Math.round(Number(raw.activeBuckets ?? 0)),
+    0,
+    totalBuckets > 0 ? totalBuckets : 100_000
+  );
+  const hasConcentrationScore =
+    typeof raw.concentrationScore === 'number' && Number.isFinite(raw.concentrationScore);
+  const concentrationScore = hasConcentrationScore
+    ? clampNumber(Math.round(raw.concentrationScore!), 0, 100)
+    : undefined;
+
   if (
     mouseMoves === 0 &&
     mouseDistancePx === 0 &&
     mouseClicks === 0 &&
     keyPresses === 0 &&
-    activeSeconds === 0
+    activeSeconds === 0 &&
+    activeBuckets === 0 &&
+    totalBuckets === 0 &&
+    concentrationScore === undefined
   ) {
     return undefined;
   }
@@ -158,6 +183,8 @@ export function cleanActivityMetrics(
     mouseClicks,
     keyPresses,
     activeSeconds,
+    ...(totalBuckets > 0 || activeBuckets > 0 ? { activeBuckets, totalBuckets } : {}),
+    ...(concentrationScore !== undefined ? { concentrationScore } : {}),
   };
 }
 

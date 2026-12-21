@@ -957,6 +957,7 @@ function WorkspaceShell() {
                     {activeTab === 'overview' && (
                       <OverviewView
                         selectedProjectId={selectedProjectId}
+                        selectedClientId={selectedClientId}
                         onNavigate={setActiveTab}
                         onFocusProject={(projectId) => {
                           setSelectedProjectId(projectId);
