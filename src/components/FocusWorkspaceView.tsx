@@ -4151,6 +4151,21 @@ export function FocusWorkspaceView({
                               );
                             })()}
 
+                            {/* Main Task Complete Mark */}
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void setTaskStatus(task.id, 'done');
+                              }}
+                              aria-label={`Mark "${task.title}" as complete`}
+                              title="Mark task complete"
+                              className="w-[18px] h-[18px] rounded-[4px] border border-slate-300 dark:border-[#394A5E] bg-white dark:bg-[#0B0F14]/70 hover:border-emerald-500 dark:hover:border-[#34D399] hover:bg-emerald-50 dark:hover:bg-[#34D399]/15 text-transparent hover:text-emerald-600 dark:hover:text-[#34D399] inline-flex items-center justify-center transition-colors shrink-0"
+                            >
+                              <Check className="w-3 h-3 stroke-[2.8]" />
+                            </button>
+
                             {/* Task Index or Issue Tag */}
                             {subCount > 0 ? (
                               <button
@@ -4172,38 +4187,29 @@ export function FocusWorkspaceView({
                                 }`}
                               >
                                 {isSubsExpanded ? (
-                                  <ChevronDown className="w-3 h-3 shrink-0" />
+                                  <ChevronDown className="w-3 h-3 shrink-0 stroke-[2.6] text-sky-500 dark:text-[#42D5F5]" />
                                 ) : (
-                                  <ChevronRight className="w-3 h-3 shrink-0" />
+                                  <ChevronRight className="w-3 h-3 shrink-0 stroke-[2.6] text-sky-500 dark:text-[#42D5F5]" />
                                 )}
                                 <span className="truncate">{numberLabel}</span>
                               </button>
                             ) : (
                               <span
-                                className={`max-w-[72px] inline-block font-mono tabular-nums text-[12px] shrink-0 select-none truncate ${
+                                className={`max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] shrink-0 select-none ${
                                   isActiveTrackingRow
                                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                                     : 'text-[#64748B]'
                                 }`}
                               >
-                                {numberLabel}
+                                <span
+                                  className="w-3 h-3 inline-flex items-center justify-center shrink-0 opacity-70"
+                                  aria-hidden="true"
+                                >
+                                  <span className="w-1 h-1 rounded-full bg-current" />
+                                </span>
+                                <span className="truncate">{numberLabel}</span>
                               </span>
                             )}
-
-                            {/* Main Task Complete Mark */}
-                            <button
-                              type="button"
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void setTaskStatus(task.id, 'done');
-                              }}
-                              aria-label={`Mark "${task.title}" as complete`}
-                              title="Mark task complete"
-                              className="w-[18px] h-[18px] rounded-[4px] border border-slate-300 dark:border-[#394A5E] bg-white dark:bg-[#0B0F14]/70 hover:border-emerald-500 dark:hover:border-[#34D399] hover:bg-emerald-50 dark:hover:bg-[#34D399]/15 text-transparent hover:text-emerald-600 dark:hover:text-[#34D399] inline-flex items-center justify-center transition-colors shrink-0"
-                            >
-                              <Check className="w-3 h-3 stroke-[2.8]" />
-                            </button>
 
                             {/* Fixed 2-Line Height: 1 Title Line + 1 Note Line (always reserved) */}
                             <div className="flex-1 min-w-0 text-left h-[38px] flex flex-col justify-center">
@@ -5040,6 +5046,20 @@ export function FocusWorkspaceView({
                                           </span>
                                         );
                                       })()}
+                                      {/* Main Task Complete Mark (Completed -> Reopen) */}
+                                      <button
+                                        type="button"
+                                        onMouseDown={(e) => e.stopPropagation()}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void setTaskStatus(task.id, 'todo');
+                                        }}
+                                        aria-label={`Mark "${task.title}" as incomplete`}
+                                        title="Mark task incomplete"
+                                        className="w-[18px] h-[18px] rounded-[4px] border border-emerald-600 dark:border-[#34D399] bg-emerald-600 dark:bg-[#34D399] hover:bg-emerald-500 dark:hover:bg-[#34D399]/85 text-white dark:text-[#0B0F14] inline-flex items-center justify-center transition-colors shrink-0"
+                                      >
+                                        <Check className="w-3 h-3 stroke-[3]" />
+                                      </button>
                                       {completedSubCount > 0 ? (
                                         <button
                                           type="button"
@@ -5056,31 +5076,23 @@ export function FocusWorkspaceView({
                                           className="max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
                                           {isCompletedSubsExpanded ? (
-                                            <ChevronDown className="w-3 h-3 shrink-0" />
+                                            <ChevronDown className="w-3 h-3 shrink-0 stroke-[2.6] text-sky-500 dark:text-[#42D5F5]" />
                                           ) : (
-                                            <ChevronRight className="w-3 h-3 shrink-0" />
+                                            <ChevronRight className="w-3 h-3 shrink-0 stroke-[2.6] text-sky-500 dark:text-[#42D5F5]" />
                                           )}
                                           <span className="truncate">{completedNumberLabel}</span>
                                         </button>
                                       ) : (
-                                        <span className="max-w-[72px] inline-block font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
-                                          {completedNumberLabel}
+                                        <span className="max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
+                                          <span
+                                            className="w-3 h-3 inline-flex items-center justify-center shrink-0 opacity-70"
+                                            aria-hidden="true"
+                                          >
+                                            <span className="w-1 h-1 rounded-full bg-current" />
+                                          </span>
+                                          <span className="truncate">{completedNumberLabel}</span>
                                         </span>
                                       )}
-                                      {/* Main Task Complete Mark (Completed -> Reopen) */}
-                                      <button
-                                        type="button"
-                                        onMouseDown={(e) => e.stopPropagation()}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          void setTaskStatus(task.id, 'todo');
-                                        }}
-                                        aria-label={`Mark "${task.title}" as incomplete`}
-                                        title="Mark task incomplete"
-                                        className="w-[18px] h-[18px] rounded-[4px] border border-emerald-600 dark:border-[#34D399] bg-emerald-600 dark:bg-[#34D399] hover:bg-emerald-500 dark:hover:bg-[#34D399]/85 text-white dark:text-[#0B0F14] inline-flex items-center justify-center transition-colors shrink-0"
-                                      >
-                                        <Check className="w-3 h-3 stroke-[3]" />
-                                      </button>
                                       <div className="flex-1 min-w-0 h-[38px] flex flex-col justify-center">
                                         <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
                                           <p className="text-[13.5px] leading-[20px] text-slate-600 dark:text-[#9BB0C6] truncate">
@@ -5286,15 +5298,21 @@ export function FocusWorkspaceView({
                                           className="max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
                                           {isArchivedSubsExpanded ? (
-                                            <ChevronDown className="w-3 h-3 shrink-0" />
+                                            <ChevronDown className="w-3 h-3 shrink-0 stroke-[2.6] text-sky-500 dark:text-[#42D5F5]" />
                                           ) : (
-                                            <ChevronRight className="w-3 h-3 shrink-0" />
+                                            <ChevronRight className="w-3 h-3 shrink-0 stroke-[2.6] text-sky-500 dark:text-[#42D5F5]" />
                                           )}
                                           <span className="truncate">{archivedNumberLabel}</span>
                                         </button>
                                       ) : (
-                                        <span className="max-w-[72px] inline-block font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
-                                          {archivedNumberLabel}
+                                        <span className="max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none">
+                                          <span
+                                            className="w-3 h-3 inline-flex items-center justify-center shrink-0 opacity-70"
+                                            aria-hidden="true"
+                                          >
+                                            <span className="w-1 h-1 rounded-full bg-current" />
+                                          </span>
+                                          <span className="truncate">{archivedNumberLabel}</span>
                                         </span>
                                       )}
                                       <div className="flex-1 min-w-0 h-[38px] flex flex-col justify-center">
