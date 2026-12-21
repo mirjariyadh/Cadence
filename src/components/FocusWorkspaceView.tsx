@@ -86,9 +86,9 @@ import {
   type TimeEntry,
   type TimerMode,
 } from '../types/models';
+import { DotMatrixClock } from './DotMatrixClock';
 import { PaginationBar } from './PaginationBar';
 import { PRIORITY_META, PriorityFilterBar, PriorityFlagButton } from './PriorityFlag';
-import { SplitFlapClock } from './SplitFlapClock';
 import { TaskRowCaptureThumbs } from './TaskCaptureControls';
 import { EXPAND_SUBTASKS_EVENT, type TaskQuadMenuRequest } from './TaskQuadMenu';
 
@@ -2264,9 +2264,9 @@ export function FocusWorkspaceView({
             </div>
           </div>
 
-          {/* Recessed Mechanical Split-Flap Readout Bezel */}
+          {/* Recessed Hardware LED Dot-Matrix Readout Bezel */}
           <div className="mt-3.5 mb-3.5">
-            <SplitFlapClock
+            <DotMatrixClock
               hours={clockHrs}
               minutes={clockMin}
               seconds={clockSec}

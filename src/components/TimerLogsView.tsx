@@ -31,6 +31,7 @@ import {
   type TimerMode,
   type WorkType,
 } from '../types/models';
+import { DotMatrixClock } from './DotMatrixClock';
 import { PaginationBar } from './PaginationBar';
 import type { TaskQuadMenuRequest } from './TaskQuadMenu';
 
@@ -385,18 +386,25 @@ export function TimerLogsView({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span
-                className={`font-mono tabular-nums text-4xl sm:text-5xl font-semibold tracking-tight ${
-                  activeTimer
-                    ? activeTimer.isPaused
-                      ? 'text-amber-600 dark:text-cadence-warning'
-                      : 'text-cyan-700 dark:text-cadence-cyan'
-                    : 'text-slate-900 dark:text-cadence-text'
-                }`}
-              >
-                {formatTimerClock(elapsedSeconds)}
-              </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {(() => {
+                const [hrs = '00', min = '00', sec = '00'] = formatTimerClock(elapsedSeconds).split(':');
+                const matrixState = activeTimer
+                  ? activeTimer.isPaused
+                    ? 'paused'
+                    : 'running'
+                  : 'ready';
+                return (
+                  <DotMatrixClock
+                    hours={hrs}
+                    minutes={min}
+                    seconds={sec}
+                    timerState={matrixState}
+                    elapsedSeconds={activeTimer ? elapsedSeconds : 0}
+                    variant="inline"
+                  />
+                );
+              })()}
               {focusTargetSeconds && (
                 <span className="font-mono tabular-nums text-sm text-slate-500 dark:text-cadence-muted">
                   {activeTimer

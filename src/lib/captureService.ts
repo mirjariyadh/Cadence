@@ -158,6 +158,84 @@ export async function captureBrowserScreenFrame(): Promise<{
   }
 }
 
+/**
+ * Reads an image from the OS clipboard (Windows Win+Shift+S, Greenshot, etc.)
+ * using Electron's native clipboard.readImage() on desktop and navigator.clipboard.read()
+ * in web preview, returning a normalized PNG data URL ready for saveTaskCaptureImage().
+ */
+export async function readClipboardCaptureImage(): Promise<{
+  ok: boolean;
+  empty?: boolean;
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  error?: string;
+}> {
+  if (window.cadenceDesktop?.readClipboardImage) {
+    try {
+      const res = await window.cadenceDesktop.readClipboardImage();
+      if (res.ok && res.dataUrl) {
+        return res;
+      }
+      return {
+        ok: false,
+        empty: res.empty,
+        error: res.error || 'No image found on clipboard.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to read clipboard image.',
+      };
+    }
+  }
+
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.read) {
+    return {
+      ok: false,
+      error: 'Clipboard image paste is not supported in this browser.',
+    };
+  }
+
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imageType = item.types.find((t) =>
+        t === 'image/png' || t === 'image/jpeg' || t === 'image/webp'
+      );
+      if (!imageType) continue;
+      const blob = await item.getType(imageType);
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Failed to decode clipboard image.'));
+        reader.onerror = () => reject(new Error('Failed to read clipboard image.'));
+        reader.readAsDataURL(blob);
+      });
+      const processed = await processAndCropImageDataUrl(rawDataUrl);
+      return {
+        ok: true,
+        dataUrl: processed.dataUrl,
+        width: processed.width,
+        height: processed.height,
+      };
+    }
+    return {
+      ok: false,
+      empty: true,
+      error: 'No image found on clipboard. Copy a screenshot first.',
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Clipboard access was denied. Allow clipboard read permission and try again.';
+    return { ok: false, error: msg };
+  }
+}
+
 export interface NormalizedCropRect {
   /** 0..1 relative coordinates */
   x: number;

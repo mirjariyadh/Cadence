@@ -209,6 +209,10 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:start-region-snip');
   },
 
+  readClipboardImage() {
+    return ipcRenderer.invoke('cadence:read-clipboard-image');
+  },
+
   saveCaptureImage(payload) {
     return ipcRenderer.invoke('cadence:save-capture-image', payload || {});
   },

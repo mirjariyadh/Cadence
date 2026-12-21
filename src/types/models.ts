@@ -362,6 +362,19 @@ export interface CheckInDraftRequest {
   daysSinceActivity: number;
 }
 
+export interface TaskUpdateDraftRequest {
+  nonce: number;
+  projectId: string;
+  projectName: string;
+  clientName: string;
+  taskTitle: string;
+  parentTaskTitle?: string;
+  issueNumber?: string;
+  status: TaskStatus;
+  timeSpentLabel: string;
+  notes?: string;
+}
+
 export interface WorkspaceStoreData {
   version: number;
   settings: UserSettings;

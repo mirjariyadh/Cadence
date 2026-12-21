@@ -113,6 +113,7 @@ import type {
   CheckInDraftRequest,
   InspectableEntity,
   Task,
+  TaskUpdateDraftRequest,
   TimeEntry,
   WorkspaceTab,
 } from './types/models';
@@ -195,6 +196,7 @@ function WorkspaceShell() {
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [showFloatingTimerOverlay, setShowFloatingTimerOverlay] = useState(false);
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
+  const [taskUpdateRequest, setTaskUpdateRequest] = useState<TaskUpdateDraftRequest | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
@@ -465,6 +467,18 @@ function WorkspaceShell() {
   const handleDraftCheckIn = (req: Omit<CheckInDraftRequest, 'nonce'>) => {
     setSelectedProjectId(req.projectId);
     setCheckInRequest({
+      ...req,
+      nonce: Date.now(),
+    });
+    setActiveTab('email');
+  };
+
+  const handleDraftTaskUpdateFromQuad = (req: Omit<TaskUpdateDraftRequest, 'nonce'>) => {
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setSelectedProjectId(req.projectId);
+    setTaskUpdateRequest({
       ...req,
       nonce: Date.now(),
     });
@@ -1004,8 +1018,10 @@ function WorkspaceShell() {
                         selectedProjectId={selectedProjectId}
                         onOpenSettings={() => handleOpenSettings('ai_integrations')}
                         checkInRequest={checkInRequest}
+                        taskUpdateRequest={taskUpdateRequest}
                         readyReplyRequest={readyReplyRequest}
                         onConsumeCheckIn={() => setCheckInRequest(null)}
+                        onConsumeTaskUpdate={() => setTaskUpdateRequest(null)}
                         onConsumeReadyReply={clearReadyReplyRequest}
                       />
                     )}
@@ -1234,6 +1250,7 @@ function WorkspaceShell() {
         }}
         onOpenManualLog={handleOpenManualLogFromQuad}
         onExportChangeSheet={handleExportChangeSheetFromQuad}
+        onDraftClientUpdate={handleDraftTaskUpdateFromQuad}
         onFocusProject={(projectId) => {
           setSelectedProjectId(projectId);
           setActiveTab('focus');

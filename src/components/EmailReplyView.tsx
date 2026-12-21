@@ -43,14 +43,41 @@ import {
 
 import { buildCheckInInstruction } from '../lib/productivityUtils';
 import type { AgentReadyReplyRequest } from '../lib/agentInboxService';
-import type { CheckInDraftRequest } from '../types/models';
+import type { CheckInDraftRequest, TaskUpdateDraftRequest } from '../types/models';
+
+const TASK_STATUS_EMAIL_LABELS: Record<TaskUpdateDraftRequest['status'], string> = {
+  todo: 'To Do',
+  in_progress: 'In Progress',
+  review: 'In Review',
+  done: 'Completed',
+};
+
+function buildTaskClientUpdateInstruction(req: TaskUpdateDraftRequest): string {
+  const refPrefix = req.issueNumber ? `${req.issueNumber} - ` : '';
+  const taskLine = req.parentTaskTitle
+    ? `${refPrefix}${req.parentTaskTitle} › ${req.taskTitle}`
+    : `${refPrefix}${req.taskTitle}`;
+  const lines = [
+    'Draft a concise, professional client update email for the following task:',
+    `Task: ${taskLine}`,
+    `Project: ${req.projectName}`,
+    `Status: ${TASK_STATUS_EMAIL_LABELS[req.status] || req.status}`,
+    `Time Spent: ${req.timeSpentLabel}`,
+  ];
+  if (req.notes?.trim()) {
+    lines.push(`Notes: ${req.notes.trim()}`);
+  }
+  return lines.join('\n');
+}
 
 interface EmailReplyViewProps {
   selectedProjectId: string | 'all';
   onOpenSettings: () => void;
   checkInRequest?: CheckInDraftRequest | null;
+  taskUpdateRequest?: TaskUpdateDraftRequest | null;
   readyReplyRequest?: AgentReadyReplyRequest | null;
   onConsumeCheckIn?: () => void;
+  onConsumeTaskUpdate?: () => void;
   onConsumeReadyReply?: () => void;
 }
 
@@ -58,8 +85,10 @@ export function EmailReplyView({
   selectedProjectId,
   onOpenSettings,
   checkInRequest,
+  taskUpdateRequest,
   readyReplyRequest,
   onConsumeCheckIn,
+  onConsumeTaskUpdate,
   onConsumeReadyReply,
 }: EmailReplyViewProps) {
   const { clients, projects, touchProjectActivity } = useWorkspace();
@@ -102,6 +131,7 @@ export function EmailReplyView({
   const lastRecordedCopyTextRef = useRef<string>('');
   const backgroundLearnInFlightRef = useRef<boolean>(false);
   const lastHandledCheckInNonceRef = useRef<number>(0);
+  const lastHandledTaskUpdateNonceRef = useRef<number>(0);
   const lastHandledReadyReplyNonceRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const latestContextRef = useRef({
@@ -111,6 +141,7 @@ export function EmailReplyView({
     tone,
     touchProjectActivity,
     onConsumeCheckIn,
+    onConsumeTaskUpdate,
     onConsumeReadyReply,
   });
   latestContextRef.current = {
@@ -120,6 +151,7 @@ export function EmailReplyView({
     tone,
     touchProjectActivity,
     onConsumeCheckIn,
+    onConsumeTaskUpdate,
     onConsumeReadyReply,
   };
 
@@ -152,6 +184,26 @@ export function EmailReplyView({
       customInputRef.current?.focus();
     });
   }, [checkInRequest]);
+
+  // Pre-load task update brief when triggered from the right-click Quad Menu ("Draft Client Update")
+  useEffect(() => {
+    if (!taskUpdateRequest || taskUpdateRequest.nonce === lastHandledTaskUpdateNonceRef.current) {
+      return;
+    }
+    lastHandledTaskUpdateNonceRef.current = taskUpdateRequest.nonce;
+    setManualContextProjectId(taskUpdateRequest.projectId);
+    setMatchedClientOverrideId('');
+    setSelectedIntent('custom');
+    setClientMessage('');
+    setCustomInstruction(buildTaskClientUpdateInstruction(taskUpdateRequest));
+    setGeneratedReply('');
+    setErrorBanner(null);
+    setCopied(false);
+    latestContextRef.current.onConsumeTaskUpdate?.();
+    window.requestAnimationFrame(() => {
+      customInputRef.current?.focus();
+    });
+  }, [taskUpdateRequest]);
 
   // Step 2: One-click "Ready Reply" routing from Agent Inbox — auto-select client/project,
   // paste incoming message, and automatically trigger existing Email Reply generation flow

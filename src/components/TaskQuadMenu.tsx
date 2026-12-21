@@ -4,10 +4,12 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpDown,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
   ChevronRight,
+  ClipboardPaste,
   Clock,
   Copy,
   Crosshair,
@@ -17,9 +19,11 @@ import {
   Flag,
   FolderInput,
   FolderPlus,
+  Hash,
   History,
   Info,
   ListPlus,
+  Mail,
   Pause,
   Pencil,
   Play,
@@ -29,7 +33,12 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getProjectTrackingLockReason } from '../lib/autoTrackerUtils';
-import { deleteTaskCaptureFile } from '../lib/captureService';
+import {
+  deleteTaskCaptureFile,
+  readClipboardCaptureImage,
+  saveTaskCaptureImage,
+} from '../lib/captureService';
+import { formatHoursMinutes, getDeadlineMeta, toDateKey } from '../lib/formatters';
 import { SUBTASK_SORT_OPTIONS } from '../lib/taskSorting';
 import {
   FIELD_LIMITS,
@@ -42,6 +51,7 @@ import {
   type TaskPriority,
   type TaskStatus,
   type TaskSubItem,
+  type TaskUpdateDraftRequest,
   type TimeEntry,
   type WorkType,
 } from '../types/models';
@@ -97,6 +107,7 @@ interface TaskQuadMenuProps {
   onLaunchCapture: (payload: { task: Task; subTask?: TaskSubItem; slot: CaptureSlot }) => void;
   onOpenManualLog: (payload: TaskQuadManualLogPayload) => void;
   onExportChangeSheet: (payload: TaskQuadChangeSheetPayload) => void;
+  onDraftClientUpdate?: (payload: Omit<TaskUpdateDraftRequest, 'nonce'>) => void;
   onFocusProject?: (projectId: string) => void;
   onOpenProjectLogs?: (projectId: string) => void;
   onOpenAddProject?: (clientId: string) => void;
@@ -179,6 +190,25 @@ const QUICK_PRIORITY_OPTIONS: ReadonlyArray<{
     idleClass:
       'bg-[#38BDF8]/[0.07] border-[#38BDF8]/25 text-[#93C5FD] hover:bg-[#38BDF8]/20 hover:border-[#38BDF8]/70 hover:text-white',
   },
+];
+
+function offsetDateKey(daysFromToday: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + daysFromToday);
+  return toDateKey(d);
+}
+
+const DUE_DATE_PRESETS: ReadonlyArray<{ label: string; offsetDays: number }> = [
+  { label: 'Today', offsetDays: 0 },
+  { label: 'Tomorrow', offsetDays: 1 },
+  { label: '+3 Days', offsetDays: 3 },
+  { label: 'Next Week', offsetDays: 7 },
+];
+
+const QUICK_TIME_PRESETS: ReadonlyArray<{ label: string; minutes: 15 | 30 | 60 }> = [
+  { label: '+15m', minutes: 15 },
+  { label: '+30m', minutes: 30 },
+  { label: '+1h', minutes: 60 },
 ];
 
 interface WorkspaceBounds {
@@ -292,6 +322,7 @@ interface EditDraftState {
   notes: string;
   projectId: string;
   billable: boolean;
+  dueDate: string;
 }
 
 export function TaskQuadMenu({
@@ -301,6 +332,7 @@ export function TaskQuadMenu({
   onLaunchCapture,
   onOpenManualLog,
   onExportChangeSheet,
+  onDraftClientUpdate,
   onFocusProject,
   onOpenProjectLogs,
   onOpenAddProject,
@@ -319,6 +351,8 @@ export function TaskQuadMenu({
     createTask,
     updateTask,
     updateTaskPriority,
+    updateTaskDueDate,
+    updateTaskCapture,
     setTaskStatus,
     setTaskSubTaskSortMode,
     toggleTaskArchived,
@@ -326,11 +360,13 @@ export function TaskQuadMenu({
     addSubTask,
     updateSubTask,
     updateSubTaskPriority,
+    updateSubTaskCapture,
     setSubTaskStatus,
     deleteSubTask,
     toggleProjectStatus,
     toggleProjectCompleted,
     updateProjectPriority,
+    updateProjectDeadline,
     deleteProject,
     toggleClientArchived,
     deleteClient,
@@ -354,10 +390,26 @@ export function TaskQuadMenu({
     bottom: 0,
   });
   const [movePickerOpen, setMovePickerOpen] = useState(false);
-  const [sortSubPickerOpen, setSortSubPickerOpen] = useState(false);
   const [projectSearch, setProjectSearch] = useState('');
+  const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
+  const [sortSubPickerOpen, setSortSubPickerOpen] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
+  const [quadToast, setQuadToast] = useState<{
+    id: number;
+    tone: 'ok' | 'warn';
+    text: string;
+  } | null>(null);
+
+  const showQuadToast = useCallback((text: string, tone: 'ok' | 'warn' = 'ok') => {
+    setQuadToast({ id: Date.now() + Math.random(), tone, text });
+  }, []);
+
+  useEffect(() => {
+    if (!quadToast) return;
+    const timerId = window.setTimeout(() => setQuadToast(null), 2400);
+    return () => window.clearTimeout(timerId);
+  }, [quadToast]);
 
   // Follow-up pop-up modals (persisted independently after the Quad Menu itself closes)
   const [activeModal, setActiveModal] = useState<ActiveModalState>(null);
@@ -367,6 +419,7 @@ export function TaskQuadMenu({
     notes: '',
     projectId: '',
     billable: true,
+    dueDate: '',
   });
   const [subTaskDraftTitle, setSubTaskDraftTitle] = useState('');
   const [subTaskDraftNumber, setSubTaskDraftNumber] = useState('');
@@ -376,8 +429,9 @@ export function TaskQuadMenu({
   useEffect(() => {
     if (!request) return;
     setMovePickerOpen(false);
-    setSortSubPickerOpen(false);
     setProjectSearch('');
+    setDueDatePickerOpen(false);
+    setSortSubPickerOpen(false);
     setConfirmingDelete(false);
     setBusyAction(false);
     const bounds = computeDimBounds();
@@ -428,7 +482,7 @@ export function TaskQuadMenu({
     recalc();
     window.addEventListener('resize', recalc);
     return () => window.removeEventListener('resize', recalc);
-  }, [request, dimBounds, movePickerOpen, sortSubPickerOpen, confirmingDelete]);
+  }, [request, dimBounds, movePickerOpen, dueDatePickerOpen, sortSubPickerOpen, confirmingDelete]);
 
   const menuContainerStyle = useMemo<React.CSSProperties>(() => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -453,6 +507,10 @@ export function TaskQuadMenu({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (dueDatePickerOpen) {
+          setDueDatePickerOpen(false);
+          return;
+        }
         if (movePickerOpen) {
           setMovePickerOpen(false);
           return;
@@ -470,7 +528,7 @@ export function TaskQuadMenu({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [request, movePickerOpen, sortSubPickerOpen, confirmingDelete, onClose]);
+  }, [request, dueDatePickerOpen, movePickerOpen, sortSubPickerOpen, confirmingDelete, onClose]);
 
   const isTaskRequest = Boolean(request && (!request.kind || request.kind === 'task'));
   const liveTask = useMemo(
@@ -532,15 +590,34 @@ export function TaskQuadMenu({
     [projects]
   );
 
-  const filteredMoveProjects = useMemo(() => {
+  const groupedMoveProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
-    if (!q) return activeProjects;
-    return activeProjects.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        (p.client || '').toLowerCase().includes(q)
-    );
-  }, [activeProjects, projectSearch]);
+    const activeClientMap = new Map(clients.filter((c) => !c.archived).map((c) => [c.id, c.name]));
+    const filtered = activeProjects.filter((p) => {
+      if (p.clientId && !activeClientMap.has(p.clientId)) {
+        const clientRec = clients.find((c) => c.id === p.clientId);
+        if (clientRec?.archived) return false;
+      }
+      if (!q) return true;
+      const clientLabel = (p.clientId ? activeClientMap.get(p.clientId) : undefined) || p.client || '';
+      return p.name.toLowerCase().includes(q) || clientLabel.toLowerCase().includes(q);
+    });
+
+    const groups = new Map<string, typeof filtered>();
+    for (const proj of filtered) {
+      const groupName =
+        (proj.clientId ? activeClientMap.get(proj.clientId) : undefined) ||
+        proj.client?.trim() ||
+        'General / Unassigned';
+      const list = groups.get(groupName);
+      if (list) {
+        list.push(proj);
+      } else {
+        groups.set(groupName, [proj]);
+      }
+    }
+    return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [activeProjects, clients, projectSearch]);
 
   const handleEditModalSubmit = useCallback(
     async (e?: React.FormEvent) => {
@@ -562,6 +639,7 @@ export function TaskQuadMenu({
             issueNumber: editDraft.issueNumber.trim(),
             notes: editDraft.notes.trim(),
             billable: editDraft.billable,
+            dueDate: editDraft.dueDate,
           });
         } else {
           await updateTask(
@@ -575,7 +653,7 @@ export function TaskQuadMenu({
               status: targetTask.status,
               estimatedMinutes: targetTask.estimatedMinutes,
               billable: editDraft.billable,
-              dueDate: targetTask.dueDate,
+              dueDate: editDraft.dueDate,
             },
             targetTask.completedAt
           );
@@ -649,7 +727,12 @@ export function TaskQuadMenu({
     const targetPriority: TaskPriority = liveSubTask
       ? (liveSubTask.priority ?? liveTask.priority)
       : liveTask.priority;
+    const targetDueDate = liveSubTask ? liveSubTask.dueDate || '' : liveTask.dueDate || '';
     const isTargetArchived = Boolean(liveSubTask ? liveSubTask.archived : liveTask.archived);
+    const targetDueMeta = getDeadlineMeta(
+      targetDueDate,
+      isTargetArchived || targetStatus === 'done'
+    );
     const hasBefore = Boolean(liveSubTask ? liveSubTask.beforeImagePath : liveTask.beforeImagePath);
     const hasAfter = Boolean(liveSubTask ? liveSubTask.afterImagePath : liveTask.afterImagePath);
     const hasAnyCapture = hasBefore || hasAfter;
@@ -692,11 +775,42 @@ export function TaskQuadMenu({
       }
     };
 
+    const handleToggleBillable = async () => {
+      if (busyAction) return;
+      const nextBillable = !targetBillable;
+      setBusyAction(true);
+      try {
+        if (liveSubTask) {
+          await updateSubTask(liveTask.id, liveSubTask.id, { billable: nextBillable });
+        } else {
+          await updateTask(
+            liveTask.id,
+            {
+              projectId: liveTask.projectId,
+              issueNumber: liveTask.issueNumber,
+              title: liveTask.title,
+              notes: liveTask.notes,
+              priority: liveTask.priority,
+              status: liveTask.status,
+              estimatedMinutes: liveTask.estimatedMinutes,
+              billable: nextBillable,
+              dueDate: liveTask.dueDate,
+            },
+            liveTask.completedAt
+          );
+        }
+        showQuadToast(nextBillable ? 'Marked Billable ($)' : 'Marked Non-Billable');
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
     const handleMoveToProject = async (targetProjectId: string) => {
       if (isSubTask || targetProjectId === liveTask.projectId || busyAction) {
         onClose();
         return;
       }
+      const nextProj = projects.find((p) => p.id === targetProjectId);
       setBusyAction(true);
       try {
         await updateTask(
@@ -714,10 +828,169 @@ export function TaskQuadMenu({
           },
           liveTask.completedAt
         );
+        if (nextProj) {
+          showQuadToast(`Moved to ${nextProj.name}`);
+        }
         onClose();
       } finally {
         setBusyAction(false);
       }
+    };
+
+    const handleQuickAddTime = async (minutes: 15 | 30 | 60) => {
+      if (projectLockReason || busyAction) return;
+      setBusyAction(true);
+      try {
+        const endDate = new Date();
+        const startDate = new Date(endDate.getTime() - minutes * 60_000);
+        await createManualEntry({
+          projectId: liveTask.projectId,
+          taskId: liveTask.id,
+          subTaskId: liveSubTask?.id,
+          description: liveSubTask ? `${liveTask.title} › ${liveSubTask.title}` : liveTask.title,
+          workType: 'deep_work',
+          billable: targetBillable,
+          dateKey: toDateKey(endDate),
+          startTime: startDate.toISOString(),
+          endTime: endDate.toISOString(),
+          durationSeconds: minutes * 60,
+        });
+        showQuadToast(minutes === 60 ? 'Logged +1h to today' : `Logged +${minutes}m to today`);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const effectiveIssueRef = (() => {
+      const raw = (targetIssueNumber || liveTask.issueNumber || '').trim();
+      if (!raw) return '';
+      return raw.startsWith('#') ? raw : `#${raw}`;
+    })();
+
+    const formattedCopyTag = effectiveIssueRef
+      ? `${effectiveIssueRef} - ${targetTitle}`
+      : targetTitle;
+
+    const handleCopyTag = async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(formattedCopyTag);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = formattedCopyTag;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showQuadToast(`Copied: ${formattedCopyTag}`);
+      } catch {
+        showQuadToast('Unable to copy tag to clipboard', 'warn');
+      }
+      onClose();
+    };
+
+    const handlePasteCapture = async (slot: CaptureSlot) => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        const clipRes = await readClipboardCaptureImage();
+        if (!clipRes.ok || !clipRes.dataUrl) {
+          showQuadToast(
+            clipRes.empty
+              ? 'No image on clipboard — snip with Win+Shift+S first'
+              : clipRes.error || 'Could not read image from clipboard',
+            'warn'
+          );
+          return;
+        }
+
+        const backupDir = settings?.jsonBackupPath || '';
+        const saved = await saveTaskCaptureImage({
+          taskId: liveSubTask ? `${liveTask.id}_${liveSubTask.id}` : liveTask.id,
+          slot,
+          dataUrl: clipRes.dataUrl,
+          backupDir,
+        });
+
+        if (!saved.ok || !saved.relativePath) {
+          showQuadToast(saved.error || 'Failed to save pasted screenshot', 'warn');
+          return;
+        }
+
+        const targetObj = liveSubTask ?? liveTask;
+        const previousPath =
+          slot === 'before' ? targetObj.beforeImagePath : targetObj.afterImagePath;
+        const nowIso = new Date().toISOString();
+        const patch =
+          slot === 'before'
+            ? {
+                beforeImagePath: saved.relativePath,
+                beforeCapturedAt: nowIso,
+              }
+            : {
+                afterImagePath: saved.relativePath,
+                afterCapturedAt: nowIso,
+              };
+
+        if (liveSubTask) {
+          await updateSubTaskCapture(liveTask.id, liveSubTask.id, patch);
+        } else {
+          await updateTaskCapture(liveTask.id, patch);
+        }
+
+        if (previousPath && previousPath !== saved.relativePath) {
+          void deleteTaskCaptureFile(previousPath, backupDir);
+        }
+
+        showQuadToast(
+          slot === 'before'
+            ? 'Pasted Before screenshot from clipboard'
+            : 'Pasted After screenshot from clipboard'
+        );
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleDraftClientUpdate = () => {
+      if (!onDraftClientUpdate) return;
+      let loggedSeconds = 0;
+      for (const entry of timeEntries) {
+        if (entry.archived) continue;
+        if (entry.taskId !== liveTask.id) continue;
+        if (liveSubTask && entry.subTaskId !== liveSubTask.id) continue;
+        loggedSeconds += Math.max(0, entry.durationSeconds || 0);
+      }
+      if (activeTimer && activeTimer.taskId === liveTask.id) {
+        const matchesActive = !liveSubTask || activeTimer.subTaskId === liveSubTask.id;
+        if (matchesActive) {
+          const runningElapsed = activeTimer.isPaused
+            ? activeTimer.accumulatedSeconds
+            : activeTimer.accumulatedSeconds +
+              Math.max(0, Math.floor((Date.now() - activeTimer.startedAtMs) / 1000));
+          loggedSeconds += runningElapsed;
+        }
+      }
+      const clientRecord = parentProject?.clientId
+        ? clients.find((c) => c.id === parentProject.clientId)
+        : undefined;
+      onDraftClientUpdate({
+        projectId: liveTask.projectId,
+        projectName: parentProject?.name || 'Project',
+        clientName: clientRecord?.name || parentProject?.client || '',
+        taskTitle: targetTitle,
+        parentTaskTitle: liveSubTask ? liveTask.title : undefined,
+        issueNumber: effectiveIssueRef || undefined,
+        status: targetStatus,
+        timeSpentLabel: loggedSeconds > 0 ? formatHoursMinutes(loggedSeconds) : '0m',
+        notes: targetNotes || undefined,
+      });
+      onClose();
     };
 
     const handleQuickStatus = async (nextStatus: TaskStatus) => {
@@ -743,6 +1016,21 @@ export function TaskQuadMenu({
           await updateSubTaskPriority(liveTask.id, liveSubTask.id, nextPriority);
         } else {
           await updateTaskPriority(liveTask.id, nextPriority);
+        }
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
+    const handleSetDueDate = async (nextDueDate: string) => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        if (liveSubTask) {
+          await updateSubTask(liveTask.id, liveSubTask.id, { dueDate: nextDueDate });
+        } else {
+          await updateTaskDueDate(liveTask.id, nextDueDate);
         }
         onClose();
       } finally {
@@ -863,7 +1151,7 @@ export function TaskQuadMenu({
             top: `${dimBounds.top}px`,
             bottom: `${dimBounds.bottom}px`,
           }}
-          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          className="fixed z-[93] pointer-events-none bg-[#05080C]/52 dark:bg-[#05080C]/62 backdrop-blur-[4px] no-print"
           aria-hidden="true"
         />
 
@@ -898,7 +1186,7 @@ export function TaskQuadMenu({
             />
 
             {/* TOP ROW: Q1 (EDIT) + Q2 (TIMER & STRUCTURE) */}
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-end">
               {/* ================================================================
                   TOP-LEFT QUADRANT — EDIT
                  ================================================================ */}
@@ -910,14 +1198,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
-                    EDIT
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
-                </header>
-
-                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                <div className="p-1.5 space-y-1.5 flex-1 flex flex-col justify-end">
                   <div className="space-y-1">
                     {onInspectItem && (
                       <button
@@ -944,53 +1225,174 @@ export function TaskQuadMenu({
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setEditDraft({
-                          title: targetTitle,
-                          issueNumber: targetIssueNumber || '',
-                          notes: targetNotes,
-                          projectId: liveTask.projectId,
-                          billable: targetBillable,
-                        });
-                        setActiveModal({
-                          kind: 'edit',
-                          taskId: liveTask.id,
-                          subTaskId: liveSubTask?.id,
-                        });
-                        onClose();
-                      }}
-                      className={`${baseActionRowClass} bg-[#42D5F5]/[0.09] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <Pencil className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
-                        <span className="truncate">Edit Task / Notes</span>
-                      </span>
-                      <span
-                        className={`text-[9.5px] font-mono px-1 rounded-[2px] border shrink-0 ${
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setEditDraft({
+                            title: targetTitle,
+                            issueNumber: targetIssueNumber || '',
+                            notes: targetNotes,
+                            projectId: liveTask.projectId,
+                            billable: targetBillable,
+                            dueDate: targetDueDate,
+                          });
+                          setActiveModal({
+                            kind: 'edit',
+                            taskId: liveTask.id,
+                            subTaskId: liveSubTask?.id,
+                          });
+                          onClose();
+                        }}
+                        className={`${baseActionRowClass} flex-1 min-w-0 bg-[#42D5F5]/[0.09] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Pencil className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                          <span className="truncate">Edit Task / Notes</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={targetBillable}
+                        disabled={busyAction}
+                        title={
                           targetBillable
-                            ? 'text-[#34D399] border-[#34D399]/45 bg-[#34D399]/12'
-                            : 'text-[#F5B942] border-[#F5B942]/45 bg-[#F5B942]/12'
+                            ? 'Billable — click to mark Non-Billable'
+                            : 'Non-Billable — click to mark Billable'
+                        }
+                        onClick={() => void handleToggleBillable()}
+                        className={`h-7.5 px-2 rounded-[4px] border font-mono text-[10px] font-bold uppercase tracking-wider shrink-0 flex items-center justify-center gap-0.5 transition-none disabled:opacity-40 disabled:pointer-events-none ${
+                          targetBillable
+                            ? 'text-[#34D399] border-[#34D399]/55 bg-[#34D399]/16 hover:bg-[#34D399]/30 hover:border-[#34D399] hover:text-white'
+                            : 'text-[#F5B942] border-[#F5B942]/50 bg-[#F5B942]/14 hover:bg-[#F5B942]/28 hover:border-[#F5B942] hover:text-white'
                         }`}
                       >
-                        {targetBillable ? 'BILL' : 'NON'}
-                      </span>
-                    </button>
+                        {targetBillable ? (
+                          <>
+                            <DollarSign className="w-3 h-3 shrink-0" />
+                          </>
+                        ) : (
+                          <span>NON</span>
+                        )}
+                      </button>
+                    </div>
 
                     <div>
                       <button
                         type="button"
                         role="menuitem"
-                        disabled={isSubTask || activeProjects.length === 0}
+                        disabled={busyAction}
+                        aria-expanded={dueDatePickerOpen}
+                        onClick={() => {
+                          setDueDatePickerOpen((open) => {
+                            const next = !open;
+                            if (next) setMovePickerOpen(false);
+                            return next;
+                          });
+                        }}
+                        className={`${baseActionRowClass} ${
+                          dueDatePickerOpen
+                            ? 'bg-[#F5B942]/22 border-[#F5B942]/75 text-white'
+                            : 'bg-[#F5B942]/[0.09] border-[#F5B942]/25 text-[#FEF3C7] hover:bg-[#F5B942]/22 hover:border-[#F5B942]/75 hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Calendar className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                          <span className="truncate">Set Due Date</span>
+                        </span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {targetDueMeta && (
+                            <span
+                              className={`text-[9.5px] font-mono tabular-nums px-1 rounded-[2px] border ${
+                                targetDueMeta.tone === 'overdue'
+                                  ? 'text-[#FCA5A5] border-[#EF4444]/55 bg-[#EF4444]/18'
+                                  : targetDueMeta.tone === 'soon'
+                                    ? 'text-[#FDE68A] border-[#F5B942]/50 bg-[#F5B942]/16'
+                                    : targetDueMeta.tone === 'archived'
+                                      ? 'text-[#9BB0C6] border-[#647B92]/45 bg-[#647B92]/15'
+                                      : 'text-[#7EE8FF] border-[#42D5F5]/45 bg-[#42D5F5]/14'
+                              }`}
+                            >
+                              {targetDueMeta.formattedDate}
+                            </span>
+                          )}
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 text-[#F5B942] shrink-0 transition-transform ${
+                              dueDatePickerOpen ? 'rotate-90' : ''
+                            }`}
+                          />
+                        </span>
+                      </button>
+
+                      {dueDatePickerOpen && (
+                        <div className="mt-1 p-1.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1">
+                            {DUE_DATE_PRESETS.map((preset) => {
+                              const presetKey = offsetDateKey(preset.offsetDays);
+                              const isCurrent = targetDueDate === presetKey;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => void handleSetDueDate(presetKey)}
+                                  className={`h-6 px-1.5 rounded-[3px] border text-[11px] font-mono transition-none text-center whitespace-nowrap ${
+                                    isCurrent
+                                      ? 'bg-[#F5B942]/22 border-[#F5B942]/75 text-[#FDE68A] font-semibold'
+                                      : 'bg-[#111821] border-[#293746] text-[#CBD5E1] hover:bg-[#151E28] hover:border-[#F5B942]/60 hover:text-white'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="date"
+                              aria-label="Choose due date"
+                              value={targetDueDate}
+                              disabled={busyAction}
+                              onChange={(e) => void handleSetDueDate(e.target.value)}
+                              className="flex-1 min-w-0 h-6.5 px-1.5 rounded-[3px] bg-[#111821] border border-[#293746] font-mono tabular-nums text-[11px] text-[#F0F5FA] focus:outline-none focus:border-[#42D5F5] [color-scheme:dark]"
+                            />
+                            {targetDueDate && (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                title="Clear due date"
+                                onClick={() => void handleSetDueDate('')}
+                                className="h-6.5 px-1.5 rounded-[3px] border border-[#EF4444]/40 bg-[#EF4444]/12 text-[#FCA5A5] hover:bg-[#EF4444]/25 hover:border-[#EF4444]/80 hover:text-white text-[10.5px] font-mono shrink-0 transition-none"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isSubTask || activeProjects.length === 0 || busyAction}
                         title={
                           isSubTask
                             ? 'Sub-tasks belong to their parent task project'
-                            : 'Move this task to another project'
+                            : 'Reassign this task to another client project'
                         }
                         aria-expanded={movePickerOpen}
-                        onClick={() => setMovePickerOpen((open) => !open)}
+                        onClick={() => {
+                          setMovePickerOpen((open) => {
+                            const next = !open;
+                            if (next) setDueDatePickerOpen(false);
+                            return next;
+                          });
+                        }}
                         className={`${baseActionRowClass} ${
                           movePickerOpen
                             ? 'bg-[#A78BFA]/22 border-[#A78BFA]/75 text-white'
@@ -1015,45 +1417,52 @@ export function TaskQuadMenu({
                               type="text"
                               value={projectSearch}
                               onChange={(e) => setProjectSearch(e.target.value)}
-                              placeholder="Filter projects..."
+                              placeholder="Filter client or project..."
                               autoFocus
                               className="w-full h-6 px-2 rounded-[3px] bg-[#111821] border border-[#293746] text-[11px] text-[#F0F5FA] placeholder:text-[#647B92] focus:outline-none focus:border-[#42D5F5]"
                             />
                           )}
-                          <div className="max-h-32 overflow-y-auto cadence-thin-scroll space-y-0.5">
-                            {filteredMoveProjects.length === 0 ? (
+                          <div className="max-h-36 overflow-y-auto cadence-thin-scroll space-y-1">
+                            {groupedMoveProjects.length === 0 ? (
                               <p className="px-2 py-1 text-[11px] text-[#647B92]">
                                 No matching projects
                               </p>
                             ) : (
-                              filteredMoveProjects.map((proj) => {
-                                const isCurrent = proj.id === liveTask.projectId;
-                                return (
-                                  <button
-                                    key={proj.id}
-                                    type="button"
-                                    onClick={() => void handleMoveToProject(proj.id)}
-                                    className={`w-full h-6.5 px-1.5 rounded-[3px] flex items-center justify-between gap-1.5 text-[11.5px] text-left transition-none ${
-                                      isCurrent
-                                        ? 'bg-[#42D5F5]/18 text-[#42D5F5]'
-                                        : 'text-[#E2EAF3] hover:bg-[#151E28] hover:text-white'
-                                    }`}
-                                  >
-                                    <span className="flex items-center gap-1.5 min-w-0">
-                                      <span
-                                        className="w-2 h-2 rounded-[2px] shrink-0"
-                                        style={{ backgroundColor: proj.color }}
-                                        aria-hidden="true"
-                                      />
-                                      <span className="truncate">
-                                        {proj.client ? `${proj.client} · ` : ''}
-                                        {proj.name}
-                                      </span>
-                                    </span>
-                                    {isCurrent && <Check className="w-3 h-3 shrink-0 text-[#42D5F5]" />}
-                                  </button>
-                                );
-                              })
+                              groupedMoveProjects.map(([clientLabel, clientProjects]) => (
+                                <div key={clientLabel} className="space-y-0.5">
+                                  <div className="px-1.5 pt-0.5 text-[9px] font-mono uppercase tracking-[0.11em] text-[#647B92] truncate">
+                                    {clientLabel}
+                                  </div>
+                                  {clientProjects.map((proj) => {
+                                    const isCurrent = proj.id === liveTask.projectId;
+                                    return (
+                                      <button
+                                        key={proj.id}
+                                        type="button"
+                                        disabled={busyAction}
+                                        onClick={() => void handleMoveToProject(proj.id)}
+                                        className={`w-full h-6 px-1.5 rounded-[3px] flex items-center justify-between gap-1.5 text-[11.5px] text-left transition-none ${
+                                          isCurrent
+                                            ? 'bg-[#42D5F5]/18 text-[#42D5F5]'
+                                            : 'text-[#E2EAF3] hover:bg-[#151E28] hover:text-white'
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-1.5 min-w-0">
+                                          <span
+                                            className="w-2 h-2 rounded-[2px] shrink-0"
+                                            style={{ backgroundColor: proj.color }}
+                                            aria-hidden="true"
+                                          />
+                                          <span className="truncate">{proj.name}</span>
+                                        </span>
+                                        {isCurrent && (
+                                          <Check className="w-3 h-3 shrink-0 text-[#42D5F5]" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              ))
                             )}
                           </div>
                         </div>
@@ -1147,6 +1556,12 @@ export function TaskQuadMenu({
                     </div>
                   </div>
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
               </section>
 
               {/* ================================================================
@@ -1160,14 +1575,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
-                    TIMER &amp; STRUCTURE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
-                </header>
-
-                <div className="p-1.5 space-y-1 flex-1">
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-end">
                   <button
                     type="button"
                     role="menuitem"
@@ -1233,6 +1641,42 @@ export function TaskQuadMenu({
                     </span>
                     <span className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/18 text-[#FDE68A] border border-[#F5B942]/45 shrink-0">
                       +LOG
+                    </span>
+                  </button>
+
+                  {/* Quick Add Time Strip (+15m | +30m | +1h) */}
+                  <div className="grid grid-cols-3 gap-1">
+                    {QUICK_TIME_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        role="menuitem"
+                        disabled={Boolean(projectLockReason) || busyAction}
+                        title={
+                          projectLockReason ||
+                          `Log ${preset.label} to today under this ${isSubTask ? 'sub-task' : 'task'}`
+                        }
+                        onClick={() => void handleQuickAddTime(preset.minutes)}
+                        className="h-6.5 px-1.5 rounded-[4px] border border-[#F5B942]/30 bg-[#F5B942]/[0.08] text-[#FDE68A] hover:bg-[#F5B942]/24 hover:border-[#F5B942]/80 hover:text-white font-mono tabular-nums text-[11px] font-semibold flex items-center justify-center transition-none disabled:opacity-40 disabled:pointer-events-none"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    title={`Copy "${formattedCopyTag}" to clipboard`}
+                    onClick={() => void handleCopyTag()}
+                    className={`${baseActionRowClass} bg-[#42D5F5]/[0.08] border-[#42D5F5]/25 text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <Hash className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                      <span className="truncate">Copy Tag</span>
+                    </span>
+                    <span className="text-[9.5px] font-mono text-[#7EE8FF] px-1 rounded-[2px] bg-[#42D5F5]/12 border border-[#42D5F5]/35 shrink-0 max-w-[74px] truncate">
+                      {effectiveIssueRef || 'TITLE'}
                     </span>
                   </button>
 
@@ -1325,6 +1769,12 @@ export function TaskQuadMenu({
                     </div>
                   )}
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    TIMER &amp; STRUCTURE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
               </section>
             </div>
 
@@ -1356,7 +1806,7 @@ export function TaskQuadMenu({
             </div>
 
             {/* BOTTOM ROW: Q3 (CAPTURE & QA) + Q4 (EXPORT & MANAGE) */}
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-start">
               {/* ================================================================
                   BOTTOM-LEFT QUADRANT — CAPTURE & QA
                  ================================================================ */}
@@ -1368,52 +1818,86 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'before' });
-                      onClose();
-                    }}
-                    className={`${baseActionRowClass} bg-[#F5B942]/[0.09] border-[#F5B942]/25 text-[#FEF3C7] hover:bg-[#F5B942]/22 hover:border-[#F5B942]/75 hover:text-white`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Camera className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
-                      <span className="truncate">Capture Before</span>
-                    </span>
-                    {hasBefore && (
-                      <span
-                        className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/20 text-[#FDE68A] border border-[#F5B942]/50 shrink-0"
-                        title="Before capture exists — click to recapture"
-                      >
-                        SET
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    CAPTURE &amp; QA
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'before' });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} flex-1 min-w-0 bg-[#F5B942]/[0.09] border-[#F5B942]/25 text-[#FEF3C7] hover:bg-[#F5B942]/22 hover:border-[#F5B942]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Camera className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                        <span className="truncate">Capture Before</span>
                       </span>
-                    )}
-                  </button>
+                      {hasBefore && (
+                        <span
+                          className="text-[9px] font-mono uppercase px-1 rounded-[2px] bg-[#F5B942]/20 text-[#FDE68A] border border-[#F5B942]/50 shrink-0"
+                          title="Before capture exists — click to recapture"
+                        >
+                          SET
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busyAction}
+                      aria-label="Paste Before from clipboard"
+                      title="Paste Before screenshot from clipboard (Win+Shift+S / Greenshot)"
+                      onClick={() => void handlePasteCapture('before')}
+                      className="h-7.5 px-1.5 rounded-[4px] border border-[#F5B942]/35 bg-[#F5B942]/[0.11] text-[#FDE68A] hover:bg-[#F5B942]/26 hover:border-[#F5B942]/85 hover:text-white font-mono text-[10px] font-medium flex items-center gap-1 shrink-0 transition-none disabled:opacity-40 disabled:pointer-events-none"
+                    >
+                      <ClipboardPaste className="w-3 h-3 text-[#F5B942] shrink-0" />
+                      <span>Paste</span>
+                    </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'after' });
-                      onClose();
-                    }}
-                    className={`${baseActionRowClass} bg-[#34D399]/[0.09] border-[#34D399]/25 text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Camera className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                      <span className="truncate">Capture After</span>
-                    </span>
-                    {hasAfter && (
-                      <span
-                        className="text-[9.5px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/20 text-[#A7F3D0] border border-[#34D399]/50 shrink-0"
-                        title="After capture exists — click to recapture"
-                      >
-                        SET
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onLaunchCapture({ task: liveTask, subTask: liveSubTask, slot: 'after' });
+                        onClose();
+                      }}
+                      className={`${baseActionRowClass} flex-1 min-w-0 bg-[#34D399]/[0.09] border-[#34D399]/25 text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Camera className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                        <span className="truncate">Capture After</span>
                       </span>
-                    )}
-                  </button>
+                      {hasAfter && (
+                        <span
+                          className="text-[9px] font-mono uppercase px-1 rounded-[2px] bg-[#34D399]/20 text-[#A7F3D0] border border-[#34D399]/50 shrink-0"
+                          title="After capture exists — click to recapture"
+                        >
+                          SET
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busyAction}
+                      aria-label="Paste After from clipboard"
+                      title="Paste After screenshot from clipboard (Win+Shift+S / Greenshot)"
+                      onClick={() => void handlePasteCapture('after')}
+                      className="h-7.5 px-1.5 rounded-[4px] border border-[#34D399]/35 bg-[#34D399]/[0.11] text-[#A7F3D0] hover:bg-[#34D399]/26 hover:border-[#34D399]/85 hover:text-white font-mono text-[10px] font-medium flex items-center gap-1 shrink-0 transition-none disabled:opacity-40 disabled:pointer-events-none"
+                    >
+                      <ClipboardPaste className="w-3 h-3 text-[#34D399] shrink-0" />
+                      <span>Paste</span>
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -1449,13 +1933,6 @@ export function TaskQuadMenu({
                     )}
                   </button>
                 </div>
-
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
-                    CAPTURE &amp; QA
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
-                </footer>
               </section>
 
               {/* ================================================================
@@ -1469,7 +1946,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    EXPORT &amp; MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   <button
                     type="button"
                     role="menuitem"
@@ -1488,6 +1971,23 @@ export function TaskQuadMenu({
                       <span className="truncate">Export Change Sheet PDF</span>
                     </span>
                   </button>
+
+                  {onDraftClientUpdate && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleDraftClientUpdate}
+                      className={`${baseActionRowClass} bg-[#42D5F5]/[0.10] border-[#42D5F5]/30 text-[#E0F7FF] hover:bg-[#42D5F5]/24 hover:border-[#42D5F5]/80 hover:text-white`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Mail className="w-3.5 h-3.5 text-[#42D5F5] shrink-0" />
+                        <span className="truncate">Draft Client Update</span>
+                      </span>
+                      <span className="text-[9px] font-mono uppercase px-1 rounded-[2px] bg-[#42D5F5]/14 text-[#7EE8FF] border border-[#42D5F5]/40 shrink-0">
+                        MAIL
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1564,13 +2064,6 @@ export function TaskQuadMenu({
                     </div>
                   )}
                 </div>
-
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
-                    EXPORT &amp; MANAGE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
-                </footer>
               </section>
             </div>
           </div>
@@ -1636,6 +2129,20 @@ export function TaskQuadMenu({
       }
     };
 
+    const projectDeadline = liveProject.deadline || '';
+    const projectDeadlineMeta = getDeadlineMeta(projectDeadline, isArchived || isCompleted);
+
+    const handleProjectDeadline = async (nextDate: string) => {
+      if (isMisc || busyAction) return;
+      setBusyAction(true);
+      try {
+        await updateProjectDeadline(liveProject.id, nextDate);
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
     const handleProjectArchiveToggle = async () => {
       if (isMisc || busyAction) return;
       setBusyAction(true);
@@ -1667,7 +2174,7 @@ export function TaskQuadMenu({
             top: `${dimBounds.top}px`,
             bottom: `${dimBounds.bottom}px`,
           }}
-          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          className="fixed z-[93] pointer-events-none bg-[#05080C]/52 dark:bg-[#05080C]/62 backdrop-blur-[4px] no-print"
           aria-hidden="true"
         />
         <div
@@ -1695,7 +2202,7 @@ export function TaskQuadMenu({
               className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
               aria-hidden="true"
             />
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-end">
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit project"
@@ -1705,13 +2212,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
-                    EDIT
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
-                </header>
-                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                <div className="p-1.5 space-y-1.5 flex-1 flex flex-col justify-end">
                   <div className="space-y-1">
                     {onInspectItem && (
                       <button
@@ -1751,6 +2252,94 @@ export function TaskQuadMenu({
                         </span>
                       </span>
                     </button>
+                    <div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isMisc || busyAction}
+                        aria-expanded={dueDatePickerOpen}
+                        onClick={() => setDueDatePickerOpen((open) => !open)}
+                        className={`${baseActionRowClass} ${
+                          dueDatePickerOpen
+                            ? 'bg-[#F5B942]/22 border-[#F5B942]/75 text-white'
+                            : 'bg-[#F5B942]/[0.09] border-[#F5B942]/25 text-[#FEF3C7] hover:bg-[#F5B942]/22 hover:border-[#F5B942]/75 hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Calendar className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                          <span className="truncate">Set Due Date</span>
+                        </span>
+                        <span className="flex items-center gap-1 shrink-0">
+                          {projectDeadlineMeta && (
+                            <span
+                              className={`text-[9.5px] font-mono tabular-nums px-1 rounded-[2px] border ${
+                                projectDeadlineMeta.tone === 'overdue'
+                                  ? 'text-[#FCA5A5] border-[#EF4444]/55 bg-[#EF4444]/18'
+                                  : projectDeadlineMeta.tone === 'soon'
+                                    ? 'text-[#FDE68A] border-[#F5B942]/50 bg-[#F5B942]/16'
+                                    : projectDeadlineMeta.tone === 'archived'
+                                      ? 'text-[#9BB0C6] border-[#647B92]/45 bg-[#647B92]/15'
+                                      : 'text-[#7EE8FF] border-[#42D5F5]/45 bg-[#42D5F5]/14'
+                              }`}
+                            >
+                              {projectDeadlineMeta.formattedDate}
+                            </span>
+                          )}
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 text-[#F5B942] shrink-0 transition-transform ${
+                              dueDatePickerOpen ? 'rotate-90' : ''
+                            }`}
+                          />
+                        </span>
+                      </button>
+
+                      {dueDatePickerOpen && !isMisc && (
+                        <div className="mt-1 p-1.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] space-y-1.5">
+                          <div className="grid grid-cols-2 gap-1">
+                            {DUE_DATE_PRESETS.map((preset) => {
+                              const presetKey = offsetDateKey(preset.offsetDays);
+                              const isCurrent = projectDeadline === presetKey;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => void handleProjectDeadline(presetKey)}
+                                  className={`h-6 px-1.5 rounded-[3px] border text-[11px] font-mono transition-none text-center whitespace-nowrap ${
+                                    isCurrent
+                                      ? 'bg-[#F5B942]/22 border-[#F5B942]/75 text-[#FDE68A] font-semibold'
+                                      : 'bg-[#111821] border-[#293746] text-[#CBD5E1] hover:bg-[#151E28] hover:border-[#F5B942]/60 hover:text-white'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="date"
+                              aria-label="Choose project due date"
+                              value={projectDeadline}
+                              disabled={busyAction}
+                              onChange={(e) => void handleProjectDeadline(e.target.value)}
+                              className="flex-1 min-w-0 h-6.5 px-1.5 rounded-[3px] bg-[#111821] border border-[#293746] font-mono tabular-nums text-[11px] text-[#F0F5FA] focus:outline-none focus:border-[#42D5F5] [color-scheme:dark]"
+                            />
+                            {projectDeadline && (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                title="Clear due date"
+                                onClick={() => void handleProjectDeadline('')}
+                                className="h-6.5 px-1.5 rounded-[3px] border border-[#EF4444]/40 bg-[#EF4444]/12 text-[#FCA5A5] hover:bg-[#EF4444]/25 hover:border-[#EF4444]/80 hover:text-white text-[10.5px] font-mono shrink-0 transition-none"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div className="pt-1.5 border-t border-[#293746]/80">
                     <div className="grid grid-cols-3 gap-1">
@@ -1791,6 +2380,12 @@ export function TaskQuadMenu({
                     </div>
                   </div>
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
               </section>
 
               {/* Q2: TIMER & FOCUS */}
@@ -1802,13 +2397,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
-                    TIMER &amp; FOCUS
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
-                </header>
-                <div className="p-1.5 space-y-1 flex-1">
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-end">
                   <button
                     type="button"
                     role="menuitem"
@@ -1875,6 +2464,12 @@ export function TaskQuadMenu({
                     </button>
                   )}
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    TIMER &amp; FOCUS
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
               </section>
             </div>
 
@@ -1902,7 +2497,7 @@ export function TaskQuadMenu({
               </div>
             </div>
 
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-start">
               {/* Q3: VIEWS & EXPORT */}
               <section
                 aria-label="Project views and export"
@@ -1912,7 +2507,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    VIEWS &amp; EXPORT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   {onOpenProjectLogs && (
                     <button
                       type="button"
@@ -1958,12 +2559,6 @@ export function TaskQuadMenu({
                     </span>
                   </button>
                 </div>
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
-                    VIEWS &amp; EXPORT
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
-                </footer>
               </section>
 
               {/* Q4: MANAGE */}
@@ -1975,7 +2570,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   <button
                     type="button"
                     role="menuitem"
@@ -2036,12 +2637,6 @@ export function TaskQuadMenu({
                     </div>
                   )}
                 </div>
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
-                    MANAGE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
-                </footer>
               </section>
             </div>
           </div>
@@ -2086,7 +2681,7 @@ export function TaskQuadMenu({
             top: `${dimBounds.top}px`,
             bottom: `${dimBounds.bottom}px`,
           }}
-          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          className="fixed z-[93] pointer-events-none bg-[#05080C]/52 dark:bg-[#05080C]/62 backdrop-blur-[4px] no-print"
           aria-hidden="true"
         />
         <div
@@ -2114,7 +2709,7 @@ export function TaskQuadMenu({
               className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
               aria-hidden="true"
             />
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-end">
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit client"
@@ -2124,13 +2719,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
-                    EDIT
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
-                </header>
-                <div className="p-1.5 space-y-1 flex-1">
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-end">
                   {onInspectItem && (
                     <button
                       type="button"
@@ -2162,6 +2751,12 @@ export function TaskQuadMenu({
                     </span>
                   </button>
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
               </section>
 
               {/* Q2: STRUCTURE */}
@@ -2173,13 +2768,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
-                    STRUCTURE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
-                </header>
-                <div className="p-1.5 space-y-1 flex-1">
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-end">
                   {onOpenAddProject && (
                     <button
                       type="button"
@@ -2198,6 +2787,12 @@ export function TaskQuadMenu({
                     </button>
                   )}
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    STRUCTURE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
               </section>
             </div>
 
@@ -2222,7 +2817,7 @@ export function TaskQuadMenu({
               </div>
             </div>
 
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-start">
               {/* Q3: ARCHIVE */}
               <section
                 aria-label="Archive client"
@@ -2232,7 +2827,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    ARCHIVE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   <button
                     type="button"
                     role="menuitem"
@@ -2259,12 +2860,6 @@ export function TaskQuadMenu({
                     )}
                   </button>
                 </div>
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
-                    ARCHIVE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
-                </footer>
               </section>
 
               {/* Q4: MANAGE */}
@@ -2276,7 +2871,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   {!confirmingDelete ? (
                     <button
                       type="button"
@@ -2311,12 +2912,6 @@ export function TaskQuadMenu({
                     </div>
                   )}
                 </div>
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
-                    MANAGE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
-                </footer>
               </section>
             </div>
           </div>
@@ -2452,7 +3047,7 @@ export function TaskQuadMenu({
             top: `${dimBounds.top}px`,
             bottom: `${dimBounds.bottom}px`,
           }}
-          className="fixed z-[93] pointer-events-none bg-[#0B0F14]/28 dark:bg-[#0B0F14]/38 backdrop-blur-[1px] no-print"
+          className="fixed z-[93] pointer-events-none bg-[#05080C]/52 dark:bg-[#05080C]/62 backdrop-blur-[4px] no-print"
           aria-hidden="true"
         />
         <div
@@ -2480,7 +3075,7 @@ export function TaskQuadMenu({
               className="pointer-events-none absolute top-2 bottom-2 left-1/2 -translate-x-1/2 w-px bg-gradient-to-b from-transparent via-[#42D5F5]/55 to-transparent z-0"
               aria-hidden="true"
             />
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-end">
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit time log"
@@ -2490,13 +3085,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -left-px w-2 h-2 border-t-2 border-l-2 border-[#42D5F5] rounded-tl-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
-                    EDIT
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
-                </header>
-                <div className="p-1.5 space-y-1 flex-1">
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-end">
                   {onInspectItem && (
                     <button
                       type="button"
@@ -2561,6 +3150,12 @@ export function TaskQuadMenu({
                     </span>
                   </button>
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#42D5F5]">
+                    EDIT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q1</span>
+                </header>
               </section>
 
               {/* Q2: TIMER & CATEGORY */}
@@ -2572,13 +3167,7 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -top-px -right-px w-2 h-2 border-t-2 border-r-2 border-[#F5B942] rounded-tr-[4px]"
                 />
-                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
-                    TIMER &amp; CATEGORY
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
-                </header>
-                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-between">
+                <div className="p-1.5 space-y-1.5 flex-1 flex flex-col justify-end">
                   <button
                     type="button"
                     role="menuitem"
@@ -2633,6 +3222,12 @@ export function TaskQuadMenu({
                     </div>
                   </div>
                 </div>
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#F5B942]">
+                    TIMER &amp; CATEGORY
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q2</span>
+                </header>
               </section>
             </div>
 
@@ -2657,7 +3252,7 @@ export function TaskQuadMenu({
               </div>
             </div>
 
-            <div className="relative z-10 grid grid-cols-2 gap-2 items-stretch">
+            <div className="relative z-10 grid grid-cols-2 gap-2 items-start">
               {/* Q3: LINKS & CONTEXT */}
               <section
                 aria-label="Linked context"
@@ -2667,7 +3262,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -left-px w-2 h-2 border-b-2 border-l-2 border-[#34D399] rounded-bl-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
+                    CONTEXT
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   {onFocusProject && entryProject && (
                     <button
                       type="button"
@@ -2717,12 +3318,6 @@ export function TaskQuadMenu({
                     </button>
                   )}
                 </div>
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#34D399]">
-                    CONTEXT
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q3</span>
-                </footer>
               </section>
 
               {/* Q4: MANAGE */}
@@ -2734,7 +3329,13 @@ export function TaskQuadMenu({
                   aria-hidden="true"
                   className="pointer-events-none absolute -bottom-px -right-px w-2 h-2 border-b-2 border-r-2 border-[#C084FC] rounded-br-[4px]"
                 />
-                <div className="p-1.5 space-y-1 flex-1">
+                <header className="px-2.5 py-1.5 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-2 rounded-t-[3px]">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
+                    MANAGE
+                  </span>
+                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
+                </header>
+                <div className="p-1.5 space-y-1 flex-1 flex flex-col justify-start">
                   <button
                     type="button"
                     role="menuitem"
@@ -2808,12 +3409,6 @@ export function TaskQuadMenu({
                     </div>
                   )}
                 </div>
-                <footer className="px-2.5 py-1.5 bg-[#151E28] border-t border-[#293746] flex items-center justify-between gap-2 rounded-b-[3px]">
-                  <span className="text-[10px] font-mono font-semibold uppercase tracking-[0.13em] text-[#C084FC]">
-                    MANAGE
-                  </span>
-                  <span className="text-[9.5px] font-mono text-[#647B92]">Q4</span>
-                </footer>
               </section>
             </div>
           </div>
@@ -2978,6 +3573,33 @@ export function TaskQuadMenu({
               </div>
             </div>
 
+            {/* Due Date row */}
+            <div>
+              <label className="block text-[10px] font-mono uppercase tracking-[0.12em] text-[#9BB0C6] mb-1">
+                Due Date
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="date"
+                  aria-label="Due date"
+                  value={editDraft.dueDate}
+                  onChange={(e) =>
+                    setEditDraft((prev) => ({ ...prev, dueDate: e.target.value }))
+                  }
+                  className="flex-1 h-9 px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#293746] font-mono tabular-nums text-[12.5px] text-[#F0F5FA] focus:outline-none focus:border-[#42D5F5] [color-scheme:dark]"
+                />
+                {editDraft.dueDate && (
+                  <button
+                    type="button"
+                    onClick={() => setEditDraft((prev) => ({ ...prev, dueDate: '' }))}
+                    className="h-9 px-2.5 rounded-[4px] border border-[#293746] bg-[#151E28] text-[11.5px] font-mono text-[#9BB0C6] hover:text-[#FCA5A5] hover:border-[#EF4444]/60"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div className="pt-1 flex items-center justify-between gap-2 border-t border-[#293746]/80">
               <span className="text-[10.5px] font-mono text-[#647B92]">
                 Enter Save · Esc Cancel
@@ -3103,10 +3725,35 @@ export function TaskQuadMenu({
     );
   }
 
+  const toastPortal = quadToast
+    ? createPortal(
+        <div
+          key={quadToast.id}
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-11 right-4 z-[98] max-w-sm px-3 py-1.5 rounded-[4px] border font-mono text-[11.5px] shadow-[0_12px_30px_-8px_rgba(0,0,0,0.85)] flex items-center gap-2 pointer-events-none no-print ${
+            quadToast.tone === 'warn'
+              ? 'bg-[#151E28]/96 border-[#F5B942]/65 text-[#FDE68A]'
+              : 'bg-[#111821]/96 border-[#42D5F5]/65 text-[#E0F7FF]'
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              quadToast.tone === 'warn' ? 'bg-[#F5B942]' : 'bg-[#34D399]'
+            }`}
+            aria-hidden="true"
+          />
+          <span className="truncate">{quadToast.text}</span>
+        </div>,
+        document.body
+      )
+    : null;
+
   return (
     <>
       {quadMenuPortal}
       {followUpModal}
+      {toastPortal}
     </>
   );
 }

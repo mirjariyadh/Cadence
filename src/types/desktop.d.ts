@@ -382,6 +382,7 @@ export interface CadenceDesktopBridge {
     }) => void
   ) => () => void;
   startRegionSnip?: () => Promise<CadenceRegionSnipResult>;
+  readClipboardImage?: () => Promise<CadenceClipboardImageResult>;
   saveCaptureImage?: (payload: {
     taskId: string;
     slot: 'before' | 'after';
@@ -427,6 +428,15 @@ export interface CadenceExternalGoogleAuthResult {
 export interface CadenceRegionSnipResult {
   ok: boolean;
   canceled?: boolean;
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  error?: string;
+}
+
+export interface CadenceClipboardImageResult {
+  ok: boolean;
+  empty?: boolean;
   dataUrl?: string;
   width?: number;
   height?: number;

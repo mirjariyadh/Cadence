@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   dialog,
   globalShortcut,
@@ -3767,6 +3768,37 @@ ipcMain.handle('cadence:start-region-snip', async () => {
       ok: false,
       canceled: false,
       error: err instanceof Error ? err.message : 'Failed to start screen region capture.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:read-clipboard-image', async () => {
+  try {
+    const img = clipboard.readImage();
+    if (!img || img.isEmpty()) {
+      return { ok: false, empty: true, error: 'No image found on clipboard.' };
+    }
+    const origSize = img.getSize();
+    let processed = img;
+    const MAX_DIM = 2400;
+    if (origSize.width > MAX_DIM || origSize.height > MAX_DIM) {
+      if (origSize.width >= origSize.height) {
+        processed = img.resize({ width: MAX_DIM, quality: 'best' });
+      } else {
+        processed = img.resize({ height: MAX_DIM, quality: 'best' });
+      }
+    }
+    const finalSize = processed.getSize();
+    return {
+      ok: true,
+      dataUrl: processed.toDataURL(),
+      width: finalSize.width,
+      height: finalSize.height,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to read image from clipboard.',
     };
   }
 });
