@@ -811,9 +811,9 @@ export function FocusWorkspaceView({
                 </span>
               )}
 
-              {/* Sub-task Number (left column, right-aligned) */}
+              {/* Sub-task Number */}
               <span
-                className={`w-[44px] text-right font-mono tabular-nums text-[11.5px] shrink-0 select-none ${
+                className={`max-w-[64px] truncate font-mono tabular-nums text-[11.5px] shrink-0 select-none ${
                   isSubRunning
                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                     : 'text-[#64748B]'
@@ -4151,7 +4151,7 @@ export function FocusWorkspaceView({
                               );
                             })()}
 
-                            {/* Task Index or Issue Tag (left column, right-aligned) */}
+                            {/* Task Index or Issue Tag */}
                             {subCount > 0 ? (
                               <button
                                 type="button"
@@ -4165,7 +4165,7 @@ export function FocusWorkspaceView({
                                     ? `Hide ${subCount} sub-task${subCount === 1 ? '' : 's'}`
                                     : `Show ${subCount} sub-task${subCount === 1 ? '' : 's'}`
                                 }
-                                className={`w-[52px] inline-flex items-center justify-end gap-1 text-right font-mono tabular-nums text-[12px] shrink-0 select-none transition-colors ${
+                                className={`max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] shrink-0 select-none transition-colors ${
                                   isActiveTrackingRow
                                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                                     : 'text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA]'
@@ -4180,7 +4180,7 @@ export function FocusWorkspaceView({
                               </button>
                             ) : (
                               <span
-                                className={`w-[52px] inline-block text-right font-mono tabular-nums text-[12px] shrink-0 select-none truncate ${
+                                className={`max-w-[72px] inline-block font-mono tabular-nums text-[12px] shrink-0 select-none truncate ${
                                   isActiveTrackingRow
                                     ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
                                     : 'text-[#64748B]'
@@ -5053,7 +5053,7 @@ export function FocusWorkspaceView({
                                               ? `Hide ${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`
                                               : `Show ${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`
                                           }
-                                          className="w-[52px] inline-flex items-center justify-end gap-1 text-right font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
+                                          className="max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
                                           {isCompletedSubsExpanded ? (
                                             <ChevronDown className="w-3 h-3 shrink-0" />
@@ -5063,7 +5063,7 @@ export function FocusWorkspaceView({
                                           <span className="truncate">{completedNumberLabel}</span>
                                         </button>
                                       ) : (
-                                        <span className="w-[52px] inline-block text-right font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
+                                        <span className="max-w-[72px] inline-block font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
                                           {completedNumberLabel}
                                         </span>
                                       )}
@@ -5283,7 +5283,7 @@ export function FocusWorkspaceView({
                                               ? `Hide ${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`
                                               : `Show ${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`
                                           }
-                                          className="w-[52px] inline-flex items-center justify-end gap-1 text-right font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
+                                          className="max-w-[72px] inline-flex items-center gap-1 font-mono tabular-nums text-[12px] text-[#64748B] hover:text-slate-700 dark:hover:text-[#F0F5FA] shrink-0 select-none transition-colors"
                                         >
                                           {isArchivedSubsExpanded ? (
                                             <ChevronDown className="w-3 h-3 shrink-0" />
@@ -5293,7 +5293,7 @@ export function FocusWorkspaceView({
                                           <span className="truncate">{archivedNumberLabel}</span>
                                         </button>
                                       ) : (
-                                        <span className="w-[52px] inline-block text-right font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
+                                        <span className="max-w-[72px] inline-block font-mono tabular-nums text-[12px] text-[#64748B] shrink-0 select-none truncate">
                                           {archivedNumberLabel}
                                         </span>
                                       )}
