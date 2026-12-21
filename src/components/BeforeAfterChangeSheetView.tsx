@@ -1758,7 +1758,7 @@ export function BeforeAfterChangeSheetView({
         <div className="space-y-4">
           <div className="min-w-0">
             <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-cadence-cyan">
-              05 · Submittal Document Builder
+              03 · Submittal Document Builder
             </p>
             <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text mt-0.5">
               Before &amp; After Change Sheet

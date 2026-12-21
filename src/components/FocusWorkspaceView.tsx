@@ -376,11 +376,37 @@ export function FocusWorkspaceView({
     taskId: string;
     subTaskId: string;
   } | null>(null);
+  const draggedSubTaskRef = useRef<{ taskId: string; subTaskId: string } | null>(null);
   const [subTaskDropTarget, setSubTaskDropTarget] = useState<{
     taskId: string;
     subTaskId: string;
     position: 'before' | 'after';
   } | null>(null);
+  const subTaskDropTargetRef = useRef<{
+    taskId: string;
+    subTaskId: string;
+    position: 'before' | 'after';
+  } | null>(null);
+
+  const updateSubTaskDropTarget = (
+    next: { taskId: string; subTaskId: string; position: 'before' | 'after' } | null
+  ) => {
+    subTaskDropTargetRef.current = next;
+    setSubTaskDropTarget((prev) =>
+      prev?.taskId === next?.taskId &&
+      prev?.subTaskId === next?.subTaskId &&
+      prev?.position === next?.position
+        ? prev
+        : next
+    );
+  };
+
+  const clearSubTaskDragState = () => {
+    draggedSubTaskRef.current = null;
+    subTaskDropTargetRef.current = null;
+    setDraggedSubTask(null);
+    setSubTaskDropTarget(null);
+  };
 
   const toggleSubTaskExpanded = (taskId: string) => {
     setExpandedSubTaskIds((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
@@ -536,11 +562,11 @@ export function FocusWorkspaceView({
   const handleDropSubTask = async (
     task: Task,
     targetSubTaskId: string,
-    position: 'before' | 'after'
+    position: 'before' | 'after',
+    explicitDragging?: { taskId: string; subTaskId: string } | null
   ) => {
-    const dragging = draggedSubTask;
-    setDraggedSubTask(null);
-    setSubTaskDropTarget(null);
+    const dragging = explicitDragging ?? draggedSubTaskRef.current ?? draggedSubTask;
+    clearSubTaskDragState();
     if (!dragging || dragging.taskId !== task.id || dragging.subTaskId === targetSubTaskId) {
       return;
     }
@@ -558,10 +584,36 @@ export function FocusWorkspaceView({
     const targetIdx = nextIds.indexOf(targetSubTaskId);
     const insertAt = position === 'before' ? targetIdx : targetIdx + 1;
     nextIds.splice(insertAt, 0, dragging.subTaskId);
-    if (nextIds.every((id, idx) => id === ids[idx]) && (task.subTaskSortMode ?? 'manual') === 'manual') {
+    const hasMissingOrder = sorted.some((s) => typeof s.sortOrder !== 'number');
+    if (
+      !hasMissingOrder &&
+      nextIds.every((id, idx) => id === ids[idx]) &&
+      (task.subTaskSortMode ?? 'manual') === 'manual'
+    ) {
       return;
     }
     await reorderSubTasks(task.id, nextIds);
+  };
+
+  const resolveNearestSubTaskDropTarget = (
+    container: HTMLElement,
+    clientY: number,
+    taskId: string,
+    sourceSubTaskId: string
+  ): { taskId: string; subTaskId: string; position: 'before' | 'after' } | null => {
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-subtask-row-id]'));
+    let best: { id: string; position: 'before' | 'after'; dist: number } | null = null;
+    for (const row of rows) {
+      const id = row.dataset.subtaskRowId;
+      if (!id || id === sourceSubTaskId) continue;
+      const rect = row.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      const dist = Math.abs(clientY - midY);
+      if (!best || dist < best.dist) {
+        best = { id, position: clientY < midY ? 'before' : 'after', dist };
+      }
+    }
+    return best ? { taskId, subTaskId: best.id, position: best.position } : null;
   };
 
   const renderSubTaskList = (task: Task, parentSerialNumber: number) => {
@@ -580,6 +632,38 @@ export function FocusWorkspaceView({
     return (
       <div
         onClick={(e) => e.stopPropagation()}
+        onDragOver={(e) => {
+          const dragging = draggedSubTaskRef.current ?? draggedSubTask;
+          if (!canDragSub || !dragging || dragging.taskId !== task.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          const nearest = resolveNearestSubTaskDropTarget(
+            e.currentTarget,
+            e.clientY,
+            task.id,
+            dragging.subTaskId
+          );
+          if (nearest) updateSubTaskDropTarget(nearest);
+        }}
+        onDrop={(e) => {
+          const dragging = draggedSubTaskRef.current ?? draggedSubTask;
+          if (!canDragSub || !dragging || dragging.taskId !== task.id) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const target =
+            resolveNearestSubTaskDropTarget(
+              e.currentTarget,
+              e.clientY,
+              task.id,
+              dragging.subTaskId
+            ) ?? subTaskDropTargetRef.current;
+          if (target && target.taskId === task.id) {
+            void handleDropSubTask(task, target.subTaskId, target.position, dragging);
+          } else {
+            clearSubTaskDragState();
+          }
+        }}
         className="mt-1.5 ml-4 pl-3 border-l border-slate-200/90 dark:border-[#293746] space-y-1"
       >
         {sortedSubs.map((sub, subIdx) => {
@@ -617,58 +701,66 @@ export function FocusWorkspaceView({
           return (
             <div
               key={sub.id}
+              data-subtask-row-id={sub.id}
               draggable={canDragSub}
               onDragStart={(e) => {
                 if (!canDragSub) return;
                 e.stopPropagation();
-                setDraggedSubTask({ taskId: task.id, subTaskId: sub.id });
-                setSubTaskDropTarget(null);
+                const payload = { taskId: task.id, subTaskId: sub.id };
+                draggedSubTaskRef.current = payload;
+                updateSubTaskDropTarget(null);
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', `sub:${task.id}:${sub.id}`);
+                requestAnimationFrame(() => {
+                  if (
+                    draggedSubTaskRef.current?.taskId === task.id &&
+                    draggedSubTaskRef.current?.subTaskId === sub.id
+                  ) {
+                    setDraggedSubTask(payload);
+                  }
+                });
               }}
               onDragOver={(e) => {
-                if (
-                  !canDragSub ||
-                  !draggedSubTask ||
-                  draggedSubTask.taskId !== task.id ||
-                  draggedSubTask.subTaskId === sub.id
-                ) {
+                const dragging = draggedSubTaskRef.current ?? draggedSubTask;
+                if (!canDragSub || !dragging || dragging.taskId !== task.id) {
                   return;
                 }
                 e.preventDefault();
                 e.stopPropagation();
                 e.dataTransfer.dropEffect = 'move';
+                if (dragging.subTaskId === sub.id) return;
                 const rect = e.currentTarget.getBoundingClientRect();
                 const position: 'before' | 'after' =
                   e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                setSubTaskDropTarget((prev) =>
-                  prev?.taskId === task.id &&
-                  prev.subTaskId === sub.id &&
-                  prev.position === position
-                    ? prev
-                    : { taskId: task.id, subTaskId: sub.id, position }
-                );
+                updateSubTaskDropTarget({ taskId: task.id, subTaskId: sub.id, position });
               }}
               onDragLeave={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                  setSubTaskDropTarget((prev) =>
-                    prev?.taskId === task.id && prev.subTaskId === sub.id ? null : prev
-                  );
+                  if (
+                    subTaskDropTargetRef.current?.taskId === task.id &&
+                    subTaskDropTargetRef.current?.subTaskId === sub.id
+                  ) {
+                    updateSubTaskDropTarget(null);
+                  }
                 }
               }}
               onDrop={(e) => {
-                if (!canDragSub || !draggedSubTask || draggedSubTask.taskId !== task.id) return;
+                const dragging = draggedSubTaskRef.current ?? draggedSubTask;
+                if (!canDragSub || !dragging || dragging.taskId !== task.id) return;
                 e.preventDefault();
                 e.stopPropagation();
+                if (dragging.subTaskId === sub.id) {
+                  clearSubTaskDragState();
+                  return;
+                }
                 const rect = e.currentTarget.getBoundingClientRect();
                 const position: 'before' | 'after' =
                   e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                void handleDropSubTask(task, sub.id, position);
+                void handleDropSubTask(task, sub.id, position, dragging);
               }}
               onDragEnd={(e) => {
                 e.stopPropagation();
-                setDraggedSubTask(null);
-                setSubTaskDropTarget(null);
+                clearSubTaskDragState();
               }}
               onContextMenu={(e) => {
                 if (!onOpenTaskQuadMenu) return;
@@ -1666,16 +1758,58 @@ export function FocusWorkspaceView({
   };
 
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const draggedTaskIdRef = useRef<string | null>(null);
   const [taskDropTarget, setTaskDropTarget] = useState<{
     id: string;
     position: 'before' | 'after';
   } | null>(null);
+  const taskDropTargetRef = useRef<{
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
-  const handleDropTask = async (targetTaskId: string, position: 'before' | 'after') => {
-    const sourceId = draggedTaskId;
+  const updateTaskDropTarget = (next: { id: string; position: 'before' | 'after' } | null) => {
+    taskDropTargetRef.current = next;
+    setTaskDropTarget((prev) =>
+      prev?.id === next?.id && prev?.position === next?.position ? prev : next
+    );
+  };
+
+  const clearTaskDragState = () => {
+    draggedTaskIdRef.current = null;
+    taskDropTargetRef.current = null;
     setDraggedTaskId(null);
     setTaskDropTarget(null);
     setDragOverGroupStatus(null);
+  };
+
+  const resolveNearestTaskDropTarget = (
+    container: HTMLElement,
+    clientY: number,
+    sourceId: string
+  ): { id: string; position: 'before' | 'after' } | null => {
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-task-row-id]'));
+    let best: { id: string; position: 'before' | 'after'; dist: number } | null = null;
+    for (const row of rows) {
+      const id = row.dataset.taskRowId;
+      if (!id || id === sourceId) continue;
+      const rect = row.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      const dist = Math.abs(clientY - midY);
+      if (!best || dist < best.dist) {
+        best = { id, position: clientY < midY ? 'before' : 'after', dist };
+      }
+    }
+    return best ? { id: best.id, position: best.position } : null;
+  };
+
+  const handleDropTask = async (
+    targetTaskId: string,
+    position: 'before' | 'after',
+    explicitSourceId?: string | null
+  ) => {
+    const sourceId = explicitSourceId || draggedTaskIdRef.current || draggedTaskId;
+    clearTaskDragState();
     if (!sourceId || sourceId === targetTaskId) return;
     const sourceTask = openTasks.find((t) => t.id === sourceId);
     const targetTask = openTasks.find((t) => t.id === targetTaskId);
@@ -1697,18 +1831,36 @@ export function FocusWorkspaceView({
       setCurrentTaskSort('manual');
       saveCurrentTaskSort('manual');
     }
-    if (nextIds.every((id, idx) => id === ids[idx]) && currentTaskSort === 'manual') return;
+    const hasMissingOrder = openTasks.some((t) => typeof t.sortOrder !== 'number');
+    if (
+      !hasMissingOrder &&
+      nextIds.every((id, idx) => id === ids[idx]) &&
+      currentTaskSort === 'manual'
+    ) {
+      return;
+    }
     await reorderTasks(nextIds);
   };
 
-  const handleDropOnGroup = async (targetStatus: ActiveTaskGroupStatus) => {
-    const sourceId = draggedTaskId;
-    setDraggedTaskId(null);
-    setTaskDropTarget(null);
-    setDragOverGroupStatus(null);
+  const handleDropOnGroup = async (
+    targetStatus: ActiveTaskGroupStatus,
+    explicitSourceId?: string | null
+  ) => {
+    const sourceId = explicitSourceId || draggedTaskIdRef.current || draggedTaskId;
+    const pendingDropTarget = taskDropTargetRef.current;
+    clearTaskDragState();
     if (!sourceId) return;
     const sourceTask = openTasks.find((t) => t.id === sourceId);
-    if (!sourceTask || sourceTask.status === targetStatus) return;
+    if (!sourceTask) return;
+    if (sourceTask.status === targetStatus) {
+      if (pendingDropTarget && pendingDropTarget.id !== sourceId) {
+        const targetTask = openTasks.find((t) => t.id === pendingDropTarget.id);
+        if (targetTask && targetTask.status === targetStatus) {
+          await handleDropTask(pendingDropTarget.id, pendingDropTarget.position, sourceId);
+        }
+      }
+      return;
+    }
     await setTaskStatus(sourceId, targetStatus);
   };
 
@@ -3878,52 +4030,67 @@ export function FocusWorkspaceView({
                       return (
                         <li
                           key={task.id}
+                          data-task-row-id={task.id}
                           draggable={canDragThis}
                           onDragStart={(e) => {
-                            if (!canDragThis || draggedSubTask) return;
-                            setDraggedTaskId(task.id);
-                            setTaskDropTarget(null);
+                            if (!canDragThis || draggedSubTaskRef.current || draggedSubTask) return;
+                            draggedTaskIdRef.current = task.id;
+                            updateTaskDropTarget(null);
                             e.dataTransfer.effectAllowed = 'move';
                             e.dataTransfer.setData('text/plain', task.id);
+                            requestAnimationFrame(() => {
+                              if (draggedTaskIdRef.current === task.id) {
+                                setDraggedTaskId(task.id);
+                              }
+                            });
                           }}
                           onDragOver={(e) => {
+                            const activeSourceId = draggedTaskIdRef.current || draggedTaskId;
                             if (
                               !canDragThis ||
-                              !draggedTaskId ||
-                              draggedSubTask ||
-                              draggedTaskId === task.id
+                              !activeSourceId ||
+                              draggedSubTaskRef.current ||
+                              draggedSubTask
                             ) {
                               return;
                             }
                             e.preventDefault();
+                            e.stopPropagation();
                             e.dataTransfer.dropEffect = 'move';
+                            if (activeSourceId === task.id) return;
                             const rect = e.currentTarget.getBoundingClientRect();
                             const position: 'before' | 'after' =
                               e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                            setTaskDropTarget((prev) =>
-                              prev?.id === task.id && prev.position === position
-                                ? prev
-                                : { id: task.id, position }
-                            );
+                            updateTaskDropTarget({ id: task.id, position });
                           }}
                           onDragLeave={(e) => {
                             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                              setTaskDropTarget((prev) => (prev?.id === task.id ? null : prev));
+                              if (taskDropTargetRef.current?.id === task.id) {
+                                updateTaskDropTarget(null);
+                              }
                             }
                           }}
                           onDrop={(e) => {
-                            if (!canDragThis || !draggedTaskId || draggedSubTask) return;
+                            if (draggedSubTaskRef.current || draggedSubTask) return;
+                            const rawData = e.dataTransfer.getData('text/plain');
+                            const activeSourceId =
+                              draggedTaskIdRef.current ||
+                              draggedTaskId ||
+                              (rawData && !rawData.startsWith('sub:') ? rawData : null);
+                            if (!canDragThis || !activeSourceId) return;
                             e.preventDefault();
                             e.stopPropagation();
+                            if (activeSourceId === task.id) {
+                              clearTaskDragState();
+                              return;
+                            }
                             const rect = e.currentTarget.getBoundingClientRect();
                             const position: 'before' | 'after' =
                               e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                            void handleDropTask(task.id, position);
+                            void handleDropTask(task.id, position, activeSourceId);
                           }}
                           onDragEnd={() => {
-                            setDraggedTaskId(null);
-                            setTaskDropTarget(null);
-                            setDragOverGroupStatus(null);
+                            clearTaskDragState();
                           }}
                           onClick={() => {
                             if (subCount > 0) {
@@ -4112,7 +4279,7 @@ export function FocusWorkspaceView({
                                 </span>
                                 {canDragThis && (
                                   <GripVertical
-                                    className="w-3.5 h-3.5 text-[#64748B] opacity-0 group-hover:opacity-100 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
+                                    className="w-3.5 h-3.5 text-[#64748B] opacity-40 group-hover:opacity-100 transition-opacity shrink-0 cursor-grab active:cursor-grabbing"
                                     aria-hidden="true"
                                   />
                                 )}
@@ -4129,8 +4296,11 @@ export function FocusWorkspaceView({
                       focusGroupBy === 'status' && taskCategoryFilter === 'all';
                     const showDynamicGroupedSections = isDynamicGrouping;
                     const visibleGroups = FOCUS_TASK_GROUPS.filter(
-                      (g) => tasksByGroup[g.status].length > 0 || Boolean(draggedTaskId)
+                      (g) => tasksByGroup[g.status].length > 0
                     );
+                    const emptyGroupsForDrop = draggedTaskId
+                      ? FOCUS_TASK_GROUPS.filter((g) => tasksByGroup[g.status].length === 0)
+                      : [];
 
                     return (
                       <div>
@@ -4174,7 +4344,8 @@ export function FocusWorkspaceView({
                                 <div
                                   key={group.status}
                                   onDragOver={(e) => {
-                                    if (!draggedTaskId) return;
+                                    const activeSourceId = draggedTaskIdRef.current || draggedTaskId;
+                                    if (!activeSourceId || draggedSubTaskRef.current) return;
                                     e.preventDefault();
                                     e.dataTransfer.dropEffect = 'move';
                                     if (dragOverGroupStatus !== group.status) {
@@ -4189,9 +4360,15 @@ export function FocusWorkspaceView({
                                     }
                                   }}
                                   onDrop={(e) => {
-                                    if (!draggedTaskId) return;
+                                    if (draggedSubTaskRef.current) return;
+                                    const rawData = e.dataTransfer.getData('text/plain');
+                                    const activeSourceId =
+                                      draggedTaskIdRef.current ||
+                                      draggedTaskId ||
+                                      (rawData && !rawData.startsWith('sub:') ? rawData : null);
+                                    if (!activeSourceId) return;
                                     e.preventDefault();
-                                    void handleDropOnGroup(group.status);
+                                    void handleDropOnGroup(group.status, activeSourceId);
                                   }}
                                   className={`rounded-xl border transition-colors ${
                                     isDropTarget
@@ -4254,7 +4431,54 @@ export function FocusWorkspaceView({
                                         {group.emptyHint}
                                       </div>
                                     ) : (
-                                      <ul className="p-2 space-y-2">
+                                      <ul
+                                        onDragOver={(e) => {
+                                          const activeSourceId =
+                                            draggedTaskIdRef.current || draggedTaskId;
+                                          if (!activeSourceId || draggedSubTaskRef.current) return;
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          e.dataTransfer.dropEffect = 'move';
+                                          const nearest = resolveNearestTaskDropTarget(
+                                            e.currentTarget,
+                                            e.clientY,
+                                            activeSourceId
+                                          );
+                                          if (nearest) updateTaskDropTarget(nearest);
+                                          if (dragOverGroupStatus !== group.status) {
+                                            setDragOverGroupStatus(group.status);
+                                          }
+                                        }}
+                                        onDrop={(e) => {
+                                          if (draggedSubTaskRef.current) return;
+                                          const rawData = e.dataTransfer.getData('text/plain');
+                                          const activeSourceId =
+                                            draggedTaskIdRef.current ||
+                                            draggedTaskId ||
+                                            (rawData && !rawData.startsWith('sub:')
+                                              ? rawData
+                                              : null);
+                                          if (!activeSourceId) return;
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          const target =
+                                            resolveNearestTaskDropTarget(
+                                              e.currentTarget,
+                                              e.clientY,
+                                              activeSourceId
+                                            ) ?? taskDropTargetRef.current;
+                                          if (target && target.id !== activeSourceId) {
+                                            void handleDropTask(
+                                              target.id,
+                                              target.position,
+                                              activeSourceId
+                                            );
+                                          } else {
+                                            void handleDropOnGroup(group.status, activeSourceId);
+                                          }
+                                        }}
+                                        className="p-2 space-y-2"
+                                      >
                                         {groupTasks.map((task) => {
                                           openDisplaySerial += 1;
                                           return renderOpenTaskRow(task, true, openDisplaySerial);
@@ -4266,6 +4490,68 @@ export function FocusWorkspaceView({
                               );
                             });
                             })()}
+                            {emptyGroupsForDrop.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                <span className="text-[10.5px] font-mono uppercase tracking-wider text-slate-400 dark:text-[#64748B]">
+                                  Move to:
+                                </span>
+                                {emptyGroupsForDrop.map((group) => {
+                                  const isDropTarget = dragOverGroupStatus === group.status;
+                                  return (
+                                    <div
+                                      key={group.status}
+                                      onDragOver={(e) => {
+                                        const activeSourceId =
+                                          draggedTaskIdRef.current || draggedTaskId;
+                                        if (!activeSourceId || draggedSubTaskRef.current) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        e.dataTransfer.dropEffect = 'move';
+                                        if (dragOverGroupStatus !== group.status) {
+                                          setDragOverGroupStatus(group.status);
+                                        }
+                                      }}
+                                      onDragLeave={(e) => {
+                                        if (
+                                          !e.currentTarget.contains(
+                                            e.relatedTarget as Node | null
+                                          )
+                                        ) {
+                                          setDragOverGroupStatus((prev) =>
+                                            prev === group.status ? null : prev
+                                          );
+                                        }
+                                      }}
+                                      onDrop={(e) => {
+                                        if (draggedSubTaskRef.current) return;
+                                        const rawData = e.dataTransfer.getData('text/plain');
+                                        const activeSourceId =
+                                          draggedTaskIdRef.current ||
+                                          draggedTaskId ||
+                                          (rawData && !rawData.startsWith('sub:')
+                                            ? rawData
+                                            : null);
+                                        if (!activeSourceId) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        void handleDropOnGroup(group.status, activeSourceId);
+                                      }}
+                                      className={`flex-1 min-w-[140px] px-3 py-2 rounded-lg border border-dashed inline-flex items-center justify-center gap-2 text-[11.5px] font-mono font-medium transition-colors ${
+                                        isDropTarget
+                                          ? 'border-sky-500 dark:border-cadence-cyan bg-sky-50/70 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan'
+                                          : 'border-slate-300 dark:border-[#293746] bg-slate-50/70 dark:bg-[#111821]/80 text-slate-500 dark:text-[#9BB0C6]'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`w-2 h-2 rounded-full shrink-0 ${group.dotClass}`}
+                                        aria-hidden="true"
+                                      />
+                                      <span>Drop into {group.label}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                           )
                         ) : showDynamicGroupedSections ? (
@@ -4358,7 +4644,52 @@ export function FocusWorkspaceView({
                                       </button>
 
                                       {!isCollapsed && (
-                                        <ul className="p-2 space-y-2">
+                                        <ul
+                                          onDragOver={(e) => {
+                                            const activeSourceId =
+                                              draggedTaskIdRef.current || draggedTaskId;
+                                            if (!activeSourceId || draggedSubTaskRef.current)
+                                              return;
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            e.dataTransfer.dropEffect = 'move';
+                                            const nearest = resolveNearestTaskDropTarget(
+                                              e.currentTarget,
+                                              e.clientY,
+                                              activeSourceId
+                                            );
+                                            if (nearest) updateTaskDropTarget(nearest);
+                                          }}
+                                          onDrop={(e) => {
+                                            if (draggedSubTaskRef.current) return;
+                                            const rawData = e.dataTransfer.getData('text/plain');
+                                            const activeSourceId =
+                                              draggedTaskIdRef.current ||
+                                              draggedTaskId ||
+                                              (rawData && !rawData.startsWith('sub:')
+                                                ? rawData
+                                                : null);
+                                            if (!activeSourceId) return;
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            const target =
+                                              resolveNearestTaskDropTarget(
+                                                e.currentTarget,
+                                                e.clientY,
+                                                activeSourceId
+                                              ) ?? taskDropTargetRef.current;
+                                            if (target && target.id !== activeSourceId) {
+                                              void handleDropTask(
+                                                target.id,
+                                                target.position,
+                                                activeSourceId
+                                              );
+                                            } else {
+                                              clearTaskDragState();
+                                            }
+                                          }}
+                                          className="p-2 space-y-2"
+                                        >
                                           {group.tasks.map((task) => {
                                             openDisplaySerial += 1;
                                             return renderOpenTaskRow(
@@ -4440,7 +4771,44 @@ export function FocusWorkspaceView({
                                 </div>
                               );
                             })()}
-                            <ul className="space-y-2">
+                            <ul
+                              onDragOver={(e) => {
+                                const activeSourceId = draggedTaskIdRef.current || draggedTaskId;
+                                if (!activeSourceId || draggedSubTaskRef.current) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                e.dataTransfer.dropEffect = 'move';
+                                const nearest = resolveNearestTaskDropTarget(
+                                  e.currentTarget,
+                                  e.clientY,
+                                  activeSourceId
+                                );
+                                if (nearest) updateTaskDropTarget(nearest);
+                              }}
+                              onDrop={(e) => {
+                                if (draggedSubTaskRef.current) return;
+                                const rawData = e.dataTransfer.getData('text/plain');
+                                const activeSourceId =
+                                  draggedTaskIdRef.current ||
+                                  draggedTaskId ||
+                                  (rawData && !rawData.startsWith('sub:') ? rawData : null);
+                                if (!activeSourceId) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const target =
+                                  resolveNearestTaskDropTarget(
+                                    e.currentTarget,
+                                    e.clientY,
+                                    activeSourceId
+                                  ) ?? taskDropTargetRef.current;
+                                if (target && target.id !== activeSourceId) {
+                                  void handleDropTask(target.id, target.position, activeSourceId);
+                                } else {
+                                  clearTaskDragState();
+                                }
+                              }}
+                              className="space-y-2"
+                            >
                               {filteredOpenTasks.map((task, idx) =>
                                 renderOpenTaskRow(task, false, idx + 1)
                               )}

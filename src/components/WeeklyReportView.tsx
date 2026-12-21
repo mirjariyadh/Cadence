@@ -699,7 +699,7 @@ export function WeeklyReportView({
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-slate-500 dark:text-cadence-cyan">
-                  05 · Performance &amp; Submittal Center
+                  03 · Performance &amp; Submittal Center
                 </p>
                 <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted mt-0.5">
                   {scopedProject ? (
