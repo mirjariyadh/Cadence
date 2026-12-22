@@ -3961,6 +3961,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         : [
             {
               taskTitle: fallbackTaskTitle,
+              issueNumber: payload?.issueNumber,
               taskNotes: payload?.taskNotes,
               timeSpent: payload?.timeSpent,
               completedAt: payload?.completedAt,
@@ -3988,6 +3989,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       }
       resolvedItems.push({
         taskTitle: String(raw?.taskTitle || 'To-Do Item').trim() || 'To-Do Item',
+        issueNumber: String(raw?.issueNumber || '').trim().slice(0, 32),
         taskNotes: String(raw?.taskNotes || '').trim().slice(0, 1200),
         timeSpent: String(raw?.timeSpent || '').trim().slice(0, 60),
         completedAt: String(raw?.completedAt || '').trim().slice(0, 60),
@@ -4050,6 +4052,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
       showCoverClientName: rawDesign.showCoverClientName !== false,
       showCoverProjectName: rawDesign.showCoverProjectName !== false,
       showCoverTaskList: rawDesign.showCoverTaskList !== false,
+      showCoverIssueNumber: rawDesign.showCoverIssueNumber !== false,
       showCoverCompletionTime: rawDesign.showCoverCompletionTime !== false,
       showCoverTimePerTask: rawDesign.showCoverTimePerTask !== false,
       showCoverTotalTime: rawDesign.showCoverTotalTime !== false,
@@ -4060,6 +4063,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         'Before & After Change Sheet',
       showItemCounter: rawDesign.showItemCounter !== false,
       showTaskTitle: rawDesign.showTaskTitle !== false,
+      showIssueNumber: rawDesign.showIssueNumber !== false,
       showClientName: rawDesign.showClientName !== false,
       showProjectName: rawDesign.showProjectName !== false,
       showTimeSpent: rawDesign.showTimeSpent !== false,
@@ -4481,7 +4485,10 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         const showCoverFooterRow =
           design.showFooter && (design.showPreparedBy || coverFooterRightParts.length > 0);
         const coverTableColCount =
-          3 + (design.showCoverCompletionTime ? 1 : 0) + (design.showCoverTimePerTask ? 1 : 0);
+          3 +
+          (design.showCoverIssueNumber ? 1 : 0) +
+          (design.showCoverCompletionTime ? 1 : 0) +
+          (design.showCoverTimePerTask ? 1 : 0);
 
         let prevPageGroupKey = undefined;
         const coverRowsHtml = coverPage.entries
@@ -4526,8 +4533,14 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
                   : item.status === 'review'
                     ? 'status-review'
                     : 'status-todo';
+            const issueText = String(item.issueNumber || '').trim();
             return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
+          ${
+            design.showCoverIssueNumber
+              ? `<td class="col-issue${issueText ? '' : ' col-issue-empty'}">${escapePdfHtml(issueText || '—')}</td>`
+              : ''
+          }
           <td class="col-title">${escapePdfHtml(item.taskTitle)}</td>
           <td class="col-status"><span class="status-pill ${statusClass}">${statusLabel}</span></td>
           ${
@@ -4544,7 +4557,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
           })
           .join('\n');
 
-        const totalColSpan = 3 + (design.showCoverCompletionTime ? 1 : 0);
+        const totalColSpan =
+          3 + (design.showCoverIssueNumber ? 1 : 0) + (design.showCoverCompletionTime ? 1 : 0);
 
         return `
   <div class="sheet cover-sheet">
@@ -4604,6 +4618,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         <thead>
           <tr>
             <th class="col-num">#</th>
+            ${design.showCoverIssueNumber ? '<th class="col-issue">Issue / #</th>' : ''}
             <th class="col-title">To-Do Name</th>
             <th class="col-status">Status</th>
             ${design.showCoverCompletionTime ? '<th class="col-completed">Completion Time</th>' : ''}
@@ -4665,9 +4680,12 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
             ? 'Task Report'
             : design.sheetHeaderLabel;
 
+      const issueNumberText = String(item.issueNumber || '').trim();
+      const showIssueTag = design.showIssueNumber && Boolean(issueNumberText);
       const showLeftHeader =
         design.showKicker ||
         design.showTaskTitle ||
+        showIssueTag ||
         design.showClientName ||
         design.showProjectName ||
         design.showTimeSpent;
@@ -4717,7 +4735,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         <div class="text-summary-grid">
           <div class="text-summary-cell">
             <div class="text-summary-label">Task / Deliverable</div>
-            <div class="text-summary-val">${escapePdfHtml(item.taskTitle)}</div>
+            <div class="text-summary-val">${showIssueTag ? `<span class="issue-badge issue-badge-sm">${escapePdfHtml(issueNumberText)}</span>` : ''}${escapePdfHtml(item.taskTitle)}</div>
           </div>
           <div class="text-summary-cell">
             <div class="text-summary-label">Time Spent</div>
@@ -4764,10 +4782,18 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
                 }</div>`
               : ''
           }
-          ${design.showTaskTitle ? `<div class="header-title">${escapePdfHtml(item.taskTitle)}</div>` : ''}
           ${
-            design.showClientName || design.showProjectName || design.showTimeSpent
+            design.showTaskTitle
+              ? `<div class="header-title">${showIssueTag ? `<span class="issue-badge">${escapePdfHtml(issueNumberText)}</span>` : ''}${escapePdfHtml(item.taskTitle)}</div>`
+              : ''
+          }
+          ${
+            design.showClientName ||
+            design.showProjectName ||
+            design.showTimeSpent ||
+            (showIssueTag && !design.showTaskTitle)
               ? `<div class="header-meta">
+            ${showIssueTag && !design.showTaskTitle ? `<span class="header-meta-issue"><strong>Issue / #:</strong> ${escapePdfHtml(issueNumberText)}</span>` : ''}
             ${design.showClientName ? `<span><strong>Client:</strong> ${escapePdfHtml(clientName)}</span>` : ''}
             ${design.showProjectName ? `<span><strong>Project:</strong> ${escapePdfHtml(projectName)}</span>` : ''}
             ${design.showTimeSpent ? `<span class="header-meta-time"><strong>Time Spent:</strong> ${escapePdfHtml(item.timeSpent || '—')}</span>` : ''}
@@ -4898,7 +4924,8 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         }
         const showFooterRow =
           design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
-        const textListColCount = 4 + (design.showTimeSpent ? 1 : 0);
+        const textListColCount =
+          4 + (design.showIssueNumber ? 1 : 0) + (design.showTimeSpent ? 1 : 0);
 
         let prevListGroupKey = undefined;
         const rowsHtml = pageEntries
@@ -4943,11 +4970,17 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
                   : item.status === 'review'
                     ? 'status-review'
                     : 'status-todo';
+            const issueText = String(item.issueNumber || '').trim();
             const noteText = design.showNotes ? String(item.taskNotes || '').trim() : '';
             const dateText = String(item.completedAt || '').trim() || exportDate;
             const timeText = String(item.timeSpent || '').trim() || '—';
             return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
+          ${
+            design.showIssueNumber
+              ? `<td class="col-issue${issueText ? '' : ' col-issue-empty'}">${escapePdfHtml(issueText || '—')}</td>`
+              : ''
+          }
           <td class="col-title">
             <div class="text-list-title">${escapePdfHtml(item.taskTitle)}</div>
             ${noteText ? `<div class="text-list-notes">${escapePdfHtml(noteText)}</div>` : ''}
@@ -4992,6 +5025,7 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
         <thead>
           <tr>
             <th class="col-num">#</th>
+            ${design.showIssueNumber ? '<th class="col-issue">Issue / #</th>' : ''}
             <th class="col-title">Task / Notes</th>
             <th class="col-status">Status</th>
             <th class="col-date">Date</th>
@@ -5519,7 +5553,13 @@ ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
   .cover-table.dense td { padding: 4.5px 8px; font-size: 11.5px; }
   .cover-table tbody tr:nth-child(even) { background: #fafbfc; }
   .cover-table .col-num { width: 36px; color: #64748b; font-variant-numeric: tabular-nums; }
+  .cover-table .col-issue { width: 88px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cover-table th.col-issue { font-family: inherit; font-size: 10.5px; font-weight: 700; }
+  .cover-table .col-issue-empty { color: #94a3b8; font-weight: 400; }
   .cover-table .col-title { font-weight: 500; }
+  .issue-badge { display: inline-block; vertical-align: middle; margin-right: 7px; padding: 1px 6px; border-radius: 4px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; line-height: 1.35; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+  .dual-sheet .issue-badge, .issue-badge-sm { font-size: 10px; padding: 1px 5px; margin-right: 5px; }
+  .header-meta-issue { font-variant-numeric: tabular-nums; }
   .cover-table .col-status { width: 98px; white-space: nowrap; }
   .cover-table .col-completed { width: 170px; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cover-table .col-date { width: 148px; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }

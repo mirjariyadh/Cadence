@@ -470,6 +470,7 @@ export interface CadenceReadCaptureResult {
 
 export interface CadenceChangeSheetTaskItem {
   taskTitle: string;
+  issueNumber?: string;
   taskNotes?: string;
   timeSpent?: string;
   completedAt?: string;
@@ -507,6 +508,7 @@ export interface CadenceChangeSheetDesignConfig {
   showCoverClientName: boolean;
   showCoverProjectName: boolean;
   showCoverTaskList: boolean;
+  showCoverIssueNumber: boolean;
   showCoverCompletionTime: boolean;
   showCoverTimePerTask: boolean;
   showCoverTotalTime: boolean;
@@ -515,6 +517,7 @@ export interface CadenceChangeSheetDesignConfig {
   sheetHeaderLabel: string;
   showItemCounter: boolean;
   showTaskTitle: boolean;
+  showIssueNumber: boolean;
   showClientName: boolean;
   showProjectName: boolean;
   showTimeSpent: boolean;
@@ -543,6 +546,7 @@ export interface CadenceExportChangeSheetPdfPayload {
   projectName: string;
   clientName: string;
   taskTitle: string;
+  issueNumber?: string;
   taskNotes?: string;
   timeSpent?: string;
   totalTimeUsed?: string;

@@ -20,6 +20,7 @@ const TRACKED_KEEP_KEYS: Array<keyof ChangeSheetDesignConfig> = [
   'showKicker',
   'showItemCounter',
   'showTaskTitle',
+  'showIssueNumber',
   'showClientName',
   'showProjectName',
   'showTimeSpent',
@@ -57,6 +58,7 @@ export function isSheetDesignCustomized(design: ChangeSheetDesignConfig): boolea
     !design.showCoverClientName ||
     !design.showCoverProjectName ||
     !design.showCoverTaskList ||
+    !design.showCoverIssueNumber ||
     !design.showCoverCompletionTime ||
     !design.showCoverTimePerTask ||
     !design.showCoverTotalTime ||
@@ -97,6 +99,7 @@ const PRESETS: Array<{
       showKicker: false,
       showItemCounter: false,
       showTaskTitle: true,
+      showIssueNumber: true,
       showClientName: true,
       showProjectName: true,
       showTimeSpent: true,
@@ -126,6 +129,7 @@ const PRESETS: Array<{
       showKicker: false,
       showItemCounter: false,
       showTaskTitle: true,
+      showIssueNumber: false,
       showClientName: false,
       showProjectName: false,
       showTimeSpent: false,
@@ -300,10 +304,13 @@ export function ChangeSheetCustomizePanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-x-3 gap-y-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1">
               {renderToggle('showCoverClientName', 'Client Name')}
               {renderToggle('showCoverProjectName', 'Project Name')}
               {renderToggle('showCoverTaskList', 'To-Do List Table')}
+              {renderToggle('showCoverIssueNumber', 'Issue / #', {
+                disabled: !design.showCoverTaskList,
+              })}
               {renderToggle('showCoverCompletionTime', 'Completion Time', {
                 disabled: !design.showCoverTaskList,
               })}
@@ -327,6 +334,7 @@ export function ChangeSheetCustomizePanel({
           <div className="space-y-1">
             {renderToggle('showKicker', 'Sheet Title Label')}
             {renderToggle('showTaskTitle', 'Task / To-Do Title')}
+            {renderToggle('showIssueNumber', 'Issue / #')}
             {renderToggle('showClientName', 'Client Name')}
             {renderToggle('showProjectName', 'Project Name')}
             {renderToggle('showTimeSpent', 'Time Spent on Task')}

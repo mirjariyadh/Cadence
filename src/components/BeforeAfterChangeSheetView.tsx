@@ -796,6 +796,8 @@ export function BeforeAfterChangeSheetView({
             ...parent,
             id: `${parent.id}::sub::${sub.id}`,
             title: `${parent.title} › ${sub.title}`,
+            issueNumber:
+              (sub.issueNumber || '').trim() || (parent.issueNumber || '').trim() || undefined,
             notes: sub.notes || '',
             status: sub.status ?? (sub.completed ? 'done' : parent.status),
             priority: sub.priority ?? parent.priority,
@@ -1765,6 +1767,7 @@ export function BeforeAfterChangeSheetView({
         const groupMeta = isGroupedPresentation ? groupMetaByTaskId.get(t.id) : undefined;
         return {
           taskTitle: t.title,
+          issueNumber: (t.issueNumber || '').trim(),
           taskNotes: (t.notes || '').trim(),
           timeSpent: getResolvedTimeSpent(t.id),
           completedAt: t.completedAt ? formatCaptureTimestamp(t.completedAt) : '',
@@ -1790,6 +1793,7 @@ export function BeforeAfterChangeSheetView({
         projectName: activeProject.name,
         clientName: activeClientName,
         taskTitle: primaryTask.title,
+        issueNumber: (primaryTask.issueNumber || '').trim(),
         taskNotes: (primaryTask.notes || '').trim(),
         timeSpent: getResolvedTimeSpent(primaryTask.id),
         totalTimeUsed: totalTimeUsedStr,
@@ -3365,7 +3369,10 @@ export function BeforeAfterChangeSheetView({
               const showCoverFooterRow =
                 sheetDesign.showFooter &&
                 (sheetDesign.showPreparedBy || coverFooterRightParts.length > 0);
-              const totalColSpan = 3 + (sheetDesign.showCoverCompletionTime ? 1 : 0);
+              const totalColSpan =
+                3 +
+                (sheetDesign.showCoverIssueNumber ? 1 : 0) +
+                (sheetDesign.showCoverCompletionTime ? 1 : 0);
 
               return (
                 <div key={`cover-page-${coverPageIdx}`} className="space-y-2">
@@ -3562,6 +3569,19 @@ export function BeforeAfterChangeSheetView({
                                   >
                                     #
                                   </th>
+                                  {sheetDesign.showCoverIssueNumber && (
+                                    <th
+                                      className={`w-[88px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
+                                        denseCoverTable
+                                          ? 'px-[8px] py-[5px]'
+                                          : isCompactSheet
+                                            ? 'px-[9px] py-[6px]'
+                                            : 'px-[11px] py-[8px]'
+                                      }`}
+                                    >
+                                      Issue / #
+                                    </th>
+                                  )}
                                   <th
                                     className={`text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] ${
                                       denseCoverTable
@@ -3616,6 +3636,7 @@ export function BeforeAfterChangeSheetView({
                                 {(() => {
                                   const coverTableColCount =
                                     3 +
+                                    (sheetDesign.showCoverIssueNumber ? 1 : 0) +
                                     (sheetDesign.showCoverCompletionTime ? 1 : 0) +
                                     (sheetDesign.showCoverTimePerTask ? 1 : 0);
                                   let prevPageGroupKey: string | undefined = undefined;
@@ -3706,6 +3727,17 @@ export function BeforeAfterChangeSheetView({
                                           <td className={`${cellPad} text-[#64748B] tabular-nums`}>
                                             {globalIdx + 1}
                                           </td>
+                                          {sheetDesign.showCoverIssueNumber && (
+                                            <td
+                                              className={`${cellPad} font-mono text-[11px] tabular-nums whitespace-nowrap ${
+                                                (t.issueNumber || '').trim()
+                                                  ? 'font-semibold text-[#334155]'
+                                                  : 'font-normal text-[#94A3B8]'
+                                              }`}
+                                            >
+                                              {(t.issueNumber || '').trim() || '—'}
+                                            </td>
+                                          )}
                                           <td className={`${cellPad} font-medium text-[#0F172A]`}>
                                             {t.title}
                                           </td>
@@ -4064,9 +4096,13 @@ export function BeforeAfterChangeSheetView({
                             pageFrameCount === 2 &&
                             (isDualPage || orientation === 'landscape');
 
+                          const sheetIssueNumber = (sheetTask.issueNumber || '').trim();
+                          const showSheetIssueTag =
+                            sheetDesign.showIssueNumber && Boolean(sheetIssueNumber);
                           const showLeftHeader =
                             sheetDesign.showKicker ||
                             sheetDesign.showTaskTitle ||
+                            showSheetIssueTag ||
                             sheetDesign.showClientName ||
                             sheetDesign.showProjectName ||
                             sheetDesign.showTimeSpent;
@@ -4190,12 +4226,24 @@ export function BeforeAfterChangeSheetView({
                                         } font-bold text-[#0F172A] break-words`}
                                         style={{ fontFamily: 'inherit' }}
                                       >
+                                        {showSheetIssueTag && (
+                                          <span
+                                            className={`inline-block align-middle rounded-[4px] border border-[#CBD5E1] bg-[#FFFFFF] font-mono font-semibold text-[#334155] tabular-nums leading-[1.35] ${
+                                              isDualPage
+                                                ? 'mr-[5px] px-[5px] py-[1px] text-[10px]'
+                                                : 'mr-[7px] px-[6px] py-[1px] text-[11px]'
+                                            }`}
+                                          >
+                                            {sheetIssueNumber}
+                                          </span>
+                                        )}
                                         {sheetTask.title}
                                       </h3>
                                     )}
                                     {(sheetDesign.showClientName ||
                                       sheetDesign.showProjectName ||
-                                      sheetDesign.showTimeSpent) && (
+                                      sheetDesign.showTimeSpent ||
+                                      (showSheetIssueTag && !sheetDesign.showTaskTitle)) && (
                                       <div
                                         className={`${
                                           isDualPage
@@ -4205,6 +4253,14 @@ export function BeforeAfterChangeSheetView({
                                               } gap-x-[14px] gap-y-[4px] text-[12px]`
                                         } flex flex-wrap items-center text-slate-600`}
                                       >
+                                        {showSheetIssueTag && !sheetDesign.showTaskTitle && (
+                                          <span className="tabular-nums">
+                                            <strong className="text-slate-900 font-semibold">
+                                              Issue / #:
+                                            </strong>{' '}
+                                            <span className="font-mono">{sheetIssueNumber}</span>
+                                          </span>
+                                        )}
                                         {sheetDesign.showClientName && (
                                           <span>
                                             <strong className="text-slate-900 font-semibold">
@@ -4295,6 +4351,11 @@ export function BeforeAfterChangeSheetView({
                                             : 'text-[13px]'
                                         }`}
                                       >
+                                        {showSheetIssueTag && (
+                                          <span className="inline-block align-middle mr-[5px] rounded-[4px] border border-[#CBD5E1] bg-[#FFFFFF] px-[5px] py-[1px] font-mono text-[10px] font-semibold text-[#334155] tabular-nums leading-[1.35]">
+                                            {sheetIssueNumber}
+                                          </span>
+                                        )}
                                         {sheetTask.title}
                                       </div>
                                     </div>
@@ -5009,6 +5070,15 @@ export function BeforeAfterChangeSheetView({
                                 >
                                   #
                                 </th>
+                                {sheetDesign.showIssueNumber && (
+                                  <th
+                                    className={`w-[88px] text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] whitespace-nowrap ${
+                                      isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
+                                    }`}
+                                  >
+                                    Issue / #
+                                  </th>
+                                )}
                                 <th
                                   className={`text-[10.5px] font-bold uppercase tracking-[0.06em] text-[#334155] ${
                                     isCompactSheet ? 'px-[9px] py-[6px]' : 'px-[11px] py-[8px]'
@@ -5043,7 +5113,10 @@ export function BeforeAfterChangeSheetView({
                             </thead>
                             <tbody>
                               {(() => {
-                                const textListColCount = 4 + (sheetDesign.showTimeSpent ? 1 : 0);
+                                const textListColCount =
+                                  4 +
+                                  (sheetDesign.showIssueNumber ? 1 : 0) +
+                                  (sheetDesign.showTimeSpent ? 1 : 0);
                                 let prevListGroupKey: string | undefined = undefined;
                                 return pageEntries.map(({ item: t, globalIdx }, rowIdx) => {
                                   const gMeta = isGroupedPresentation
@@ -5133,6 +5206,17 @@ export function BeforeAfterChangeSheetView({
                                         >
                                           {globalIdx + 1}
                                         </td>
+                                        {sheetDesign.showIssueNumber && (
+                                          <td
+                                            className={`${cellPad} align-top font-mono text-[11px] tabular-nums whitespace-nowrap ${
+                                              (t.issueNumber || '').trim()
+                                                ? 'font-semibold text-[#334155]'
+                                                : 'font-normal text-[#94A3B8]'
+                                            }`}
+                                          >
+                                            {(t.issueNumber || '').trim() || '—'}
+                                          </td>
+                                        )}
                                         <td className={`${cellPad} align-top`}>
                                           <div className="font-semibold text-[#0F172A] leading-[1.35] break-words">
                                             {t.title}

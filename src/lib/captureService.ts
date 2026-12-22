@@ -432,6 +432,7 @@ export const DEFAULT_CHANGE_SHEET_DESIGN: ChangeSheetDesignConfig = {
   showCoverClientName: true,
   showCoverProjectName: true,
   showCoverTaskList: true,
+  showCoverIssueNumber: true,
   showCoverCompletionTime: true,
   showCoverTimePerTask: true,
   showCoverTotalTime: true,
@@ -440,6 +441,7 @@ export const DEFAULT_CHANGE_SHEET_DESIGN: ChangeSheetDesignConfig = {
   sheetHeaderLabel: 'Before & After Change Sheet',
   showItemCounter: true,
   showTaskTitle: true,
+  showIssueNumber: true,
   showClientName: true,
   showProjectName: true,
   showTimeSpent: true,
@@ -602,6 +604,7 @@ export function saveChangeSheetDesignConfig(config: ChangeSheetDesignConfig): vo
 
 export interface ChangeSheetTaskPrintItem {
   taskTitle: string;
+  issueNumber?: string;
   taskNotes?: string;
   timeSpent?: string;
   completedAt?: string;
@@ -895,6 +898,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       : [
           {
             taskTitle: payload.taskTitle,
+            issueNumber: payload.issueNumber,
             taskNotes: payload.taskNotes,
             timeSpent: payload.timeSpent,
             completedAt: payload.completedAt,
@@ -915,6 +919,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       projectName: payload.projectName,
       clientName: payload.clientName,
       taskTitle: payload.taskTitle,
+      issueNumber: payload.issueNumber,
       taskNotes: payload.taskNotes,
       timeSpent: payload.timeSpent,
       totalTimeUsed: payload.totalTimeUsed,
@@ -935,6 +940,7 @@ export async function exportBeforeAfterChangeSheetPdf(
       design,
       items: normalizedItems.map((item) => ({
         taskTitle: item.taskTitle,
+        issueNumber: item.issueNumber,
         taskNotes: item.taskNotes,
         timeSpent: item.timeSpent,
         completedAt: item.completedAt,
@@ -1167,7 +1173,10 @@ export async function exportBeforeAfterChangeSheetPdf(
       const showCoverFooterRow =
         design.showFooter && (design.showPreparedBy || coverFooterRightParts.length > 0);
       const coverTableColCount =
-        3 + (design.showCoverCompletionTime ? 1 : 0) + (design.showCoverTimePerTask ? 1 : 0);
+        3 +
+        (design.showCoverIssueNumber ? 1 : 0) +
+        (design.showCoverCompletionTime ? 1 : 0) +
+        (design.showCoverTimePerTask ? 1 : 0);
 
       let prevPageGroupKey: string | undefined = undefined;
       const coverRowsHtml = coverPage.entries
@@ -1212,8 +1221,14 @@ export async function exportBeforeAfterChangeSheetPdf(
                 : item.status === 'review'
                   ? 'status-review'
                   : 'status-todo';
+          const issueText = (item.issueNumber || '').trim();
           return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
+          ${
+            design.showCoverIssueNumber
+              ? `<td class="col-issue${issueText ? '' : ' col-issue-empty'}">${escapeHtmlSafe(issueText || '—')}</td>`
+              : ''
+          }
           <td class="col-title">${escapeHtmlSafe(item.taskTitle)}</td>
           <td class="col-status"><span class="status-pill ${statusClass}">${statusLabel}</span></td>
           ${
@@ -1230,7 +1245,8 @@ export async function exportBeforeAfterChangeSheetPdf(
         })
         .join('\n');
 
-      const totalColSpan = 3 + (design.showCoverCompletionTime ? 1 : 0);
+      const totalColSpan =
+        3 + (design.showCoverIssueNumber ? 1 : 0) + (design.showCoverCompletionTime ? 1 : 0);
 
       return `
   <div class="sheet cover-sheet">
@@ -1290,6 +1306,7 @@ export async function exportBeforeAfterChangeSheetPdf(
         <thead>
           <tr>
             <th class="col-num">#</th>
+            ${design.showCoverIssueNumber ? '<th class="col-issue">Issue / #</th>' : ''}
             <th class="col-title">To-Do Name</th>
             <th class="col-status">Status</th>
             ${design.showCoverCompletionTime ? '<th class="col-completed">Completion Time</th>' : ''}
@@ -1362,9 +1379,12 @@ export async function exportBeforeAfterChangeSheetPdf(
         ? 'Task Report'
         : rawHeaderLabel || 'Before & After Change Sheet';
 
+    const issueNumberText = (item.issueNumber || '').trim();
+    const showIssueTag = design.showIssueNumber && Boolean(issueNumberText);
     const showLeftHeader =
       design.showKicker ||
       design.showTaskTitle ||
+      showIssueTag ||
       design.showClientName ||
       design.showProjectName ||
       design.showTimeSpent;
@@ -1415,7 +1435,7 @@ export async function exportBeforeAfterChangeSheetPdf(
         <div class="text-summary-grid">
           <div class="text-summary-cell text-summary-cell-title">
             <div class="text-summary-label">Task / Deliverable</div>
-            <div class="text-summary-val">${escapeHtmlSafe(item.taskTitle)}</div>
+            <div class="text-summary-val">${showIssueTag ? `<span class="issue-badge issue-badge-sm">${escapeHtmlSafe(issueNumberText)}</span>` : ''}${escapeHtmlSafe(item.taskTitle)}</div>
           </div>
           <div class="text-summary-cell">
             <div class="text-summary-label">Time Spent</div>
@@ -1462,10 +1482,18 @@ export async function exportBeforeAfterChangeSheetPdf(
                 }</div>`
               : ''
           }
-          ${design.showTaskTitle ? `<div class="title">${escapeHtmlSafe(item.taskTitle)}</div>` : ''}
           ${
-            design.showClientName || design.showProjectName || design.showTimeSpent
+            design.showTaskTitle
+              ? `<div class="title">${showIssueTag ? `<span class="issue-badge">${escapeHtmlSafe(issueNumberText)}</span>` : ''}${escapeHtmlSafe(item.taskTitle)}</div>`
+              : ''
+          }
+          ${
+            design.showClientName ||
+            design.showProjectName ||
+            design.showTimeSpent ||
+            (showIssueTag && !design.showTaskTitle)
               ? `<div class="meta">
+            ${showIssueTag && !design.showTaskTitle ? `<span class="meta-issue"><strong>Issue / #:</strong> ${escapeHtmlSafe(issueNumberText)}</span>` : ''}
             ${design.showClientName ? `<span><strong>Client:</strong> ${escapeHtmlSafe(payload.clientName)}</span>` : ''}
             ${design.showProjectName ? `<span><strong>Project:</strong> ${escapeHtmlSafe(payload.projectName)}</span>` : ''}
             ${design.showTimeSpent ? `<span class="meta-time"><strong>Time Spent:</strong> ${escapeHtmlSafe(timeSpentText || '—')}</span>` : ''}
@@ -1596,7 +1624,8 @@ export async function exportBeforeAfterChangeSheetPdf(
       }
       const showFooterRow =
         design.showFooter && (design.showPreparedBy || footerRightParts.length > 0);
-      const textListColCount = 4 + (design.showTimeSpent ? 1 : 0);
+      const textListColCount =
+        4 + (design.showIssueNumber ? 1 : 0) + (design.showTimeSpent ? 1 : 0);
 
       let prevListGroupKey: string | undefined = undefined;
       const rowsHtml = pageEntries
@@ -1641,11 +1670,17 @@ export async function exportBeforeAfterChangeSheetPdf(
                 : item.status === 'review'
                   ? 'status-review'
                   : 'status-todo';
+          const issueText = (item.issueNumber || '').trim();
           const noteText = design.showNotes ? (item.taskNotes || '').trim() : '';
           const dateText = (item.completedAt || '').trim() || payload.exportDate;
           const timeText = (item.timeSpent || '').trim() || '—';
           return `${groupHeaderHtml}<tr>
           <td class="col-num">${globalIdx + 1}</td>
+          ${
+            design.showIssueNumber
+              ? `<td class="col-issue${issueText ? '' : ' col-issue-empty'}">${escapeHtmlSafe(issueText || '—')}</td>`
+              : ''
+          }
           <td class="col-title">
             <div class="text-list-title">${escapeHtmlSafe(item.taskTitle)}</div>
             ${noteText ? `<div class="text-list-notes">${escapeHtmlSafe(noteText)}</div>` : ''}
@@ -1690,6 +1725,7 @@ export async function exportBeforeAfterChangeSheetPdf(
         <thead>
           <tr>
             <th class="col-num">#</th>
+            ${design.showIssueNumber ? '<th class="col-issue">Issue / #</th>' : ''}
             <th class="col-title">Task / Notes</th>
             <th class="col-status">Status</th>
             <th class="col-date">Date</th>
@@ -1749,10 +1785,12 @@ export async function exportBeforeAfterChangeSheetPdf(
   .dual-sheet .kicker { font-size: 9px; margin-bottom: 1px; }
   .title { font-size: ${isCompact ? '16px' : '18.5px'}; font-weight: 700; color: #0f172a; line-height: 1.25; }
   .dual-sheet .title { font-size: 14.5px; line-height: 1.2; }
+  .issue-badge { display: inline-block; vertical-align: middle; margin-right: 7px; padding: 1px 6px; border-radius: 4px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; line-height: 1.35; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+  .dual-sheet .issue-badge, .issue-badge-sm { font-size: 10px; padding: 1px 5px; margin-right: 5px; }
   .meta { margin-top: ${isCompact ? '3px' : '4px'}; font-size: 12px; color: #475569; display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .dual-sheet .meta { margin-top: 2px; font-size: 11px; gap: 2px 12px; }
   .meta strong { color: #0f172a; font-weight: 600; }
-  .meta-time { font-variant-numeric: tabular-nums; }
+  .meta-time, .meta-issue { font-variant-numeric: tabular-nums; }
   .right { text-align: right; flex-shrink: 0; }
   .date-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 600; }
   .date-val { margin-top: 2px; font-size: 13px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
@@ -1821,6 +1859,9 @@ export async function exportBeforeAfterChangeSheetPdf(
   .cover-table.dense td { padding: 4.5px 8px; font-size: 11.5px; }
   .cover-table tbody tr:nth-child(even) { background: #fafbfc; }
   .cover-table .col-num { width: 36px; color: #64748b; font-variant-numeric: tabular-nums; }
+  .cover-table .col-issue { width: 88px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .cover-table th.col-issue { font-family: inherit; font-size: 10.5px; font-weight: 700; }
+  .cover-table .col-issue-empty { color: #94a3b8; font-weight: 400; }
   .cover-table .col-title { font-weight: 500; }
   .cover-table .col-status { width: 98px; white-space: nowrap; }
   .cover-table .col-completed { width: 170px; color: #475569; font-variant-numeric: tabular-nums; white-space: nowrap; }
