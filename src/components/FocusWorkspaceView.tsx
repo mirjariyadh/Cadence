@@ -469,8 +469,9 @@ export function FocusWorkspaceView({
   const [inlineSubTaskDrafts, setInlineSubTaskDrafts] = useState<
     Record<string, { title: string; number: string; billable: boolean }>
   >({});
+  const [activeInlineSubTaskId, setActiveInlineSubTaskId] = useState<string | null>(null);
   const [inlineSubTaskSavingTaskId, setInlineSubTaskSavingTaskId] = useState<string | null>(null);
-  const [inlineSubTaskFocusTarget, setInlineSubTaskFocusTarget] = useState<{
+  const [inlineSubTaskScrollTarget, setInlineSubTaskScrollTarget] = useState<{
     taskId: string;
     nonce: number;
   } | null>(null);
@@ -492,6 +493,7 @@ export function FocusWorkspaceView({
       const nextExpanded = !prev[taskId];
       if (!nextExpanded) {
         setEditingSubTask((cur) => (cur?.taskId === taskId ? null : cur));
+        setActiveInlineSubTaskId((cur) => (cur === taskId ? null : cur));
       }
       return { ...prev, [taskId]: nextExpanded };
     });
@@ -504,14 +506,15 @@ export function FocusWorkspaceView({
       if (!taskId) return;
       setExpandedSubTaskIds((prev) => (prev[taskId] ? prev : { ...prev, [taskId]: true }));
       if (detail.openInlineComposer) {
-        // Clear any stale custom draft so the inline box auto-fills cleanly from the newly added sub-task
+        // Clear any stale custom draft so the inline suggestion auto-fills cleanly in its grayed-out state
         setInlineSubTaskDrafts((prev) => {
           if (!(taskId in prev)) return prev;
           const next = { ...prev };
           delete next[taskId];
           return next;
         });
-        setInlineSubTaskFocusTarget({ taskId, nonce: Date.now() });
+        setActiveInlineSubTaskId((cur) => (cur === taskId ? null : cur));
+        setInlineSubTaskScrollTarget({ taskId, nonce: Date.now() });
       }
     };
     window.addEventListener(EXPAND_SUBTASKS_EVENT, onExpandSubTasks);
@@ -519,17 +522,15 @@ export function FocusWorkspaceView({
   }, []);
 
   useEffect(() => {
-    if (!inlineSubTaskFocusTarget) return;
-    const targetId = inlineSubTaskFocusTarget.taskId;
+    if (!inlineSubTaskScrollTarget) return;
+    const targetId = inlineSubTaskScrollTarget.taskId;
     const rafId = window.requestAnimationFrame(() => {
       const input = inlineSubTaskInputRefs.current.get(targetId);
       if (!input) return;
       input.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      input.focus();
-      input.select();
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [inlineSubTaskFocusTarget]);
+  }, [inlineSubTaskScrollTarget]);
 
   useEffect(() => {
     if (!editingSubTask) return;
@@ -555,14 +556,19 @@ export function FocusWorkspaceView({
     setInlineSubTaskSavingTaskId(taskId);
     try {
       await addSubTask(taskId, trimmedTitle, cleanedNumber, { billable: draft.billable });
-      // Reset custom draft so the inline box immediately auto-fills the next item from the one just added
+      // Reset custom draft & active state so the next auto-filled suggestion rests grayed out until clicked
       setInlineSubTaskDrafts((prev) => {
         if (!(taskId in prev)) return prev;
         const next = { ...prev };
         delete next[taskId];
         return next;
       });
-      setInlineSubTaskFocusTarget({ taskId, nonce: Date.now() });
+      setActiveInlineSubTaskId(null);
+      inlineSubTaskInputRefs.current.get(taskId)?.blur();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      setInlineSubTaskScrollTarget({ taskId, nonce: Date.now() });
     } finally {
       setInlineSubTaskSavingTaskId(null);
     }
@@ -911,6 +917,8 @@ export function FocusWorkspaceView({
     const defaultInlineBillable = aboveSub
       ? (aboveSub.billable ?? task.billable) !== false
       : task.billable !== false;
+    const hasCustomInlineDraft = task.id in inlineSubTaskDrafts;
+    const isInlineSuggestionEngaged = activeInlineSubTaskId === task.id || hasCustomInlineDraft;
     const activeInlineDraft = inlineSubTaskDrafts[task.id] ?? {
       title: autoSuggested.title,
       number: autoSuggested.number,
@@ -1331,10 +1339,17 @@ export function FocusWorkspaceView({
           );
         })}
 
-        {/* Always-shown inline new sub-task box beneath existing sub-tasks */}
+        {/* Always-shown inline new sub-task suggestion beneath existing sub-tasks (grayed out until clicked) */}
         {!task.archived && (
           <form
             onSubmit={(e) => void handleInlineSubTaskSubmit(e, task.id, activeInlineDraft)}
+            onMouseDown={() => setActiveInlineSubTaskId(task.id)}
+            onFocus={() => setActiveInlineSubTaskId(task.id)}
+            onBlur={(e) => {
+              const nextFocused = e.relatedTarget as Node | null;
+              if (nextFocused && e.currentTarget.contains(nextFocused)) return;
+              setActiveInlineSubTaskId((cur) => (cur === task.id ? null : cur));
+            }}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
@@ -1346,10 +1361,20 @@ export function FocusWorkspaceView({
                   delete next[task.id];
                   return next;
                 });
+                setActiveInlineSubTaskId((cur) => (cur === task.id ? null : cur));
                 (e.target as HTMLElement | null)?.blur?.();
               }
             }}
-            className="flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border border-dashed border-slate-200/90 dark:border-[#293746]/85 bg-slate-50/60 dark:bg-[#0E141C]/80 hover:border-sky-300/90 dark:hover:border-[#42D5F5]/45 focus-within:border-sky-400 dark:focus-within:border-[#42D5F5]/65 focus-within:bg-sky-50/50 dark:focus-within:bg-[#111821] transition-colors"
+            title={
+              isInlineSuggestionEngaged
+                ? undefined
+                : 'Suggested next sub-task (not added yet) — click to edit or add'
+            }
+            className={`flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border border-dashed transition-all ${
+              isInlineSuggestionEngaged
+                ? 'border-sky-400 dark:border-[#42D5F5]/65 bg-sky-50/50 dark:bg-[#111821] opacity-100'
+                : 'border-slate-200/75 dark:border-[#293746]/55 bg-slate-100/35 dark:bg-[#0B0F14]/35 opacity-55 hover:opacity-80 hover:border-slate-300 dark:hover:border-[#394B5E]'
+            }`}
           >
             <input
               type="text"
@@ -1367,7 +1392,11 @@ export function FocusWorkspaceView({
               placeholder={`${parentPrefix}.${allSortedSubs.length + 1}`}
               aria-label="Next sub-task number"
               title="Optional sub-task number"
-              className="w-[60px] h-7 px-1.5 rounded-[4px] bg-white/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746] font-mono tabular-nums text-[11.5px] text-slate-700 dark:text-[#CBD5E1] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] shrink-0"
+              className={`w-[60px] h-7 px-1.5 rounded-[4px] border font-mono tabular-nums text-[11.5px] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] shrink-0 transition-colors ${
+                isInlineSuggestionEngaged
+                  ? 'bg-white/95 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-700 dark:text-[#CBD5E1]'
+                  : 'bg-transparent border-slate-200/60 dark:border-[#293746]/55 text-slate-400 dark:text-[#647B92] italic'
+              }`}
             />
             <input
               ref={(el) => {
@@ -1391,19 +1420,24 @@ export function FocusWorkspaceView({
               }
               placeholder="Add another sub-task..."
               aria-label="Next sub-task title"
-              className="flex-1 min-w-0 h-7 px-2 rounded-[4px] bg-white/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746] text-[13px] text-slate-800 dark:text-[#F0F5FA] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+              className={`flex-1 min-w-0 h-7 px-2 rounded-[4px] border text-[13px] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] transition-colors ${
+                isInlineSuggestionEngaged
+                  ? 'bg-white/95 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-800 dark:text-[#F0F5FA]'
+                  : 'bg-transparent border-slate-200/60 dark:border-[#293746]/55 text-slate-400 dark:text-[#647B92] italic'
+              }`}
             />
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setActiveInlineSubTaskId(task.id);
                 setInlineSubTaskDrafts((prev) => {
                   const base = prev[task.id] ?? activeInlineDraft;
                   return {
                     ...prev,
                     [task.id]: { ...base, billable: !base.billable },
                   };
-                })
-              }
+                });
+              }}
               title={
                 activeInlineDraft.billable
                   ? 'Billable sub-task (click to switch to non-billable)'
@@ -1411,9 +1445,11 @@ export function FocusWorkspaceView({
               }
               aria-pressed={activeInlineDraft.billable}
               className={`h-7 px-2 rounded-[4px] border text-[11px] font-mono font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
-                activeInlineDraft.billable
-                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-[#34D399] hover:bg-emerald-500/20'
-                  : 'bg-white/80 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-500 dark:text-[#647B92] hover:text-slate-700 dark:hover:text-[#CBD5E1]'
+                !isInlineSuggestionEngaged
+                  ? 'bg-transparent border-slate-200/65 dark:border-[#293746]/55 text-slate-400 dark:text-[#647B92]'
+                  : activeInlineDraft.billable
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-[#34D399] hover:bg-emerald-500/20'
+                    : 'bg-white/80 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-500 dark:text-[#647B92] hover:text-slate-700 dark:hover:text-[#CBD5E1]'
               }`}
             >
               <DollarSign className="w-3 h-3 shrink-0" />
@@ -1422,7 +1458,11 @@ export function FocusWorkspaceView({
             <button
               type="submit"
               disabled={isSavingInlineForTask || !activeInlineDraft.title.trim()}
-              className="h-7 px-2.5 rounded-[4px] bg-sky-600 dark:bg-[#42D5F5]/20 border border-sky-600 dark:border-[#42D5F5]/70 text-white dark:text-[#42D5F5] hover:bg-sky-700 dark:hover:bg-[#42D5F5] dark:hover:text-[#0B0F14] text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-40"
+              className={`h-7 px-2.5 rounded-[4px] border text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-40 ${
+                isInlineSuggestionEngaged
+                  ? 'bg-sky-600 dark:bg-[#42D5F5]/20 border-sky-600 dark:border-[#42D5F5]/70 text-white dark:text-[#42D5F5] hover:bg-sky-700 dark:hover:bg-[#42D5F5] dark:hover:text-[#0B0F14]'
+                  : 'bg-slate-100/50 dark:bg-[#111821]/60 border-slate-200/75 dark:border-[#293746]/65 text-slate-400 dark:text-[#647B92] hover:text-slate-600 dark:hover:text-[#CBD5E1]'
+              }`}
             >
               <Plus className="w-3 h-3 shrink-0" />
               <span>Add</span>
