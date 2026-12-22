@@ -73,6 +73,7 @@ export type TaskQuadMenuRequest =
       y: number;
       taskId: string;
       subTaskId?: string;
+      directModal?: 'edit' | 'inspectCaptures';
     }
   | {
       kind: 'project';
@@ -577,12 +578,44 @@ export function TaskQuadMenu({
     [request, timeEntries]
   );
 
-  // Close automatically if the target entity disappears
+  // Close automatically if the target entity disappears, or open a direct follow-up modal if requested
   useEffect(() => {
     if (!request) return;
     if (isTaskRequest) {
-      const subId = !request.kind || request.kind === 'task' ? request.subTaskId : undefined;
-      if (!liveTask || (subId && !liveSubTask)) onClose();
+      const taskReq = request as Extract<TaskQuadMenuRequest, { taskId: string }>;
+      const subId = taskReq.subTaskId;
+      if (!liveTask || (subId && !liveSubTask)) {
+        onClose();
+        return;
+      }
+      if (taskReq.directModal === 'edit') {
+        setEditDraft({
+          title: liveSubTask ? liveSubTask.title : liveTask.title,
+          issueNumber: (liveSubTask ? liveSubTask.issueNumber : liveTask.issueNumber) || '',
+          notes: liveSubTask ? liveSubTask.notes || '' : liveTask.notes || '',
+          projectId: liveTask.projectId,
+          billable: liveSubTask
+            ? (liveSubTask.billable ?? liveTask.billable) !== false
+            : liveTask.billable !== false,
+          dueDate: liveSubTask ? liveSubTask.dueDate || '' : liveTask.dueDate || '',
+        });
+        setActiveModal({
+          kind: 'edit',
+          taskId: liveTask.id,
+          subTaskId: liveSubTask?.id,
+        });
+        onClose();
+        return;
+      }
+      if (taskReq.directModal === 'inspectCaptures') {
+        setActiveModal({
+          kind: 'inspectCaptures',
+          taskId: liveTask.id,
+          subTaskId: liveSubTask?.id,
+        });
+        onClose();
+        return;
+      }
     } else if (request.kind === 'project' && !liveProject) {
       onClose();
     } else if (request.kind === 'client' && !liveClient) {
@@ -726,9 +759,12 @@ export function TaskQuadMenu({
     return (modalInspectTask.subTasks ?? []).find((s) => s.id === activeModal.subTaskId);
   }, [activeModal, modalInspectTask]);
 
-  // Render the Quad Menu if open
+  // Render the Quad Menu if open (skip flashing when opening a direct modal from quick row icons)
+  const isDirectModalRequest = Boolean(
+    request && (!request.kind || request.kind === 'task') && request.directModal
+  );
   let quadMenuPortal: React.ReactPortal | null = null;
-  if (request && liveTask) {
+  if (request && liveTask && !isDirectModalRequest) {
     const isSubTask = Boolean(liveSubTask);
     const targetTitle = liveSubTask ? liveSubTask.title : liveTask.title;
     const targetIssueNumber = liveSubTask ? liveSubTask.issueNumber : liveTask.issueNumber;

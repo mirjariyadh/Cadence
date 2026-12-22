@@ -4,6 +4,7 @@ import {
   ArrowUpDown,
   BookOpen,
   Calendar,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -828,6 +829,168 @@ export function FocusWorkspaceView({
     return best ? { taskId, subTaskId: best.id, position: best.position } : null;
   };
 
+  const renderRowQuickActions = ({
+    task,
+    subTask,
+    compact = false,
+    allowStartFocus = true,
+  }: {
+    task: Task;
+    subTask?: TaskSubItem;
+    compact?: boolean;
+    allowStartFocus?: boolean;
+  }) => {
+    const isTimerOnRow = subTask
+      ? activeTimer?.taskId === task.id && activeTimer?.subTaskId === subTask.id
+      : activeTimer?.taskId === task.id && !activeTimer?.subTaskId;
+    const isRowRunning = Boolean(isTimerOnRow && activeTimer && !activeTimer.isPaused);
+    const isRowPaused = Boolean(isTimerOnRow && activeTimer && activeTimer.isPaused);
+    const rowProject = projects.find((p) => p.id === task.projectId);
+    const rowLockReason = getProjectTrackingLockReason(rowProject, clients);
+    const timerBlocked = !isTimerOnRow && Boolean(rowLockReason);
+    const rowBillable = subTask
+      ? (subTask.billable ?? task.billable) !== false
+      : task.billable !== false;
+    const hasRowCaptures = Boolean(
+      subTask
+        ? subTask.beforeImagePath || subTask.afterImagePath
+        : task.beforeImagePath || task.afterImagePath
+    );
+    const showFocusControl = isRowRunning || isRowPaused || allowStartFocus;
+    const btnSizeClass = compact ? 'w-6 h-6' : 'w-6.5 h-6.5';
+    const iconSizeClass = compact ? 'w-3 h-3' : 'w-3.5 h-3.5';
+    const groupVisibilityClass =
+      isRowRunning || isRowPaused
+        ? 'opacity-100'
+        : compact
+          ? 'opacity-75 group-hover/sub:opacity-100 focus-within:opacity-100'
+          : 'opacity-75 group-hover:opacity-100 focus-within:opacity-100';
+
+    return (
+      <div
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        className={`inline-flex items-center gap-1 shrink-0 transition-opacity ${groupVisibilityClass}`}
+      >
+        {showFocusControl && (
+          <>
+            {isRowRunning ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void pauseTimer();
+                }}
+                title="Pause Focus Timer"
+                aria-label={`Pause focus timer for ${subTask ? subTask.title : task.title}`}
+                className={`${btnSizeClass} inline-flex items-center justify-center rounded-[4px] border border-amber-400/75 dark:border-[#F5B942]/75 bg-amber-500/15 dark:bg-[#F5B942]/18 text-amber-600 dark:text-[#F5B942] hover:bg-amber-500/25 dark:hover:bg-[#F5B942]/30 transition-colors shrink-0`}
+              >
+                <Pause className={`${iconSizeClass} fill-current`} />
+              </button>
+            ) : isRowPaused ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void resumeTimer();
+                }}
+                title="Resume Focus Timer"
+                aria-label={`Resume focus timer for ${subTask ? subTask.title : task.title}`}
+                className={`${btnSizeClass} inline-flex items-center justify-center rounded-[4px] border border-emerald-500/70 dark:border-[#34D399]/70 bg-emerald-500/15 dark:bg-[#34D399]/18 text-emerald-600 dark:text-[#34D399] hover:bg-emerald-500/25 dark:hover:bg-[#34D399]/30 transition-colors shrink-0`}
+              >
+                <Play className={`${iconSizeClass} fill-current`} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={timerBlocked}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (timerBlocked) return;
+                  void startTimer({
+                    projectId: task.projectId,
+                    taskId: task.id,
+                    subTaskId: subTask?.id,
+                    description: subTask ? `${task.title} › ${subTask.title}` : task.title,
+                    workType: 'deep_work',
+                    billable: rowBillable,
+                    mode: 'stopwatch',
+                  });
+                }}
+                title={rowLockReason || 'Start Focus Timer'}
+                aria-label={`Start focus timer for ${subTask ? subTask.title : task.title}`}
+                className={`${btnSizeClass} inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white/80 dark:bg-[#0B0F14]/75 text-slate-500 dark:text-[#8CA3BA] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-400/75 dark:hover:border-[#42D5F5]/65 hover:bg-sky-50 dark:hover:bg-[#42D5F5]/14 disabled:opacity-35 disabled:cursor-not-allowed transition-colors shrink-0`}
+              >
+                <Play className={iconSizeClass} />
+              </button>
+            )}
+
+            {(isRowRunning || isRowPaused) && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void stopAndSaveTimer();
+                }}
+                title="Stop & Save Focus Timer"
+                aria-label={`Stop and save focus timer for ${subTask ? subTask.title : task.title}`}
+                className={`${btnSizeClass} inline-flex items-center justify-center rounded-[4px] border border-red-400/65 dark:border-[#EF4444]/65 bg-red-500/12 dark:bg-[#EF4444]/16 text-red-600 dark:text-[#FCA5A5] hover:bg-red-500/25 dark:hover:bg-[#EF4444]/30 hover:text-red-700 dark:hover:text-white transition-colors shrink-0`}
+              >
+                <Square className={`${compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} fill-current`} />
+              </button>
+            )}
+          </>
+        )}
+
+        {onOpenTaskQuadMenu && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenTaskQuadMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  taskId: task.id,
+                  subTaskId: subTask?.id,
+                  directModal: 'edit',
+                });
+              }}
+              title={subTask ? 'Edit Sub-task / Notes' : 'Edit Task / Notes'}
+              aria-label={subTask ? `Edit ${subTask.title} and notes` : `Edit ${task.title} and notes`}
+              className={`${btnSizeClass} inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white/80 dark:bg-[#0B0F14]/75 text-slate-500 dark:text-[#8CA3BA] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-400/75 dark:hover:border-[#42D5F5]/65 hover:bg-sky-50 dark:hover:bg-[#42D5F5]/14 transition-colors shrink-0`}
+            >
+              <Pencil className={iconSizeClass} />
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenTaskQuadMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  taskId: task.id,
+                  subTaskId: subTask?.id,
+                  directModal: 'inspectCaptures',
+                });
+              }}
+              title={hasRowCaptures ? 'View / Edit Captures' : 'Captures (Before / After)'}
+              aria-label={`Captures for ${subTask ? subTask.title : task.title}`}
+              className={`${btnSizeClass} inline-flex items-center justify-center rounded-[4px] border transition-colors shrink-0 ${
+                hasRowCaptures
+                  ? 'border-emerald-500/45 dark:border-[#34D399]/50 bg-emerald-500/10 dark:bg-[#34D399]/12 text-emerald-600 dark:text-[#34D399] hover:border-emerald-500 dark:hover:border-[#34D399] hover:bg-emerald-500/20'
+                  : 'border-slate-200/90 dark:border-[#293746] bg-white/80 dark:bg-[#0B0F14]/75 text-slate-500 dark:text-[#8CA3BA] hover:text-emerald-600 dark:hover:text-[#34D399] hover:border-emerald-400/75 dark:hover:border-[#34D399]/65 hover:bg-emerald-50 dark:hover:bg-[#34D399]/14'
+              }`}
+            >
+              <Camera className={iconSizeClass} />
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
+
   const getVisibleSubTasksForTask = (task: Task): TaskSubItem[] => {
     const rawSubs = task.subTasks ?? [];
     if (taskBillableFilter === 'all') return rawSubs;
@@ -1111,9 +1274,15 @@ export function FocusWorkspaceView({
                 )}
               </div>
 
-              {/* Right-aligned Screenshot Thumbnails + Logged Date + Tracked Time + Hover Drag Handle */}
+              {/* Right-aligned Screenshot Thumbnails + Quick Actions + Logged Date + Tracked Time + Hover Drag Handle */}
               <div className="flex items-center gap-2 shrink-0">
                 <TaskRowCaptureThumbs task={task} subTask={sub} compact />
+                {renderRowQuickActions({
+                  task,
+                  subTask: sub,
+                  compact: true,
+                  allowStartFocus: !task.archived && !sub.archived,
+                })}
                 {subLoggedDatesMeta && (
                   <span
                     title={subLoggedDatesMeta.tooltip}
@@ -4693,6 +4862,10 @@ export function FocusWorkspaceView({
                                     : undefined
                                 }
                               />
+                              {renderRowQuickActions({
+                                task,
+                                allowStartFocus: !task.archived,
+                              })}
                               {taskLoggedDatesMeta && (
                                 <span
                                   title={taskLoggedDatesMeta.tooltip}
@@ -5569,6 +5742,10 @@ export function FocusWorkspaceView({
                                               : undefined
                                           }
                                         />
+                                        {renderRowQuickActions({
+                                          task,
+                                          allowStartFocus: true,
+                                        })}
                                         {completedLoggedDatesMeta && (
                                           <span
                                             title={completedLoggedDatesMeta.tooltip}
@@ -5792,6 +5969,10 @@ export function FocusWorkspaceView({
                                               : undefined
                                           }
                                         />
+                                        {renderRowQuickActions({
+                                          task,
+                                          allowStartFocus: false,
+                                        })}
                                         {archivedLoggedDatesMeta && (
                                           <span
                                             title={archivedLoggedDatesMeta.tooltip}
