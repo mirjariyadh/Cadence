@@ -158,6 +158,9 @@ export const Sidebar = memo(function Sidebar({
   const setActiveClientId = onSelectClient;
   const [viewingArchived, setViewingArchived] = useState(false);
   const [clientArchivedFolderOpen, setClientArchivedFolderOpen] = useState(false);
+  const [lastReturnedClientId, setLastReturnedClientId] = useState<string | null>(null);
+  const prevActiveClientIdRef = useRef<string | null>(activeClientId);
+  const clientRowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
 
   // Reset client archived folder collapse when switching clients
   useEffect(() => {
@@ -319,6 +322,32 @@ export const Sidebar = memo(function Sidebar({
       setActiveClientId(null);
     }
   }, [activeClientId, clientGroups, setActiveClientId]);
+
+  // Remember the last client the user returned from when navigating back to the Clients list
+  useEffect(() => {
+    const prevClientId = prevActiveClientIdRef.current;
+    if (prevClientId && !activeClientId && clientGroups.some((g) => g.id === prevClientId)) {
+      setLastReturnedClientId(prevClientId);
+    }
+    prevActiveClientIdRef.current = activeClientId;
+  }, [activeClientId, clientGroups]);
+
+  // Clear remembered client highlight if that client is archived or deleted
+  useEffect(() => {
+    if (lastReturnedClientId && !clientGroups.some((g) => g.id === lastReturnedClientId)) {
+      setLastReturnedClientId(null);
+    }
+  }, [lastReturnedClientId, clientGroups]);
+
+  // Keep the highlighted last-returned client visible when returning to a long Clients list
+  useEffect(() => {
+    if (activeClientGroup !== null || viewingArchived || !lastReturnedClientId) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const rowEl = clientRowRefs.current.get(lastReturnedClientId);
+      rowEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeClientGroup, viewingArchived, lastReturnedClientId]);
 
   // Return to Clients list automatically if all archived items are restored or deleted
   useEffect(() => {
@@ -809,6 +838,9 @@ export const Sidebar = memo(function Sidebar({
               <button
                 type="button"
                 onClick={() => {
+                  if (activeClientGroup) {
+                    setLastReturnedClientId(activeClientGroup.id);
+                  }
                   onSelectProject('all');
                   setActiveClientId(null);
                   setViewingArchived(false);
@@ -851,6 +883,7 @@ export const Sidebar = memo(function Sidebar({
                   <button
                     type="button"
                     onClick={() => {
+                      setLastReturnedClientId(activeClientGroup.id);
                       setActiveClientId(null);
                       onSelectProject('all');
                       setViewingArchived(false);
@@ -886,6 +919,16 @@ export const Sidebar = memo(function Sidebar({
                 <button
                   type="button"
                   onClick={() => {
+                    if (selectedProjectId !== 'all') {
+                      const owningGroup = clientGroups.find(
+                        (g) =>
+                          g.projects.some((p) => p.id === selectedProjectId) ||
+                          g.archivedProjects.some((p) => p.id === selectedProjectId)
+                      );
+                      setLastReturnedClientId(owningGroup ? owningGroup.id : null);
+                    } else if (!viewingArchived) {
+                      setLastReturnedClientId(null);
+                    }
                     onSelectProject('all');
                     setActiveClientId(null);
                     setViewingArchived(false);
@@ -1041,6 +1084,7 @@ export const Sidebar = memo(function Sidebar({
                       const hasSelectedProject =
                         group.projects.some((p) => p.id === selectedProjectId) ||
                         group.archivedProjects.some((p) => p.id === selectedProjectId);
+                      const isLastReturnedClient = lastReturnedClientId === group.id;
                       const hasActiveTimer = group.projects.some(
                         (p) => activeTimer?.projectId === p.id && !activeTimer.isPaused
                       );
@@ -1056,6 +1100,14 @@ export const Sidebar = memo(function Sidebar({
                       return (
                         <li
                           key={group.id}
+                          ref={(el) => {
+                            if (el) {
+                              clientRowRefs.current.set(group.id, el);
+                            } else {
+                              clientRowRefs.current.delete(group.id);
+                            }
+                          }}
+                          data-last-client={isLastReturnedClient ? 'true' : undefined}
                           draggable={canReorderClients}
                           onDragStart={(e) => {
                             if (!canReorderClients) return;
@@ -1122,7 +1174,9 @@ export const Sidebar = memo(function Sidebar({
                             className={`group flex items-center gap-0.5 rounded-lg border transition-colors ${
                               hasSelectedProject
                                 ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                                : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                                : isLastReturnedClient
+                                  ? 'bg-slate-200/45 dark:bg-cadence-card/45 text-slate-700/90 dark:text-cadence-text/75 border-slate-200/70 dark:border-cadence-border/40 hover:bg-slate-200/65 dark:hover:bg-cadence-card/70 hover:text-slate-900 dark:hover:text-cadence-text'
+                                  : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
                             }`}
                           >
                             <div
@@ -1164,7 +1218,9 @@ export const Sidebar = memo(function Sidebar({
                                         ? 'bg-amber-400 dark:bg-cadence-warning'
                                         : hasSelectedProject
                                           ? 'bg-slate-500 dark:bg-cadence-muted'
-                                          : 'bg-slate-300 dark:bg-cadence-border'
+                                          : isLastReturnedClient
+                                            ? 'bg-slate-400/70 dark:bg-cadence-muted/65'
+                                            : 'bg-slate-300 dark:bg-cadence-border'
                                   }`}
                                   title={
                                     hasStaleProject && !hasActiveTimer
