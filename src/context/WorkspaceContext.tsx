@@ -1987,6 +1987,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const flushedDelta = consumePendingActivity();
     lastMousePosRef.current = null;
     lastInputAtMsRef.current = Date.now();
+    pendingSwitchRef.current = null;
+    setLastAutoSelectedProject(null);
+    setAutoTrackerStatus((prev) =>
+      prev.pendingProjectName || prev.pendingSwitchRemainingSec > 0
+        ? { ...prev, pendingProjectName: null, pendingSwitchRemainingSec: 0 }
+        : prev
+    );
     setStore((prev) => {
       if (input.projectId) {
         const targetProj = prev.projects.find((p) => p.id === input.projectId);

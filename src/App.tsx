@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Globe,
@@ -259,11 +259,15 @@ function WorkspaceShell() {
     }
   }, [projects, selectedProjectId]);
 
-  // Automatically select the matched project whenever Full-Display Auto-Tracking switches target
+  const lastHandledAutoSelectNonceRef = useRef<number | null>(null);
+
+  // Automatically select the matched project only once per new Full-Display Auto-Tracking switch
   useEffect(() => {
     if (!lastAutoSelectedProject?.projectId) return;
+    if (lastHandledAutoSelectNonceRef.current === lastAutoSelectedProject.nonce) return;
     const matchedProject = projects.find((p) => p.id === lastAutoSelectedProject.projectId);
     if (!matchedProject) return;
+    lastHandledAutoSelectNonceRef.current = lastAutoSelectedProject.nonce;
     setSelectedProjectId(matchedProject.id);
     setSelectedClientId(matchedProject.clientId || null);
   }, [lastAutoSelectedProject, projects]);
