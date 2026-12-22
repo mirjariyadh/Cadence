@@ -349,7 +349,6 @@ export function FocusWorkspaceView({
     toggleProjectCompleted,
     createTask,
     addSubTask,
-    updateSubTask,
     setTaskStatus,
     reorderTasks,
     reorderSubTasks,
@@ -477,22 +476,10 @@ export function FocusWorkspaceView({
   } | null>(null);
   const inlineSubTaskInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
-  // Inline editor for clicking any existing sub-task row to edit # / title / billable in place
-  const [editingSubTask, setEditingSubTask] = useState<{
-    taskId: string;
-    subTaskId: string;
-    number: string;
-    title: string;
-    billable: boolean;
-  } | null>(null);
-  const [editingSubTaskSaving, setEditingSubTaskSaving] = useState(false);
-  const editingSubTaskInputRef = useRef<HTMLInputElement | null>(null);
-
   const toggleSubTaskExpanded = (taskId: string) => {
     setExpandedSubTaskIds((prev) => {
       const nextExpanded = !prev[taskId];
       if (!nextExpanded) {
-        setEditingSubTask((cur) => (cur?.taskId === taskId ? null : cur));
         setActiveInlineSubTaskId((cur) => (cur === taskId ? null : cur));
       }
       return { ...prev, [taskId]: nextExpanded };
@@ -532,17 +519,6 @@ export function FocusWorkspaceView({
     return () => window.cancelAnimationFrame(rafId);
   }, [inlineSubTaskScrollTarget]);
 
-  useEffect(() => {
-    if (!editingSubTask) return;
-    const rafId = window.requestAnimationFrame(() => {
-      const input = editingSubTaskInputRef.current;
-      if (!input) return;
-      input.focus();
-      input.select();
-    });
-    return () => window.cancelAnimationFrame(rafId);
-  }, [editingSubTask?.taskId, editingSubTask?.subTaskId]);
-
   const handleInlineSubTaskSubmit = async (
     e: React.FormEvent,
     taskId: string,
@@ -571,24 +547,6 @@ export function FocusWorkspaceView({
       setInlineSubTaskScrollTarget({ taskId, nonce: Date.now() });
     } finally {
       setInlineSubTaskSavingTaskId(null);
-    }
-  };
-
-  const handleInlineEditSubTaskSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingSubTask || editingSubTaskSaving) return;
-    const trimmedTitle = editingSubTask.title.trim();
-    if (!trimmedTitle) return;
-    setEditingSubTaskSaving(true);
-    try {
-      await updateSubTask(editingSubTask.taskId, editingSubTask.subTaskId, {
-        issueNumber: editingSubTask.number.trim(),
-        title: trimmedTitle,
-        billable: editingSubTask.billable,
-      });
-      setEditingSubTask(null);
-    } finally {
-      setEditingSubTaskSaving(false);
     }
   };
 
@@ -995,95 +953,6 @@ export function FocusWorkspaceView({
                   ? 'bg-emerald-50/70 dark:bg-[#34D399]/[0.08] border-emerald-200/85 dark:border-[#34D399]/30 hover:border-emerald-300 dark:hover:border-[#34D399]/55'
                   : 'bg-[#F6F8FB] dark:bg-[#151E28] border-slate-200/90 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40';
 
-          const effectiveSubBillable = (sub.billable ?? task.billable) !== false;
-          const isEditingThisSub =
-            editingSubTask?.taskId === task.id && editingSubTask.subTaskId === sub.id;
-
-          if (isEditingThisSub && editingSubTask) {
-            return (
-              <form
-                key={sub.id}
-                data-subtask-row-id={sub.id}
-                onSubmit={(e) => void handleInlineEditSubTaskSubmit(e)}
-                onClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setEditingSubTask(null);
-                  }
-                }}
-                className="flex items-center gap-1.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border border-sky-400/90 dark:border-[#42D5F5]/65 bg-sky-50/75 dark:bg-[#111821] shadow-[0_0_0_1px_rgba(66,213,245,0.18)]"
-              >
-                <input
-                  type="text"
-                  value={editingSubTask.number}
-                  maxLength={FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX}
-                  onChange={(e) =>
-                    setEditingSubTask((prev) => (prev ? { ...prev, number: e.target.value } : prev))
-                  }
-                  placeholder={subNumberLabel}
-                  aria-label="Edit sub-task number"
-                  title="Optional sub-task number"
-                  className="w-[60px] h-7 px-1.5 rounded-[4px] bg-white dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746] font-mono tabular-nums text-[11.5px] text-slate-700 dark:text-[#CBD5E1] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] shrink-0"
-                />
-                <input
-                  ref={editingSubTaskInputRef}
-                  type="text"
-                  value={editingSubTask.title}
-                  maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
-                  onChange={(e) =>
-                    setEditingSubTask((prev) => (prev ? { ...prev, title: e.target.value } : prev))
-                  }
-                  placeholder="Sub-task title..."
-                  aria-label="Edit sub-task title"
-                  className="flex-1 min-w-0 h-7 px-2 rounded-[4px] bg-white dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746] text-[13px] text-slate-800 dark:text-[#F0F5FA] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditingSubTask((prev) =>
-                      prev ? { ...prev, billable: !prev.billable } : prev
-                    )
-                  }
-                  title={
-                    editingSubTask.billable
-                      ? 'Billable sub-task (click to mark non-billable)'
-                      : 'Non-billable sub-task (click to mark billable)'
-                  }
-                  aria-pressed={editingSubTask.billable}
-                  className={`h-7 px-2 rounded-[4px] border text-[11px] font-mono font-semibold inline-flex items-center gap-1 shrink-0 transition-colors ${
-                    editingSubTask.billable
-                      ? 'bg-emerald-500/12 border-emerald-500/40 text-emerald-700 dark:text-[#34D399]'
-                      : 'bg-slate-100 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-500 dark:text-[#647B92] hover:text-slate-700 dark:hover:text-[#CBD5E1]'
-                  }`}
-                >
-                  <DollarSign className="w-3 h-3 shrink-0" />
-                  <span>{editingSubTask.billable ? 'Billable' : 'Non-bill'}</span>
-                </button>
-                <button
-                  type="submit"
-                  disabled={editingSubTaskSaving || !editingSubTask.title.trim()}
-                  title="Save changes (Enter)"
-                  aria-label="Save sub-task changes"
-                  className="h-7 px-2 rounded-[4px] bg-sky-600 dark:bg-[#42D5F5]/20 border border-sky-600 dark:border-[#42D5F5]/70 text-white dark:text-[#42D5F5] hover:bg-sky-700 dark:hover:bg-[#42D5F5] dark:hover:text-[#0B0F14] text-[11.5px] font-semibold inline-flex items-center gap-1 shrink-0 transition-colors disabled:opacity-40"
-                >
-                  <Check className="w-3 h-3 shrink-0" />
-                  <span>Save</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingSubTask(null)}
-                  title="Cancel editing (Esc)"
-                  aria-label="Cancel sub-task edit"
-                  className="w-6 h-6 inline-flex items-center justify-center rounded-[4px] text-slate-400 dark:text-[#647B92] hover:text-slate-700 dark:hover:text-[#E2EAF3] hover:bg-slate-200/60 dark:hover:bg-[#151E28] shrink-0 transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </form>
-            );
-          }
-
           return (
             <div
               key={sub.id}
@@ -1159,7 +1028,11 @@ export function FocusWorkspaceView({
                   subTaskId: sub.id,
                 });
               }}
-              title="Click title to edit inline · Right-click for options · Drag handle to reorder"
+              title={
+                canDragSub
+                  ? 'Right-click for options · Drag handle to reorder'
+                  : 'Right-click for options'
+              }
               className={`relative group/sub flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border transition-colors cursor-default ${
                 isDraggingSub ? 'opacity-40' : sub.archived ? 'opacity-65' : ''
               } ${
@@ -1197,111 +1070,50 @@ export function FocusWorkspaceView({
                 </span>
               )}
 
-              {/* Clickable Sub-task Number + Title (click to edit inline) */}
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (sub.archived) return;
-                  setEditingSubTask({
-                    taskId: task.id,
-                    subTaskId: sub.id,
-                    number: sub.issueNumber ?? '',
-                    title: sub.title,
-                    billable: effectiveSubBillable,
-                  });
-                }}
-                onKeyDown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && !sub.archived) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setEditingSubTask({
-                      taskId: task.id,
-                      subTaskId: sub.id,
-                      number: sub.issueNumber ?? '',
-                      title: sub.title,
-                      billable: effectiveSubBillable,
-                    });
-                  }
-                }}
-                title={sub.archived ? undefined : 'Click to edit sub-task inline'}
-                className={`flex-1 min-w-0 flex items-center gap-2.5 text-left rounded-[3px] ${
-                  sub.archived ? '' : 'cursor-text'
+              {/* Sub-task Number */}
+              <span
+                className={`max-w-[64px] truncate font-mono tabular-nums text-[11.5px] shrink-0 select-none ${
+                  isSubRunning
+                    ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
+                    : 'text-[#64748B]'
                 }`}
               >
-                {/* Sub-task Number */}
-                <span
-                  className={`max-w-[64px] truncate font-mono tabular-nums text-[11.5px] shrink-0 select-none ${
-                    isSubRunning
-                      ? 'text-sky-600 dark:text-[#42D5F5] font-semibold'
-                      : 'text-[#64748B]'
-                  }`}
-                >
-                  {subNumberLabel}
-                </span>
+                {subNumberLabel}
+              </span>
 
-                {/* Sub-task Fixed 2-Line Height (1 Title + 1 Note slot) */}
-                <div className="flex-1 min-w-0 h-[35px] flex flex-col justify-center">
-                  <div className="flex items-center gap-1.5 min-w-0 h-[18px]">
-                    <p
-                      className={`text-[13px] leading-[18px] truncate ${
-                        isSubRunning
-                          ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
-                          : isSubDone
-                            ? 'text-slate-600 dark:text-[#CBD5E1] font-medium'
-                            : 'text-slate-700 dark:text-[#E2EAF3] font-medium'
-                      }`}
-                    >
-                      {sub.title}
-                    </p>
-                    {sub.archived && (
-                      <span className="text-[9px] font-mono uppercase px-1 rounded-[2px] border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 shrink-0">
-                        ARCH
-                      </span>
-                    )}
-                  </div>
-                  {sub.notes?.trim() && (
-                    <p
-                      title={sub.notes.trim()}
-                      className="h-[15px] leading-[15px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate mt-0.5"
-                    >
-                      {sub.notes.trim().replace(/\s+/g, ' ')}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Right-aligned Screenshot Thumbnails + Inline Billable Toggle + Logged Date + Tracked Time + Hover Drag Handle */}
-              <div className="flex items-center gap-2 shrink-0">
-                <TaskRowCaptureThumbs task={task} subTask={sub} compact />
-                {!sub.archived && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void updateSubTask(task.id, sub.id, { billable: !effectiveSubBillable });
-                    }}
-                    title={
-                      effectiveSubBillable
-                        ? 'Billable — click to mark non-billable'
-                        : 'Non-billable — click to mark billable'
-                    }
-                    aria-label={
-                      effectiveSubBillable
-                        ? `Mark ${sub.title} non-billable`
-                        : `Mark ${sub.title} billable`
-                    }
-                    aria-pressed={effectiveSubBillable}
-                    className={`h-5 px-1.5 rounded-[3px] border font-mono text-[10px] font-semibold leading-none inline-flex items-center justify-center shrink-0 transition-colors ${
-                      effectiveSubBillable
-                        ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-[#34D399] hover:bg-emerald-500/20'
-                        : 'bg-slate-200/60 dark:bg-[#0B0F14]/80 border-slate-300/80 dark:border-[#293746] text-slate-500 dark:text-[#647B92] hover:text-slate-700 dark:hover:text-[#CBD5E1] hover:border-slate-400 dark:hover:border-[#42D5F5]/40'
+              {/* Sub-task Fixed 2-Line Height (1 Title + 1 Note slot) */}
+              <div className="flex-1 min-w-0 h-[35px] flex flex-col justify-center">
+                <div className="flex items-center gap-1.5 min-w-0 h-[18px]">
+                  <p
+                    className={`text-[13px] leading-[18px] truncate ${
+                      isSubRunning
+                        ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
+                        : isSubDone
+                          ? 'text-slate-600 dark:text-[#CBD5E1] font-medium'
+                          : 'text-slate-700 dark:text-[#E2EAF3] font-medium'
                     }`}
                   >
-                    {effectiveSubBillable ? '$' : 'NON'}
-                  </button>
+                    {sub.title}
+                  </p>
+                  {sub.archived && (
+                    <span className="text-[9px] font-mono uppercase px-1 rounded-[2px] border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 shrink-0">
+                      ARCH
+                    </span>
+                  )}
+                </div>
+                {sub.notes?.trim() && (
+                  <p
+                    title={sub.notes.trim()}
+                    className="h-[15px] leading-[15px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate mt-0.5"
+                  >
+                    {sub.notes.trim().replace(/\s+/g, ' ')}
+                  </p>
                 )}
+              </div>
+
+              {/* Right-aligned Screenshot Thumbnails + Logged Date + Tracked Time + Hover Drag Handle */}
+              <div className="flex items-center gap-2 shrink-0">
+                <TaskRowCaptureThumbs task={task} subTask={sub} compact />
                 {subLoggedDatesMeta && (
                   <span
                     title={subLoggedDatesMeta.tooltip}
