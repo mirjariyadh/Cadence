@@ -243,7 +243,12 @@ interface WorkspaceContextValue {
       afterCapturedAt?: string | null;
     }
   ) => Promise<void>;
-  addSubTask: (taskId: string, title: string, issueNumber?: string) => Promise<string>;
+  addSubTask: (
+    taskId: string,
+    title: string,
+    issueNumber?: string,
+    options?: { billable?: boolean }
+  ) => Promise<string>;
   updateSubTask: (
     taskId: string,
     subTaskId: string,
@@ -3088,42 +3093,51 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const addSubTask = useCallback(async (taskId: string, title: string, issueNumber?: string) => {
-    const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
-    if (!cleaned) return '';
-    const cleanedIssue = issueNumber?.trim()
-      ? cleanText(issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
-      : undefined;
-    const subId = createValidId('sub');
-    const nowIso = new Date().toISOString();
-    setStore((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) => {
-        if (t.id !== taskId) return t;
-        const existingSubs = t.subTasks ?? [];
-        const maxOrder = existingSubs.reduce(
-          (max, s, idx) => Math.max(max, typeof s.sortOrder === 'number' ? s.sortOrder : idx),
-          -1
-        );
-        const newSub: TaskSubItem = {
-          id: subId,
-          ...(cleanedIssue ? { issueNumber: cleanedIssue } : {}),
-          title: cleaned,
-          status: 'todo',
-          completed: false,
-          sortOrder: maxOrder + 1,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        return {
-          ...t,
-          subTasks: [...existingSubs, newSub],
-          updatedAt: nowIso,
-        };
-      }),
-    }));
-    return subId;
-  }, []);
+  const addSubTask = useCallback(
+    async (
+      taskId: string,
+      title: string,
+      issueNumber?: string,
+      options?: { billable?: boolean }
+    ) => {
+      const cleaned = cleanText(title, FIELD_LIMITS.TASK_TITLE_MAX);
+      if (!cleaned) return '';
+      const cleanedIssue = issueNumber?.trim()
+        ? cleanText(issueNumber, FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX)
+        : undefined;
+      const subId = createValidId('sub');
+      const nowIso = new Date().toISOString();
+      setStore((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const existingSubs = t.subTasks ?? [];
+          const maxOrder = existingSubs.reduce(
+            (max, s, idx) => Math.max(max, typeof s.sortOrder === 'number' ? s.sortOrder : idx),
+            -1
+          );
+          const newSub: TaskSubItem = {
+            id: subId,
+            ...(cleanedIssue ? { issueNumber: cleanedIssue } : {}),
+            title: cleaned,
+            status: 'todo',
+            completed: false,
+            ...(typeof options?.billable === 'boolean' ? { billable: options.billable } : {}),
+            sortOrder: maxOrder + 1,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+          return {
+            ...t,
+            subTasks: [...existingSubs, newSub],
+            updatedAt: nowIso,
+          };
+        }),
+      }));
+      return subId;
+    },
+    []
+  );
 
   const updateSubTask = useCallback(
     async (

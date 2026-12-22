@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowUpRight,
   Camera,
   Check,
+  Circle,
+  Copy,
+  Eraser,
   Expand,
+  Highlighter,
   ImageOff,
+  MousePointer2,
   Pencil,
+  PenTool,
   RefreshCw,
   RotateCcw,
+  Square,
   Trash2,
+  Type,
+  Undo2,
   X,
   ZoomIn,
   ZoomOut,
@@ -19,6 +29,7 @@ import {
   deleteTaskCaptureFile,
   formatCaptureTimestamp,
   loadTaskCaptureDataUrl,
+  saveTaskCaptureImage,
 } from '../lib/captureService';
 import { FIELD_LIMITS, type CaptureSlot, type Task, type TaskSubItem } from '../types/models';
 import { ScreenCaptureModal } from './ScreenCaptureModal';
@@ -70,6 +81,394 @@ function useCaptureThumbnail(imagePath?: string, backupDir?: string): {
   return { dataUrl, loading };
 }
 
+type MarkupTool = 'select' | 'pen' | 'arrow' | 'rect' | 'circle' | 'highlighter' | 'text';
+type MarkupSizeId = 'sm' | 'md' | 'lg';
+type MarkupHandle = 'start' | 'end' | 'nw' | 'ne' | 'sw' | 'se';
+
+interface MarkupPoint {
+  x: number;
+  y: number;
+}
+
+interface MarkupBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+type MarkupItem =
+  | {
+      id: string;
+      kind: 'pen' | 'highlighter';
+      color: string;
+      size: MarkupSizeId;
+      points: MarkupPoint[];
+    }
+  | {
+      id: string;
+      kind: 'arrow' | 'rect' | 'circle';
+      color: string;
+      size: MarkupSizeId;
+      start: MarkupPoint;
+      end: MarkupPoint;
+    }
+  | {
+      id: string;
+      kind: 'text';
+      color: string;
+      size: MarkupSizeId;
+      x: number;
+      y: number;
+      text: string;
+      scale?: number;
+    };
+
+const MARKUP_COLORS = [
+  { id: 'red', label: 'Red', value: '#EF4444' },
+  { id: 'amber', label: 'Amber', value: '#F5B942' },
+  { id: 'cyan', label: 'Cyan', value: '#42D5F5' },
+  { id: 'emerald', label: 'Emerald', value: '#34D399' },
+  { id: 'white', label: 'White', value: '#F8FAFC' },
+] as const;
+
+const MARKUP_SIZES: ReadonlyArray<{ id: MarkupSizeId; label: string; factor: number }> = [
+  { id: 'sm', label: 'S', factor: 0.0042 },
+  { id: 'md', label: 'M', factor: 0.0072 },
+  { id: 'lg', label: 'L', factor: 0.0115 },
+];
+
+const MARKUP_FONT_FAMILY =
+  'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
+let markupMeasureCtx: CanvasRenderingContext2D | null = null;
+
+function resolveMarkupStrokeWidth(size: MarkupSizeId, baseDim: number, isHighlighter = false): number {
+  const factor = MARKUP_SIZES.find((s) => s.id === size)?.factor ?? 0.0072;
+  const stroke = Math.max(2, baseDim * factor);
+  return isHighlighter ? stroke * 3.4 : stroke;
+}
+
+function resolveMarkupFontSize(size: MarkupSizeId, baseDim: number, scale = 1): number {
+  const factor = size === 'sm' ? 0.022 : size === 'lg' ? 0.038 : 0.029;
+  const clampedScale = Math.max(0.4, Math.min(4, scale));
+  return Math.max(10, Math.round(baseDim * factor * clampedScale));
+}
+
+function measureMarkupTextBox(
+  text: string,
+  fontSize: number
+): { textWidth: number; padX: number; padY: number; boxW: number; boxH: number; radius: number } {
+  const padX = Math.round(fontSize * 0.42);
+  const padY = Math.round(fontSize * 0.24);
+  let textWidth = Math.max(fontSize * 1.2, text.length * fontSize * 0.6);
+  if (typeof document !== 'undefined') {
+    if (!markupMeasureCtx) {
+      const c = document.createElement('canvas');
+      markupMeasureCtx = c.getContext('2d');
+    }
+    if (markupMeasureCtx) {
+      markupMeasureCtx.font = `600 ${fontSize}px ${MARKUP_FONT_FAMILY}`;
+      textWidth = Math.max(fontSize * 0.8, markupMeasureCtx.measureText(text).width);
+    }
+  }
+  const boxW = textWidth + padX * 2;
+  const boxH = fontSize * 1.2 + padY * 2;
+  const radius = Math.max(4, Math.round(fontSize * 0.2));
+  return { textWidth, padX, padY, boxW, boxH, radius };
+}
+
+function getMarkupBounds(item: MarkupItem, baseDim: number): MarkupBounds {
+  if (item.kind === 'pen' || item.kind === 'highlighter') {
+    if (item.points.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+    let minX = item.points[0].x;
+    let maxX = item.points[0].x;
+    let minY = item.points[0].y;
+    let maxY = item.points[0].y;
+    for (let i = 1; i < item.points.length; i += 1) {
+      const p = item.points[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const sw = resolveMarkupStrokeWidth(item.size, baseDim, item.kind === 'highlighter');
+    const pad = sw * 0.5;
+    return {
+      x: minX - pad,
+      y: minY - pad,
+      width: Math.max(sw, maxX - minX + pad * 2),
+      height: Math.max(sw, maxY - minY + pad * 2),
+    };
+  }
+
+  if (item.kind === 'arrow' || item.kind === 'rect' || item.kind === 'circle') {
+    const minX = Math.min(item.start.x, item.end.x);
+    const minY = Math.min(item.start.y, item.end.y);
+    return {
+      x: minX,
+      y: minY,
+      width: Math.abs(item.end.x - item.start.x),
+      height: Math.abs(item.end.y - item.start.y),
+    };
+  }
+
+  if (item.kind === 'text') {
+    const fontSize = resolveMarkupFontSize(item.size, baseDim, item.scale ?? 1);
+    const { boxW, boxH } = measureMarkupTextBox(item.text || ' ', fontSize);
+    return {
+      x: item.x,
+      y: item.y,
+      width: boxW,
+      height: boxH,
+    };
+  }
+  return { x: 0, y: 0, width: 0, height: 0 };
+}
+
+function translateMarkupItem(item: MarkupItem, dx: number, dy: number): MarkupItem {
+  if (item.kind === 'pen' || item.kind === 'highlighter') {
+    return {
+      ...item,
+      points: item.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+    };
+  }
+  if (item.kind === 'arrow' || item.kind === 'rect' || item.kind === 'circle') {
+    return {
+      ...item,
+      start: { x: item.start.x + dx, y: item.start.y + dy },
+      end: { x: item.end.x + dx, y: item.end.y + dy },
+    };
+  }
+  if (item.kind === 'text') {
+    return {
+      ...item,
+      x: item.x + dx,
+      y: item.y + dy,
+    };
+  }
+  return item;
+}
+
+function scaleMarkupItem(
+  item: MarkupItem,
+  handle: MarkupHandle,
+  origBounds: MarkupBounds,
+  pt: MarkupPoint,
+  baseDim: number
+): MarkupItem {
+  if (item.kind === 'arrow') {
+    if (handle === 'start') return { ...item, start: pt };
+    if (handle === 'end') return { ...item, end: pt };
+    return item;
+  }
+
+  const left = origBounds.x;
+  const right = origBounds.x + origBounds.width;
+  const top = origBounds.y;
+  const bottom = origBounds.y + origBounds.height;
+
+  const isWest = handle === 'nw' || handle === 'sw';
+  const isNorth = handle === 'nw' || handle === 'ne';
+  const anchorX = isWest ? right : left;
+  const anchorY = isNorth ? bottom : top;
+
+  if (item.kind === 'rect' || item.kind === 'circle') {
+    return {
+      ...item,
+      start: { x: anchorX, y: anchorY },
+      end: pt,
+    };
+  }
+
+  if (item.kind === 'pen' || item.kind === 'highlighter') {
+    const origW = Math.max(12, origBounds.width);
+    const origH = Math.max(12, origBounds.height);
+    const newW = isWest ? anchorX - pt.x : pt.x - anchorX;
+    const newH = isNorth ? anchorY - pt.y : pt.y - anchorY;
+    const sx = Math.max(0.15, Math.min(8, newW / origW));
+    const sy = Math.max(0.15, Math.min(8, newH / origH));
+    return {
+      ...item,
+      points: item.points.map((p) => ({
+        x: anchorX + (p.x - anchorX) * sx,
+        y: anchorY + (p.y - anchorY) * sy,
+      })),
+    };
+  }
+
+  if (item.kind === 'text') {
+    const origScale = item.scale ?? 1;
+    const origW = Math.max(16, origBounds.width);
+    const origH = Math.max(16, origBounds.height);
+    const newW = isWest ? anchorX - pt.x : pt.x - anchorX;
+    const newH = isNorth ? anchorY - pt.y : pt.y - anchorY;
+    const ratio = Math.max(newW / origW, newH / origH);
+    const nextScale = Math.max(0.4, Math.min(4, origScale * Math.max(0.15, ratio)));
+    const nextFontSize = resolveMarkupFontSize(item.size, baseDim, nextScale);
+    const nextBox = measureMarkupTextBox(item.text || ' ', nextFontSize);
+    const nextX = isWest ? anchorX - nextBox.boxW : origBounds.x;
+    const nextY = isNorth ? anchorY - nextBox.boxH : origBounds.y;
+    return {
+      ...item,
+      x: nextX,
+      y: nextY,
+      scale: nextScale,
+    };
+  }
+
+  return item;
+}
+
+function cloneMarkupItemOffset(item: MarkupItem, offset: number): MarkupItem {
+  const nextId = `mk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const shifted = translateMarkupItem(item, offset, offset);
+  return { ...shifted, id: nextId };
+}
+
+function computeArrowHeadPoints(
+  start: MarkupPoint,
+  end: MarkupPoint,
+  strokeWidth: number
+): [MarkupPoint, MarkupPoint, MarkupPoint] {
+  const angle = Math.atan2(end.y - start.y, end.x - start.x);
+  const headLen = Math.max(14, strokeWidth * 4.2);
+  const spread = Math.PI / 6.5;
+  return [
+    end,
+    {
+      x: end.x - headLen * Math.cos(angle - spread),
+      y: end.y - headLen * Math.sin(angle - spread),
+    },
+    {
+      x: end.x - headLen * Math.cos(angle + spread),
+      y: end.y - headLen * Math.sin(angle + spread),
+    },
+  ];
+}
+
+function renderMarkupItemToCanvas(
+  ctx: CanvasRenderingContext2D,
+  item: MarkupItem,
+  baseDim: number
+) {
+  ctx.save();
+  if (item.kind === 'pen' || item.kind === 'highlighter') {
+    if (item.points.length === 0) {
+      ctx.restore();
+      return;
+    }
+    const isHi = item.kind === 'highlighter';
+    const width = resolveMarkupStrokeWidth(item.size, baseDim, isHi);
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.globalAlpha = isHi ? 0.36 : 1;
+    ctx.beginPath();
+    ctx.moveTo(item.points[0].x, item.points[0].y);
+    if (item.points.length === 1) {
+      ctx.lineTo(item.points[0].x + 0.1, item.points[0].y + 0.1);
+    } else {
+      for (let i = 1; i < item.points.length; i += 1) {
+        ctx.lineTo(item.points[i].x, item.points[i].y);
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (item.kind === 'arrow') {
+    const dx = item.end.x - item.start.x;
+    const dy = item.end.y - item.start.y;
+    if (Math.hypot(dx, dy) < 2) {
+      ctx.restore();
+      return;
+    }
+    const width = resolveMarkupStrokeWidth(item.size, baseDim, false);
+    const [tip, left, right] = computeArrowHeadPoints(item.start, item.end, width);
+    const angle = Math.atan2(dy, dx);
+    const shaftEndX = tip.x - Math.cos(angle) * (width * 2.2);
+    const shaftEndY = tip.y - Math.sin(angle) * (width * 2.2);
+
+    ctx.strokeStyle = item.color;
+    ctx.fillStyle = item.color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(item.start.x, item.start.y);
+    ctx.lineTo(shaftEndX, shaftEndY);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(tip.x, tip.y);
+    ctx.lineTo(left.x, left.y);
+    ctx.lineTo(right.x, right.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (item.kind === 'rect') {
+    const rx = Math.min(item.start.x, item.end.x);
+    const ry = Math.min(item.start.y, item.end.y);
+    const rw = Math.abs(item.end.x - item.start.x);
+    const rh = Math.abs(item.end.y - item.start.y);
+    if (rw < 2 && rh < 2) {
+      ctx.restore();
+      return;
+    }
+    const width = resolveMarkupStrokeWidth(item.size, baseDim, false);
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = width;
+    ctx.lineJoin = 'round';
+    ctx.strokeRect(rx, ry, rw, rh);
+    ctx.restore();
+    return;
+  }
+
+  if (item.kind === 'circle') {
+    const cx = (item.start.x + item.end.x) / 2;
+    const cy = (item.start.y + item.end.y) / 2;
+    const rx = Math.abs(item.end.x - item.start.x) / 2;
+    const ry = Math.abs(item.end.y - item.start.y) / 2;
+    if (rx < 2 && ry < 2) {
+      ctx.restore();
+      return;
+    }
+    const width = resolveMarkupStrokeWidth(item.size, baseDim, false);
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (item.kind === 'text' && item.text.trim()) {
+    const fontSize = resolveMarkupFontSize(item.size, baseDim, item.scale ?? 1);
+    ctx.font = `600 ${fontSize}px ${MARKUP_FONT_FAMILY}`;
+    ctx.textBaseline = 'top';
+    const { padX, padY, boxW, boxH, radius } = measureMarkupTextBox(item.text, fontSize);
+
+    ctx.fillStyle = 'rgba(11, 15, 20, 0.84)';
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = Math.max(1.5, fontSize * 0.08);
+    ctx.beginPath();
+    ctx.roundRect(item.x, item.y, boxW, boxH, radius);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = item.color;
+    ctx.fillText(item.text, item.x + padX, item.y + padY + fontSize * 0.08);
+    ctx.restore();
+  }
+}
+
 interface CaptureLightboxProps {
   task: Task;
   titleOverride?: string;
@@ -81,6 +480,7 @@ interface CaptureLightboxProps {
   onClose: () => void;
   onRecapture: () => void;
   onSaveCaption: (nextCaption: string) => Promise<void>;
+  onSaveMarkupImage?: (annotatedDataUrl: string) => Promise<void>;
   onRemove: () => Promise<void>;
 }
 
@@ -101,6 +501,7 @@ function CaptureLightbox({
   onClose,
   onRecapture,
   onSaveCaption,
+  onSaveMarkupImage,
   onRemove,
 }: CaptureLightboxProps) {
   const [editingCaption, setEditingCaption] = useState(false);
@@ -109,7 +510,45 @@ function CaptureLightbox({
   const [view, setView] = useState<LightboxTransform>({ zoom: 1, x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
 
+  // Screenshot markup state (draw, select, move, scale, color, size, undo)
+  const [markupMode, setMarkupMode] = useState(false);
+  const [markupTool, setMarkupTool] = useState<MarkupTool>('arrow');
+  const [markupColor, setMarkupColor] = useState<string>(MARKUP_COLORS[0].value);
+  const [markupSize, setMarkupSize] = useState<MarkupSizeId>('md');
+  const [markupItems, setMarkupItems] = useState<MarkupItem[]>([]);
+  const [markupUndoStack, setMarkupUndoStack] = useState<MarkupItem[][]>([]);
+  const [selectedMarkupId, setSelectedMarkupId] = useState<string | null>(null);
+  const [activeMarkup, setActiveMarkup] = useState<MarkupItem | null>(null);
+  const [isTransformingMarkup, setIsTransformingMarkup] = useState(false);
+  const [pendingText, setPendingText] = useState<{
+    x: number;
+    y: number;
+    value: string;
+    editingItemId?: string;
+    color?: string;
+    size?: MarkupSizeId;
+    scale?: number;
+  } | null>(null);
+  const [imgDims, setImgDims] = useState<{ w: number; h: number } | null>(null);
+  const [markupError, setMarkupError] = useState<string | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const markupSvgRef = useRef<SVGSVGElement | null>(null);
+  const markupItemsRef = useRef<MarkupItem[]>([]);
+  const activeMarkupRef = useRef<MarkupItem | null>(null);
+  const transformOpRef = useRef<{
+    mode: 'move' | 'scale';
+    itemId: string;
+    handle?: MarkupHandle;
+    startPt: MarkupPoint;
+    origItem: MarkupItem;
+    origBounds: MarkupBounds;
+    origItemsSnapshot: MarkupItem[];
+    historyPushed: boolean;
+  } | null>(null);
+  const textInputRef = useRef<HTMLInputElement | null>(null);
   const dragStateRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -118,13 +557,132 @@ function CaptureLightbox({
   } | null>(null);
 
   useEffect(() => {
+    markupItemsRef.current = markupItems;
+  }, [markupItems]);
+
+  useEffect(() => {
     setCaptionDraft(caption || '');
   }, [caption]);
 
-  // Reset zoom & pan whenever image or slot changes
+  // Reset zoom, pan & unsaved markups whenever image or slot changes
   useEffect(() => {
     setView({ zoom: 1, x: 0, y: 0 });
+    setMarkupItems([]);
+    markupItemsRef.current = [];
+    setMarkupUndoStack([]);
+    setSelectedMarkupId(null);
+    setActiveMarkup(null);
+    activeMarkupRef.current = null;
+    transformOpRef.current = null;
+    setIsTransformingMarkup(false);
+    setPendingText(null);
+    setMarkupError(null);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      setImgDims({ w: el.naturalWidth, h: el.naturalHeight });
+    } else {
+      setImgDims(null);
+    }
   }, [slot, dataUrl]);
+
+  useEffect(() => {
+    if (!pendingText) return;
+    const rafId = window.requestAnimationFrame(() => {
+      textInputRef.current?.focus();
+      if (pendingText.editingItemId) {
+        textInputRef.current?.select();
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pendingText?.x, pendingText?.y, pendingText?.editingItemId]);
+
+  const baseDim = imgDims ? Math.max(600, Math.min(imgDims.w, imgDims.h)) : 900;
+
+  const pushUndoSnapshot = useCallback((snapshot?: MarkupItem[]) => {
+    const snap = snapshot ?? markupItemsRef.current;
+    setMarkupUndoStack((prev) => [...prev.slice(-59), snap]);
+  }, []);
+
+  const handleUndoMarkup = useCallback(() => {
+    setMarkupUndoStack((stack) => {
+      if (stack.length === 0) return stack;
+      const previous = stack[stack.length - 1];
+      setMarkupItems(previous);
+      markupItemsRef.current = previous;
+      setSelectedMarkupId((sel) => (sel && previous.some((i) => i.id === sel) ? sel : null));
+      return stack.slice(0, -1);
+    });
+  }, []);
+
+  const handleDeleteSelectedMarkup = useCallback(() => {
+    if (!selectedMarkupId) return;
+    const cur = markupItemsRef.current;
+    if (!cur.some((i) => i.id === selectedMarkupId)) return;
+    pushUndoSnapshot(cur);
+    const next = cur.filter((i) => i.id !== selectedMarkupId);
+    setMarkupItems(next);
+    markupItemsRef.current = next;
+    setSelectedMarkupId(null);
+  }, [pushUndoSnapshot, selectedMarkupId]);
+
+  const handleDuplicateSelectedMarkup = useCallback(() => {
+    if (!selectedMarkupId) return;
+    const cur = markupItemsRef.current;
+    const target = cur.find((i) => i.id === selectedMarkupId);
+    if (!target) return;
+    const offset = Math.max(14, Math.round(baseDim * 0.024));
+    const cloned = cloneMarkupItemOffset(target, offset);
+    pushUndoSnapshot(cur);
+    const next = [...cur, cloned];
+    setMarkupItems(next);
+    markupItemsRef.current = next;
+    setSelectedMarkupId(cloned.id);
+  }, [baseDim, pushUndoSnapshot, selectedMarkupId]);
+
+  const handleSelectColor = useCallback(
+    (nextColor: string) => {
+      setMarkupColor(nextColor);
+      if (pendingText) {
+        setPendingText((prev) => (prev ? { ...prev, color: nextColor } : prev));
+        return;
+      }
+      if (!selectedMarkupId) return;
+      const cur = markupItemsRef.current;
+      const existing = cur.find((i) => i.id === selectedMarkupId);
+      if (!existing || existing.color === nextColor) return;
+      pushUndoSnapshot(cur);
+      const next = cur.map((i) => (i.id === selectedMarkupId ? { ...i, color: nextColor } : i));
+      setMarkupItems(next);
+      markupItemsRef.current = next;
+    },
+    [pendingText, pushUndoSnapshot, selectedMarkupId]
+  );
+
+  const handleSelectSize = useCallback(
+    (nextSize: MarkupSizeId) => {
+      setMarkupSize(nextSize);
+      if (pendingText) {
+        setPendingText((prev) => (prev ? { ...prev, size: nextSize, scale: 1 } : prev));
+        return;
+      }
+      if (!selectedMarkupId) return;
+      const cur = markupItemsRef.current;
+      const existing = cur.find((i) => i.id === selectedMarkupId);
+      if (!existing) return;
+      if (existing.size === nextSize && (existing.kind !== 'text' || (existing.scale ?? 1) === 1)) {
+        return;
+      }
+      pushUndoSnapshot(cur);
+      const next = cur.map((i) => {
+        if (i.id !== selectedMarkupId) return i;
+        if (i.kind === 'text') return { ...i, size: nextSize, scale: 1 };
+        return { ...i, size: nextSize };
+      });
+      setMarkupItems(next);
+      markupItemsRef.current = next;
+    },
+    [pendingText, pushUndoSnapshot, selectedMarkupId]
+  );
 
   const resetView = useCallback(() => {
     setView({ zoom: 1, x: 0, y: 0 });
@@ -150,6 +708,22 @@ function CaptureLightbox({
     });
   }, []);
 
+  const toImageCoords = useCallback(
+    (clientX: number, clientY: number): MarkupPoint | null => {
+      const svg = markupSvgRef.current;
+      if (!svg || !imgDims) return null;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const rx = (clientX - rect.left) / rect.width;
+      const ry = (clientY - rect.top) / rect.height;
+      return {
+        x: Math.max(0, Math.min(imgDims.w, rx * imgDims.w)),
+        y: Math.max(0, Math.min(imgDims.h, ry * imgDims.h)),
+      };
+    },
+    [imgDims]
+  );
+
   // Non-passive wheel listener on viewport so mouse wheel reliably zooms without scrolling background
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -167,7 +741,7 @@ function CaptureLightbox({
     return () => viewport.removeEventListener('wheel', handleWheel);
   }, [dataUrl, zoomAtPoint]);
 
-  // Window-level drag tracking for smooth left-click panning even outside viewport edges
+  // Window-level drag tracking for smooth panning even outside viewport edges
   useEffect(() => {
     if (!isPanning) return;
 
@@ -198,9 +772,190 @@ function CaptureLightbox({
     };
   }, [isPanning]);
 
-  // Capture-phase keyboard shortcuts (Escape closes only the lightbox, not underlying modal)
+  // Window-level drawing tracking while dragging a new markup stroke/shape
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    if (!activeMarkup) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const cur = activeMarkupRef.current;
+      if (!cur) return;
+      const pt = toImageCoords(e.clientX, e.clientY);
+      if (!pt) return;
+
+      if (cur.kind === 'pen' || cur.kind === 'highlighter') {
+        const last = cur.points[cur.points.length - 1];
+        if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < 1.5) return;
+        const next: MarkupItem = { ...cur, points: [...cur.points, pt] };
+        activeMarkupRef.current = next;
+        setActiveMarkup(next);
+      } else if (cur.kind === 'arrow' || cur.kind === 'rect' || cur.kind === 'circle') {
+        const next: MarkupItem = { ...cur, end: pt };
+        activeMarkupRef.current = next;
+        setActiveMarkup(next);
+      }
+    };
+
+    const handleMouseUp = () => {
+      const cur = activeMarkupRef.current;
+      activeMarkupRef.current = null;
+      setActiveMarkup(null);
+      if (!cur) return;
+
+      const isValid =
+        cur.kind === 'pen' || cur.kind === 'highlighter'
+          ? cur.points.length >= 1
+          : cur.kind === 'arrow' || cur.kind === 'rect' || cur.kind === 'circle'
+            ? Math.hypot(cur.end.x - cur.start.x, cur.end.y - cur.start.y) >= 3
+            : false;
+
+      if (isValid) {
+        const prev = markupItemsRef.current;
+        pushUndoSnapshot(prev);
+        const next = [...prev, cur];
+        setMarkupItems(next);
+        markupItemsRef.current = next;
+        setSelectedMarkupId(cur.id);
+      }
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('blur', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('blur', handleMouseUp);
+    };
+  }, [Boolean(activeMarkup), pushUndoSnapshot, toImageCoords]);
+
+  // Window-level move / scale tracking for selected markup items
+  useEffect(() => {
+    if (!isTransformingMarkup) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const op = transformOpRef.current;
+      if (!op) return;
+      const pt = toImageCoords(e.clientX, e.clientY);
+      if (!pt) return;
+
+      const dx = pt.x - op.startPt.x;
+      const dy = pt.y - op.startPt.y;
+      if (!op.historyPushed && Math.hypot(dx, dy) < 0.75) return;
+
+      if (!op.historyPushed) {
+        op.historyPushed = true;
+        pushUndoSnapshot(op.origItemsSnapshot);
+      }
+
+      const updated =
+        op.mode === 'move'
+          ? translateMarkupItem(op.origItem, dx, dy)
+          : op.handle
+            ? scaleMarkupItem(op.origItem, op.handle, op.origBounds, pt, baseDim)
+            : op.origItem;
+
+      setMarkupItems((prev) => {
+        const next = prev.map((it) => (it.id === op.itemId ? updated : it));
+        markupItemsRef.current = next;
+        return next;
+      });
+    };
+
+    const handleMouseUp = () => {
+      transformOpRef.current = null;
+      setIsTransformingMarkup(false);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('blur', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('blur', handleMouseUp);
+    };
+  }, [baseDim, isTransformingMarkup, pushUndoSnapshot, toImageCoords]);
+
+  const commitPendingText = useCallback(() => {
+    if (!pendingText) return;
+    const trimmed = pendingText.value.trim();
+    const cur = markupItemsRef.current;
+
+    if (pendingText.editingItemId) {
+      const existing = cur.find((i) => i.id === pendingText.editingItemId);
+      if (existing && existing.kind === 'text') {
+        if (!trimmed) {
+          pushUndoSnapshot(cur);
+          const next = cur.filter((i) => i.id !== pendingText.editingItemId);
+          setMarkupItems(next);
+          markupItemsRef.current = next;
+          setSelectedMarkupId(null);
+        } else if (
+          trimmed !== existing.text ||
+          (pendingText.color && pendingText.color !== existing.color) ||
+          (pendingText.size && pendingText.size !== existing.size)
+        ) {
+          pushUndoSnapshot(cur);
+          const next = cur.map((i) =>
+            i.id === pendingText.editingItemId && i.kind === 'text'
+              ? {
+                  ...i,
+                  text: trimmed,
+                  color: pendingText.color ?? i.color,
+                  size: pendingText.size ?? i.size,
+                  scale: pendingText.scale ?? i.scale,
+                }
+              : i
+          );
+          setMarkupItems(next);
+          markupItemsRef.current = next;
+          setSelectedMarkupId(pendingText.editingItemId);
+        } else {
+          setSelectedMarkupId(pendingText.editingItemId);
+        }
+      }
+      setPendingText(null);
+      return;
+    }
+
+    if (trimmed) {
+      const id = `mk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      pushUndoSnapshot(cur);
+      const created: MarkupItem = {
+        id,
+        kind: 'text',
+        color: pendingText.color ?? markupColor,
+        size: pendingText.size ?? markupSize,
+        x: pendingText.x,
+        y: pendingText.y,
+        text: trimmed,
+        scale: 1,
+      };
+      const next = [...cur, created];
+      setMarkupItems(next);
+      markupItemsRef.current = next;
+      setSelectedMarkupId(id);
+    }
+    setPendingText(null);
+  }, [markupColor, markupSize, pendingText, pushUndoSnapshot]);
+
+  const exitMarkupMode = useCallback(() => {
+    setMarkupMode(false);
+    setMarkupItems([]);
+    markupItemsRef.current = [];
+    setMarkupUndoStack([]);
+    setSelectedMarkupId(null);
+    setActiveMarkup(null);
+    activeMarkupRef.current = null;
+    transformOpRef.current = null;
+    setIsTransformingMarkup(false);
+    setPendingText(null);
+    setMarkupError(null);
+  }, []);
+
+  // Capture-phase keyboard shortcuts (Escape, Ctrl+Z undo, Del delete, Arrows nudge, Ctrl+D duplicate, V select, Space pan, +/-/0 zoom)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isTyping =
         target &&
@@ -211,9 +966,15 @@ function CaptureLightbox({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (editingCaption) {
+        if (pendingText) {
+          setPendingText(null);
+        } else if (editingCaption) {
           setCaptionDraft(caption || '');
           setEditingCaption(false);
+        } else if (markupMode && selectedMarkupId) {
+          setSelectedMarkupId(null);
+        } else if (markupMode) {
+          exitMarkupMode();
         } else {
           onClose();
         }
@@ -221,6 +982,60 @@ function CaptureLightbox({
       }
 
       if (isTyping || !dataUrl) return;
+
+      if (markupMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        e.stopPropagation();
+        handleUndoMarkup();
+        return;
+      }
+
+      if (markupMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && selectedMarkupId) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDuplicateSelectedMarkup();
+        return;
+      }
+
+      if (markupMode && selectedMarkupId && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        e.stopPropagation();
+        handleDeleteSelectedMarkup();
+        return;
+      }
+
+      if (
+        markupMode &&
+        selectedMarkupId &&
+        (e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.shiftKey ? Math.max(10, Math.round(baseDim * 0.015)) : Math.max(2, Math.round(baseDim * 0.0025));
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const cur = markupItemsRef.current;
+        pushUndoSnapshot(cur);
+        const next = cur.map((it) => (it.id === selectedMarkupId ? translateMarkupItem(it, dx, dy) : it));
+        setMarkupItems(next);
+        markupItemsRef.current = next;
+        return;
+      }
+
+      if (markupMode && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        setMarkupTool('select');
+        return;
+      }
+
+      if (markupMode && e.code === 'Space') {
+        e.preventDefault();
+        setSpacePressed(true);
+        return;
+      }
 
       if (e.key === '+' || e.key === '=') {
         e.preventDefault();
@@ -234,12 +1049,41 @@ function CaptureLightbox({
       }
     };
 
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [caption, dataUrl, editingCaption, onClose, resetView, zoomAtPoint]);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setSpacePressed(false);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
+  }, [
+    baseDim,
+    caption,
+    dataUrl,
+    editingCaption,
+    exitMarkupMode,
+    handleDeleteSelectedMarkup,
+    handleDuplicateSelectedMarkup,
+    handleUndoMarkup,
+    markupMode,
+    onClose,
+    pendingText,
+    pushUndoSnapshot,
+    resetView,
+    selectedMarkupId,
+    zoomAtPoint,
+  ]);
 
   const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!dataUrl || e.button !== 0) return;
+    if (!dataUrl) return;
+    const wantsPan = !markupMode || e.button === 1 || (e.button === 0 && spacePressed);
+    if (!wantsPan) return;
+    if (e.button !== 0 && e.button !== 1) return;
     e.preventDefault();
     dragStateRef.current = {
       startClientX: e.clientX,
@@ -250,14 +1094,212 @@ function CaptureLightbox({
     setIsPanning(true);
   };
 
+  const startMoveMarkupItem = (item: MarkupItem, e: React.MouseEvent<SVGElement>) => {
+    if (!markupMode || !dataUrl || spacePressed || e.button !== 0) return;
+    const isAlreadySelected = selectedMarkupId === item.id;
+    // Allow picking any item in Select mode, or moving the currently selected item in any tool mode
+    if (markupTool !== 'select' && !isAlreadySelected) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (pendingText) {
+      commitPendingText();
+    }
+
+    const pt = toImageCoords(e.clientX, e.clientY);
+    if (!pt) return;
+
+    setSelectedMarkupId(item.id);
+    setMarkupColor(item.color);
+    setMarkupSize(item.size);
+    transformOpRef.current = {
+      mode: 'move',
+      itemId: item.id,
+      startPt: pt,
+      origItem: item,
+      origBounds: getMarkupBounds(item, baseDim),
+      origItemsSnapshot: markupItemsRef.current,
+      historyPushed: false,
+    };
+    setIsTransformingMarkup(true);
+  };
+
+  const startScaleMarkupItem = (
+    item: MarkupItem,
+    handle: MarkupHandle,
+    e: React.MouseEvent<SVGElement>
+  ) => {
+    if (!markupMode || !dataUrl || spacePressed || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (pendingText) {
+      commitPendingText();
+    }
+
+    const pt = toImageCoords(e.clientX, e.clientY);
+    if (!pt) return;
+
+    setSelectedMarkupId(item.id);
+    transformOpRef.current = {
+      mode: 'scale',
+      itemId: item.id,
+      handle,
+      startPt: pt,
+      origItem: item,
+      origBounds: getMarkupBounds(item, baseDim),
+      origItemsSnapshot: markupItemsRef.current,
+      historyPushed: false,
+    };
+    setIsTransformingMarkup(true);
+  };
+
+  const openInlineTextEdit = (item: MarkupItem, e: React.MouseEvent<SVGElement>) => {
+    if (!markupMode || spacePressed || item.kind !== 'text') return;
+    if (markupTool !== 'select' && selectedMarkupId !== item.id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    transformOpRef.current = null;
+    setIsTransformingMarkup(false);
+    setSelectedMarkupId(item.id);
+    setMarkupColor(item.color);
+    setMarkupSize(item.size);
+    setPendingText({
+      x: item.x,
+      y: item.y,
+      value: item.text,
+      editingItemId: item.id,
+      color: item.color,
+      size: item.size,
+      scale: item.scale ?? 1,
+    });
+  };
+
+  const handleMarkupOverlayMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!markupMode || !dataUrl || spacePressed || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (pendingText) {
+      commitPendingText();
+      return;
+    }
+
+    if (markupTool === 'select') {
+      setSelectedMarkupId(null);
+      return;
+    }
+
+    const pt = toImageCoords(e.clientX, e.clientY);
+    if (!pt) return;
+
+    setSelectedMarkupId(null);
+
+    if (markupTool === 'text') {
+      setPendingText({ x: pt.x, y: pt.y, value: '', color: markupColor, size: markupSize, scale: 1 });
+      return;
+    }
+
+    const id = `mk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    let next: MarkupItem;
+    if (markupTool === 'pen' || markupTool === 'highlighter') {
+      next = {
+        id,
+        kind: markupTool,
+        color: markupColor,
+        size: markupSize,
+        points: [pt],
+      };
+    } else {
+      next = {
+        id,
+        kind: markupTool,
+        color: markupColor,
+        size: markupSize,
+        start: pt,
+        end: pt,
+      };
+    }
+    activeMarkupRef.current = next;
+    setActiveMarkup(next);
+  };
+
   const handleStageDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!dataUrl) return;
+    if (!dataUrl || markupMode) return;
     const isDefault =
       Math.abs(view.zoom - 1) < 0.01 && Math.abs(view.x) < 1 && Math.abs(view.y) < 1;
     if (isDefault) {
       zoomAtPoint(2.25, e.clientX, e.clientY);
     } else {
       resetView();
+    }
+  };
+
+  const handleSaveMarkup = async () => {
+    if (!onSaveMarkupImage || !dataUrl || !imgRef.current) return;
+    let itemsToBake = [...markupItems];
+    if (pendingText) {
+      const trimmed = pendingText.value.trim();
+      if (pendingText.editingItemId) {
+        itemsToBake = trimmed
+          ? itemsToBake.map((i) =>
+              i.id === pendingText.editingItemId && i.kind === 'text'
+                ? {
+                    ...i,
+                    text: trimmed,
+                    color: pendingText.color ?? i.color,
+                    size: pendingText.size ?? i.size,
+                    scale: pendingText.scale ?? i.scale,
+                  }
+                : i
+            )
+          : itemsToBake.filter((i) => i.id !== pendingText.editingItemId);
+      } else if (trimmed) {
+        itemsToBake.push({
+          id: `mk_${Date.now()}`,
+          kind: 'text',
+          color: pendingText.color ?? markupColor,
+          size: pendingText.size ?? markupSize,
+          x: pendingText.x,
+          y: pendingText.y,
+          text: trimmed,
+          scale: pendingText.scale ?? 1,
+        });
+      }
+    }
+    if (itemsToBake.length === 0) {
+      exitMarkupMode();
+      return;
+    }
+
+    setBusy(true);
+    setMarkupError(null);
+    try {
+      const img = imgRef.current;
+      const natW = img.naturalWidth || imgDims?.w || img.width;
+      const natH = img.naturalHeight || imgDims?.h || img.height;
+      const canvas = document.createElement('canvas');
+      canvas.width = natW;
+      canvas.height = natH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Unable to initialize canvas for markup save.');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, natW, natH);
+
+      const bakeBaseDim = Math.max(600, Math.min(natW, natH));
+      for (const item of itemsToBake) {
+        renderMarkupItemToCanvas(ctx, item, bakeBaseDim);
+      }
+
+      const annotatedDataUrl = canvas.toDataURL('image/png');
+      await onSaveMarkupImage(annotatedDataUrl);
+      exitMarkupMode();
+    } catch (err) {
+      setMarkupError(err instanceof Error ? err.message : 'Unable to save screenshot markup.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -286,12 +1328,320 @@ function CaptureLightbox({
   const zoomPercent = Math.round(view.zoom * 100);
   const isTransformed =
     Math.abs(view.zoom - 1) >= 0.01 || Math.abs(view.x) >= 1 || Math.abs(view.y) >= 1;
+  const allLiveMarkups = activeMarkup ? [...markupItems, activeMarkup] : markupItems;
+  const selectedMarkupItem = selectedMarkupId
+    ? markupItems.find((item) => item.id === selectedMarkupId) ?? null
+    : null;
+  const activeDisplayColor = pendingText?.color ?? selectedMarkupItem?.color ?? markupColor;
+  const activeDisplaySize = pendingText?.size ?? selectedMarkupItem?.size ?? markupSize;
+  const handleRadius = Math.max(4.5, Math.min(18, baseDim * 0.0082)) / Math.max(0.55, view.zoom);
+  const selectionStroke = Math.max(1.2, baseDim * 0.0022) / Math.max(0.55, view.zoom);
+
+  const renderSvgMarkupItem = (item: MarkupItem, isDraft: boolean) => {
+    if (pendingText?.editingItemId === item.id) return null;
+
+    const isSelected = !isDraft && selectedMarkupId === item.id;
+    const interactive = !isDraft && markupMode && !spacePressed && (markupTool === 'select' || isSelected);
+    const hitStrokeMin = Math.max(16, baseDim * 0.022) / Math.max(0.6, view.zoom);
+
+    const commonGroupProps = {
+      onMouseDown: interactive ? (e: React.MouseEvent<SVGGElement>) => startMoveMarkupItem(item, e) : undefined,
+      onDoubleClick:
+        interactive && item.kind === 'text'
+          ? (e: React.MouseEvent<SVGGElement>) => openInlineTextEdit(item, e)
+          : undefined,
+      style: interactive ? ({ cursor: 'move' } as React.CSSProperties) : undefined,
+      pointerEvents: interactive ? ('auto' as const) : ('none' as const),
+    };
+
+    if (item.kind === 'pen' || item.kind === 'highlighter') {
+      const isHi = item.kind === 'highlighter';
+      const sw = resolveMarkupStrokeWidth(item.size, baseDim, isHi);
+      const pts =
+        item.points.length === 1
+          ? `${item.points[0].x},${item.points[0].y} ${item.points[0].x + 0.1},${item.points[0].y + 0.1}`
+          : item.points.map((p) => `${p.x},${p.y}`).join(' ');
+      return (
+        <g key={item.id} {...commonGroupProps}>
+          {interactive && (
+            <polyline
+              points={pts}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={Math.max(sw * 1.8, hitStrokeMin)}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+          <polyline
+            points={pts}
+            fill="none"
+            stroke={item.color}
+            strokeWidth={sw}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity={isHi ? 0.36 : 1}
+          />
+        </g>
+      );
+    }
+
+    if (item.kind === 'arrow') {
+      const dx = item.end.x - item.start.x;
+      const dy = item.end.y - item.start.y;
+      if (Math.hypot(dx, dy) < 2) return null;
+      const sw = resolveMarkupStrokeWidth(item.size, baseDim, false);
+      const [tip, left, right] = computeArrowHeadPoints(item.start, item.end, sw);
+      const angle = Math.atan2(dy, dx);
+      const shaftEndX = tip.x - Math.cos(angle) * (sw * 2.2);
+      const shaftEndY = tip.y - Math.sin(angle) * (sw * 2.2);
+      return (
+        <g key={item.id} {...commonGroupProps}>
+          {interactive && (
+            <line
+              x1={item.start.x}
+              y1={item.start.y}
+              x2={item.end.x}
+              y2={item.end.y}
+              stroke="transparent"
+              strokeWidth={Math.max(sw * 3, hitStrokeMin)}
+              strokeLinecap="round"
+            />
+          )}
+          <line
+            x1={item.start.x}
+            y1={item.start.y}
+            x2={shaftEndX}
+            y2={shaftEndY}
+            stroke={item.color}
+            strokeWidth={sw}
+            strokeLinecap="round"
+          />
+          <polygon
+            points={`${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`}
+            fill={item.color}
+          />
+        </g>
+      );
+    }
+
+    if (item.kind === 'rect') {
+      const rx = Math.min(item.start.x, item.end.x);
+      const ry = Math.min(item.start.y, item.end.y);
+      const rw = Math.abs(item.end.x - item.start.x);
+      const rh = Math.abs(item.end.y - item.start.y);
+      if (rw < 2 && rh < 2) return null;
+      const sw = resolveMarkupStrokeWidth(item.size, baseDim, false);
+      return (
+        <g key={item.id} {...commonGroupProps}>
+          {interactive && (
+            <rect
+              x={rx}
+              y={ry}
+              width={rw}
+              height={rh}
+              fill="transparent"
+              stroke="transparent"
+              strokeWidth={Math.max(sw * 3, hitStrokeMin)}
+            />
+          )}
+          <rect
+            x={rx}
+            y={ry}
+            width={rw}
+            height={rh}
+            fill="none"
+            stroke={item.color}
+            strokeWidth={sw}
+            strokeLinejoin="round"
+          />
+        </g>
+      );
+    }
+
+    if (item.kind === 'circle') {
+      const cx = (item.start.x + item.end.x) / 2;
+      const cy = (item.start.y + item.end.y) / 2;
+      const rx = Math.abs(item.end.x - item.start.x) / 2;
+      const ry = Math.abs(item.end.y - item.start.y) / 2;
+      if (rx < 2 && ry < 2) return null;
+      const sw = resolveMarkupStrokeWidth(item.size, baseDim, false);
+      return (
+        <g key={item.id} {...commonGroupProps}>
+          {interactive && (
+            <ellipse
+              cx={cx}
+              cy={cy}
+              rx={Math.max(1, rx)}
+              ry={Math.max(1, ry)}
+              fill="transparent"
+              stroke="transparent"
+              strokeWidth={Math.max(sw * 3, hitStrokeMin)}
+            />
+          )}
+          <ellipse
+            cx={cx}
+            cy={cy}
+            rx={Math.max(1, rx)}
+            ry={Math.max(1, ry)}
+            fill="none"
+            stroke={item.color}
+            strokeWidth={sw}
+          />
+        </g>
+      );
+    }
+
+    if (item.kind === 'text' && item.text.trim()) {
+      const fontSize = resolveMarkupFontSize(item.size, baseDim, item.scale ?? 1);
+      const { padX, padY, boxW, boxH, radius } = measureMarkupTextBox(item.text, fontSize);
+      return (
+        <g key={item.id} {...commonGroupProps}>
+          <rect
+            x={item.x}
+            y={item.y}
+            width={boxW}
+            height={boxH}
+            rx={radius}
+            fill="rgba(11, 15, 20, 0.84)"
+            stroke={item.color}
+            strokeWidth={Math.max(1.5, fontSize * 0.08)}
+          />
+          <text
+            x={item.x + padX}
+            y={item.y + padY + fontSize * 0.92}
+            fill={item.color}
+            fontSize={fontSize}
+            fontWeight={600}
+            fontFamily={MARKUP_FONT_FAMILY}
+          >
+            {item.text}
+          </text>
+        </g>
+      );
+    }
+
+    return null;
+  };
+
+  const renderSelectionOverlay = () => {
+    if (!markupMode || spacePressed || !selectedMarkupItem || activeMarkup) return null;
+    if (pendingText?.editingItemId === selectedMarkupItem.id) return null;
+
+    if (selectedMarkupItem.kind === 'arrow') {
+      return (
+        <g>
+          <line
+            x1={selectedMarkupItem.start.x}
+            y1={selectedMarkupItem.start.y}
+            x2={selectedMarkupItem.end.x}
+            y2={selectedMarkupItem.end.y}
+            stroke="#42D5F5"
+            strokeWidth={selectionStroke}
+            strokeDasharray={`${selectionStroke * 4} ${selectionStroke * 3}`}
+            pointerEvents="none"
+          />
+          {(
+            [
+              { id: 'start' as const, pt: selectedMarkupItem.start },
+              { id: 'end' as const, pt: selectedMarkupItem.end },
+            ] as const
+          ).map((ep) => (
+            <g
+              key={ep.id}
+              onMouseDown={(e) => startScaleMarkupItem(selectedMarkupItem, ep.id, e)}
+              style={{ cursor: 'grab' }}
+              pointerEvents="auto"
+            >
+              <circle
+                cx={ep.pt.x}
+                cy={ep.pt.y}
+                r={handleRadius * 1.9}
+                fill="transparent"
+              />
+              <circle
+                cx={ep.pt.x}
+                cy={ep.pt.y}
+                r={handleRadius}
+                fill="#0B0F14"
+                stroke="#42D5F5"
+                strokeWidth={selectionStroke * 1.4}
+              />
+            </g>
+          ))}
+        </g>
+      );
+    }
+
+    const bounds = getMarkupBounds(selectedMarkupItem, baseDim);
+    const pad = selectionStroke * 3;
+    const bx = bounds.x - pad;
+    const by = bounds.y - pad;
+    const bw = bounds.width + pad * 2;
+    const bh = bounds.height + pad * 2;
+
+    const corners: ReadonlyArray<{
+      id: Exclude<MarkupHandle, 'start' | 'end'>;
+      x: number;
+      y: number;
+      cursor: string;
+    }> = [
+      { id: 'nw', x: bx, y: by, cursor: 'nwse-resize' },
+      { id: 'ne', x: bx + bw, y: by, cursor: 'nesw-resize' },
+      { id: 'sw', x: bx, y: by + bh, cursor: 'nesw-resize' },
+      { id: 'se', x: bx + bw, y: by + bh, cursor: 'nwse-resize' },
+    ];
+
+    const handleSize = handleRadius * 1.85;
+
+    return (
+      <g>
+        <rect
+          x={bx}
+          y={by}
+          width={bw}
+          height={bh}
+          fill="none"
+          stroke="#42D5F5"
+          strokeWidth={selectionStroke}
+          strokeDasharray={`${selectionStroke * 4} ${selectionStroke * 3}`}
+          pointerEvents="none"
+        />
+        {corners.map((c) => (
+          <g
+            key={c.id}
+            onMouseDown={(e) => startScaleMarkupItem(selectedMarkupItem, c.id, e)}
+            style={{ cursor: c.cursor }}
+            pointerEvents="auto"
+          >
+            <rect
+              x={c.x - handleSize}
+              y={c.y - handleSize}
+              width={handleSize * 2}
+              height={handleSize * 2}
+              fill="transparent"
+            />
+            <rect
+              x={c.x - handleSize / 2}
+              y={c.y - handleSize / 2}
+              width={handleSize}
+              height={handleSize}
+              rx={selectionStroke * 1.2}
+              fill="#0B0F14"
+              stroke="#42D5F5"
+              strokeWidth={selectionStroke * 1.4}
+            />
+          </g>
+        ))}
+      </g>
+    );
+  };
 
   return createPortal(
     <div
       className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/92 backdrop-blur-xs p-2 sm:p-3"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !markupMode) onClose();
       }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -363,6 +1713,33 @@ function CaptureLightbox({
               </div>
             )}
 
+            {dataUrl && onSaveMarkupImage && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (markupMode) {
+                    exitMarkupMode();
+                  } else {
+                    const el = imgRef.current;
+                    if (el && el.naturalWidth > 0 && el.naturalHeight > 0) {
+                      setImgDims({ w: el.naturalWidth, h: el.naturalHeight });
+                    }
+                    setMarkupError(null);
+                    setMarkupMode(true);
+                  }
+                }}
+                className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border text-[12.5px] font-medium transition-colors whitespace-nowrap ${
+                  markupMode
+                    ? 'border-[#42D5F5]/75 bg-[#42D5F5]/20 text-[#42D5F5]'
+                    : 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200'
+                }`}
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                <span>{markupMode ? 'Markup On' : 'Markup'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onRecapture}
@@ -399,13 +1776,193 @@ function CaptureLightbox({
           </div>
         </div>
 
-        {/* Interactive Almost-Fullscreen Image Stage (Wheel Zoom + Left-Click Drag Pan) */}
+        {/* Simple Markup Toolbar (shown only when user activates Markup) */}
+        {markupMode && dataUrl && (
+          <div className="px-4 py-2 border-b border-white/[0.08] bg-[#151E28] flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Select & Drawing Tools */}
+              <div className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#293746] bg-[#0B0F14] p-0.5">
+                {(
+                  [
+                    { id: 'select', label: 'Select', title: 'Select / Move / Scale (V)', icon: MousePointer2 },
+                    { id: 'arrow', label: 'Arrow', title: 'Arrow', icon: ArrowUpRight },
+                    { id: 'rect', label: 'Box', title: 'Box', icon: Square },
+                    { id: 'circle', label: 'Circle', title: 'Circle', icon: Circle },
+                    { id: 'pen', label: 'Pen', title: 'Pen', icon: Pencil },
+                    { id: 'highlighter', label: 'Highlight', title: 'Highlight', icon: Highlighter },
+                    { id: 'text', label: 'Text', title: 'Text', icon: Type },
+                  ] as const
+                ).map((tool) => {
+                  const Icon = tool.icon;
+                  const active = markupTool === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => {
+                        if (pendingText) commitPendingText();
+                        setMarkupTool(tool.id);
+                      }}
+                      title={tool.title}
+                      className={`h-7 px-2 rounded-[3px] text-[11.5px] font-medium inline-flex items-center gap-1 transition-colors ${
+                        active
+                          ? 'bg-[#42D5F5]/20 text-[#42D5F5] border border-[#42D5F5]/60'
+                          : 'border border-transparent text-[#9BB0C6] hover:text-[#F0F5FA] hover:bg-[#151E28]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="hidden md:inline">{tool.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Color Swatches (live-updates selected markup) */}
+              <div
+                className="inline-flex items-center gap-1 rounded-[4px] border border-[#293746] bg-[#0B0F14] px-1.5 h-8"
+                title={selectedMarkupItem ? 'Change selected markup color' : 'Markup color'}
+              >
+                {MARKUP_COLORS.map((c) => {
+                  const active = activeDisplayColor === c.value;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => handleSelectColor(c.value)}
+                      title={selectedMarkupItem ? `Set color: ${c.label}` : c.label}
+                      aria-label={`Markup color ${c.label}`}
+                      className={`w-4.5 h-4.5 rounded-full border transition-transform ${
+                        active
+                          ? 'border-white scale-115 ring-1 ring-[#42D5F5]'
+                          : 'border-white/25 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: c.value }}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Stroke / Text Size (live-updates selected markup) */}
+              <div
+                className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#293746] bg-[#0B0F14] p-0.5"
+                title={selectedMarkupItem ? 'Change selected markup size' : 'Stroke / text size'}
+              >
+                {MARKUP_SIZES.map((s) => {
+                  const active = activeDisplaySize === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => handleSelectSize(s.id)}
+                      title={selectedMarkupItem ? `Set size ${s.label}` : `Size ${s.label}`}
+                      className={`h-7 w-7 rounded-[3px] font-mono text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#42D5F5]/20 text-[#42D5F5] border border-[#42D5F5]/60'
+                          : 'border border-transparent text-[#9BB0C6] hover:text-[#F0F5FA] hover:bg-[#151E28]'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Item Quick Actions (Duplicate / Delete) */}
+              {selectedMarkupItem && (
+                <div className="inline-flex items-center gap-0.5 rounded-[4px] border border-[#42D5F5]/40 bg-[#0B0F14] p-0.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleDuplicateSelectedMarkup}
+                    title="Duplicate selected markup (Ctrl+D)"
+                    className="h-7 px-2 rounded-[3px] text-[11.5px] font-medium text-[#CBD5E1] hover:text-[#42D5F5] hover:bg-[#151E28] inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span className="hidden lg:inline">Duplicate</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleDeleteSelectedMarkup}
+                    title="Delete selected markup (Del)"
+                    className="h-7 px-2 rounded-[3px] text-[11.5px] font-medium text-red-300 hover:text-red-200 hover:bg-red-950/60 inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden lg:inline">Delete</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Undo / Clear / Cancel / Save */}
+            <div className="flex items-center gap-1.5">
+              {markupError && (
+                <span className="text-[11.5px] text-red-400 mr-1">{markupError}</span>
+              )}
+              <button
+                type="button"
+                disabled={markupUndoStack.length === 0 || busy}
+                onClick={handleUndoMarkup}
+                title="Undo last markup change (Ctrl+Z)"
+                className="h-7 px-2 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[11.5px] font-medium text-[#CBD5E1] hover:text-white hover:border-[#42D5F5]/50 inline-flex items-center gap-1 disabled:opacity-35 transition-colors"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                disabled={markupItems.length === 0 || busy}
+                onClick={() => {
+                  pushUndoSnapshot(markupItemsRef.current);
+                  setMarkupItems([]);
+                  markupItemsRef.current = [];
+                  setSelectedMarkupId(null);
+                  setPendingText(null);
+                }}
+                title="Clear all unsaved markups"
+                className="h-7 px-2 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[11.5px] font-medium text-[#CBD5E1] hover:text-white hover:border-[#42D5F5]/50 inline-flex items-center gap-1 disabled:opacity-35 transition-colors"
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span>Clear</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={exitMarkupMode}
+                className="h-7 px-2.5 rounded-[4px] border border-[#293746] bg-[#111821] text-[11.5px] font-medium text-[#9BB0C6] hover:text-white transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy || (markupItems.length === 0 && !pendingText?.value.trim())}
+                onClick={() => void handleSaveMarkup()}
+                className="h-7 px-3 rounded-[4px] bg-[#42D5F5]/20 border border-[#42D5F5]/75 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[11.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-40 transition-colors"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{busy ? 'Saving...' : 'Save Markup'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Interactive Almost-Fullscreen Image Stage (Wheel Zoom + Pan + Live Markup Overlay) */}
         <div
           ref={viewportRef}
           onMouseDown={handleStageMouseDown}
           onDoubleClick={handleStageDoubleClick}
           className={`relative flex-1 min-h-0 overflow-hidden bg-slate-950 select-none flex items-center justify-center ${
-            dataUrl ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : ''
+            dataUrl
+              ? markupMode && !spacePressed
+                ? markupTool === 'select'
+                  ? 'cursor-default'
+                  : markupTool === 'text'
+                    ? 'cursor-text'
+                    : 'cursor-crosshair'
+                : isPanning
+                  ? 'cursor-grabbing'
+                  : 'cursor-grab'
+              : ''
           }`}
         >
           {dataUrl ? (
@@ -418,13 +1975,96 @@ function CaptureLightbox({
                   willChange: 'transform',
                 }}
               >
-                <img
-                  src={dataUrl}
-                  alt={`${isBefore ? 'Before' : 'After'} capture for ${task.title}`}
-                  referrerPolicy="no-referrer"
-                  draggable={false}
-                  className="max-w-full max-h-full object-contain rounded-sm border border-white/[0.08] shadow-2xl shadow-black/60 select-none"
-                />
+                <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
+                  <img
+                    ref={imgRef}
+                    src={dataUrl}
+                    alt={`${isBefore ? 'Before' : 'After'} capture for ${task.title}`}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    onLoad={(e) => {
+                      const el = e.currentTarget;
+                      if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                        setImgDims({ w: el.naturalWidth, h: el.naturalHeight });
+                      }
+                    }}
+                    className={`block w-auto h-auto max-w-full ${
+                      markupMode ? 'max-h-[calc(95vh-176px)]' : 'max-h-[calc(95vh-132px)]'
+                    } rounded-sm border border-white/[0.08] shadow-2xl shadow-black/60 select-none`}
+                  />
+
+                  {markupMode && imgDims && (
+                    <svg
+                      ref={markupSvgRef}
+                      viewBox={`0 0 ${imgDims.w} ${imgDims.h}`}
+                      onMouseDown={handleMarkupOverlayMouseDown}
+                      className={`absolute inset-0 w-full h-full pointer-events-auto ${
+                        spacePressed
+                          ? isPanning
+                            ? 'cursor-grabbing'
+                            : 'cursor-grab'
+                          : markupTool === 'select'
+                            ? 'cursor-default'
+                            : markupTool === 'text'
+                              ? 'cursor-text'
+                              : 'cursor-crosshair'
+                      }`}
+                    >
+                      {allLiveMarkups.map((item) =>
+                        renderSvgMarkupItem(item, activeMarkup?.id === item.id)
+                      )}
+                      {renderSelectionOverlay()}
+                    </svg>
+                  )}
+
+                  {markupMode && pendingText && imgDims && (
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      style={{
+                        left: `${(pendingText.x / imgDims.w) * 100}%`,
+                        top: `${(pendingText.y / imgDims.h) * 100}%`,
+                      }}
+                      className="absolute z-20 pointer-events-auto"
+                    >
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          commitPendingText();
+                        }}
+                        className="flex items-center gap-1 p-1 rounded-[4px] bg-[#0B0F14]/95 border border-[#42D5F5] shadow-lg"
+                      >
+                        <input
+                          ref={textInputRef}
+                          type="text"
+                          value={pendingText.value}
+                          maxLength={120}
+                          onChange={(e) =>
+                            setPendingText((prev) =>
+                              prev ? { ...prev, value: e.target.value } : prev
+                            )
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setPendingText(null);
+                            }
+                          }}
+                          placeholder="Note text..."
+                          style={{ color: pendingText.color ?? markupColor }}
+                          className="w-44 h-6 px-1.5 bg-transparent text-[12.5px] font-semibold placeholder:text-slate-500 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          title="Place note (Enter)"
+                          className="h-6 px-1.5 rounded-[3px] bg-[#42D5F5]/20 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[11px] font-semibold"
+                        >
+                          OK
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Subtle Interaction Hint */}
@@ -432,7 +2072,11 @@ function CaptureLightbox({
                 onMouseDown={(e) => e.stopPropagation()}
                 className="pointer-events-none absolute bottom-3 right-3 px-2.5 py-1 rounded-md bg-slate-950/80 border border-white/10 text-[11px] text-slate-400 backdrop-blur-xs"
               >
-                Scroll to zoom · Drag to pan · Double-click to {isTransformed ? 'reset' : 'zoom'}
+                {markupMode
+                  ? selectedMarkupItem
+                    ? 'Drag to move · Drag handles to scale · Double-click text to edit · Arrow keys to nudge · Del to delete'
+                    : 'Draw or press V to Select · Space + Drag to pan · Scroll to zoom · Ctrl+Z to undo'
+                  : `Scroll to zoom · Drag to pan · Double-click to ${isTransformed ? 'reset' : 'zoom'}`}
               </div>
             </>
           ) : (
@@ -535,6 +2179,32 @@ export function TaskCaptureControls({
       await updateSubTaskCapture(task.id, subTask.id, patch);
     } else {
       await updateTaskCapture(task.id, patch);
+    }
+  };
+
+  const handleSaveMarkupImage = async (slot: CaptureSlot, annotatedDataUrl: string) => {
+    const prevPath = slot === 'before' ? target.beforeImagePath : target.afterImagePath;
+    const saved = await saveTaskCaptureImage({
+      taskId: subTask ? `${task.id}_${subTask.id}` : task.id,
+      slot,
+      dataUrl: annotatedDataUrl,
+      backupDir,
+    });
+    if (!saved.ok || !saved.relativePath) {
+      throw new Error(saved.error || 'Unable to save marked-up screenshot.');
+    }
+    const nowIso = new Date().toISOString();
+    const patch =
+      slot === 'before'
+        ? { beforeImagePath: saved.relativePath, beforeCapturedAt: nowIso }
+        : { afterImagePath: saved.relativePath, afterCapturedAt: nowIso };
+    if (subTask) {
+      await updateSubTaskCapture(task.id, subTask.id, patch);
+    } else {
+      await updateTaskCapture(task.id, patch);
+    }
+    if (prevPath && prevPath !== saved.relativePath) {
+      void deleteTaskCaptureFile(prevPath, backupDir);
     }
   };
 
@@ -788,6 +2458,7 @@ export function TaskCaptureControls({
             onClose={() => setLightboxSlot(null)}
             onRecapture={() => openCaptureModal(lightboxSlot)}
             onSaveCaption={(next) => handleSaveCaption(lightboxSlot, next)}
+            onSaveMarkupImage={(nextDataUrl) => handleSaveMarkupImage(lightboxSlot, nextDataUrl)}
             onRemove={() => handleRemoveCapture(lightboxSlot)}
           />
         )}
@@ -941,6 +2612,7 @@ export function TaskCaptureControls({
           onClose={() => setLightboxSlot(null)}
           onRecapture={() => openCaptureModal(lightboxSlot)}
           onSaveCaption={(next) => handleSaveCaption(lightboxSlot, next)}
+          onSaveMarkupImage={(nextDataUrl) => handleSaveMarkupImage(lightboxSlot, nextDataUrl)}
           onRemove={() => handleRemoveCapture(lightboxSlot)}
         />
       )}
@@ -1042,6 +2714,32 @@ function TaskRowCaptureThumbsInner({
       await updateSubTaskCapture(task.id, subTask.id, patch);
     } else {
       await updateTaskCapture(task.id, patch);
+    }
+  };
+
+  const handleSaveMarkupImage = async (slot: CaptureSlot, annotatedDataUrl: string) => {
+    const prevPath = slot === 'before' ? target.beforeImagePath : target.afterImagePath;
+    const saved = await saveTaskCaptureImage({
+      taskId: subTask ? `${task.id}_${subTask.id}` : task.id,
+      slot,
+      dataUrl: annotatedDataUrl,
+      backupDir,
+    });
+    if (!saved.ok || !saved.relativePath) {
+      throw new Error(saved.error || 'Unable to save marked-up screenshot.');
+    }
+    const nowIso = new Date().toISOString();
+    const patch =
+      slot === 'before'
+        ? { beforeImagePath: saved.relativePath, beforeCapturedAt: nowIso }
+        : { afterImagePath: saved.relativePath, afterCapturedAt: nowIso };
+    if (subTask) {
+      await updateSubTaskCapture(task.id, subTask.id, patch);
+    } else {
+      await updateTaskCapture(task.id, patch);
+    }
+    if (prevPath && prevPath !== saved.relativePath) {
+      void deleteTaskCaptureFile(prevPath, backupDir);
     }
   };
 
@@ -1169,6 +2867,7 @@ function TaskRowCaptureThumbsInner({
           onClose={() => setLightboxSlot(null)}
           onRecapture={() => openCaptureModal(lightboxSlot)}
           onSaveCaption={(next) => handleSaveCaption(lightboxSlot, next)}
+          onSaveMarkupImage={(nextDataUrl) => handleSaveMarkupImage(lightboxSlot, nextDataUrl)}
           onRemove={() => handleRemoveCapture(lightboxSlot)}
         />
       )}

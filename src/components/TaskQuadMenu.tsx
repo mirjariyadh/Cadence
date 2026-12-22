@@ -59,6 +59,13 @@ import { TaskCaptureInspectorModal } from './TaskCaptureControls';
 
 export const EXPAND_SUBTASKS_EVENT = 'cadence:expand-task-subtasks';
 
+export interface ExpandSubTasksEventDetail {
+  taskId: string;
+  openInlineComposer?: boolean;
+  lastSubTaskTitle?: string;
+  lastSubTaskNumber?: string;
+}
+
 export type TaskQuadMenuRequest =
   | {
       kind?: 'task';
@@ -674,9 +681,17 @@ export function TaskQuadMenu({
       if (!trimmed) return;
       setModalSaving(true);
       try {
-        await addSubTask(activeModal.taskId, trimmed, subTaskDraftNumber.trim() || undefined);
+        const cleanedNumber = subTaskDraftNumber.trim() || undefined;
+        await addSubTask(activeModal.taskId, trimmed, cleanedNumber);
         window.dispatchEvent(
-          new CustomEvent(EXPAND_SUBTASKS_EVENT, { detail: { taskId: activeModal.taskId } })
+          new CustomEvent<ExpandSubTasksEventDetail>(EXPAND_SUBTASKS_EVENT, {
+            detail: {
+              taskId: activeModal.taskId,
+              openInlineComposer: true,
+              lastSubTaskTitle: trimmed,
+              lastSubTaskNumber: cleanedNumber,
+            },
+          })
         );
         setActiveModal(null);
       } finally {
