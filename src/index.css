@@ -646,6 +646,21 @@ html[data-density="compact"] main {
    ============================================================================ */
 .cadence-crew-strip {
   --crew-paused: running;
+  --crew-walk-a-dur: 14s;
+  --crew-walk-b-dur: 16s;
+  --crew-stride-dur: 0.44s;
+  --crew-arm-dur: 0.72s;
+  --crew-bob-slow-dur: 2.2s;
+  --crew-scan-dur: 3.8s;
+  --crew-sketch-dur: 4.4s;
+  --crew-sketch-delay: 1.1s;
+  --crew-cursor-dur: 3.6s;
+  --crew-drone-dur: 9.5s;
+  --crew-spark-dur: 1.6s;
+  --crew-steam-dur: 2s;
+  --crew-led-dur: 1.4s;
+  --crew-scan-opacity-min: 0.18;
+  --crew-scan-opacity-max: 0.42;
 }
 
 .cadence-crew-strip[data-anim-state="paused"],
@@ -653,43 +668,117 @@ html[data-density="compact"] main {
   --crew-paused: paused;
 }
 
+/* Engineer A: lively trot -> pause to inspect datum -> tiny happy hop -> trot to station -> turn */
 @keyframes cadence-crew-walk-a {
   0% {
-    transform: translateX(0px);
+    transform: translateX(6px) translateY(0px) scaleX(1);
   }
-  49.5% {
-    transform: translateX(300px) scaleX(1);
+  16% {
+    transform: translateX(108px) translateY(0px) scaleX(1);
   }
-  50% {
-    transform: translateX(300px) scaleX(-1);
+  18% {
+    transform: translateX(108px) translateY(-2.5px) scaleX(1);
   }
-  99.5% {
-    transform: translateX(0px) scaleX(-1);
+  20%, 28% {
+    transform: translateX(108px) translateY(0px) scaleX(1);
+  }
+  44% {
+    transform: translateX(278px) translateY(0px) scaleX(1);
+  }
+  46% {
+    transform: translateX(278px) translateY(-2px) scaleX(1);
+  }
+  48%, 54% {
+    transform: translateX(278px) translateY(0px) scaleX(1);
+  }
+  56% {
+    transform: translateX(278px) translateY(0px) scaleX(-1);
+  }
+  74% {
+    transform: translateX(160px) translateY(0px) scaleX(-1);
+  }
+  76%, 82% {
+    transform: translateX(160px) translateY(0px) scaleX(-1);
+  }
+  96% {
+    transform: translateX(6px) translateY(0px) scaleX(-1);
   }
   100% {
-    transform: translateX(0px) scaleX(1);
+    transform: translateX(6px) translateY(0px) scaleX(1);
   }
 }
 
+/* Engineer B: counter-phase studio builder delivering T-square & checking markers */
 @keyframes cadence-crew-walk-b {
   0% {
-    transform: translateX(260px) scaleX(-1);
+    transform: translateX(282px) translateY(0px) scaleX(-1);
   }
-  49.5% {
-    transform: translateX(-20px) scaleX(-1);
+  18% {
+    transform: translateX(176px) translateY(0px) scaleX(-1);
   }
-  50% {
-    transform: translateX(-20px) scaleX(1);
+  20% {
+    transform: translateX(176px) translateY(-2px) scaleX(-1);
   }
-  99.5% {
-    transform: translateX(260px) scaleX(1);
+  22%, 30% {
+    transform: translateX(176px) translateY(0px) scaleX(-1);
+  }
+  46% {
+    transform: translateX(18px) translateY(0px) scaleX(-1);
+  }
+  48%, 56% {
+    transform: translateX(18px) translateY(0px) scaleX(-1);
+  }
+  58% {
+    transform: translateX(18px) translateY(0px) scaleX(1);
+  }
+  72% {
+    transform: translateX(132px) translateY(0px) scaleX(1);
+  }
+  74% {
+    transform: translateX(132px) translateY(-2.5px) scaleX(1);
+  }
+  76%, 83% {
+    transform: translateX(132px) translateY(0px) scaleX(1);
+  }
+  97% {
+    transform: translateX(282px) translateY(0px) scaleX(1);
   }
   100% {
-    transform: translateX(260px) scaleX(-1);
+    transform: translateX(282px) translateY(0px) scaleX(-1);
   }
 }
 
+/* Crisp 2-frame pixel stride bounce for bodies */
 @keyframes cadence-crew-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.6px);
+  }
+}
+
+/* Articulated leg stride (alternating left/right foot kick) */
+@keyframes cadence-crew-leg-l {
+  0%, 100% {
+    transform: translateX(-1px) translateY(0px);
+  }
+  50% {
+    transform: translateX(1.5px) translateY(-1px);
+  }
+}
+
+@keyframes cadence-crew-leg-r {
+  0%, 100% {
+    transform: translateX(1.5px) translateY(-1px);
+  }
+  50% {
+    transform: translateX(-1px) translateY(0px);
+  }
+}
+
+/* Tool / arm lively drafting & nod motion */
+@keyframes cadence-crew-arm-work {
   0%, 100% {
     transform: translateY(0px);
   }
@@ -698,33 +787,153 @@ html[data-density="compact"] main {
   }
 }
 
+/* Brief celebratory pixel pop when pausing at a checkpoint */
+@keyframes cadence-crew-nod {
+  0%, 70%, 100% {
+    transform: translateY(0px);
+  }
+  80% {
+    transform: translateY(-1.8px);
+  }
+  90% {
+    transform: translateY(0px);
+  }
+}
+
+/* Hovering mini BIM quad-drone patrol along the ceiling */
+@keyframes cadence-crew-drone-patrol {
+  0% {
+    transform: translate(16px, 0px);
+  }
+  22% {
+    transform: translate(128px, -2px);
+  }
+  30% {
+    transform: translate(128px, 0.5px);
+  }
+  50% {
+    transform: translate(310px, -1.5px);
+  }
+  58% {
+    transform: translate(310px, 0px);
+  }
+  80% {
+    transform: translate(185px, -2.5px);
+  }
+  100% {
+    transform: translate(16px, 0px);
+  }
+}
+
+@keyframes cadence-crew-rotor-blink {
+  0%, 100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
 @keyframes cadence-crew-scan-sweep {
   0%, 100% {
     transform: rotate(-10deg);
-    opacity: 0.22;
+    opacity: var(--crew-scan-opacity-min, 0.18);
   }
   50% {
     transform: rotate(9deg);
-    opacity: 0.42;
+    opacity: var(--crew-scan-opacity-max, 0.42);
   }
 }
 
 @keyframes cadence-crew-sketch {
   0% {
-    stroke-dashoffset: 68;
+    stroke-dashoffset: 72;
   }
-  65% {
+  62% {
+    stroke-dashoffset: 0;
+  }
+  88% {
     stroke-dashoffset: 0;
   }
   100% {
-    stroke-dashoffset: 0;
+    stroke-dashoffset: 72;
+  }
+}
+
+/* Tiny glowing CAD crosshair cursor actively drawing on the wall blueprint board */
+@keyframes cadence-crew-board-cursor {
+  0% {
+    transform: translate(0px, 12px);
+    opacity: 0.95;
+  }
+  22% {
+    transform: translate(22px, 0px);
+    opacity: 1;
+  }
+  44% {
+    transform: translate(38px, 7px);
+    opacity: 0.95;
+  }
+  66% {
+    transform: translate(58px, 12px);
+    opacity: 1;
+  }
+  84% {
+    transform: translate(48px, 0px);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(0px, 12px);
+    opacity: 0.95;
+  }
+}
+
+/* Floating tiny cyan/emerald build sparks rising from the drafting desk */
+@keyframes cadence-crew-spark-up {
+  0% {
+    transform: translate(0px, 0px);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(2px, -9px);
+    opacity: 0;
+  }
+}
+
+@keyframes cadence-crew-spark-up-alt {
+  0% {
+    transform: translate(0px, 0px);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate(-3px, -10px);
+    opacity: 0;
+  }
+}
+
+/* Point-cloud dots twinkling along the surveyor laser zone */
+@keyframes cadence-crew-point-twinkle {
+  0%, 100% {
+    opacity: 0.12;
+  }
+  45% {
+    opacity: 0.95;
+  }
+  65% {
+    opacity: 0.25;
   }
 }
 
 @keyframes cadence-crew-steam {
   0% {
     transform: translateY(0px);
-    opacity: 0.55;
+    opacity: 0.6;
   }
   100% {
     transform: translateY(-5px);
@@ -737,14 +946,14 @@ html[data-density="compact"] main {
     opacity: 0.95;
   }
   50% {
-    opacity: 0.35;
+    opacity: 0.3;
   }
 }
 
 .cadence-crew-walker-a {
   transform-box: fill-box;
   transform-origin: center bottom;
-  animation: cadence-crew-walk-a 22s linear infinite;
+  animation: cadence-crew-walk-a var(--crew-walk-a-dur, 14s) cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   animation-play-state: var(--crew-paused);
   will-change: transform;
 }
@@ -752,49 +961,116 @@ html[data-density="compact"] main {
 .cadence-crew-walker-b {
   transform-box: fill-box;
   transform-origin: center bottom;
-  animation: cadence-crew-walk-b 26s linear infinite;
+  animation: cadence-crew-walk-b var(--crew-walk-b-dur, 16s) cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
   animation-play-state: var(--crew-paused);
   will-change: transform;
 }
 
 .cadence-crew-bob {
-  animation: cadence-crew-bob 0.55s steps(2, end) infinite;
+  animation: cadence-crew-bob var(--crew-stride-dur, 0.44s) steps(2, end) infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-leg-l {
+  animation: cadence-crew-leg-l var(--crew-stride-dur, 0.44s) steps(2, end) infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-leg-r {
+  animation: cadence-crew-leg-r var(--crew-stride-dur, 0.44s) steps(2, end) infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-arm-work {
+  animation: cadence-crew-arm-work var(--crew-arm-dur, 0.72s) steps(2, end) infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-nod {
+  animation: cadence-crew-nod var(--crew-bob-slow-dur, 2.2s) ease-in-out infinite;
   animation-play-state: var(--crew-paused);
 }
 
 .cadence-crew-bob-slow {
-  animation: cadence-crew-bob 2.8s ease-in-out infinite;
+  animation: cadence-crew-bob var(--crew-bob-slow-dur, 2.2s) ease-in-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-drone {
+  animation: cadence-crew-drone-patrol var(--crew-drone-dur, 9.5s) cubic-bezier(0.42, 0, 0.58, 1) infinite;
+  animation-play-state: var(--crew-paused);
+  will-change: transform;
+}
+
+.cadence-crew-rotor {
+  animation: cadence-crew-rotor-blink 0.14s steps(2, end) infinite;
   animation-play-state: var(--crew-paused);
 }
 
 .cadence-crew-scan-beam {
   transform-origin: 54px 19px;
-  animation: cadence-crew-scan-sweep 4.6s ease-in-out infinite;
+  animation: cadence-crew-scan-sweep var(--crew-scan-dur, 3.8s) ease-in-out infinite;
   animation-play-state: var(--crew-paused);
   will-change: transform, opacity;
 }
 
 .cadence-crew-sketch-line {
-  stroke-dasharray: 68;
-  stroke-dashoffset: 68;
-  animation: cadence-crew-sketch 5.2s ease-in-out infinite;
+  stroke-dasharray: 72;
+  stroke-dashoffset: 72;
+  animation: cadence-crew-sketch var(--crew-sketch-dur, 4.4s) ease-in-out infinite;
   animation-play-state: var(--crew-paused);
 }
 
 .cadence-crew-sketch-line-delay {
-  stroke-dasharray: 68;
-  stroke-dashoffset: 68;
-  animation: cadence-crew-sketch 5.2s ease-in-out 1.4s infinite;
+  stroke-dasharray: 72;
+  stroke-dashoffset: 72;
+  animation: cadence-crew-sketch var(--crew-sketch-dur, 4.4s) ease-in-out var(--crew-sketch-delay, 1.1s) infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-board-cursor {
+  animation: cadence-crew-board-cursor var(--crew-cursor-dur, 3.6s) steps(12, end) infinite;
+  animation-play-state: var(--crew-paused);
+  will-change: transform, opacity;
+}
+
+.cadence-crew-spark-a {
+  animation: cadence-crew-spark-up var(--crew-spark-dur, 1.6s) ease-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-spark-b {
+  animation: cadence-crew-spark-up-alt var(--crew-spark-dur, 1.6s) ease-out 0.55s infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-spark-c {
+  animation: cadence-crew-spark-up var(--crew-spark-dur, 1.6s) ease-out 1.05s infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-point-dot-a {
+  animation: cadence-crew-point-twinkle var(--crew-spark-dur, 1.6s) ease-in-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-point-dot-b {
+  animation: cadence-crew-point-twinkle var(--crew-spark-dur, 1.6s) ease-in-out 0.45s infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-point-dot-c {
+  animation: cadence-crew-point-twinkle var(--crew-spark-dur, 1.6s) ease-in-out 0.9s infinite;
   animation-play-state: var(--crew-paused);
 }
 
 .cadence-crew-steam {
-  animation: cadence-crew-steam 2.2s ease-out infinite;
+  animation: cadence-crew-steam var(--crew-steam-dur, 2s) ease-out infinite;
   animation-play-state: var(--crew-paused);
 }
 
 .cadence-crew-led {
-  animation: cadence-crew-led-pulse 1.8s ease-in-out infinite;
+  animation: cadence-crew-led-pulse var(--crew-led-dur, 1.4s) ease-in-out infinite;
   animation-play-state: var(--crew-paused);
 }
 
@@ -805,10 +1081,23 @@ html[data-density="compact"] main {
   .cadence-crew-walker-a,
   .cadence-crew-walker-b,
   .cadence-crew-bob,
+  .cadence-crew-leg-l,
+  .cadence-crew-leg-r,
+  .cadence-crew-arm-work,
+  .cadence-crew-nod,
   .cadence-crew-bob-slow,
+  .cadence-crew-drone,
+  .cadence-crew-rotor,
   .cadence-crew-scan-beam,
   .cadence-crew-sketch-line,
   .cadence-crew-sketch-line-delay,
+  .cadence-crew-board-cursor,
+  .cadence-crew-spark-a,
+  .cadence-crew-spark-b,
+  .cadence-crew-spark-c,
+  .cadence-crew-point-dot-a,
+  .cadence-crew-point-dot-b,
+  .cadence-crew-point-dot-c,
   .cadence-crew-steam,
   .cadence-crew-led {
     animation: none !important;

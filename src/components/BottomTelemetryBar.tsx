@@ -667,17 +667,17 @@ export function BottomTelemetryBar({
           <Grid3x3 className="w-3.5 h-3.5" />
         </button>
 
-        {/* Animated Engineering Crew Strip Toggle Icon */}
+        {/* Animated Stopwatch Engineering Crew Toggle Icon */}
         <button
           type="button"
           onClick={handleToggleCrewStrip}
           aria-pressed={crewStripEnabled}
           title={
             crewStripEnabled
-              ? 'Engineering Crew Strip: SHOWN — Click to hide'
-              : 'Engineering Crew Strip: HIDDEN — Click to show animated BIM/CAD crew strip'
+              ? 'Stopwatch Engineering Crew: SHOWN — Click to hide'
+              : 'Stopwatch Engineering Crew: HIDDEN — Click to show animated BIM/CAD crew in stopwatch background'
           }
-          aria-label={`Engineering Crew Strip ${crewStripEnabled ? 'SHOWN' : 'HIDDEN'}`}
+          aria-label={`Stopwatch Engineering Crew ${crewStripEnabled ? 'SHOWN' : 'HIDDEN'}`}
           className={`${iconBtnBase} ${
             crewStripEnabled
               ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'

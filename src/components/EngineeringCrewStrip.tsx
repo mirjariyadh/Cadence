@@ -1,5 +1,10 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useState, type CSSProperties } from 'react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  computeSessionConcentration,
+  CONCENTRATION_TIER_META,
+  type ConcentrationTier,
+} from '../lib/concentrationTelemetry';
 
 type CrewAnimState = 'running' | 'paused' | 'idle';
 
@@ -7,15 +12,168 @@ interface EngineeringCrewStripProps {
   visible: boolean;
 }
 
+interface CrewMotionProfile {
+  accent: string;
+  accentSoft: string;
+  accentGlow: string;
+  horizonBg: string;
+  datumColor: string;
+  leftTag: string;
+  walkADur: string;
+  walkBDur: string;
+  strideDur: string;
+  armDur: string;
+  bobSlowDur: string;
+  scanDur: string;
+  sketchDur: string;
+  sketchDelay: string;
+  cursorDur: string;
+  droneDur: string;
+  sparkDur: string;
+  steamDur: string;
+  ledDur: string;
+  scanOpacityMin: string;
+  scanOpacityMax: string;
+  deskGlowOpacity: number;
+  showBeam: boolean;
+  showWalkers: boolean;
+  showSparks: boolean;
+  showDrone: boolean;
+}
+
+const TIER_MOTION_PROFILES: Record<ConcentrationTier, CrewMotionProfile> = {
+  deep_flow: {
+    accent: CONCENTRATION_TIER_META.deep_flow.hex,
+    accentSoft: 'rgba(66,213,245,0.28)',
+    accentGlow: 'rgba(66,213,245,0.56)',
+    horizonBg: 'linear-gradient(to top, rgba(66,213,245,0.20), transparent 70%)',
+    datumColor: 'rgba(66,213,245,0.6)',
+    leftTag: 'SCAN:DEEP',
+    walkADur: '9.5s',
+    walkBDur: '11s',
+    strideDur: '0.28s',
+    armDur: '0.46s',
+    bobSlowDur: '1.3s',
+    scanDur: '2.3s',
+    sketchDur: '2.6s',
+    sketchDelay: '0.6s',
+    cursorDur: '2.1s',
+    droneDur: '6.8s',
+    sparkDur: '1.15s',
+    steamDur: '1.4s',
+    ledDur: '0.75s',
+    scanOpacityMin: '0.32',
+    scanOpacityMax: '0.64',
+    deskGlowOpacity: 0.45,
+    showBeam: true,
+    showWalkers: true,
+    showSparks: true,
+    showDrone: true,
+  },
+  steady: {
+    accent: CONCENTRATION_TIER_META.steady.hex,
+    accentSoft: 'rgba(52,211,153,0.22)',
+    accentGlow: 'rgba(52,211,153,0.42)',
+    horizonBg: 'linear-gradient(to top, rgba(52,211,153,0.14), transparent 70%)',
+    datumColor: 'rgba(52,211,153,0.46)',
+    leftTag: 'SCAN:STDY',
+    walkADur: '14s',
+    walkBDur: '16.5s',
+    strideDur: '0.44s',
+    armDur: '0.72s',
+    bobSlowDur: '2.1s',
+    scanDur: '3.9s',
+    sketchDur: '4.4s',
+    sketchDelay: '1.1s',
+    cursorDur: '3.6s',
+    droneDur: '10s',
+    sparkDur: '1.65s',
+    steamDur: '1.9s',
+    ledDur: '1.35s',
+    scanOpacityMin: '0.20',
+    scanOpacityMax: '0.45',
+    deskGlowOpacity: 0.3,
+    showBeam: true,
+    showWalkers: true,
+    showSparks: true,
+    showDrone: true,
+  },
+  light_review: {
+    accent: CONCENTRATION_TIER_META.light_review.hex,
+    accentSoft: 'rgba(245,185,66,0.19)',
+    accentGlow: 'rgba(245,185,66,0.34)',
+    horizonBg: 'linear-gradient(to top, rgba(245,185,66,0.10), transparent 70%)',
+    datumColor: 'rgba(245,185,66,0.38)',
+    leftTag: 'SCAN:REVW',
+    walkADur: '22s',
+    walkBDur: '25s',
+    strideDur: '0.68s',
+    armDur: '1.15s',
+    bobSlowDur: '3.2s',
+    scanDur: '6.2s',
+    sketchDur: '6.8s',
+    sketchDelay: '1.9s',
+    cursorDur: '5.8s',
+    droneDur: '15s',
+    sparkDur: '2.4s',
+    steamDur: '2.5s',
+    ledDur: '2.2s',
+    scanOpacityMin: '0.12',
+    scanOpacityMax: '0.28',
+    deskGlowOpacity: 0.18,
+    showBeam: true,
+    showWalkers: true,
+    showSparks: false,
+    showDrone: true,
+  },
+  low_idle: {
+    accent: '#94A3B8',
+    accentSoft: 'rgba(100,116,139,0.16)',
+    accentGlow: 'rgba(100,116,139,0.22)',
+    horizonBg: 'linear-gradient(to top, rgba(100,116,139,0.07), transparent 70%)',
+    datumColor: 'rgba(100,116,139,0.38)',
+    leftTag: 'SCAN:LOW',
+    walkADur: '34s',
+    walkBDur: '38s',
+    strideDur: '0.95s',
+    armDur: '1.6s',
+    bobSlowDur: '4.2s',
+    scanDur: '9.5s',
+    sketchDur: '10s',
+    sketchDelay: '2.8s',
+    cursorDur: '8s',
+    droneDur: '22s',
+    sparkDur: '3s',
+    steamDur: '2.3s',
+    ledDur: '3.0s',
+    scanOpacityMin: '0.06',
+    scanOpacityMax: '0.15',
+    deskGlowOpacity: 0.1,
+    showBeam: false,
+    showWalkers: false,
+    showSparks: false,
+    showDrone: false,
+  },
+};
+
+const TIER_SHORT_LABEL: Record<ConcentrationTier, string> = {
+  deep_flow: 'DEEP',
+  steady: 'STDY',
+  light_review: 'REVW',
+  low_idle: 'LOW',
+};
+
 /**
- * Lightweight, toggleable retro pixel-art / micro-isometric BIM & CAD crew strip.
- * Uses pure inline SVG + GPU-composited CSS animations (0 rAF loops, ~0% CPU),
+ * Lightweight, toggleable animated BIM & CAD crew scene embedded inside the
+ * Stopwatch background bezel. Uses pure inline SVG + GPU-composited CSS animations
+ * (0 rAF loops, ~0% CPU), drives lively stop-and-work studio choreography, drone
+ * patrol, drafting cursor, and build sparks from live Work Concentration telemetry,
  * respects prefers-reduced-motion, and pauses automatically when hidden/minimized.
  */
 export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
   visible,
 }: EngineeringCrewStripProps) {
-  const { activeTimer } = useWorkspace();
+  const { activeTimer, elapsedSeconds, liveActivity } = useWorkspace();
   const [docHidden, setDocHidden] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false
   );
@@ -45,120 +203,200 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
   const isRunning = state === 'running';
   const isPaused = state === 'paused';
 
-  const accent = isPaused ? '#F5B942' : '#42D5F5';
-  const accentSoft = isPaused ? 'rgba(245,185,66,0.22)' : 'rgba(66,213,245,0.22)';
-  const accentGlow = isPaused ? 'rgba(245,185,66,0.45)' : 'rgba(66,213,245,0.42)';
+  const sessionConc = computeSessionConcentration(liveActivity, elapsedSeconds);
+  const hasTelemetry = Boolean(activeTimer && sessionConc.hasTelemetry);
+  const activeTier: ConcentrationTier = hasTelemetry ? sessionConc.tier : 'low_idle';
+  const concScore = sessionConc.concentrationScore;
+
+  const tierProfile = TIER_MOTION_PROFILES[activeTier];
   const emerald = '#34D399';
   const amber = '#F5B942';
+  const cyan = '#42D5F5';
+
+  const accent = isPaused ? amber : isRunning ? tierProfile.accent : cyan;
+  const accentSoft = isPaused
+    ? 'rgba(245,185,66,0.22)'
+    : isRunning
+      ? tierProfile.accentSoft
+      : 'rgba(66,213,245,0.14)';
+  const accentGlow = isPaused
+    ? 'rgba(245,185,66,0.45)'
+    : isRunning
+      ? tierProfile.accentGlow
+      : 'rgba(52,211,153,0.14)';
+  const horizonBg = isPaused
+    ? 'linear-gradient(to top, rgba(245,185,66,0.14), transparent 70%)'
+    : isRunning
+      ? tierProfile.horizonBg
+      : 'linear-gradient(to top, rgba(52,211,153,0.06), transparent 70%)';
+  const datumColor = isPaused
+    ? 'rgba(245,185,66,0.48)'
+    : isRunning
+      ? tierProfile.datumColor
+      : 'rgba(41,55,70,0.85)';
+
+  const showWalkers = isPaused || (isRunning && tierProfile.showWalkers);
+  const showBeam = isPaused || (isRunning && tierProfile.showBeam);
+  const showDrone = isPaused || (isRunning && tierProfile.showDrone);
+  const showSparks = isRunning && hasTelemetry && tierProfile.showSparks;
+  const isAnimatingDraft = isRunning && hasTelemetry && activeTier !== 'low_idle';
+
+  const leftTag = isPaused
+    ? 'HOLD:PAUSE'
+    : isRunning
+      ? hasTelemetry
+        ? tierProfile.leftTag
+        : 'SCAN:WAIT'
+      : 'SITE:IDLE';
+
+  const rightTag = isPaused
+    ? hasTelemetry
+      ? `HOLD · ${concScore}%`
+      : 'BIM:HOLD'
+    : isRunning
+      ? hasTelemetry
+        ? `${TIER_SHORT_LABEL[activeTier]} · ${concScore}%`
+        : 'BIM:WAIT'
+      : 'CAD:STBY';
+
+  const crewStyleVars = {
+    '--crew-walk-a-dur': tierProfile.walkADur,
+    '--crew-walk-b-dur': tierProfile.walkBDur,
+    '--crew-stride-dur': tierProfile.strideDur,
+    '--crew-arm-dur': tierProfile.armDur,
+    '--crew-bob-slow-dur': tierProfile.bobSlowDur,
+    '--crew-scan-dur': tierProfile.scanDur,
+    '--crew-sketch-dur': tierProfile.sketchDur,
+    '--crew-sketch-delay': tierProfile.sketchDelay,
+    '--crew-cursor-dur': tierProfile.cursorDur,
+    '--crew-drone-dur': tierProfile.droneDur,
+    '--crew-spark-dur': tierProfile.sparkDur,
+    '--crew-steam-dur': tierProfile.steamDur,
+    '--crew-led-dur': tierProfile.ledDur,
+    '--crew-scan-opacity-min': tierProfile.scanOpacityMin,
+    '--crew-scan-opacity-max': tierProfile.scanOpacityMax,
+  } as CSSProperties;
 
   return (
     <div
-      data-cadence-chrome="crew-strip"
+      data-cadence-chrome="crew-backdrop"
       data-anim-state={state}
+      data-concentration-tier={isRunning || isPaused ? activeTier : 'idle'}
       data-doc-hidden={docHidden ? 'true' : 'false'}
       aria-hidden="true"
-      className="cadence-crew-strip fixed bottom-8 left-0 right-0 z-30 h-10 pointer-events-none select-none overflow-hidden no-print bg-[#e8eff7]/95 dark:bg-[#0B0F14] border-t border-slate-300/80 dark:border-[#293746]"
+      style={crewStyleVars}
+      className="cadence-crew-strip absolute inset-0 z-0 pointer-events-none select-none overflow-hidden rounded-[3px]"
     >
-      {/* Subtle 16px CAD hairline drafting grid background */}
+      {/* Subtle CAD hairline drafting grid across the stopwatch background */}
       <div
-        className="absolute inset-0 opacity-65 dark:opacity-100"
+        className="absolute inset-0 opacity-75"
         style={{
           backgroundImage:
             'linear-gradient(to right, rgba(41,55,70,0.42) 1px, transparent 1px), linear-gradient(to bottom, rgba(41,55,70,0.34) 1px, transparent 1px)',
-          backgroundSize: '20px 20px',
+          backgroundSize: '18px 18px',
         }}
       />
 
-      {/* Ambient horizon glow tied to live timer state */}
+      {/* Ambient horizon glow tied to live timer & concentration tier */}
       <div
-        className="absolute inset-x-0 bottom-0 h-6 transition-colors duration-300"
-        style={{
-          background: isPaused
-            ? 'linear-gradient(to top, rgba(245,185,66,0.12), transparent)'
-            : isRunning
-              ? 'linear-gradient(to top, rgba(66,213,245,0.11), transparent)'
-              : 'linear-gradient(to top, rgba(52,211,153,0.04), transparent)',
-        }}
+        className="absolute inset-x-0 bottom-0 h-14 transition-colors duration-500"
+        style={{ background: horizonBg }}
       />
 
       {/* Drafting floor datum line */}
       <div
-        className="absolute left-0 right-0 bottom-[3px] h-px transition-colors duration-300"
-        style={{
-          backgroundColor: isPaused
-            ? 'rgba(245,185,66,0.45)'
-            : isRunning
-              ? 'rgba(66,213,245,0.35)'
-              : 'rgba(41,55,70,0.9)',
-        }}
+        className="absolute left-0 right-0 bottom-[3px] h-px transition-colors duration-500"
+        style={{ backgroundColor: datumColor }}
       />
 
-      {/* Foreground 3-vignette scene container (anchored cleanly on any width) */}
-      <div className="relative h-full w-full max-w-[1440px] mx-auto px-3 sm:px-6 flex items-end justify-between">
-        {/* LEFT VIGNETTE: Surveying Engineer & Laser Total Station */}
-        <svg
-          width="240"
-          height="40"
-          viewBox="0 0 240 40"
-          className="h-10 w-[180px] sm:w-[240px] shrink-0 overflow-visible"
-          shapeRendering="crispEdges"
-        >
-          {/* Surveying datum ticks */}
-          <rect x="8" y="34" width="1" height="3" fill="#293746" />
-          <rect x="40" y="33" width="1" height="4" fill={accent} opacity={isRunning ? 0.85 : 0.45} />
-          <rect x="72" y="34" width="1" height="3" fill="#293746" />
-          <rect x="116" y="34" width="1" height="3" fill="#293746" />
-          <rect x="158" y="34" width="1" height="3" fill="#293746" />
-          <rect x="200" y="33" width="1" height="4" fill={emerald} opacity="0.55" />
-
-          {/* Faint laser scan beam (sweeps when RUNNING, freezes amber when PAUSED) */}
-          {(isRunning || isPaused) && (
-            <g className="cadence-crew-scan-beam">
-              <polygon
-                points="54,19 225,6 225,29"
-                fill={accentSoft}
-              />
-              <line
-                x1="54"
-                y1="19"
-                x2="225"
-                y2="19"
-                stroke={accent}
-                strokeWidth="1"
-                strokeDasharray="4 3"
-                opacity="0.72"
-              />
-              <rect x="223" y="17" width="3" height="3" fill={accent} opacity="0.85" />
-            </g>
-          )}
-
-          {/* Surveying Target Prism Rod on right side of left vignette */}
-          <g>
-            <rect x="218" y="12" width="2" height="25" fill="#475569" />
-            <rect x="215" y="12" width="8" height="6" fill="#151E28" stroke={emerald} strokeWidth="0.8" />
+      {/* Overhead BIM Drone flight lane (cruises cleanly across upper stopwatch sky) */}
+      <svg
+        width="360"
+        height="34"
+        viewBox="0 0 360 34"
+        preserveAspectRatio="xMidYMin meet"
+        className="absolute top-[28px] inset-x-0 w-full h-[34px] opacity-80 overflow-visible"
+        shapeRendering="crispEdges"
+      >
+        {showDrone ? (
+          <g className="cadence-crew-drone">
+            <polygon points="8,8 1,32 15,32" fill={accentSoft} opacity={isPaused ? 0.25 : 0.45} />
+            <rect x="1" y="3" width="4" height="1" fill={accent} className="cadence-crew-rotor" />
+            <rect x="11" y="3" width="4" height="1" fill={accent} className="cadence-crew-rotor" />
+            <rect x="2" y="4" width="12" height="1.5" fill="#475569" />
+            <rect x="5" y="4.5" width="6" height="3" fill="#1E293B" stroke={accent} strokeWidth="0.6" />
             <rect
-              x="217"
-              y="14"
-              width="4"
-              height="2"
-              fill={isPaused ? amber : isRunning ? accent : emerald}
+              x="7"
+              y="6"
+              width="2"
+              height="1.5"
+              fill={isPaused ? amber : emerald}
               className={isRunning ? 'cadence-crew-led' : undefined}
             />
-            <rect x="214" y="36" width="10" height="1" fill="#334155" />
           </g>
+        ) : (
+          <g transform="translate(172, 2)" className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
+            <rect x="1" y="3" width="4" height="1" fill="#64748B" opacity="0.5" />
+            <rect x="11" y="3" width="4" height="1" fill="#64748B" opacity="0.5" />
+            <rect x="2" y="4" width="12" height="1.5" fill="#475569" />
+            <rect x="5" y="4.5" width="6" height="3" fill="#1E293B" stroke="#475569" strokeWidth="0.6" />
+            <rect
+              x="7"
+              y="6"
+              width="2"
+              height="1.5"
+              fill={emerald}
+              opacity="0.55"
+              className={isRunning ? 'cadence-crew-led' : undefined}
+            />
+          </g>
+        )}
+      </svg>
 
-          {/* Total Station / Laser Scanner on Tripod */}
+      {/* Floor-level 3-vignette living engineering crew (anchored neatly along bottom of bezel) */}
+      <div className="absolute inset-x-0 bottom-0 h-10 px-2 flex items-end justify-between opacity-75">
+        {/* LEFT VIGNETTE: Surveying Engineer & Laser Total Station */}
+        <svg
+          width="110"
+          height="40"
+          viewBox="0 0 110 40"
+          className="h-10 w-[104px] shrink-0 overflow-visible"
+          shapeRendering="crispEdges"
+        >
+          <rect x="6" y="34" width="1" height="3" fill="#293746" />
+          <rect x="40" y="33" width="1" height="4" fill={accent} opacity={isRunning ? 0.85 : 0.45} />
+          <rect x="86" y="34" width="1" height="3" fill="#293746" />
+
+          {/* Sweeping laser scan beam + LiDAR point-cloud dots */}
+          {showBeam && (
+            <>
+              <g className="cadence-crew-scan-beam">
+                <polygon points="54,19 210,4 210,30" fill={accentSoft} />
+                <line
+                  x1="54"
+                  y1="19"
+                  x2="210"
+                  y2="19"
+                  stroke={accent}
+                  strokeWidth="1"
+                  strokeDasharray="4 3"
+                  opacity="0.68"
+                />
+              </g>
+              <rect x="92" y="15" width="2" height="2" fill={accent} className="cadence-crew-point-dot-a" />
+              <rect x="130" y="21" width="1.5" height="1.5" fill={emerald} className="cadence-crew-point-dot-b" />
+              <rect x="172" y="12" width="2" height="2" fill={accent} className="cadence-crew-point-dot-c" />
+            </>
+          )}
+
+          {/* Total Station on Tripod */}
           <g>
-            {/* Tripod legs */}
             <line x1="51" y1="24" x2="43" y2="37" stroke="#64748B" strokeWidth="1.5" />
             <line x1="51" y1="24" x2="51" y2="37" stroke="#475569" strokeWidth="1.2" />
             <line x1="51" y1="24" x2="59" y2="37" stroke="#64748B" strokeWidth="1.5" />
-            {/* Tribrach base */}
             <rect x="46" y="23" width="10" height="2" fill="#334155" />
-            {/* Instrument yoke */}
             <rect x="47" y="15" width="8" height="8" fill="#EAB308" />
             <rect x="48" y="16" width="6" height="4" fill="#151E28" />
-            {/* Lens barrel */}
             <rect x="53" y="17" width="4" height="4" fill="#1E293B" />
             <rect
               x="56"
@@ -166,114 +404,95 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
               width="2"
               height="2"
               fill={accent}
-              className={isRunning || isPaused ? 'cadence-crew-led' : undefined}
+              className={showBeam ? 'cadence-crew-led' : undefined}
             />
-            {/* Handle */}
             <rect x="48" y="13" width="6" height="2" fill="#475569" />
           </g>
 
-          {/* Surveyor Engineer (hardhat + high-vis vest) */}
-          <g className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
-            {/* Boots */}
+          {/* Surveyor Engineer with articulated adjusting arm */}
+          <g>
             <rect x="26" y="35" width="4" height="2" fill="#1E293B" />
             <rect x="31" y="35" width="4" height="2" fill="#1E293B" />
-            {/* Pants */}
             <rect x="27" y="29" width="3" height="6" fill="#334155" />
             <rect x="31" y="29" width="3" height="6" fill="#334155" />
-            {/* High-vis torso */}
-            <rect x="26" y="22" width="9" height="7" fill="#1E293B" />
-            <rect x="26" y="25" width="9" height="1.5" fill={accent} opacity="0.8" />
-            <rect x="27" y="22" width="2" height="7" fill={amber} opacity="0.9" />
-            <rect x="32" y="22" width="2" height="7" fill={amber} opacity="0.9" />
-            {/* Arm reaching toward total station */}
-            <rect x="35" y="22" width="6" height="2" fill="#334155" />
-            <rect x="40" y="21" width="2" height="2" fill="#E2B48D" />
-            {/* Head */}
-            <rect x="28" y="17" width="5" height="5" fill="#E2B48D" />
-            {/* Hardhat */}
-            <rect x="27" y="14" width="7" height="3" fill={amber} />
-            <rect x="26" y="16" width="9" height="1.5" fill={amber} />
-            <rect x="30" y="14.5" width="2" height="1.5" fill="#FEF3C7" opacity="0.7" />
+            <g className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
+              <rect x="26" y="22" width="9" height="7" fill="#1E293B" />
+              <rect x="26" y="25" width="9" height="1.5" fill={accent} opacity="0.85" />
+              <rect x="27" y="22" width="2" height="7" fill={amber} opacity="0.9" />
+              <rect x="32" y="22" width="2" height="7" fill={amber} opacity="0.9" />
+              <g className={isAnimatingDraft ? 'cadence-crew-arm-work' : undefined}>
+                <rect x="35" y="22" width="6" height="2" fill="#334155" />
+                <rect x="40" y="21" width="2" height="2" fill="#E2B48D" />
+              </g>
+              <g className={isRunning ? 'cadence-crew-nod' : undefined}>
+                <rect x="28" y="17" width="5" height="5" fill="#E2B48D" />
+                <rect x="27" y="14" width="7" height="3" fill={amber} />
+                <rect x="26" y="16" width="9" height="1.5" fill={amber} />
+                <rect x="30" y="14.5" width="2" height="1.5" fill="#FEF3C7" opacity="0.7" />
+              </g>
+            </g>
           </g>
-
-          {/* Compact CAD micro-tag */}
-          <text
-            x="6"
-            y="10"
-            fill={accent}
-            opacity="0.72"
-            fontFamily="Consolas, monospace"
-            fontSize="6.5"
-            fontWeight="700"
-            letterSpacing="0.6"
-          >
-            {isRunning ? 'SCAN:ACTIVE' : isPaused ? 'HOLD:PAUSE' : 'SITE:IDLE'}
-          </text>
         </svg>
 
-        {/* CENTER LANE: Walking / Idle Engineering Crew (hidden on very narrow phones) */}
+        {/* CENTER LANE: Articulated Walking / Idle Crew across the Stopwatch Floor */}
         <svg
-          width="360"
+          width="320"
           height="40"
-          viewBox="0 0 360 40"
-          className="hidden md:block h-10 flex-1 max-w-[440px] mx-2 overflow-visible"
+          viewBox="0 0 320 40"
+          className="absolute inset-x-0 bottom-0 w-full h-10 overflow-visible"
           shapeRendering="crispEdges"
         >
-          {/* Baseline BIM axis markers */}
-          <rect x="18" y="34" width="1" height="3" fill="#293746" />
-          <rect x="90" y="32" width="1" height="5" fill="#293746" />
-          <rect x="180" y="32" width="1" height="5" fill={accent} opacity="0.5" />
-          <rect x="270" y="32" width="1" height="5" fill="#293746" />
-          <rect x="342" y="34" width="1" height="3" fill="#293746" />
+          <rect x="110" y="36" width="8" height="1" fill={accent} opacity={isAnimatingDraft ? 0.55 : 0.2} />
+          <rect x="158" y="36" width="8" height="1" fill={accent} opacity={isAnimatingDraft ? 0.6 : 0.25} />
+          <rect x="218" y="36" width="8" height="1" fill={emerald} opacity={isAnimatingDraft ? 0.55 : 0.2} />
 
-          {/* Faint ground reference circles */}
-          <circle cx="90" cy="37" r="1.5" fill="#293746" />
-          <circle cx="180" cy="37" r="1.5" fill={accent} opacity="0.45" />
-          <circle cx="270" cy="37" r="1.5" fill="#293746" />
-
-          {isRunning || isPaused ? (
+          {showWalkers ? (
             <>
-              {/* Engineer A: Carrying rolled cyan blueprints */}
+              {/* Engineer A: Articulated trot carrying rolled blueprints */}
               <g className="cadence-crew-walker-a">
-                <g className="cadence-crew-bob">
-                  {/* Legs/Boots */}
-                  <rect x="16" y="35" width="4" height="2" fill="#1E293B" />
-                  <rect x="22" y="35" width="4" height="2" fill="#1E293B" />
+                <g className="cadence-crew-leg-l">
                   <rect x="17" y="29" width="3" height="6" fill="#334155" />
+                  <rect x="16" y="35" width="4" height="2" fill="#1E293B" />
+                </g>
+                <g className="cadence-crew-leg-r">
                   <rect x="22" y="29" width="3" height="6" fill="#334155" />
-                  {/* Torso */}
+                  <rect x="22" y="35" width="4" height="2" fill="#1E293B" />
+                </g>
+                <g className="cadence-crew-bob">
                   <rect x="16" y="22" width="9" height="7" fill="#0F172A" />
                   <rect x="16" y="22" width="9" height="6" fill="#1E293B" />
-                  <rect x="17" y="22" width="2" height="6" fill={emerald} opacity="0.8" />
-                  <rect x="22" y="22" width="2" height="6" fill={emerald} opacity="0.8" />
-                  <rect x="16" y="25" width="9" height="1" fill="#E2E8F0" opacity="0.7" />
-                  {/* Rolled Blueprint Tube (cyan-accented!) */}
-                  <rect x="10" y="19" width="15" height="3.5" fill="#E0F7FF" stroke={accent} strokeWidth="0.7" />
-                  <rect x="24" y="19.5" width="2" height="2.5" fill={accent} />
-                  {/* Head & Cyan-Trimmed White Hardhat */}
+                  <rect x="17" y="22" width="2" height="6" fill={emerald} opacity="0.85" />
+                  <rect x="22" y="22" width="2" height="6" fill={emerald} opacity="0.85" />
+                  <rect x="16" y="25" width="9" height="1" fill="#E2E8F0" opacity="0.72" />
+                  <g className="cadence-crew-arm-work">
+                    <rect x="10" y="19" width="15" height="3.5" fill="#E0F7FF" stroke={accent} strokeWidth="0.7" />
+                    <rect x="24" y="19.5" width="2" height="2.5" fill={accent} />
+                  </g>
                   <rect x="18" y="17" width="5" height="5" fill="#E2B48D" />
                   <rect x="17" y="14" width="7" height="3" fill="#F1F5F9" />
                   <rect x="16" y="16" width="9" height="1.5" fill={accent} />
                 </g>
               </g>
 
-              {/* Engineer B: Carrying drafting T-square / ruler */}
+              {/* Engineer B: Counter-phase builder carrying drafting T-square */}
               <g className="cadence-crew-walker-b">
-                <g className="cadence-crew-bob">
-                  {/* Legs/Boots */}
-                  <rect x="16" y="35" width="4" height="2" fill="#1E293B" />
-                  <rect x="22" y="35" width="4" height="2" fill="#1E293B" />
+                <g className="cadence-crew-leg-l">
                   <rect x="17" y="29" width="3" height="6" fill="#334155" />
+                  <rect x="16" y="35" width="4" height="2" fill="#1E293B" />
+                </g>
+                <g className="cadence-crew-leg-r">
                   <rect x="22" y="29" width="3" height="6" fill="#334155" />
-                  {/* Torso */}
+                  <rect x="22" y="35" width="4" height="2" fill="#1E293B" />
+                </g>
+                <g className="cadence-crew-bob">
                   <rect x="16" y="22" width="9" height="7" fill="#1E293B" />
-                  <rect x="17" y="22" width="2" height="6" fill={amber} opacity="0.85" />
-                  <rect x="22" y="22" width="2" height="6" fill={amber} opacity="0.85" />
-                  <rect x="16" y="25" width="9" height="1" fill="#FDE68A" opacity="0.6" />
-                  {/* Drafting T-Square / Cyan Ruler */}
-                  <rect x="24" y="20" width="12" height="2" fill={accent} />
-                  <rect x="34" y="16" width="2" height="10" fill={accent} />
-                  {/* Head & Hardhat */}
+                  <rect x="17" y="22" width="2" height="6" fill={amber} opacity="0.9" />
+                  <rect x="22" y="22" width="2" height="6" fill={amber} opacity="0.9" />
+                  <rect x="16" y="25" width="9" height="1" fill="#FDE68A" opacity="0.65" />
+                  <g className="cadence-crew-arm-work">
+                    <rect x="24" y="20" width="12" height="2" fill={accent} />
+                    <rect x="34" y="16" width="2" height="10" fill={accent} />
+                  </g>
                   <rect x="18" y="17" width="5" height="5" fill="#D4A373" />
                   <rect x="17" y="14" width="7" height="3" fill={amber} />
                   <rect x="16" y="16" width="9" height="1.5" fill={amber} />
@@ -281,10 +500,9 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
               </g>
             </>
           ) : (
-            /* IDLE STATE: Engineers calmly checking clipboard & sipping coffee */
+            /* IDLE / LOW CONCENTRATION: Clipboard & steaming coffee mug */
             <>
-              {/* Idle Engineer 1: Checking clipboard */}
-              <g transform="translate(132, 0)">
+              <g transform="translate(116, 0)" className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
                 <rect x="16" y="35" width="4" height="2" fill="#1E293B" />
                 <rect x="21" y="35" width="4" height="2" fill="#1E293B" />
                 <rect x="17" y="29" width="3" height="6" fill="#334155" />
@@ -292,18 +510,17 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
                 <rect x="16" y="22" width="9" height="7" fill="#1E293B" />
                 <rect x="17" y="22" width="2" height="6" fill={emerald} opacity="0.7" />
                 <rect x="22" y="22" width="2" height="6" fill={emerald} opacity="0.7" />
-                {/* Clipboard */}
                 <rect x="25" y="22" width="5" height="6" fill="#475569" />
                 <rect x="26" y="23" width="3" height="4" fill="#E0F7FF" />
                 <rect x="26.5" y="24" width="2" height="0.7" fill={accent} />
-                {/* Head & Hardhat */}
-                <rect x="18" y="17" width="5" height="5" fill="#E2B48D" />
-                <rect x="17" y="14" width="7" height="3" fill="#F1F5F9" />
-                <rect x="16" y="16" width="9" height="1.5" fill={accent} opacity="0.85" />
+                <g className={isRunning ? 'cadence-crew-nod' : undefined}>
+                  <rect x="18" y="17" width="5" height="5" fill="#E2B48D" />
+                  <rect x="17" y="14" width="7" height="3" fill="#F1F5F9" />
+                  <rect x="16" y="16" width="9" height="1.5" fill={accent} opacity="0.85" />
+                </g>
               </g>
 
-              {/* Idle Engineer 2: Tiny steaming coffee mug */}
-              <g transform="translate(186, 0)">
+              <g transform="translate(162, 0)" className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
                 <rect x="16" y="35" width="4" height="2" fill="#1E293B" />
                 <rect x="21" y="35" width="4" height="2" fill="#1E293B" />
                 <rect x="17" y="29" width="3" height="6" fill="#334155" />
@@ -311,11 +528,9 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
                 <rect x="16" y="22" width="9" height="7" fill="#1E293B" />
                 <rect x="17" y="22" width="2" height="6" fill={amber} opacity="0.75" />
                 <rect x="22" y="22" width="2" height="6" fill={amber} opacity="0.75" />
-                {/* Coffee mug */}
                 <rect x="11" y="22" width="4" height="4" fill="#E2E8F0" />
                 <rect x="10" y="23" width="1" height="2" fill="#CBD5E1" />
                 <rect x="12" y="19" width="1" height="2" fill="#CBD5E1" className="cadence-crew-steam" />
-                {/* Head & Hardhat */}
                 <rect x="18" y="17" width="5" height="5" fill="#D4A373" />
                 <rect x="17" y="14" width="7" height="3" fill={amber} />
                 <rect x="16" y="16" width="9" height="1.5" fill={amber} />
@@ -324,167 +539,156 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
           )}
         </svg>
 
-        {/* RIGHT VIGNETTE: Glowing Digital Drafting Desk & Self-Sketching Blueprint Board */}
+        {/* RIGHT VIGNETTE: Drafting Desk, Blueprint Board & Build Sparks */}
         <svg
-          width="230"
+          width="160"
           height="40"
-          viewBox="0 0 230 40"
-          className="h-10 w-[170px] sm:w-[230px] shrink-0 overflow-visible"
+          viewBox="70 0 160 40"
+          className="h-10 w-[132px] shrink-0 overflow-visible"
           shapeRendering="crispEdges"
         >
-          {/* Blueprint Wall Board / CAD Sheet */}
-          <g>
+          {/* Compact Blueprint Wall Board */}
+          <g transform="translate(58, 0)">
             <rect
               x="16"
               y="6"
-              width="76"
-              height="27"
+              width="48"
+              height="25"
               fill="#111821"
-              stroke={isPaused ? amber : isRunning ? accent : '#293746'}
+              stroke={isPaused ? amber : isAnimatingDraft ? accent : '#293746'}
               strokeWidth="1"
-              opacity={isRunning || isPaused ? 0.95 : 0.8}
+              opacity={isRunning || isPaused ? 0.92 : 0.72}
             />
-            {/* Inner Blueprint frame */}
-            <rect x="19" y="9" width="70" height="21" fill="#0B131E" />
-
-            {/* Subtle blueprint grid lines inside board */}
-            <line x1="19" y1="16" x2="89" y2="16" stroke="#1E2D3D" strokeWidth="0.6" />
-            <line x1="19" y1="23" x2="89" y2="23" stroke="#1E2D3D" strokeWidth="0.6" />
-            <line x1="42" y1="9" x2="42" y2="30" stroke="#1E2D3D" strokeWidth="0.6" />
-            <line x1="65" y1="9" x2="65" y2="30" stroke="#1E2D3D" strokeWidth="0.6" />
-
-            {/* Self-sketching elevation / floorplan wireframe */}
+            <rect x="18" y="8" width="44" height="21" fill="#0B131E" />
+            <line x1="18" y1="15" x2="62" y2="15" stroke="#1E2D3D" strokeWidth="0.6" />
+            <line x1="39" y1="8" x2="39" y2="29" stroke="#1E2D3D" strokeWidth="0.6" />
             <path
-              d="M24 26 L24 14 L46 14 L46 21 L62 21 L62 26 Z"
+              d="M22 25 L22 13 L42 13 L42 20 L56 20 L56 25 Z"
               fill="none"
               stroke={isPaused ? amber : accent}
-              strokeWidth="1.2"
-              className={isRunning || isPaused ? 'cadence-crew-sketch-line' : undefined}
-              opacity={isRunning ? 0.95 : isPaused ? 0.8 : 0.45}
+              strokeWidth="1.1"
+              className={isPaused || isAnimatingDraft ? 'cadence-crew-sketch-line' : undefined}
+              opacity={isAnimatingDraft ? 0.95 : isPaused ? 0.8 : 0.45}
             />
-            <path
-              d="M66 26 L84 26 M66 13 L84 13 L84 22 L72 22"
-              fill="none"
-              stroke={isPaused ? amber : emerald}
-              strokeWidth="1"
-              className={isRunning || isPaused ? 'cadence-crew-sketch-line-delay' : undefined}
-              opacity={isRunning ? 0.9 : isPaused ? 0.72 : 0.4}
-            />
-
-            {/* Board support legs */}
-            <rect x="22" y="33" width="2" height="4" fill="#334155" />
-            <rect x="84" y="33" width="2" height="4" fill="#334155" />
+            {(isAnimatingDraft || isPaused) && (
+              <g transform="translate(22, 13)">
+                <g className="cadence-crew-board-cursor">
+                  <rect x="-2" y="0" width="5" height="0.8" fill={isPaused ? amber : '#FFFFFF'} />
+                  <rect x="0" y="-2" width="0.8" height="5" fill={isPaused ? amber : '#FFFFFF'} />
+                  <rect x="-0.5" y="-0.5" width="2" height="2" fill={accent} />
+                </g>
+              </g>
+            )}
+            <rect x="20" y="31" width="2" height="6" fill="#334155" />
+            <rect x="58" y="31" width="2" height="6" fill="#334155" />
           </g>
 
-          {/* Compact CAD Digital Drafting Desk + Dual Monitors */}
+          {/* Compact Drafting Desk + Dual Monitors + Sparks */}
           <g>
-            {/* Desk shadow glow when running/paused */}
             {(isRunning || isPaused) && (
               <ellipse
-                cx="148"
+                cx="154"
                 cy="25"
-                rx="32"
+                rx="26"
                 ry="8"
                 fill={accentGlow}
-                opacity="0.28"
+                opacity={isPaused ? 0.28 : tierProfile.deskGlowOpacity}
               />
             )}
-
-            {/* Left Monitor */}
-            <rect x="122" y="12" width="22" height="14" fill="#151E28" stroke="#475569" strokeWidth="1" />
-            <rect x="124" y="14" width="18" height="10" fill={isPaused ? '#261D0D' : '#081722'} />
+            {showSparks && (
+              <>
+                <rect x="139" y="11" width="2" height="2" fill={accent} className="cadence-crew-spark-a" />
+                <rect x="158" y="11" width="2" height="2" fill={emerald} className="cadence-crew-spark-b" />
+                <rect x="168" y="12" width="1.5" height="1.5" fill={accent} className="cadence-crew-spark-c" />
+              </>
+            )}
+            <rect x="130" y="13" width="20" height="13" fill="#151E28" stroke="#475569" strokeWidth="1" />
+            <rect x="132" y="15" width="16" height="9" fill={isPaused ? '#261D0D' : '#081722'} />
             <line
-              x1="126"
+              x1="134"
               y1="19"
-              x2="140"
+              x2="146"
               y2="19"
               stroke={isPaused ? amber : accent}
               strokeWidth="1"
-              opacity={isRunning ? 0.9 : 0.45}
+              opacity={isAnimatingDraft ? 0.92 : 0.45}
             />
-            <line
-              x1="128"
-              y1="22"
-              x2="136"
-              y2="22"
-              stroke={emerald}
-              strokeWidth="1"
-              opacity={isRunning ? 0.85 : 0.4}
-            />
-            <rect x="132" y="26" width="2" height="3" fill="#475569" />
+            <rect x="139" y="26" width="2" height="3" fill="#475569" />
 
-            {/* Right Monitor */}
-            <rect x="148" y="13" width="20" height="13" fill="#151E28" stroke="#475569" strokeWidth="1" />
-            <rect x="150" y="15" width="16" height="9" fill={isPaused ? '#261D0D' : '#081722'} />
+            <rect x="153" y="14" width="18" height="12" fill="#151E28" stroke="#475569" strokeWidth="1" />
+            <rect x="155" y="16" width="14" height="8" fill={isPaused ? '#261D0D' : '#081722'} />
             <rect
-              x="152"
-              y="17"
-              width="7"
-              height="5"
-              fill="none"
-              stroke={isPaused ? amber : accent}
-              strokeWidth="0.9"
-              opacity={isRunning ? 0.9 : 0.45}
-            />
-            <rect
-              x="161"
+              x="163"
               y="18"
               width="3"
               height="3"
               fill={isPaused ? amber : emerald}
-              opacity={isRunning ? 0.9 : 0.45}
+              opacity={isAnimatingDraft ? 0.95 : 0.45}
               className={isRunning ? 'cadence-crew-led' : undefined}
             />
-            <rect x="157" y="26" width="2" height="3" fill="#475569" />
+            <rect x="161" y="26" width="2" height="3" fill="#475569" />
 
-            {/* Desk surface */}
-            <rect x="114" y="29" width="62" height="2.5" fill="#334155" />
-            <rect x="114" y="29" width="62" height="0.8" fill={accent} opacity={isRunning ? 0.65 : 0.2} />
-            {/* Desk legs */}
-            <rect x="118" y="31.5" width="2.5" height="5.5" fill="#1E293B" />
-            <rect x="170" y="31.5" width="2.5" height="5.5" fill="#1E293B" />
+            <rect x="125" y="29" width="52" height="2.5" fill="#334155" />
+            <rect x="125" y="29" width="52" height="0.8" fill={accent} opacity={isAnimatingDraft ? 0.72 : 0.25} />
+            <rect x="128" y="31.5" width="2.5" height="5.5" fill="#1E293B" />
+            <rect x="171" y="31.5" width="2.5" height="5.5" fill="#1E293B" />
           </g>
 
-          {/* Desk Operator / BIM Modeler Engineer */}
-          <g className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
-            <rect x="190" y="35" width="4" height="2" fill="#1E293B" />
-            <rect x="195" y="35" width="4" height="2" fill="#1E293B" />
-            <rect x="191" y="29" width="3" height="6" fill="#334155" />
-            <rect x="195" y="29" width="3" height="6" fill="#334155" />
-            <rect x="190" y="22" width="9" height="7" fill="#1E293B" />
-            <rect x="191" y="22" width="2" height="6" fill={accent} opacity="0.7" />
-            <rect x="196" y="22" width="2" height="6" fill={accent} opacity="0.7" />
-            {/* Head & Hardhat */}
-            <rect x="192" y="17" width="5" height="5" fill="#E2B48D" />
-            <rect x="191" y="14" width="7" height="3" fill="#F1F5F9" />
-            <rect x="190" y="16" width="9" height="1.5" fill={isPaused ? amber : accent} />
+          {/* Desk Operator / BIM Modeler */}
+          <g>
+            <rect x="188" y="35" width="4" height="2" fill="#1E293B" />
+            <rect x="193" y="35" width="4" height="2" fill="#1E293B" />
+            <rect x="189" y="29" width="3" height="6" fill="#334155" />
+            <rect x="193" y="29" width="3" height="6" fill="#334155" />
+            <g className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
+              <rect x="188" y="22" width="9" height="7" fill="#1E293B" />
+              <rect x="189" y="22" width="2" height="6" fill={accent} opacity="0.78" />
+              <rect x="194" y="22" width="2" height="6" fill={accent} opacity="0.78" />
+              <g className={isAnimatingDraft ? 'cadence-crew-arm-work' : undefined}>
+                <rect x="180" y="25" width="8" height="2" fill="#334155" />
+                <rect x="178" y="25" width="2" height="2" fill="#E2B48D" />
+              </g>
+              <g className={isRunning ? 'cadence-crew-nod' : undefined}>
+                <rect x="190" y="17" width="5" height="5" fill="#E2B48D" />
+                <rect x="189" y="14" width="7" height="3" fill="#F1F5F9" />
+                <rect x="188" y="16" width="9" height="1.5" fill={isPaused ? amber : accent} />
+              </g>
+            </g>
           </g>
 
           {/* Blueprint Roll Stand */}
           <g>
-            <rect x="210" y="28" width="9" height="9" fill="#151E28" stroke="#293746" strokeWidth="0.8" />
-            <rect x="212" y="21" width="2.5" height="7" fill="#E0F7FF" />
-            <rect x="212" y="21" width="2.5" height="1.2" fill={accent} />
-            <rect x="215.5" y="23" width="2.5" height="5" fill="#D1FAE5" />
-            <rect x="215.5" y="23" width="2.5" height="1.2" fill={emerald} />
+            <rect x="208" y="28" width="9" height="9" fill="#151E28" stroke="#293746" strokeWidth="0.8" />
+            <rect x="210" y="21" width="2.5" height="7" fill="#E0F7FF" />
+            <rect x="210" y="21" width="2.5" height="1.2" fill={accent} />
+            <rect x="213.5" y="23" width="2.5" height="5" fill="#D1FAE5" />
+            <rect x="213.5" y="23" width="2.5" height="1.2" fill={emerald} />
           </g>
-
-          {/* Tiny CAD sheet label */}
-          <text
-            x="224"
-            y="10"
-            textAnchor="end"
-            fill={isPaused ? amber : emerald}
-            opacity="0.72"
-            fontFamily="Consolas, monospace"
-            fontSize="6.5"
-            fontWeight="700"
-            letterSpacing="0.6"
-          >
-            {isRunning ? 'BIM:LIVE' : isPaused ? 'BIM:HOLD' : 'CAD:STBY'}
-          </text>
         </svg>
       </div>
+
+      {/* Subtle radial dark vignette behind the center bold digits so clock contrast stays razor-sharp */}
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse 56% 52% at 50% 56%, rgba(8,12,16,0.78) 0%, rgba(8,12,16,0.34) 62%, rgba(8,12,16,0) 100%)',
+        }}
+      />
+
+      {/* Tiny corner CAD concentration tags tucked cleanly above the crew floor */}
+      <span
+        className="absolute left-2.5 bottom-[40px] font-mono text-[9px] font-bold tracking-[0.12em] uppercase opacity-75"
+        style={{ color: accent }}
+      >
+        {leftTag}
+      </span>
+      <span
+        className="absolute right-2.5 bottom-[40px] font-mono text-[9px] font-bold tracking-[0.12em] uppercase opacity-80"
+        style={{ color: isPaused ? amber : isRunning ? accent : emerald }}
+      >
+        {rightTag}
+      </span>
     </div>
   );
 });

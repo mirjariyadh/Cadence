@@ -1,4 +1,9 @@
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
+import {
+  DEVICE_PREFS_UPDATED_EVENT,
+  getStoredCrewStripEnabled,
+} from '../lib/devicePrefsService';
+import { EngineeringCrewStrip } from './EngineeringCrewStrip';
 
 export interface DotMatrixClockProps {
   hours: string;
@@ -43,6 +48,22 @@ export const DotMatrixClock = memo(function DotMatrixClock({
   focusTotalSeconds = 25 * 60,
   variant = 'panel',
 }: DotMatrixClockProps) {
+  const [showCrewBackdrop, setShowCrewBackdrop] = useState<boolean>(() =>
+    getStoredCrewStripEnabled()
+  );
+
+  useEffect(() => {
+    const syncCrewPref = () => {
+      setShowCrewBackdrop(getStoredCrewStripEnabled());
+    };
+    window.addEventListener(DEVICE_PREFS_UPDATED_EVENT, syncCrewPref);
+    window.addEventListener('storage', syncCrewPref);
+    return () => {
+      window.removeEventListener(DEVICE_PREFS_UPDATED_EVENT, syncCrewPref);
+      window.removeEventListener('storage', syncCrewPref);
+    };
+  }, []);
+
   const isRunning = timerState === 'running';
   const isPaused = timerState === 'paused';
 
@@ -106,7 +127,9 @@ export const DotMatrixClock = memo(function DotMatrixClock({
 
   return (
     <div
-      className={`relative rounded-[4px] border overflow-hidden transition-colors px-3 pt-2.5 pb-2.5 bg-[#080C10] select-none ${
+      className={`relative rounded-[4px] border overflow-hidden transition-colors px-3 pt-2.5 ${
+        showCrewBackdrop ? 'pb-12' : 'pb-2.5'
+      } bg-[#080C10] select-none ${
         isRunning
           ? 'border-[#293746] shadow-[inset_0_2px_16px_rgba(0,0,0,0.84),0_0_20px_-10px_rgba(66,213,245,0.45)]'
           : isPaused
@@ -114,8 +137,11 @@ export const DotMatrixClock = memo(function DotMatrixClock({
             : 'border-slate-300/80 dark:border-[#1E293B] shadow-[inset_0_2px_14px_rgba(0,0,0,0.75)]'
       }`}
     >
+      {/* Animated Mini-Engineering Crew Scene inside Stopwatch Background */}
+      <EngineeringCrewStrip visible={showCrewBackdrop} />
+
       {/* Top 30-Segment Micro-Bar Progress Gauge */}
-      <div className="mb-2.5 pb-2 border-b border-[#16202C]/90" aria-hidden="true">
+      <div className="relative z-10 mb-2.5 pb-2 border-b border-[#16202C]/90" aria-hidden="true">
         <div className="flex items-end justify-between gap-[2px]">
           {PROGRESS_BARS.map((idx) => {
             const isLit = idx < litProgressCount;
@@ -153,9 +179,9 @@ export const DotMatrixClock = memo(function DotMatrixClock({
       <div
         role="timer"
         aria-label={`Timer readout ${fullReadout}`}
-        className="w-full flex flex-col items-center py-0.5"
+        className="relative z-10 w-full flex flex-col items-center py-0.5"
       >
-        <div className="inline-flex items-baseline justify-center font-sans font-bold tabular-nums leading-none tracking-tight text-[42px] sm:text-[46px]">
+        <div className="inline-flex items-baseline justify-center font-sans font-bold tabular-nums leading-none tracking-tight text-[42px] sm:text-[46px] drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
           <div className="flex flex-col items-center">
             <span className={primaryTextClass}>{safeHours}</span>
             <span

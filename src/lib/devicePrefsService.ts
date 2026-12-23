@@ -104,9 +104,9 @@ export function getStoredCrewStripEnabled(): boolean {
   return DEFAULT_CREW_STRIP_ENABLED;
 }
 
-export function applyCrewStripOffsetToDom(enabled: boolean): void {
+export function applyCrewStripOffsetToDom(_enabled: boolean): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.style.setProperty('--cadence-bottom-offset', enabled ? '72px' : '32px');
+  document.documentElement.style.setProperty('--cadence-bottom-offset', '32px');
 }
 
 export function saveStoredCrewStripEnabled(enabled: boolean): void {

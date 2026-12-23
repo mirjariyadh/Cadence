@@ -2283,14 +2283,14 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                   <div className="pt-4 border-t border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-4">
                     <div>
                       <p className="text-[13px] font-medium text-slate-900 dark:text-cadence-text">
-                        Animated Engineering Crew Strip
+                        Stopwatch Engineering Crew Background
                       </p>
                       <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
-                        Show a lightweight BIM/CAD drafting strip right above the bottom telemetry bar. Automatically reacts to Running, Paused, and Idle timer states and pauses when minimized.
+                        Show a lightweight animated BIM/CAD engineering crew inside the Stopwatch background. Movement speed and glow track live Work Concentration and pause automatically when minimized.
                       </p>
                     </div>
                     <ToggleSwitch
-                      label="Animated Engineering Crew Strip"
+                      label="Stopwatch Engineering Crew Background"
                       checked={draft.crewStripEnabled}
                       onChange={(v) => {
                         updateDraft('crewStripEnabled', v);
