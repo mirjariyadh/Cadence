@@ -20,7 +20,8 @@ const BROWSER_APP_RE =
 
 const ZOOM_APP_RE = /(^zoom(\.exe|\.us)?$|^cpthost(\.exe)?$|zoom\.us|zoom workplace)/i;
 
-const TEAMS_APP_RE = /(^ms-teams(\.exe)?$|^teams(\.exe)?$|microsoft teams)/i;
+const TEAMS_APP_RE =
+  /(^ms-teams(\.exe)?$|^msteams(\.exe)?$|^teams(\.exe)?$|microsoft teams|com\.microsoft\.teams)/i;
 
 // Standard non-call top-level navigation prefixes in Microsoft Teams main window
 const TEAMS_IDLE_NAV_PREFIXES = new Set([
@@ -71,6 +72,16 @@ function normalizeSignaturePart(text: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 64);
+}
+
+function isTeamsWindowCandidate(win: CadenceDesktopWindowInfo): boolean {
+  const appName = (win.appName || '').trim();
+  const title = (win.title || '').trim();
+  if (!title) return false;
+  return (
+    TEAMS_APP_RE.test(appName) ||
+    (!BROWSER_APP_RE.test(appName) && /\bmicrosoft teams\b/i.test(title))
+  );
 }
 
 function detectGoogleMeet(win: CadenceDesktopWindowInfo): DetectedMeetingCall | null {
@@ -196,6 +207,15 @@ function detectZoom(win: CadenceDesktopWindowInfo): DetectedMeetingCall | null {
   return null;
 }
 
+function stripTeamsTrailingSuffix(text: string): string {
+  return text
+    .replace(
+      /\s*[|–—-]\s*(?:new\s+)?microsoft teams(?:\s*\([^)]*\)|\s+classic|\s+free)?$/i,
+      ''
+    )
+    .trim();
+}
+
 function detectMicrosoftTeams(
   win: CadenceDesktopWindowInfo,
   teamsWindowCount: number
@@ -204,16 +224,21 @@ function detectMicrosoftTeams(
   const appName = (win.appName || '').trim();
   if (!rawTitle) return null;
 
-  const isTeamsDesktop = TEAMS_APP_RE.test(appName);
   const isTeamsBrowser =
     BROWSER_APP_RE.test(appName) && /\bmicrosoft teams\b/i.test(rawTitle);
+  const isTeamsDesktop =
+    TEAMS_APP_RE.test(appName) ||
+    (!isTeamsBrowser && /\bmicrosoft teams\b/i.test(rawTitle));
 
   if (!isTeamsDesktop && !isTeamsBrowser) return null;
 
   const cleaned = stripBrowserSuffix(rawTitle);
 
-  // Strip unread badge prefixes like "(2) " from Teams window titles
-  const withoutBadge = cleaned.replace(/^\(\d+\+?\)\s*/, '').trim();
+  // Strip unread badge prefixes like "(2) ", "• ", "● " from Teams window titles
+  const withoutBadge = cleaned
+    .replace(/^[•●\s]*\(\d+\+?\)\s*/, '')
+    .replace(/^[•●]\s*/, '')
+    .trim();
   const lower = withoutBadge.toLowerCase();
 
   // Bare main app title -> not a call
@@ -221,30 +246,59 @@ function detectMicrosoftTeams(
     !withoutBadge ||
     lower === 'microsoft teams' ||
     lower === 'microsoft teams (work or school)' ||
+    lower === 'microsoft teams (free)' ||
     lower === 'microsoft teams classic' ||
+    lower === 'new microsoft teams' ||
     lower === 'teams'
   ) {
     return null;
   }
 
-  // 1) Explicit high-confidence Teams call / meeting titles (works in Desktop & Browser)
+  // 1) Explicit high-confidence Teams call / meeting titles (checked BEFORE idle nav prefixes
+  //    so titles like "Chat | Call with John | Microsoft Teams" or "Calendar | Meeting with..." match)
   const explicitCallPatterns = [
     /\bmeeting compact view\b/i,
-    /^call with\b/i,
-    /\bcall with\b.*\|\s*microsoft teams/i,
-    /^meeting with\b/i,
-    /\bmeeting with\b.*\|\s*microsoft teams/i,
-    /^meeting in\b/i,
+    /\bcompact view\b/i,
+    /\bcall with\b/i,
+    /\bmeeting with\b/i,
+    /\bmeeting in\b/i,
     /\bcall in progress\b/i,
+    /\bin a call\b/i,
     /\bmeeting now\b/i,
-    /\|\s*(call|meeting)\s*\|\s*microsoft teams/i,
+    /\bscreen sharing\b/i,
+    /\bsharing control(?:s| bar)?\b/i,
+    /\byou(?:'|’)?re sharing\b/i,
+    /\bstop sharing\b/i,
+    /\|\s*(?:call|meeting|audio call|video call|group call)\s*\|/i,
+    /\b(?:audio|video|group)\s+call\b/i,
     /^calling\b/i,
+    /\(calling\.*\)$/i,
+    /\bteams\s+(?:meeting|call)\b/i,
+    /^(?:meeting|call)\s*[-–—|:]/i,
+    /\b(?:live event|webinar|town hall|breakout room)\b/i,
   ];
 
+  // Avoid matching plain navigation tab "Calls | Microsoft Teams" or "Calls | History | Microsoft Teams"
+  const bareContent = stripTeamsTrailingSuffix(withoutBadge);
+  const bareLower = bareContent.toLowerCase();
+  const isPlainIdleNav =
+    TEAMS_IDLE_NAV_PREFIXES.has(bareLower) ||
+    bareLower === 'calls | history' ||
+    bareLower === 'calls | voicemail' ||
+    bareLower === 'calls | contacts' ||
+    bareLower === 'calls | speed dial';
+
+  if (isPlainIdleNav) {
+    return null;
+  }
+
   if (explicitCallPatterns.some((re) => re.test(withoutBadge))) {
-    const displayTitle = withoutBadge
-      .replace(/\s*\|\s*microsoft teams(\s*\([^)]*\))?$/i, '')
-      .trim();
+    // Clean redundant leading nav segment like "Chat | Call with John" -> "Call with John"
+    let displayTitle = bareContent || 'Teams Call';
+    const segs = displayTitle.split('|').map((s) => s.trim()).filter(Boolean);
+    if (segs.length >= 2 && TEAMS_IDLE_NAV_PREFIXES.has(segs[0].toLowerCase())) {
+      displayTitle = segs.slice(1).join(' | ').trim() || displayTitle;
+    }
     return {
       platform: 'teams',
       platformLabel: 'Microsoft Teams',
@@ -256,27 +310,52 @@ function detectMicrosoftTeams(
     };
   }
 
-  // 2) Popped-out Desktop Teams meeting window: "<Meeting Name> | Microsoft Teams"
-  // Exclude standard main-window nav sections ("Chat | ...", "Calendar | ...", "Activity | ...", etc.)
-  if (isTeamsDesktop && /\|\s*microsoft teams/i.test(withoutBadge)) {
-    const parts = withoutBadge
+  // 2) Pipe- or dash-separated Teams meeting window: "<Meeting Name> | Microsoft Teams"
+  // Works for BOTH Desktop Teams (including WebView2 hosts) and Browser Teams
+  const hasTeamsSuffix = /[|–—-]\s*(?:new\s+)?microsoft teams/i.test(withoutBadge);
+  if (hasTeamsSuffix) {
+    const parts = bareContent
       .split('|')
       .map((p) => p.trim())
       .filter(Boolean);
 
-    if (parts.length >= 2) {
+    if (parts.length >= 1) {
       const firstSegment = parts[0].toLowerCase();
+      const joinedBeforeTeams = parts.join(' | ').trim();
+
+      if (
+        parts.length >= 2 &&
+        TEAMS_IDLE_NAV_PREFIXES.has(firstSegment)
+      ) {
+        // Check trailing segments for strong active-meeting keywords (e.g. "Calendar | Weekly Sync | Microsoft Teams")
+        const rest = parts.slice(1).join(' | ').trim();
+        if (
+          /\b(meeting|call|huddle|standup|stand-up|sync|demo|interview|webinar|town hall|breakout|lobby|calling|sharing|presentation)\b/i.test(
+            rest
+          )
+        ) {
+          return {
+            platform: 'teams',
+            platformLabel: 'Microsoft Teams',
+            meetingTitle: rest || 'Teams Meeting',
+            windowTitle: rawTitle,
+            appName,
+            signature: `teams:${normalizeSignaturePart(rest) || 'meeting'}`,
+            confidence: 'high',
+          };
+        }
+        return null;
+      }
+
       if (TEAMS_IDLE_NAV_PREFIXES.has(firstSegment)) {
         return null;
       }
 
-      // Check if any segment explicitly says "meeting" or "call" or if a second Teams window is popped out
-      const joinedBeforeTeams = parts
-        .slice(0, -1)
-        .join(' | ')
-        .trim();
-
-      if (/\b(meeting|call|huddle|standup|sync|demo|interview|webinar|town hall)\b/i.test(joinedBeforeTeams)) {
+      if (
+        /\b(meeting|call|huddle|standup|stand-up|sync|demo|interview|webinar|town hall|breakout|lobby|calling|sharing|presentation)\b/i.test(
+          joinedBeforeTeams
+        )
+      ) {
         return {
           platform: 'teams',
           platformLabel: 'Microsoft Teams',
@@ -288,9 +367,9 @@ function detectMicrosoftTeams(
         };
       }
 
-      // When New Teams is running, main window has a nav prefix ("Chat | Microsoft Teams")
-      // and an active call pops out a second window titled "<Meeting Title> | Microsoft Teams"
-      if (teamsWindowCount >= 2 && joinedBeforeTeams.length >= 2) {
+      // Popped-out Desktop Teams call/meeting window alongside main Teams window
+      // (New Teams titles popped-out calls "<Person or Meeting Title> | Microsoft Teams")
+      if (isTeamsDesktop && teamsWindowCount >= 2 && joinedBeforeTeams.length >= 2) {
         return {
           platform: 'teams',
           platformLabel: 'Microsoft Teams',
@@ -308,7 +387,7 @@ function detectMicrosoftTeams(
 }
 
 /**
- * Inspects all visible desktop windows (prioritizing focused window first)
+ * Inspects all desktop windows (prioritizing focused -> visible -> minimized meeting windows)
  * to detect an active call/meeting in Microsoft Teams, Zoom, or Google Meet.
  */
 export function detectActiveMeetingCall(
@@ -321,7 +400,12 @@ export function detectActiveMeetingCall(
     candidates.push(context.focusedWindow);
   }
   if (Array.isArray(context.visibleWindows)) {
-    for (const win of context.visibleWindows) {
+    const sorted = [...context.visibleWindows].sort((a, b) => {
+      const aMin = a?.isMinimized ? 1 : 0;
+      const bMin = b?.isMinimized ? 1 : 0;
+      return aMin - bMin;
+    });
+    for (const win of sorted) {
       if (!win || !win.title) continue;
       if (
         context.focusedWindow &&
@@ -336,7 +420,7 @@ export function detectActiveMeetingCall(
 
   if (candidates.length === 0) return null;
 
-  const teamsWindowCount = candidates.filter((w) => TEAMS_APP_RE.test(w.appName || '')).length;
+  const teamsWindowCount = candidates.filter((w) => isTeamsWindowCandidate(w)).length;
 
   let mediumFallback: DetectedMeetingCall | null = null;
 

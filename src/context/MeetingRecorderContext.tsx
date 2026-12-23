@@ -543,6 +543,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       setDetectedMeeting(null);
       detectedMeetingRef.current = null;
       pendingConfirmRef.current = null;
+      dismissedCallSignatureRef.current = null;
+      missingKeyNotifiedSignatureRef.current = null;
       missedCallScansRef.current = 0;
       return;
     }

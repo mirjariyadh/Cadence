@@ -3,6 +3,8 @@ export const GEMINI_MODEL_STORAGE_KEY = 'cadence_gemini_model_v1';
 export const GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY = 'cadence_gemini_transcribe_model_v1';
 export const EMAIL_SIGNATURE_STORAGE_KEY = 'cadence_email_signature_v1';
 export const EMAIL_CHAT_MODE_STORAGE_KEY = 'cadence_email_chat_mode_v1';
+export const EMAIL_OUTPUT_LANGUAGE_STORAGE_KEY = 'cadence_email_output_language_v1';
+export const EMAIL_TARGET_WORDS_STORAGE_KEY = 'cadence_email_target_words_v1';
 export const USER_STYLE_PROFILE_STORAGE_KEY = 'userStyleProfile';
 export const CLIENT_REPLY_HISTORY_STORAGE_KEY = 'cadence_client_reply_history_v1';
 export const AI_MEMORY_UPDATED_EVENT = 'cadence:ai-memory-updated';
@@ -50,6 +52,35 @@ export type EmailReplyIntent =
 export type EmailReplyTone = 'professional_polite' | 'brief_direct';
 
 export type EmailRefineAction = 'shorter' | 'more_polite' | 'fix_grammar';
+
+export type EmailOutputLanguage =
+  | 'english'
+  | 'french'
+  | 'spanish'
+  | 'bangla'
+  | 'german'
+  | 'arabic'
+  | 'hindi'
+  | 'portuguese'
+  | 'italian'
+  | 'chinese'
+  | 'japanese'
+  | 'dutch';
+
+export interface EmailOutputLanguageOption {
+  id: EmailOutputLanguage;
+  label: string;
+  shortLabel: string;
+  promptName: string;
+  firstPersonRule: string;
+}
+
+export interface EmailReplyInsights {
+  keyPoints: string[];
+  actionNeeded: string[];
+  improvements: string[];
+  suggestions: string[];
+}
 
 export interface EmailIntentOption {
   id: EmailReplyIntent;
@@ -160,6 +191,102 @@ export const EMAIL_REFINE_OPTIONS: Array<{
       'Fix ONLY grammar, spelling, punctuation, and awkward phrasing errors. Keep the original wording, structure, length, and meaning as close to the input as possible.',
   },
 ];
+
+export const EMAIL_OUTPUT_LANGUAGE_OPTIONS: EmailOutputLanguageOption[] = [
+  {
+    id: 'english',
+    label: 'English',
+    shortLabel: 'EN',
+    promptName: 'English',
+    firstPersonRule: 'Use ONLY "I / me / my / mine" — NEVER "we / us / our / our team".',
+  },
+  {
+    id: 'french',
+    label: 'Français (French)',
+    shortLabel: 'FR',
+    promptName: 'French (Français)',
+    firstPersonRule: 'Use ONLY first-person singular ("je / j\' / me / moi / mon / ma / mes") — NEVER "nous / notre / nos".',
+  },
+  {
+    id: 'spanish',
+    label: 'Español (Spanish)',
+    shortLabel: 'ES',
+    promptName: 'Spanish (Español)',
+    firstPersonRule: 'Use ONLY first-person singular ("yo / me / mi / mis") — NEVER "nosotros / nos / nuestro".',
+  },
+  {
+    id: 'bangla',
+    label: 'বাংলা (Bangla)',
+    shortLabel: 'BN',
+    promptName: 'Bangla / Bengali (বাংলা)',
+    firstPersonRule: 'Use ONLY first-person singular ("আমি / আমাকে / আমার") — NEVER "আমরা / আমাদের".',
+  },
+  {
+    id: 'german',
+    label: 'Deutsch (German)',
+    shortLabel: 'DE',
+    promptName: 'German (Deutsch)',
+    firstPersonRule: 'Use ONLY first-person singular ("ich / mich / mir / mein") — NEVER "wir / uns / unser".',
+  },
+  {
+    id: 'arabic',
+    label: 'العربية (Arabic)',
+    shortLabel: 'AR',
+    promptName: 'Arabic (العربية)',
+    firstPersonRule: 'Use ONLY first-person singular ("أنا / لي / ـي") — NEVER "نحن / لنا / ـنا".',
+  },
+  {
+    id: 'hindi',
+    label: 'हिन्दी (Hindi)',
+    shortLabel: 'HI',
+    promptName: 'Hindi (हिन्दी)',
+    firstPersonRule: 'Use ONLY first-person singular ("मैं / मुझे / मेरा / मेरी") — NEVER "हम / हमें / हमारा".',
+  },
+  {
+    id: 'portuguese',
+    label: 'Português (Portuguese)',
+    shortLabel: 'PT',
+    promptName: 'Portuguese (Português)',
+    firstPersonRule: 'Use ONLY first-person singular ("eu / me / meu / minha") — NEVER "nós / nosso / nossa".',
+  },
+  {
+    id: 'italian',
+    label: 'Italiano (Italian)',
+    shortLabel: 'IT',
+    promptName: 'Italian (Italiano)',
+    firstPersonRule: 'Use ONLY first-person singular ("io / mi / mio / mia") — NEVER "noi / ci / nostro".',
+  },
+  {
+    id: 'chinese',
+    label: '中文 (Chinese)',
+    shortLabel: 'ZH',
+    promptName: 'Simplified Chinese (简体中文)',
+    firstPersonRule: 'Use ONLY first-person singular ("我 / 我的") — NEVER "我们 / 我们的".',
+  },
+  {
+    id: 'japanese',
+    label: '日本語 (Japanese)',
+    shortLabel: 'JA',
+    promptName: 'Japanese (日本語)',
+    firstPersonRule: 'Use ONLY first-person singular ("私 / 私の") in polite business register (です/ます) — NEVER "私たち / 我々".',
+  },
+  {
+    id: 'dutch',
+    label: 'Nederlands (Dutch)',
+    shortLabel: 'NL',
+    promptName: 'Dutch (Nederlands)',
+    firstPersonRule: 'Use ONLY first-person singular ("ik / mij / mijn") — NEVER "wij / we / ons / onze".',
+  },
+];
+
+export function getEmailOutputLanguageMeta(
+  lang?: EmailOutputLanguage | string | null
+): EmailOutputLanguageOption {
+  return (
+    EMAIL_OUTPUT_LANGUAGE_OPTIONS.find((item) => item.id === lang) ||
+    EMAIL_OUTPUT_LANGUAGE_OPTIONS[0]
+  );
+}
 
 export function getStoredGeminiApiKey(): string {
   try {
@@ -318,6 +445,65 @@ export function saveStoredChatMode(enabled: boolean, options?: { silent?: boolea
   } catch {
     // Ignore storage quota / privacy mode errors
   }
+}
+
+export function getStoredEmailOutputLanguage(): EmailOutputLanguage {
+  try {
+    const raw = window.localStorage.getItem(EMAIL_OUTPUT_LANGUAGE_STORAGE_KEY);
+    if (raw && EMAIL_OUTPUT_LANGUAGE_OPTIONS.some((opt) => opt.id === raw)) {
+      return raw as EmailOutputLanguage;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'english';
+}
+
+export function saveStoredEmailOutputLanguage(lang: EmailOutputLanguage): void {
+  try {
+    window.localStorage.setItem(EMAIL_OUTPUT_LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export const MIN_EMAIL_TARGET_WORDS = 10;
+export const MAX_EMAIL_TARGET_WORDS = 1500;
+export const EMAIL_WORD_LENGTH_PRESETS: ReadonlyArray<number> = [50, 100, 150, 250, 400];
+
+export function normalizeEmailTargetWords(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.min(MAX_EMAIL_TARGET_WORDS, Math.max(MIN_EMAIL_TARGET_WORDS, Math.round(parsed)));
+}
+
+export function getStoredEmailTargetWords(): number | null {
+  try {
+    const raw = window.localStorage.getItem(EMAIL_TARGET_WORDS_STORAGE_KEY);
+    return normalizeEmailTargetWords(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredEmailTargetWords(words: number | null): void {
+  try {
+    const normalized = normalizeEmailTargetWords(words);
+    if (normalized === null) {
+      window.localStorage.removeItem(EMAIL_TARGET_WORDS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(EMAIL_TARGET_WORDS_STORAGE_KEY, String(normalized));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function buildWordLengthInstruction(targetWordCount?: number | null): string | null {
+  const normalized = normalizeEmailTargetWords(targetWordCount);
+  if (!normalized) return null;
+  return `Target output length: approximately ${normalized} words (aim closely for ${normalized} words, ideally within ±15%). Do not exceed or fall far short of this target — adjust conciseness or phrasing naturally without adding fluff or dropping key facts.`;
 }
 
 export function createEmptyUserStyleProfile(): UserStyleProfile {
@@ -814,6 +1000,8 @@ export interface GenerateEmailReplyParams {
   customInstruction?: string;
   tone: EmailReplyTone;
   chatMode?: boolean;
+  outputLanguage?: EmailOutputLanguage;
+  targetWordCount?: number | null;
   clientId?: string;
   clientName?: string;
   clientContextNote?: string;
@@ -830,9 +1018,31 @@ export interface RefineEmailReplyParams {
   action: EmailRefineAction;
   tone: EmailReplyTone;
   chatMode?: boolean;
+  outputLanguage?: EmailOutputLanguage;
+  targetWordCount?: number | null;
   signature?: string;
   clientMessage?: string;
   styleProfile?: UserStyleProfile;
+}
+
+export interface ConvertEmailReplyLanguageParams {
+  currentReply: string;
+  targetLanguage: EmailOutputLanguage;
+  tone: EmailReplyTone;
+  chatMode?: boolean;
+  targetWordCount?: number | null;
+  signature?: string;
+  clientMessage?: string;
+  styleProfile?: UserStyleProfile;
+}
+
+export interface AnalyzeEmailReplyInsightsParams {
+  clientMessage: string;
+  customInstruction?: string;
+  generatedReply?: string;
+  intent?: EmailReplyIntent;
+  projectName?: string;
+  clientName?: string;
 }
 
 interface GeminiInteractionContentPart {
@@ -895,6 +1105,11 @@ async function callGeminiInteraction(params: {
   systemInstruction: string;
   input: string;
   model?: string;
+  responseFormat?: {
+    type: 'text';
+    mime_type: 'application/json';
+    schema?: Record<string, unknown>;
+  };
 }): Promise<string> {
   const apiKey = getStoredGeminiApiKey();
   if (!apiKey) {
@@ -907,12 +1122,15 @@ async function callGeminiInteraction(params: {
   const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
-  const requestBody = {
+  const requestBody: Record<string, unknown> = {
     model: activeModel,
     system_instruction: params.systemInstruction,
     input: params.input,
     store: false,
   };
+  if (params.responseFormat) {
+    requestBody.response_format = params.responseFormat;
+  }
 
   let lastError: GeminiEmailError | null = null;
 
@@ -1034,36 +1252,41 @@ function buildSystemInstruction(params: {
   signature: string;
   tone: EmailReplyTone;
   chatMode: boolean;
+  outputLanguage?: EmailOutputLanguage;
   styleProfile?: UserStyleProfile;
 }): string {
   const toneMeta =
     EMAIL_TONE_OPTIONS.find((item) => item.id === params.tone) || EMAIL_TONE_OPTIONS[0];
+  const langMeta = getEmailOutputLanguageMeta(params.outputLanguage);
 
   const formattingLines = params.chatMode
     ? [
         'CHAT MODE (CRITICAL — NO GREETING, NO SIGN-OFF):',
         '- Output ONLY the direct message body ready to paste into Fiverr, Upwork, Microsoft Teams, or Slack chat.',
-        '- Do NOT include ANY greeting line (no "Hi [Name],", "Hello,", "Hey,", or "Dear...").',
-        `- Do NOT include ANY closing or sign-off (no "Best regards,", "Thanks,", or "${params.signature}").`,
+        '- Do NOT include ANY greeting line (no "Hi [Name],", "Hello,", "Hey,", "Bonjour,", "Hola,", or "Dear...").',
+        `- Do NOT include ANY closing or sign-off (no "Best regards,", "Thanks,", "Cordialement,", "Saludos,", or "${params.signature}").`,
         '- Jump straight into the reply naturally in clean, conversational sentences.',
       ]
     : [
         '- Output ONLY the ready-to-send email body (no Subject line unless explicitly requested, no markdown code fences, and no introductory notes).',
-        '- Start with an appropriate natural greeting using the client name if clear from the email or context.',
-        `- End cleanly with a natural sign-off signed as "${params.signature}" (e.g., "Best regards,\n${params.signature}" or "Thanks,\n${params.signature}").`,
+        `- Start with an appropriate natural greeting in ${langMeta.promptName} using the client name if clear from the email or context.`,
+        `- End cleanly with a natural sign-off in ${langMeta.promptName} signed as "${params.signature}".`,
       ];
 
   const lines = [
     `You are "${params.signature}", an independent solo BIM & Engineering specialist/consultant writing a personal ${params.chatMode ? 'chat message' : 'email reply'} directly to a client.`,
     `Tone style: ${toneMeta.label} — ${toneMeta.guidance}`,
+    'MULTILINGUAL INPUT & OUTPUT LANGUAGE RULE (CRITICAL):',
+    '- The incoming client message AND the user\'s additional instructions / rough draft may be written in ANY language (including Bangla/Bengali, Banglish/romanized Bangla, English, French, Spanish, Arabic, Hindi, or mixed languages).',
+    '- Understand instructions in any language accurately, preserving every detail, date, number, and nuance.',
+    `- Write the ENTIRE final reply strictly and naturally in ${langMeta.promptName}, regardless of what language the instructions or incoming message used.`,
     'STRICT FIRST-PERSON SINGULAR RULE (CRITICAL):',
-    '- You are ONE solo individual writing personally. Use ONLY first-person singular pronouns: "I", "me", "my", "mine", "myself".',
-    '- NEVER use plural pronouns or agency phrasing such as "we", "us", "our", "ours", "ourselves", "our end", "our side", "our team", or "keep us aligned".',
-    '- Always write personal equivalents like "on my end", "from my side", "keep me aligned", "I will", "I can", and "let me know".',
+    '- You are ONE solo individual writing personally. NEVER use plural pronouns or agency phrasing.',
+    `- ${langMeta.firstPersonRule}`,
     'Writing guidelines:',
     '- Sound natural, human, polite, and confident—like an experienced solo freelancer/consultant replying directly to a client.',
     '- Align directly with the pasted client message and the requested intent, instruction, or rough draft.',
-    '- If the user supplies a rough reply draft, rewrite and polish it cleanly to match the selected tone and client message—preserving every exact point, date, and detail from the rough draft while keeping strict first-person singular ("I / my / me") phrasing.',
+    '- If the user supplies a rough reply draft (in any language), rewrite, translate if needed, and polish it cleanly in the target output language—preserving every exact point, date, and detail while keeping strict first-person singular phrasing.',
     '- Do NOT use robotic filler clichés (such as "I hope this email finds you well", "Thank you for reaching out", or "Please do not hesitate to contact me").',
     '- Avoid unnecessary technical jargon unless the client message specifically calls for it.',
     '- Never invent deliverables, dates, model details, or commitments that were not stated in the client message, instructions, or rough draft.',
@@ -1114,15 +1337,21 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
     );
   }
 
+  const langMeta = getEmailOutputLanguageMeta(params.outputLanguage);
+
+  const wordLengthRule = buildWordLengthInstruction(params.targetWordCount);
+
   if (params.intent === 'rewrite_polish') {
     sections.push(
       [
         'Mode: STRICT REWRITE & POLISH ONLY',
         'Instructions:',
-        '- Strictly rewrite and polish the user draft below to fix grammar, spelling, clarity, flow, and tone.',
+        '- The user draft may be written in ANY language (e.g., Bangla, Banglish, English, French, Spanish, etc.).',
+        `- Rewrite, translate if needed, and polish the user draft strictly in ${langMeta.promptName} for grammar, clarity, flow, and tone.`,
         '- Preserve the user\'s EXACT meaning, facts, dates, numbers, and points.',
         '- Do NOT add new unrequested sentences, filler remarks, invented updates, or extra questions.',
-        '- Use strict first-person singular ("I", "me", "my") ONLY — NEVER "we", "us", or "our".',
+        ...(wordLengthRule ? [`- ${wordLengthRule}`] : []),
+        `- ${langMeta.firstPersonRule}`,
         params.chatMode
           ? '- Chat Mode is ON: omit any greeting and omit any sign-off.'
           : '- Keep a clean, natural greeting (if appropriate) and sign-off without adding extra fluff.',
@@ -1139,27 +1368,31 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
 
     if (params.variationHint) {
       sections.push(
-        'Provide a fresh, natural phrasing variation while strictly preserving every exact point and adding zero unrequested sentences.'
+        `Provide a fresh, natural phrasing variation in ${langMeta.promptName} while strictly preserving every exact point and adding zero unrequested sentences.`
       );
     }
 
     sections.push(
       params.chatMode
-        ? 'Output ONLY the rewritten and polished message (NO greeting, NO sign-off). Double-check zero use of "we", "us", or "our".'
-        : 'Output ONLY the rewritten and polished email. Double-check zero use of "we", "us", or "our".'
+        ? `Output ONLY the rewritten and polished message in ${langMeta.promptName} (NO greeting, NO sign-off).`
+        : `Output ONLY the rewritten and polished email in ${langMeta.promptName}.`
     );
 
     return sections.join('\n\n');
   }
 
   sections.push(`Selected Intent: ${intentMeta.label}\nIntent Guidance: ${intentMeta.guidance}`);
+  sections.push(`Required Output Language: ${langMeta.promptName}`);
+  if (wordLengthRule) {
+    sections.push(wordLengthRule);
+  }
 
   if (trimmedCustom) {
     sections.push(
       [
-        'Custom Instruction or Rough Reply Draft:',
+        'Custom Instruction or Rough Reply Draft (may be in any language, e.g., Bangla, Banglish, English):',
         `"""\n${trimmedCustom}\n"""`,
-        'Handling note: If the text above is a rough email draft, rewrite and polish it naturally to align with the client email and tone while preserving all exact points and details. If it is a short instruction, follow it directly. Always use strictly first-person singular ("I / my / me") and NEVER "we / us / our".',
+        `Handling note: Understand the text above accurately regardless of its input language. If it is a rough draft, adapt and polish it into natural ${langMeta.promptName} aligned with the client message and tone while preserving all exact points and details. If it is an instruction, follow it directly in ${langMeta.promptName}. ${langMeta.firstPersonRule}`,
       ].join('\n')
     );
   }
@@ -1170,14 +1403,14 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
 
   if (params.variationHint) {
     sections.push(
-      'Please craft a fresh, natural phrasing variation while keeping the exact same intent, points, strict first-person singular ("I / my / me") voice, and brevity.'
+      `Please craft a fresh, natural phrasing variation in ${langMeta.promptName} while keeping the exact same intent, points, strict first-person singular voice, and brevity.`
     );
   }
 
   sections.push(
     params.chatMode
-      ? 'Write the polished chat reply now (NO greeting and NO sign-off). Double-check before finishing that there is zero use of "we", "us", or "our".'
-      : 'Write the polished email reply now. Double-check before finishing that there is zero use of "we", "us", or "our".'
+      ? `Write the polished chat reply in ${langMeta.promptName} now (NO greeting and NO sign-off).`
+      : `Write the polished email reply in ${langMeta.promptName} now.`
   );
 
   return sections.join('\n\n');
@@ -1187,6 +1420,7 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
   const signature =
     (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
   const chatMode = Boolean(params.chatMode);
+  const outputLanguage = params.outputLanguage ?? getStoredEmailOutputLanguage();
   const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
   const clientRecentReplies =
     params.clientRecentReplies ??
@@ -1197,11 +1431,13 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
       signature,
       tone: params.tone,
       chatMode,
+      outputLanguage,
       styleProfile,
     }),
     input: buildUserPrompt({
       ...params,
       chatMode,
+      outputLanguage,
       clientRecentReplies,
     }),
   });
@@ -1216,6 +1452,8 @@ export async function refineEmailReply(params: RefineEmailReplyParams): Promise<
   const signature =
     (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
   const chatMode = Boolean(params.chatMode);
+  const outputLanguage = params.outputLanguage ?? getStoredEmailOutputLanguage();
+  const langMeta = getEmailOutputLanguageMeta(outputLanguage);
   const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
   const actionMeta =
     EMAIL_REFINE_OPTIONS.find((item) => item.id === params.action) || EMAIL_REFINE_OPTIONS[0];
@@ -1224,18 +1462,24 @@ export async function refineEmailReply(params: RefineEmailReplyParams): Promise<
     signature,
     tone: params.tone,
     chatMode,
+    outputLanguage,
     styleProfile,
   });
+
+  const wordLengthRule = buildWordLengthInstruction(params.targetWordCount);
 
   const inputParts: string[] = [
     `Refinement Task: ${actionMeta.label}`,
     `Refinement Instruction: ${actionMeta.instruction}`,
+    `Target Output Language: ${langMeta.promptName}`,
     'Rules:',
+    `- Write the entire refined reply strictly in ${langMeta.promptName}.`,
+    ...(wordLengthRule ? [`- ${wordLengthRule}`] : []),
     '- Preserve the original meaning, dates, commitments, and facts completely.',
-    '- Keep strict first-person singular ("I / my / me") ONLY — NEVER "we / us / our".',
+    `- ${langMeta.firstPersonRule}`,
     chatMode
       ? '- Chat Mode is ON: ensure there is NO greeting and NO sign-off.'
-      : `- Preserve a clean greeting and sign-off as "${signature}".`,
+      : `- Preserve a clean greeting and sign-off in ${langMeta.promptName} as "${signature}".`,
     '- Return ONLY the refined reply text with no commentary or markdown fences.',
   ];
 
@@ -1251,6 +1495,168 @@ export async function refineEmailReply(params: RefineEmailReplyParams): Promise<
     systemInstruction,
     input: inputParts.join('\n\n'),
   });
+}
+
+export async function convertEmailReplyLanguage(
+  params: ConvertEmailReplyLanguageParams
+): Promise<string> {
+  const current = params.currentReply.trim();
+  if (!current) {
+    throw new GeminiEmailError('Generate or enter a reply first before changing its language.', 'API_ERROR');
+  }
+
+  const signature =
+    (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
+  const chatMode = Boolean(params.chatMode);
+  const langMeta = getEmailOutputLanguageMeta(params.targetLanguage);
+  const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
+  const wordLengthRule = buildWordLengthInstruction(params.targetWordCount);
+
+  const systemInstruction = buildSystemInstruction({
+    signature,
+    tone: params.tone,
+    chatMode,
+    outputLanguage: params.targetLanguage,
+    styleProfile,
+  });
+
+  const inputParts: string[] = [
+    `Task: Rewrite / translate this reply naturally into ${langMeta.promptName}.`,
+    'Rules:',
+    `- Output strictly in natural, idiomatic ${langMeta.promptName} suitable for professional client communication.`,
+    ...(wordLengthRule ? [`- ${wordLengthRule}`] : []),
+    '- Preserve EVERY exact meaning, fact, date, number, commitment, and nuance.',
+    '- Do NOT add unrequested information or commentary.',
+    `- ${langMeta.firstPersonRule}`,
+    chatMode
+      ? '- Chat Mode is ON: ensure there is NO greeting and NO sign-off.'
+      : `- Keep a natural greeting and sign-off in ${langMeta.promptName} signed as "${signature}".`,
+    '- Return ONLY the translated reply text.',
+    `Current Reply Draft:\n"""\n${current}\n"""`,
+  ];
+
+  return callGeminiInteraction({
+    systemInstruction,
+    input: inputParts.join('\n\n'),
+  });
+}
+
+function sanitizeInsightList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.replace(/^\s*[-*•]\s*/, '').trim() : ''))
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+function parseEmailInsightsOutput(rawText: string): EmailReplyInsights {
+  const cleaned = rawText
+    .replace(/```(?:json)?/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      return {
+        keyPoints: sanitizeInsightList(parsed.keyPoints),
+        actionNeeded: sanitizeInsightList(parsed.actionNeeded),
+        improvements: sanitizeInsightList(parsed.improvements),
+        suggestions: sanitizeInsightList(parsed.suggestions),
+      };
+    } catch {
+      // Fall through to empty insights
+    }
+  }
+
+  return {
+    keyPoints: [],
+    actionNeeded: [],
+    improvements: [],
+    suggestions: [],
+  };
+}
+
+export async function analyzeEmailReplyInsights(
+  params: AnalyzeEmailReplyInsightsParams
+): Promise<EmailReplyInsights> {
+  const clientMsg = (params.clientMessage || '').trim();
+  const custom = (params.customInstruction || '').trim();
+  const reply = (params.generatedReply || '').trim();
+
+  if (!clientMsg && !custom && !reply) {
+    return {
+      keyPoints: [],
+      actionNeeded: [],
+      improvements: [],
+      suggestions: [],
+    };
+  }
+
+  const systemInstruction = [
+    'You are a sharp BIM & Engineering client communication reviewer.',
+    'The client message, additional instructions, or draft reply may be in ANY language (including Bangla, Banglish, English, French, Spanish, etc.).',
+    'Understand everything accurately and write ALL insights in a natural, easy-to-understand English + Bangla (বাংলা) mix — clear Bangla sentences with everyday English technical/project/BIM words kept naturally in English (for example: "Client শুক্রবারের মধ্যে revised Revit model এবং updated PDF চেয়েছে", "Reply-এ exact delivery date আর revision scope স্পষ্টভাবে উল্লেখ করুন").',
+    'Return ONLY valid JSON matching the exact schema with 2 to 4 crisp bullet strings per section (each concise and scannable, no filler).',
+    'Guidelines:',
+    '- keyPoints: essential facts, requests, dates, or scope points from the message/instructions.',
+    '- actionNeeded: concrete tasks, deliverables, files, approvals, or follow-ups needed from me or the client.',
+    '- improvements: specific clarity, tone, grammar, risk, or missing-detail improvements for the reply draft.',
+    '- suggestions: helpful proactive follow-up questions, smart options, or ways to strengthen client trust.',
+  ].join('\n');
+
+  const parts: string[] = [];
+  if (params.clientName || params.projectName) {
+    parts.push(
+      `Context: ${[params.clientName ? `Client: ${params.clientName}` : '', params.projectName ? `Project: ${params.projectName}` : ''].filter(Boolean).join(' · ')}`
+    );
+  }
+  if (params.intent) {
+    const intentMeta = EMAIL_INTENT_OPTIONS.find((item) => item.id === params.intent);
+    if (intentMeta) parts.push(`Selected Intent: ${intentMeta.label}`);
+  }
+  if (clientMsg) parts.push(`Incoming Client Message:\n"""\n${clientMsg.slice(0, 3000)}\n"""`);
+  if (custom) parts.push(`Additional Instructions / Rough Notes:\n"""\n${custom.slice(0, 2000)}\n"""`);
+  if (reply) parts.push(`Current Generated Reply Draft:\n"""\n${reply.slice(0, 3000)}\n"""`);
+  parts.push('Analyze and output the JSON object now.');
+
+  const raw = await callGeminiInteraction({
+    systemInstruction,
+    input: parts.join('\n\n'),
+    responseFormat: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          keyPoints: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '2-4 concise key points from the email and instructions.',
+          },
+          actionNeeded: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '2-4 concrete actions needed from me or the client.',
+          },
+          improvements: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '2-4 specific improvements for clarity, tone, completeness, or risk.',
+          },
+          suggestions: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '2-4 helpful suggestions or smart follow-up ideas.',
+          },
+        },
+        required: ['keyPoints', 'actionNeeded', 'improvements', 'suggestions'],
+      },
+    },
+  });
+
+  return parseEmailInsightsOutput(raw);
 }
 
 function parseLearnedRulesOutput(rawText: string): string[] {

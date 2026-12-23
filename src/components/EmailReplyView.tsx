@@ -2,40 +2,58 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  ChevronRight,
   ClipboardPaste,
   Copy,
+  Globe,
+  Lightbulb,
+  ListChecks,
   Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Target,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
   analyzeAndLearnUserStyle,
+  analyzeEmailReplyInsights,
   AUTO_LEARN_EVERY_N_COPIES,
+  convertEmailReplyLanguage,
   EMAIL_INTENT_OPTIONS,
+  EMAIL_OUTPUT_LANGUAGE_OPTIONS,
   EMAIL_REFINE_OPTIONS,
   EMAIL_TONE_OPTIONS,
+  EMAIL_WORD_LENGTH_PRESETS,
   GeminiEmailError,
   generateEmailReply,
   getClientRecentReplies,
+  getEmailOutputLanguageMeta,
   getStoredChatMode,
+  getStoredEmailOutputLanguage,
   getStoredEmailSignature,
+  getStoredEmailTargetWords,
   getStoredGeminiApiKey,
   getStoredUserStyleProfile,
+  MAX_EMAIL_TARGET_WORDS,
   MAX_STYLE_RULES,
+  MIN_EMAIL_TARGET_WORDS,
+  normalizeEmailTargetWords,
   recordClientCopiedReply,
   recordFinalizedReplyForStyle,
   refineEmailReply,
   resetStoredUserStyleProfile,
   saveStoredChatMode,
+  saveStoredEmailOutputLanguage,
+  saveStoredEmailTargetWords,
   saveStoredUserStyleProfile,
+  type EmailOutputLanguage,
   type EmailRefineAction,
+  type EmailReplyInsights,
   type EmailReplyIntent,
   type EmailReplyTone,
   type UserStyleProfile,
@@ -100,15 +118,31 @@ export function EmailReplyView({
   const [customInstruction, setCustomInstruction] = useState('');
   const [tone, setTone] = useState<EmailReplyTone>('professional_polite');
   const [chatMode, setChatMode] = useState<boolean>(() => getStoredChatMode());
+  const [outputLanguage, setOutputLanguage] = useState<EmailOutputLanguage>(() =>
+    getStoredEmailOutputLanguage()
+  );
+  const [targetWordCount, setTargetWordCount] = useState<number | null>(() =>
+    getStoredEmailTargetWords()
+  );
+  const [wordCountDraft, setWordCountDraft] = useState<string>(() => {
+    const initial = getStoredEmailTargetWords();
+    return initial ? String(initial) : '';
+  });
 
   const [generatedReply, setGeneratedReply] = useState('');
   const [generating, setGenerating] = useState(false);
   const [refiningAction, setRefiningAction] = useState<EmailRefineAction | null>(null);
+  const [translatingLanguage, setTranslatingLanguage] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorBanner, setErrorBanner] = useState<{
     message: string;
     needsApiKey?: boolean;
   } | null>(null);
+
+  // Right-side Reply Insights panel state (Key Points, Action Needed, Improvements, Suggestions)
+  const [insights, setInsights] = useState<EmailReplyInsights | null>(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsError, setInsightsError] = useState<string | null>(null);
 
   const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [signature, setSignature] = useState<string>(() => getStoredEmailSignature());
@@ -134,11 +168,14 @@ export function EmailReplyView({
   const lastHandledTaskUpdateNonceRef = useRef<number>(0);
   const lastHandledReadyReplyNonceRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
+  const insightsRequestIdRef = useRef<number>(0);
   const latestContextRef = useRef({
     clients,
     projects,
     selectedIntent,
     tone,
+    outputLanguage,
+    targetWordCount,
     touchProjectActivity,
     onConsumeCheckIn,
     onConsumeTaskUpdate,
@@ -149,6 +186,8 @@ export function EmailReplyView({
     projects,
     selectedIntent,
     tone,
+    outputLanguage,
+    targetWordCount,
     touchProjectActivity,
     onConsumeCheckIn,
     onConsumeTaskUpdate,
@@ -177,6 +216,8 @@ export function EmailReplyView({
       })
     );
     setGeneratedReply('');
+    setInsights(null);
+    setInsightsError(null);
     setErrorBanner(null);
     setCopied(false);
     latestContextRef.current.onConsumeCheckIn?.();
@@ -197,6 +238,8 @@ export function EmailReplyView({
     setClientMessage('');
     setCustomInstruction(buildTaskClientUpdateInstruction(taskUpdateRequest));
     setGeneratedReply('');
+    setInsights(null);
+    setInsightsError(null);
     setErrorBanner(null);
     setCopied(false);
     latestContextRef.current.onConsumeTaskUpdate?.();
@@ -240,6 +283,8 @@ export function EmailReplyView({
     setClientMessage(req.incomingMessage);
     setCustomInstruction('');
     setGeneratedReply('');
+    setInsights(null);
+    setInsightsError(null);
     setErrorBanner(null);
     setCopied(false);
 
@@ -282,6 +327,8 @@ export function EmailReplyView({
           customInstruction: '',
           tone: currentTone,
           chatMode: nextChatMode,
+          outputLanguage: latestContextRef.current.outputLanguage,
+          targetWordCount: latestContextRef.current.targetWordCount,
           clientId: resolvedClientId || undefined,
           clientName: resolvedClientName,
           clientContextNote: matchedClient?.contextNote || undefined,
@@ -299,6 +346,31 @@ export function EmailReplyView({
         setGeneratedReply(reply);
         lastGeneratedBaselineRef.current = reply;
         lastRecordedCopyTextRef.current = '';
+
+        // Populate right-side Insights panel in parallel without blocking the draft
+        const reqId = ++insightsRequestIdRef.current;
+        setInsightsLoading(true);
+        setInsightsError(null);
+        void analyzeEmailReplyInsights({
+          clientMessage: req.incomingMessage,
+          customInstruction: '',
+          generatedReply: reply,
+          intent: effectiveIntent,
+          clientName: resolvedClientName,
+          projectName: matchedProject?.name || req.matchedProjectName || undefined,
+        })
+          .then((result) => {
+            if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
+            setInsights(result);
+          })
+          .catch(() => {
+            if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
+            setInsightsError('Could not load insights right now. Click Refresh to retry.');
+          })
+          .finally(() => {
+            if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
+            setInsightsLoading(false);
+          });
 
         if (matchedProject) {
           touchActivity(matchedProject.id);
@@ -444,14 +516,130 @@ export function EmailReplyView({
     return [...active, ...archived];
   }, [projects]);
 
-  const isBusy = generating || refiningAction !== null;
+  const isBusy = generating || refiningAction !== null || translatingLanguage;
 
   const handleToggleChatMode = () => {
-    setChatMode((prev) => {
-      const next = !prev;
-      saveStoredChatMode(next);
-      return next;
-    });
+    const next = !chatMode;
+    setChatMode(next);
+    saveStoredChatMode(next);
+  };
+
+  const runInsightsAnalysis = async (params?: {
+    message?: string;
+    instruction?: string;
+    reply?: string;
+  }) => {
+    const msg = (params?.message ?? clientMessage).trim();
+    const instr = (params?.instruction ?? customInstruction).trim();
+    const rep = (params?.reply ?? generatedReply).trim();
+    if (!msg && !instr && !rep) return;
+
+    const reqId = ++insightsRequestIdRef.current;
+    setInsightsLoading(true);
+    setInsightsError(null);
+    try {
+      const result = await analyzeEmailReplyInsights({
+        clientMessage: msg,
+        customInstruction: instr,
+        generatedReply: rep,
+        intent: selectedIntent,
+        clientName: activeClientName || undefined,
+        projectName: activeContextProject?.name || undefined,
+      });
+      if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
+      setInsights(result);
+    } catch (err) {
+      if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
+      if (err instanceof GeminiEmailError) {
+        setInsightsError(err.message);
+      } else {
+        setInsightsError('Could not analyze insights right now. Click Refresh to try again.');
+      }
+    } finally {
+      if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
+      setInsightsLoading(false);
+    }
+  };
+
+  const handleWordCountChange = (raw: string) => {
+    setWordCountDraft(raw);
+    const cleaned = raw.trim();
+    if (!cleaned) {
+      setTargetWordCount(null);
+      saveStoredEmailTargetWords(null);
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed) && parsed >= MIN_EMAIL_TARGET_WORDS) {
+      const normalized = normalizeEmailTargetWords(parsed);
+      setTargetWordCount(normalized);
+      saveStoredEmailTargetWords(normalized);
+    }
+  };
+
+  const handleWordCountBlur = () => {
+    const cleaned = wordCountDraft.trim();
+    if (!cleaned) {
+      setTargetWordCount(null);
+      setWordCountDraft('');
+      saveStoredEmailTargetWords(null);
+      return;
+    }
+    const normalized = normalizeEmailTargetWords(cleaned);
+    setTargetWordCount(normalized);
+    setWordCountDraft(normalized ? String(normalized) : '');
+    saveStoredEmailTargetWords(normalized);
+  };
+
+  const handleClearWordCount = () => {
+    setTargetWordCount(null);
+    setWordCountDraft('');
+    saveStoredEmailTargetWords(null);
+  };
+
+  const handleChangeOutputLanguage = async (nextLang: EmailOutputLanguage) => {
+    if (nextLang === outputLanguage) return;
+    setOutputLanguage(nextLang);
+    saveStoredEmailOutputLanguage(nextLang);
+
+    // If a draft is already in the output box, translate/rewrite it immediately into the new language
+    if (!generatedReply.trim() || isBusy) return;
+    setErrorBanner(null);
+    setTranslatingLanguage(true);
+    setCopied(false);
+
+    try {
+      const translated = await convertEmailReplyLanguage({
+        currentReply: generatedReply,
+        targetLanguage: nextLang,
+        tone,
+        chatMode,
+        targetWordCount,
+        signature,
+        clientMessage,
+        styleProfile: getStoredUserStyleProfile(),
+      });
+      if (!isMountedRef.current) return;
+      setGeneratedReply(translated);
+      lastGeneratedBaselineRef.current = translated;
+      lastRecordedCopyTextRef.current = '';
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      if (err instanceof GeminiEmailError) {
+        setErrorBanner({
+          message: err.message,
+          needsApiKey: err.code === 'MISSING_API_KEY' || err.code === 'INVALID_KEY',
+        });
+      } else {
+        setErrorBanner({
+          message: 'Could not switch the reply language right now. Please try again.',
+        });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setTranslatingLanguage(false);
+      }
+    }
   };
 
   const handleSelectIntent = (intentId: EmailReplyIntent) => {
@@ -500,6 +688,8 @@ export function EmailReplyView({
         customInstruction,
         tone,
         chatMode,
+        outputLanguage,
+        targetWordCount,
         clientId: activeClientId || undefined,
         clientName: activeClientName || undefined,
         clientContextNote: activeClient?.contextNote || undefined,
@@ -514,6 +704,13 @@ export function EmailReplyView({
       setGeneratedReply(reply);
       lastGeneratedBaselineRef.current = reply;
       lastRecordedCopyTextRef.current = '';
+
+      // Refresh right-side Key Points / Action Needed / Improvements / Suggestions in background
+      void runInsightsAnalysis({
+        message: clientMessage,
+        instruction: customInstruction,
+        reply,
+      });
 
       if (activeContextProject) {
         touchProjectActivity(activeContextProject.id);
@@ -550,6 +747,8 @@ export function EmailReplyView({
         action,
         tone,
         chatMode,
+        outputLanguage,
+        targetWordCount: action === 'shorter' ? undefined : targetWordCount,
         signature,
         clientMessage,
         styleProfile: getStoredUserStyleProfile(),
@@ -736,9 +935,28 @@ export function EmailReplyView({
 
   const copiesUntilNextLearn =
     AUTO_LEARN_EVERY_N_COPIES - (styleProfile.totalCopiedCount % AUTO_LEARN_EVERY_N_COPIES);
+  const canAnalyzeInsights = Boolean(
+    clientMessage.trim() || customInstruction.trim() || generatedReply.trim()
+  );
+  const activeLanguageMeta = getEmailOutputLanguageMeta(outputLanguage);
+  const actualWordCount = useMemo(() => {
+    const trimmed = generatedReply.trim();
+    if (!trimmed) return 0;
+    return trimmed.split(/\s+/).filter(Boolean).length;
+  }, [generatedReply]);
+  const wordCountStatusClass = useMemo(() => {
+    if (!targetWordCount || actualWordCount === 0) {
+      return 'text-slate-500 dark:text-cadence-muted';
+    }
+    const diffRatio = Math.abs(actualWordCount - targetWordCount) / targetWordCount;
+    if (diffRatio <= 0.2) {
+      return 'text-emerald-700 dark:text-[#34D399]';
+    }
+    return 'text-amber-700 dark:text-[#F5B942]';
+  }, [actualWordCount, targetWordCount]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
+    <div className="max-w-7xl mx-auto space-y-5">
       {/* Header & Context Indicator */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
@@ -832,8 +1050,11 @@ export function EmailReplyView({
         </div>
       </div>
 
-      {/* Main Composer Card */}
-      <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 space-y-4">
+      {/* Main 2-Column Workspace: Composer + Generated Reply (left) & Insights Panel (right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_370px] gap-5 items-start">
+        <div className="space-y-5 min-w-0">
+          {/* Main Composer Card */}
+          <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6 space-y-4">
         {/* Incoming Client Message */}
         <div>
           <div className="flex items-center justify-between mb-2 gap-2">
@@ -871,11 +1092,12 @@ export function EmailReplyView({
           <textarea
             id="client-email-input"
             ref={clientMessageRef}
+            dir="auto"
             rows={4}
             value={clientMessage}
             onChange={(e) => setClientMessage(e.target.value)}
             onKeyDown={handleKeyDownShortcut}
-            placeholder="Paste the client's email or message thread here..."
+            placeholder="Paste the client's email or message thread here (any language)..."
             className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors"
           />
         </div>
@@ -911,16 +1133,22 @@ export function EmailReplyView({
           {/* Expandable Multi-Line Custom Instruction / Rewrite & Polish Draft Box */}
           <div>
             <div className="flex items-center justify-between mb-2 gap-2">
-              <label
-                htmlFor="custom-draft-input"
-                className="text-sm font-medium text-slate-700 dark:text-cadence-text"
-              >
-                {selectedIntent === 'rewrite_polish'
-                  ? 'Rough Draft to Rewrite & Polish'
-                  : selectedIntent === 'custom'
-                    ? 'Custom Instruction or Rough Notes'
-                    : 'Additional Instructions (Optional)'}
-              </label>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <label
+                  htmlFor="custom-draft-input"
+                  className="text-sm font-medium text-slate-700 dark:text-cadence-text"
+                >
+                  {selectedIntent === 'rewrite_polish'
+                    ? 'Rough Draft to Rewrite & Polish'
+                    : selectedIntent === 'custom'
+                      ? 'Custom Instruction or Rough Notes'
+                      : 'Additional Instructions (Optional)'}
+                </label>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border border-slate-200 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-panel font-mono text-[10.5px] font-medium text-slate-600 dark:text-cadence-cyan whitespace-nowrap">
+                  <Globe className="w-3 h-3 shrink-0" />
+                  <span>Any language · বাংলা / EN</span>
+                </span>
+              </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
@@ -947,15 +1175,16 @@ export function EmailReplyView({
             <textarea
               id="custom-draft-input"
               ref={customInputRef}
+              dir="auto"
               rows={3}
               value={customInstruction}
               onChange={(e) => setCustomInstruction(e.target.value)}
               onKeyDown={handleKeyDownShortcut}
-              aria-label="Custom reply instructions or rough draft"
+              aria-label="Custom reply instructions or rough draft in any language"
               placeholder={
                 selectedIntent === 'rewrite_polish'
-                  ? 'Paste or type your rough email/message draft here to fix grammar, clarity, and tone...'
-                  : 'Type your instruction or rough notes for how to reply...'
+                  ? 'Paste or type your rough draft in any language (e.g., Bangla, English, Banglish) to translate and polish...'
+                  : 'Type instructions or rough notes in any language (e.g., বাংলায় বা English-এ লিখুন)...'
               }
               className={`w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors ${
                 selectedIntent === 'custom' || selectedIntent === 'rewrite_polish'
@@ -1076,9 +1305,9 @@ export function EmailReplyView({
         )}
       </div>
 
-      {/* Generated Output Card (always visible with quick refine actions below) */}
+      {/* Generated Output Card (always visible with language selector & quick refine actions below) */}
       <div className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
-        <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
+        <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
               Generated Reply
@@ -1088,7 +1317,77 @@ export function EmailReplyView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Target Output Length (Words) Control */}
+            <div
+              className="h-9 inline-flex items-center gap-1.5 pl-2.5 pr-1.5 bg-white dark:bg-cadence-card border border-slate-300 dark:border-cadence-border rounded-lg focus-within:ring-2 focus-within:ring-cadence-cyan/25 focus-within:border-cadence-cyan transition-colors"
+              title="Set target output length in words (leave empty for Auto)"
+            >
+              <span className="text-[12px] font-medium text-slate-500 dark:text-cadence-muted whitespace-nowrap">
+                Words
+              </span>
+              <input
+                type="number"
+                inputMode="numeric"
+                list="email-word-length-presets"
+                min={MIN_EMAIL_TARGET_WORDS}
+                max={MAX_EMAIL_TARGET_WORDS}
+                step={10}
+                value={wordCountDraft}
+                disabled={isBusy}
+                onChange={(e) => handleWordCountChange(e.target.value)}
+                onBlur={handleWordCountBlur}
+                placeholder="Auto"
+                aria-label="Target output length in words"
+                className="w-16 h-7 px-1.5 text-sm font-mono tabular-nums text-slate-900 dark:text-cadence-text placeholder:font-sans placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 bg-slate-50/80 dark:bg-cadence-bg border border-slate-200 dark:border-cadence-border rounded-[4px] focus:outline-none disabled:opacity-50"
+              />
+              <datalist id="email-word-length-presets">
+                {EMAIL_WORD_LENGTH_PRESETS.map((preset) => (
+                  <option key={preset} value={preset} />
+                ))}
+              </datalist>
+              {wordCountDraft && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleClearWordCount}
+                  aria-label="Reset target word count to Auto"
+                  title="Reset to Auto"
+                  className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-cadence-text rounded disabled:opacity-40"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Output Language Dropdown */}
+            <div className="relative inline-flex items-center">
+              <Globe
+                className={`w-3.5 h-3.5 absolute left-2.5 pointer-events-none ${
+                  translatingLanguage
+                    ? 'text-sky-500 dark:text-cadence-cyan animate-pulse'
+                    : 'text-slate-500 dark:text-cadence-cyan'
+                }`}
+                aria-hidden="true"
+              />
+              <select
+                aria-label="Generated reply output language"
+                value={outputLanguage}
+                disabled={isBusy}
+                onChange={(e) =>
+                  void handleChangeOutputLanguage(e.target.value as EmailOutputLanguage)
+                }
+                title={`Reply language: ${activeLanguageMeta.label}`}
+                className="h-9 pl-8 pr-7 text-sm font-medium bg-white dark:bg-cadence-card text-slate-800 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                {EMAIL_OUTPUT_LANGUAGE_OPTIONS.map((lang) => (
+                  <option key={lang.id} value={lang.id}>
+                    {lang.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               type="button"
               disabled={
@@ -1134,49 +1433,231 @@ export function EmailReplyView({
           {generating && !generatedReply ? (
             <div className="py-8 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-cadence-muted">
               <Loader2 className="w-4 h-4 animate-spin text-sky-500 dark:text-cadence-cyan" />
-              <span>Drafting reply...</span>
+              <span>Drafting reply in {activeLanguageMeta.label}...</span>
             </div>
           ) : (
-            <textarea
-              ref={outputRef}
-              rows={5}
-              value={generatedReply}
-              onChange={(e) => setGeneratedReply(e.target.value)}
-              disabled={refiningAction !== null}
-              placeholder="Your generated reply will appear here — or paste any draft to refine it directly."
-              aria-label="Generated email reply"
-              className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan disabled:opacity-65 transition-colors"
-            />
+            <div className="relative">
+              <textarea
+                ref={outputRef}
+                dir="auto"
+                rows={5}
+                value={generatedReply}
+                onChange={(e) => setGeneratedReply(e.target.value)}
+                disabled={refiningAction !== null || translatingLanguage}
+                placeholder={`Your generated reply in ${activeLanguageMeta.label} will appear here — or paste any draft to refine it directly.`}
+                aria-label="Generated email reply"
+                className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan disabled:opacity-60 transition-colors"
+              />
+              {translatingLanguage && (
+                <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-lg bg-white/70 dark:bg-cadence-bg/75 backdrop-blur-[1px] text-sm font-medium text-sky-700 dark:text-cadence-cyan">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Converting to {activeLanguageMeta.label}...</span>
+                </div>
+              )}
+            </div>
           )}
 
-          {/* Quick Tone & Length Adjusters */}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <span className="text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted mr-1">
-              Quick refine:
+          {/* Quick Tone & Length Adjusters + Live Word Count */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12.5px] font-medium text-slate-500 dark:text-cadence-muted mr-1">
+                Quick refine:
+              </span>
+              {EMAIL_REFINE_OPTIONS.map((opt) => {
+                const isThisRefining = refiningAction === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isBusy || !generatedReply.trim()}
+                    onClick={() => void handleRefine(opt.id)}
+                    className={`h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                      isThisRefining
+                        ? 'bg-sky-50 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-400 dark:border-cadence-cyan/50'
+                        : 'bg-slate-50 dark:bg-cadence-panel text-slate-700 dark:text-cadence-muted border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text'
+                    }`}
+                  >
+                    {isThisRefining && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    )}
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span
+              className={`font-mono text-[12px] tabular-nums whitespace-nowrap ${wordCountStatusClass}`}
+              title={
+                targetWordCount
+                  ? `Current word count vs. target (~${targetWordCount} words)`
+                  : 'Current word count'
+              }
+            >
+              {targetWordCount
+                ? `${actualWordCount} / ${targetWordCount} words`
+                : `${actualWordCount} ${actualWordCount === 1 ? 'word' : 'words'}`}
             </span>
-            {EMAIL_REFINE_OPTIONS.map((opt) => {
-              const isThisRefining = refiningAction === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={isBusy || !generatedReply.trim()}
-                  onClick={() => void handleRefine(opt.id)}
-                  className={`h-8 px-3 inline-flex items-center gap-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
-                    isThisRefining
-                      ? 'bg-sky-50 dark:bg-cadence-cyan/15 text-sky-700 dark:text-cadence-cyan border-sky-400 dark:border-cadence-cyan/50'
-                      : 'bg-slate-50 dark:bg-cadence-panel text-slate-700 dark:text-cadence-muted border-slate-300 dark:border-cadence-border hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text'
-                  }`}
-                >
-                  {isThisRefining && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  )}
-                  <span>{opt.label}</span>
-                </button>
-              );
-            })}
           </div>
         </div>
+      </div>
+        </div>
+
+        {/* Right Side Panel: Key Points, Action Needed, Improvements & Suggestions */}
+        <aside
+          aria-label="Reply insights panel"
+          className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden lg:sticky lg:top-4"
+        >
+          <div className="px-4 py-3 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-4 h-4 shrink-0 text-sky-600 dark:text-cadence-cyan" />
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text truncate">
+                Reply Insights
+              </h2>
+              <span className="px-1.5 py-0.5 rounded-[4px] border border-slate-200 dark:border-cadence-border bg-slate-100/80 dark:bg-cadence-card font-mono text-[10px] font-medium text-slate-600 dark:text-cadence-cyan whitespace-nowrap shrink-0">
+                EN + বাংলা
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={!canAnalyzeInsights || insightsLoading}
+              onClick={() => void runInsightsAnalysis()}
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium text-slate-700 dark:text-cadence-text border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-card hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-sky-700 dark:hover:text-cadence-cyan disabled:opacity-40 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0"
+              title="Extract Key Points, Action Needed, Improvements & Suggestions"
+            >
+              {insightsLoading ? (
+                <>
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  <span>Analyzing</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-3 h-3 shrink-0" />
+                  <span>{insights ? 'Refresh' : 'Analyze'}</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="p-4 space-y-4">
+            {insightsError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-50/80 dark:bg-red-500/10 border border-red-200/80 dark:border-red-500/25 text-[12px] text-red-700 dark:text-red-300"
+              >
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span className="leading-snug">{insightsError}</span>
+              </div>
+            )}
+
+            {insightsLoading && !insights ? (
+              <div className="py-10 flex flex-col items-center justify-center gap-2 text-center text-[12.5px] text-slate-500 dark:text-cadence-muted">
+                <Loader2 className="w-4 h-4 animate-spin text-sky-500 dark:text-cadence-cyan" />
+                <span>Extracting key points, actions &amp; suggestions...</span>
+              </div>
+            ) : (
+              <>
+                {(
+                  [
+                    {
+                      key: 'keyPoints',
+                      title: 'Key Points',
+                      icon: Target,
+                      accentText: 'text-sky-700 dark:text-[#42D5F5]',
+                      dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                      borderTint: 'border-sky-200/70 dark:border-[#42D5F5]/20',
+                      bgTint: 'bg-sky-50/50 dark:bg-[#42D5F5]/[0.05]',
+                      emptyText: 'Core facts, dates, and requests will appear here.',
+                      items: insights?.keyPoints ?? [],
+                    },
+                    {
+                      key: 'actionNeeded',
+                      title: 'Action Needed',
+                      icon: ListChecks,
+                      accentText: 'text-amber-700 dark:text-[#F5B942]',
+                      dotClass: 'bg-amber-500 dark:bg-[#F5B942]',
+                      borderTint: 'border-amber-200/70 dark:border-[#F5B942]/20',
+                      bgTint: 'bg-amber-50/50 dark:bg-[#F5B942]/[0.05]',
+                      emptyText: 'Deliverables, approvals, or follow-ups required.',
+                      items: insights?.actionNeeded ?? [],
+                    },
+                    {
+                      key: 'improvements',
+                      title: 'Improvements',
+                      icon: Wand2,
+                      accentText: 'text-emerald-700 dark:text-[#34D399]',
+                      dotClass: 'bg-emerald-500 dark:bg-[#34D399]',
+                      borderTint: 'border-emerald-200/70 dark:border-[#34D399]/20',
+                      bgTint: 'bg-emerald-50/50 dark:bg-[#34D399]/[0.05]',
+                      emptyText: 'Clarity, tone, and missing-detail polish tips.',
+                      items: insights?.improvements ?? [],
+                    },
+                    {
+                      key: 'suggestions',
+                      title: 'Suggestions',
+                      icon: Lightbulb,
+                      accentText: 'text-indigo-700 dark:text-indigo-300',
+                      dotClass: 'bg-indigo-500 dark:bg-indigo-400',
+                      borderTint: 'border-indigo-200/70 dark:border-indigo-400/20',
+                      bgTint: 'bg-indigo-50/50 dark:bg-indigo-400/[0.05]',
+                      emptyText: 'Helpful follow-up ideas and proactive replies.',
+                      items: insights?.suggestions ?? [],
+                    },
+                  ] as const
+                ).map((section) => {
+                  const Icon = section.icon;
+                  return (
+                    <section
+                      key={section.key}
+                      className={`rounded-lg border p-3 ${section.borderTint} ${section.bgTint}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <div className={`flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.04em] ${section.accentText}`}>
+                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>{section.title}</span>
+                        </div>
+                        {section.items.length > 0 && (
+                          <span className="font-mono text-[10.5px] tabular-nums text-slate-500 dark:text-cadence-muted">
+                            {section.items.length}
+                          </span>
+                        )}
+                      </div>
+
+                      {section.items.length === 0 ? (
+                        <p className="text-[12px] leading-relaxed text-slate-500 dark:text-cadence-muted/80">
+                          {section.emptyText}
+                        </p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {section.items.map((item, idx) => (
+                            <li
+                              key={`${section.key}-${idx}`}
+                              className="flex items-start gap-2 text-[12.5px] leading-[1.45] text-slate-700 dark:text-cadence-text"
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 mt-[6px] ${section.dotClass}`}
+                                aria-hidden="true"
+                              />
+                              <span dir="auto">{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  );
+                })}
+              </>
+            )}
+
+            {!insights && !insightsLoading && (
+              <p className="text-[11.5px] leading-snug text-slate-400 dark:text-cadence-muted/80 text-center">
+                Insights update automatically when you generate a reply, or click{' '}
+                <span className="font-medium text-slate-600 dark:text-cadence-text">Analyze</span>{' '}
+                anytime.
+              </p>
+            )}
+          </div>
+        </aside>
       </div>
 
       {/* View / Edit Learned Style Modal */}

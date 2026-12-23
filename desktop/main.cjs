@@ -1140,11 +1140,12 @@ function parseDisplayScannerOutput(rawOutput) {
       if (!parsed || !Array.isArray(parsed.visibleWindows)) continue;
       const visibleWindows = parsed.visibleWindows
         .filter((w) => w && typeof w.title === 'string' && w.title.trim())
-        .slice(0, 60)
+        .slice(0, 80)
         .map((w) => ({
           title: String(w.title || '').trim().slice(0, 220),
           appName: String(w.appName || '').trim().slice(0, 80),
           isFocused: Boolean(w.isFocused),
+          isMinimized: Boolean(w.isMinimized),
         }));
       const focusedWindow =
         parsed.focusedWindow &&
@@ -1167,9 +1168,9 @@ function parseDisplayScannerOutput(rawOutput) {
 function getWindowsScannerExePath() {
   if (scannerHelperExePath) return scannerHelperExePath;
   try {
-    scannerHelperExePath = path.join(app.getPath('userData'), 'cadence-display-scan-v2.exe');
+    scannerHelperExePath = path.join(app.getPath('userData'), 'cadence-display-scan-v3.exe');
   } catch {
-    scannerHelperExePath = path.join(app.getPath('temp'), 'cadence-display-scan-v2.exe');
+    scannerHelperExePath = path.join(app.getPath('temp'), 'cadence-display-scan-v3.exe');
   }
   return scannerHelperExePath;
 }
@@ -1297,6 +1298,38 @@ public static class Program {
         return name;
     }
 
+    private static bool IsMeetingAppOrTitle(string lowerTitle, string lowerApp) {
+        if (lowerApp == "ms-teams" || lowerApp == "msteams" || lowerApp == "teams" ||
+            lowerApp == "zoom" || lowerApp == "cpthost") {
+            return true;
+        }
+        if (lowerTitle.Contains("microsoft teams") ||
+            lowerTitle.Contains("zoom meeting") ||
+            lowerTitle.Contains("zoom webinar") ||
+            lowerTitle.Contains("meeting compact view") ||
+            lowerTitle.Contains("call with ") ||
+            lowerTitle.Contains("meeting with ") ||
+            lowerTitle.Contains("meet - ")) {
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsOnlyMinimized(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return false;
+        if (IsIconic(hWnd)) return true;
+        WINDOWPLACEMENT wp = new WINDOWPLACEMENT();
+        wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+        if (GetWindowPlacement(hWnd, ref wp) && wp.showCmd == SW_SHOWMINIMIZED) {
+            return true;
+        }
+        RECT rect;
+        if (GetWindowRect(hWnd, out rect) && rect.Left <= -30000 && rect.Top <= -30000) {
+            return true;
+        }
+        return false;
+    }
+
     private static bool IsMinimizedOrHidden(IntPtr hWnd) {
         if (hWnd == IntPtr.Zero) return true;
         if (!IsWindowVisible(hWnd) || IsIconic(hWnd)) return true;
@@ -1316,7 +1349,9 @@ public static class Program {
 
         RECT rect;
         if (!GetWindowRect(hWnd, out rect)) return true;
-        if ((rect.Right - rect.Left) < 60 || (rect.Bottom - rect.Top) < 40) return true;
+        int w = rect.Right - rect.Left;
+        int h = rect.Bottom - rect.Top;
+        if (w < 60 || (h < 24 || (h < 40 && w < 100))) return true;
         if (rect.Left <= -30000 && rect.Top <= -30000) return true;
         return false;
     }
@@ -1363,14 +1398,13 @@ public static class Program {
                 }
             }
             if (!IsIgnoredSystemWindow(combinedFgTitle, fgLowerApp, fgPid, parentPid)) {
-                focusedJson = "{\\"title\\":\\"" + Esc(combinedFgTitle) + "\\",\\"appName\\":\\"" + Esc(fgApp) + "\\",\\"isFocused\\":true}";
+                focusedJson = "{\\"title\\":\\"" + Esc(combinedFgTitle) + "\\",\\"appName\\":\\"" + Esc(fgApp) + "\\",\\"isFocused\\":true,\\"isMinimized\\":false}";
             }
         }
 
-        // 2) Enumerate all visible, non-minimized, non-cloaked top-level windows in Z-order
+        // 2) Enumerate visible top-level windows in Z-order, PLUS minimized meeting app windows
+        //    (flagged isMinimized:true so Auto-Time Tracker ignores them while Meeting Minutes still sees active calls)
         EnumWindows((hWnd, lParam) => {
-            if (IsMinimizedOrHidden(hWnd)) return true;
-
             string title = ReadTitle(hWnd);
             uint pid = 0;
             GetWindowThreadProcessId(hWnd, out pid);
@@ -1378,13 +1412,22 @@ public static class Program {
             string lowerApp = appName.ToLowerInvariant();
             if (IsIgnoredSystemWindow(title, lowerApp, pid, parentPid)) return true;
 
-            bool isFocused = (hWnd == fg || (fgRoot != IntPtr.Zero && hWnd == fgRoot));
-            string entryJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":" + (isFocused ? "true" : "false") + "}";
+            bool isMinimized = false;
+            if (IsMinimizedOrHidden(hWnd)) {
+                if (IsWindowVisible(hWnd) && IsOnlyMinimized(hWnd) && IsMeetingAppOrTitle(title.ToLowerInvariant(), lowerApp)) {
+                    isMinimized = true;
+                } else {
+                    return true;
+                }
+            }
+
+            bool isFocused = !isMinimized && (hWnd == fg || (fgRoot != IntPtr.Zero && hWnd == fgRoot));
+            string entryJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":" + (isFocused ? "true" : "false") + ",\\"isMinimized\\":" + (isMinimized ? "true" : "false") + "}";
             items.Add(entryJson);
             if (isFocused && focusedJson == "null") {
-                focusedJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":true}";
+                focusedJson = "{\\"title\\":\\"" + Esc(title) + "\\",\\"appName\\":\\"" + Esc(appName) + "\\",\\"isFocused\\":true,\\"isMinimized\\":false}";
             }
-            return items.Count < 60;
+            return items.Count < 80;
         }, IntPtr.Zero);
 
         Console.Out.WriteLine("{\\"focusedWindow\\":" + focusedJson + ",\\"visibleWindows\\":[" + string.Join(",", items) + "]}");
