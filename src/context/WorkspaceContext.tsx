@@ -22,6 +22,7 @@ import {
 import {
   CONCENTRATION_BUCKET_SECONDS,
   finalizeActivityWithConcentration,
+  reconcileActivityWithDuration,
 } from '../lib/concentrationTelemetry';
 import {
   clearStoredActiveTimerHeartbeat,
@@ -3536,37 +3537,48 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const updateEntry = useCallback(async (entryId: string, input: TimeEntryInput) => {
     const nowIso = new Date().toISOString();
     const todayKey = toDateKey(new Date());
+    const nextDurationSeconds = clampNumber(
+      Math.round(input.durationSeconds),
+      FIELD_LIMITS.MIN_DURATION_SECONDS,
+      FIELD_LIMITS.MAX_DURATION_SECONDS
+    );
+    const nextEndTime = input.endTime.slice(0, 40);
 
     setStore((prev) => ({
       ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === input.projectId && (!p.lastActivityAt || nextEndTime > p.lastActivityAt)
+          ? { ...p, lastActivityAt: nextEndTime }
+          : p
+      ),
       timeEntries: prev.timeEntries
-        .map((e) =>
-          e.id === entryId
-            ? {
-                ...e,
-                projectId: input.projectId,
-                taskId: input.taskId || '',
-                subTaskId:
-                  input.subTaskId !== undefined
-                    ? input.subTaskId || undefined
-                    : input.taskId === e.taskId
-                      ? e.subTaskId
-                      : undefined,
-                description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
-                workType: input.workType,
-                billable: Boolean(input.billable),
-                dateKey: cleanDateKey(input.dateKey, todayKey),
-                startTime: input.startTime.slice(0, 40),
-                endTime: input.endTime.slice(0, 40),
-                durationSeconds: clampNumber(
-                  Math.round(input.durationSeconds),
-                  FIELD_LIMITS.MIN_DURATION_SECONDS,
-                  FIELD_LIMITS.MAX_DURATION_SECONDS
-                ),
-                updatedAt: nowIso,
-              }
-            : e
-        )
+        .map((e) => {
+          if (e.id !== entryId) return e;
+          const nextActivity =
+            e.activity && nextDurationSeconds !== e.durationSeconds
+              ? reconcileActivityWithDuration(e.activity, nextDurationSeconds)
+              : e.activity;
+          return {
+            ...e,
+            projectId: input.projectId,
+            taskId: input.taskId || '',
+            subTaskId:
+              input.subTaskId !== undefined
+                ? input.subTaskId || undefined
+                : input.taskId === e.taskId
+                  ? e.subTaskId
+                  : undefined,
+            description: cleanText(input.description, FIELD_LIMITS.ENTRY_DESCRIPTION_MAX),
+            workType: input.workType,
+            billable: Boolean(input.billable),
+            dateKey: cleanDateKey(input.dateKey, todayKey),
+            startTime: input.startTime.slice(0, 40),
+            endTime: nextEndTime,
+            durationSeconds: nextDurationSeconds,
+            ...(nextActivity ? { activity: nextActivity } : {}),
+            updatedAt: nowIso,
+          };
+        })
         .sort((a, b) => b.startTime.localeCompare(a.startTime)),
     }));
   }, []);

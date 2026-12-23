@@ -166,22 +166,22 @@ export function computeSessionConcentration(
 
   const clicks = Math.max(0, activity!.mouseClicks || 0);
   const keypresses = Math.max(0, activity!.keyPresses || 0);
+  const expectedTotalBuckets = Math.max(1, Math.ceil(durationSeconds / CONCENTRATION_BUCKET_SECONDS));
+  const rawTotalBuckets = (activity!.totalBuckets ?? 0) > 0 ? Math.round(activity!.totalBuckets!) : 0;
+  // Detect when a saved entry's duration was edited (>1 bucket drift from original recording)
+  const durationWasEdited =
+    rawTotalBuckets > 0 && Math.abs(rawTotalBuckets - expectedTotalBuckets) > 1;
+
   const derivedTotalBuckets =
-    (activity!.totalBuckets ?? 0) > 0
-      ? Math.round(activity!.totalBuckets!)
-      : Math.max(1, Math.ceil(durationSeconds / CONCENTRATION_BUCKET_SECONDS));
+    rawTotalBuckets > 0 && !durationWasEdited ? rawTotalBuckets : expectedTotalBuckets;
+
+  const clampedActiveSeconds = Math.min(durationSeconds, Math.max(0, activity!.activeSeconds || 0));
   const derivedActiveBuckets =
-    (activity!.totalBuckets ?? 0) > 0
+    rawTotalBuckets > 0
       ? Math.min(derivedTotalBuckets, Math.max(0, Math.round(activity!.activeBuckets ?? 0)))
       : Math.min(
           derivedTotalBuckets,
-          Math.max(
-            0,
-            Math.round(
-              (Math.min(durationSeconds, activity!.activeSeconds || 0) / durationSeconds) *
-                derivedTotalBuckets
-            )
-          )
+          Math.max(0, Math.round((clampedActiveSeconds / durationSeconds) * derivedTotalBuckets))
         );
 
   const computed = computeConcentrationScore({
@@ -190,13 +190,14 @@ export function computeSessionConcentration(
     activeBuckets: derivedActiveBuckets,
     totalBuckets: derivedTotalBuckets,
     durationSeconds,
-    activeSeconds: activity!.activeSeconds,
+    activeSeconds: clampedActiveSeconds,
   });
 
   const finalScore =
+    !durationWasEdited &&
     typeof activity!.concentrationScore === 'number' &&
     Number.isFinite(activity!.concentrationScore) &&
-    (activity!.totalBuckets ?? 0) > 0
+    rawTotalBuckets > 0
       ? Math.min(100, Math.max(0, Math.round(activity!.concentrationScore)))
       : computed.concentrationScore;
 
@@ -212,6 +213,51 @@ export function computeSessionConcentration(
     activeRatioPercent: Math.round(computed.activeRatio * 100),
     concentrationScore: finalScore,
     tier: getConcentrationTier(finalScore),
+  };
+}
+
+/**
+ * Reconciles a TimeEntry's recorded ActivityMetrics when its durationSeconds is
+ * manually edited so stored activeSeconds, buckets, and concentrationScore follow
+ * the edited hours across all statistics, charts, and synced devices.
+ */
+export function reconcileActivityWithDuration(
+  activity: ActivityMetrics | undefined | null,
+  newDurationSeconds: number
+): ActivityMetrics | undefined {
+  if (!activity || !hasActivityTelemetry(activity)) return undefined;
+  const clampedDuration = Math.max(1, Math.round(newDurationSeconds));
+  const clampedActiveSecs = Math.min(
+    clampedDuration,
+    Math.max(0, Math.round(activity.activeSeconds || 0))
+  );
+  const totalBuckets = Math.max(1, Math.ceil(clampedDuration / CONCENTRATION_BUCKET_SECONDS));
+  const activeBuckets =
+    (activity.totalBuckets ?? 0) > 0
+      ? Math.min(totalBuckets, Math.max(0, Math.round(activity.activeBuckets ?? 0)))
+      : Math.min(
+          totalBuckets,
+          Math.max(0, Math.round((clampedActiveSecs / clampedDuration) * totalBuckets))
+        );
+
+  const { concentrationScore } = computeConcentrationScore({
+    clicks: activity.mouseClicks || 0,
+    keypresses: activity.keyPresses || 0,
+    activeBuckets,
+    totalBuckets,
+    durationSeconds: clampedDuration,
+    activeSeconds: clampedActiveSecs,
+  });
+
+  return {
+    mouseMoves: Math.max(0, Math.round(activity.mouseMoves || 0)),
+    mouseDistancePx: Math.max(0, Math.round(activity.mouseDistancePx || 0)),
+    mouseClicks: Math.max(0, Math.round(activity.mouseClicks || 0)),
+    keyPresses: Math.max(0, Math.round(activity.keyPresses || 0)),
+    activeSeconds: clampedActiveSecs,
+    activeBuckets,
+    totalBuckets,
+    concentrationScore,
   };
 }
 
