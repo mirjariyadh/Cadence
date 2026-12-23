@@ -55,12 +55,14 @@ import {
   clampAgentScanJitterSeconds,
   clampGridIntensity,
   getStoredCompaction30dEnabled,
+  getStoredCrewStripEnabled,
   getStoredDesktopNotificationPrefs,
   getStoredDraftingGridIntensity,
   getStoredLastCompactionAt,
   getStoredUiDensity,
   resetDeviceUiPreferences,
   saveStoredCompaction30dEnabled,
+  saveStoredCrewStripEnabled,
   saveStoredDesktopNotificationPrefs,
   saveStoredDraftingGridIntensity,
   saveStoredLastCompactionAt,
@@ -268,6 +270,7 @@ interface SettingsDraft {
   theme: ThemePreference;
   uiDensity: UiDensity;
   draftingGridIntensity: number;
+  crewStripEnabled: boolean;
   // 04 Notifications
   desktopNotifications: DesktopNotificationPrefs;
   reminderIntervalMinutes: number;
@@ -488,6 +491,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       theme,
       uiDensity: getStoredUiDensity(),
       draftingGridIntensity: getStoredDraftingGridIntensity(),
+      crewStripEnabled: getStoredCrewStripEnabled(),
       desktopNotifications: getStoredDesktopNotificationPrefs(),
       reminderIntervalMinutes: settings.reminderIntervalMinutes,
       notificationSoundEnabled: settings.notificationSoundEnabled,
@@ -547,7 +551,8 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
     if (
       draft.theme !== baseline.theme ||
       draft.uiDensity !== baseline.uiDensity ||
-      draft.draftingGridIntensity !== baseline.draftingGridIntensity
+      draft.draftingGridIntensity !== baseline.draftingGridIntensity ||
+      draft.crewStripEnabled !== baseline.crewStripEnabled
     ) {
       dirty.push('appearance');
     }
@@ -897,6 +902,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
       setTheme(draft.theme);
       saveStoredUiDensity(draft.uiDensity);
       saveStoredDraftingGridIntensity(safeGrid);
+      saveStoredCrewStripEnabled(draft.crewStripEnabled);
 
       // Persist Device-Local Notifications & Compaction
       saveStoredDesktopNotificationPrefs(draft.desktopNotifications);
@@ -2272,6 +2278,26 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                       <span>50% Standard (0.03)</span>
                       <span>100% Crisp</span>
                     </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-4">
+                    <div>
+                      <p className="text-[13px] font-medium text-slate-900 dark:text-cadence-text">
+                        Animated Engineering Crew Strip
+                      </p>
+                      <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
+                        Show a lightweight BIM/CAD drafting strip right above the bottom telemetry bar. Automatically reacts to Running, Paused, and Idle timer states and pauses when minimized.
+                      </p>
+                    </div>
+                    <ToggleSwitch
+                      label="Animated Engineering Crew Strip"
+                      checked={draft.crewStripEnabled}
+                      onChange={(v) => {
+                        updateDraft('crewStripEnabled', v);
+                        setBaseline((prev) => ({ ...prev, crewStripEnabled: v }));
+                        saveStoredCrewStripEnabled(v);
+                      }}
+                    />
                   </div>
                 </section>
               </div>

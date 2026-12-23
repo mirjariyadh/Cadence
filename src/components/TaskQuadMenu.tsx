@@ -2443,7 +2443,7 @@ export function TaskQuadMenu({
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <Info className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
-                          <span className="truncate">Details</span>
+                          <span className="truncate">Details / Edit</span>
                         </span>
                       </button>
                     )}
@@ -2949,7 +2949,7 @@ export function TaskQuadMenu({
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <Info className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
-                        <span className="truncate">Details</span>
+                        <span className="truncate">Details / Edit</span>
                       </span>
                     </button>
                   )}

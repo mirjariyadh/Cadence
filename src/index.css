@@ -641,9 +641,181 @@ html[data-density="compact"] main {
   animation: cadence-flap-shade-bottom 160ms ease-out 160ms both;
 }
 
+/* ============================================================================
+   Animated Mini-Engineering Crew Strip (Pure CSS + Inline SVG, ~0% CPU)
+   ============================================================================ */
+.cadence-crew-strip {
+  --crew-paused: running;
+}
+
+.cadence-crew-strip[data-anim-state="paused"],
+.cadence-crew-strip[data-doc-hidden="true"] {
+  --crew-paused: paused;
+}
+
+@keyframes cadence-crew-walk-a {
+  0% {
+    transform: translateX(0px);
+  }
+  49.5% {
+    transform: translateX(300px) scaleX(1);
+  }
+  50% {
+    transform: translateX(300px) scaleX(-1);
+  }
+  99.5% {
+    transform: translateX(0px) scaleX(-1);
+  }
+  100% {
+    transform: translateX(0px) scaleX(1);
+  }
+}
+
+@keyframes cadence-crew-walk-b {
+  0% {
+    transform: translateX(260px) scaleX(-1);
+  }
+  49.5% {
+    transform: translateX(-20px) scaleX(-1);
+  }
+  50% {
+    transform: translateX(-20px) scaleX(1);
+  }
+  99.5% {
+    transform: translateX(260px) scaleX(1);
+  }
+  100% {
+    transform: translateX(260px) scaleX(-1);
+  }
+}
+
+@keyframes cadence-crew-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes cadence-crew-scan-sweep {
+  0%, 100% {
+    transform: rotate(-10deg);
+    opacity: 0.22;
+  }
+  50% {
+    transform: rotate(9deg);
+    opacity: 0.42;
+  }
+}
+
+@keyframes cadence-crew-sketch {
+  0% {
+    stroke-dashoffset: 68;
+  }
+  65% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cadence-crew-steam {
+  0% {
+    transform: translateY(0px);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(-5px);
+    opacity: 0;
+  }
+}
+
+@keyframes cadence-crew-led-pulse {
+  0%, 100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.cadence-crew-walker-a {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: cadence-crew-walk-a 22s linear infinite;
+  animation-play-state: var(--crew-paused);
+  will-change: transform;
+}
+
+.cadence-crew-walker-b {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: cadence-crew-walk-b 26s linear infinite;
+  animation-play-state: var(--crew-paused);
+  will-change: transform;
+}
+
+.cadence-crew-bob {
+  animation: cadence-crew-bob 0.55s steps(2, end) infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-bob-slow {
+  animation: cadence-crew-bob 2.8s ease-in-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-scan-beam {
+  transform-origin: 54px 19px;
+  animation: cadence-crew-scan-sweep 4.6s ease-in-out infinite;
+  animation-play-state: var(--crew-paused);
+  will-change: transform, opacity;
+}
+
+.cadence-crew-sketch-line {
+  stroke-dasharray: 68;
+  stroke-dashoffset: 68;
+  animation: cadence-crew-sketch 5.2s ease-in-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-sketch-line-delay {
+  stroke-dasharray: 68;
+  stroke-dashoffset: 68;
+  animation: cadence-crew-sketch 5.2s ease-in-out 1.4s infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-steam {
+  animation: cadence-crew-steam 2.2s ease-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
+.cadence-crew-led {
+  animation: cadence-crew-led-pulse 1.8s ease-in-out infinite;
+  animation-play-state: var(--crew-paused);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cadence-running-cmd {
     animation: none;
+  }
+  .cadence-crew-walker-a,
+  .cadence-crew-walker-b,
+  .cadence-crew-bob,
+  .cadence-crew-bob-slow,
+  .cadence-crew-scan-beam,
+  .cadence-crew-sketch-line,
+  .cadence-crew-sketch-line-delay,
+  .cadence-crew-steam,
+  .cadence-crew-led {
+    animation: none !important;
+  }
+  .cadence-crew-sketch-line,
+  .cadence-crew-sketch-line-delay {
+    stroke-dashoffset: 0 !important;
   }
   .cadence-flap-anim-top,
   .cadence-flap-anim-bottom,

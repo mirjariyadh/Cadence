@@ -14,6 +14,7 @@ export interface DesktopNotificationPrefs {
 
 export const UI_DENSITY_STORAGE_KEY = 'cadence_ui_density_v1';
 export const DRAFTING_GRID_INTENSITY_STORAGE_KEY = 'cadence_drafting_grid_intensity_v1';
+export const CREW_STRIP_ENABLED_STORAGE_KEY = 'cadence_crew_strip_enabled_v1';
 export const DESKTOP_NOTIFICATIONS_STORAGE_KEY = 'cadence_desktop_notifications_v1';
 export const AGENT_AUTO_SCAN_INTERVAL_STORAGE_KEY = 'cadence_agent_auto_scan_interval_min_v1';
 export const AGENT_AUTO_SCAN_JITTER_STORAGE_KEY = 'cadence_agent_auto_scan_jitter_sec_v1';
@@ -25,6 +26,7 @@ export const DEVICE_PREFS_UPDATED_EVENT = 'cadence:device-prefs-updated';
 
 export const DEFAULT_UI_DENSITY: UiDensity = 'comfortable';
 export const DEFAULT_DRAFTING_GRID_INTENSITY = 50; // 0..100 (50 => 0.03 dark / 0.032 light)
+export const DEFAULT_CREW_STRIP_ENABLED = true;
 export const DEFAULT_AGENT_AUTO_SCAN_INTERVAL_MIN = 7; // 5..10 min
 export const DEFAULT_AGENT_AUTO_SCAN_JITTER_SEC = 30; // 0..180 sec (+/- 0s to +/- 3m)
 export const DEFAULT_DESKTOP_NOTIFICATION_PREFS: DesktopNotificationPrefs = {
@@ -91,7 +93,37 @@ export function saveStoredDraftingGridIntensity(intensity: number): void {
   }
 }
 
-export function applyDeviceVisualPrefsToDom(density: UiDensity, gridIntensity: number): void {
+export function getStoredCrewStripEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(CREW_STRIP_ENABLED_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+  } catch {
+    // Ignore storage read errors
+  }
+  return DEFAULT_CREW_STRIP_ENABLED;
+}
+
+export function applyCrewStripOffsetToDom(enabled: boolean): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.setProperty('--cadence-bottom-offset', enabled ? '72px' : '32px');
+}
+
+export function saveStoredCrewStripEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(CREW_STRIP_ENABLED_STORAGE_KEY, enabled ? '1' : '0');
+    applyCrewStripOffsetToDom(enabled);
+    window.dispatchEvent(new Event(DEVICE_PREFS_UPDATED_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function applyDeviceVisualPrefsToDom(
+  density: UiDensity,
+  gridIntensity: number,
+  crewStripEnabled?: boolean
+): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.density = density;
@@ -101,6 +133,9 @@ export function applyDeviceVisualPrefsToDom(density: UiDensity, gridIntensity: n
   const lightOpacity = safe === 0 ? 0 : Math.round((safe / 50) * 0.032 * 1000) / 1000;
   root.style.setProperty('--cadence-grid-opacity-dark', String(darkOpacity));
   root.style.setProperty('--cadence-grid-opacity-light', String(lightOpacity));
+  applyCrewStripOffsetToDom(
+    typeof crewStripEnabled === 'boolean' ? crewStripEnabled : getStoredCrewStripEnabled()
+  );
 }
 
 export function getStoredDesktopNotificationPrefs(): DesktopNotificationPrefs {
@@ -290,5 +325,6 @@ export function clearStoredActiveTimerHeartbeat(): void {
 export function resetDeviceUiPreferences(): void {
   saveStoredUiDensity(DEFAULT_UI_DENSITY);
   saveStoredDraftingGridIntensity(DEFAULT_DRAFTING_GRID_INTENSITY);
+  saveStoredCrewStripEnabled(DEFAULT_CREW_STRIP_ENABLED);
   saveStoredDesktopNotificationPrefs({ ...DEFAULT_DESKTOP_NOTIFICATION_PREFS });
 }

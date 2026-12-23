@@ -4,6 +4,7 @@ import {
   Clock,
   Globe,
   Grid3x3,
+  HardHat,
   ListPlus,
   Maximize2,
   Minimize2,
@@ -19,7 +20,9 @@ import { getWeekBounds } from '../lib/analytics';
 import {
   DEFAULT_DRAFTING_GRID_INTENSITY,
   DEVICE_PREFS_UPDATED_EVENT,
+  getStoredCrewStripEnabled,
   getStoredDraftingGridIntensity,
+  saveStoredCrewStripEnabled,
   saveStoredDraftingGridIntensity,
 } from '../lib/devicePrefsService';
 import { formatDecimalHours, formatTimerClock, toDateKey } from '../lib/formatters';
@@ -89,6 +92,9 @@ export function BottomTelemetryBar({
   const [gridIntensity, setGridIntensity] = useState<number>(() =>
     getStoredDraftingGridIntensity()
   );
+  const [crewStripEnabled, setCrewStripEnabled] = useState<boolean>(() =>
+    getStoredCrewStripEnabled()
+  );
   const lastNonZeroGridRef = useRef<number>(
     getStoredDraftingGridIntensity() > 0
       ? getStoredDraftingGridIntensity()
@@ -118,6 +124,7 @@ export function BottomTelemetryBar({
       if (next > 0) {
         lastNonZeroGridRef.current = next;
       }
+      setCrewStripEnabled(getStoredCrewStripEnabled());
     };
     window.addEventListener(DEVICE_PREFS_UPDATED_EVENT, syncGrid);
     window.addEventListener('storage', syncGrid);
@@ -237,6 +244,12 @@ export function BottomTelemetryBar({
       saveStoredDraftingGridIntensity(restored);
       setGridIntensity(restored);
     }
+  };
+
+  const handleToggleCrewStrip = () => {
+    const next = !crewStripEnabled;
+    saveStoredCrewStripEnabled(next);
+    setCrewStripEnabled(next);
   };
 
   const handleToggleFullscreen = () => {
@@ -652,6 +665,26 @@ export function BottomTelemetryBar({
           }`}
         >
           <Grid3x3 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Animated Engineering Crew Strip Toggle Icon */}
+        <button
+          type="button"
+          onClick={handleToggleCrewStrip}
+          aria-pressed={crewStripEnabled}
+          title={
+            crewStripEnabled
+              ? 'Engineering Crew Strip: SHOWN — Click to hide'
+              : 'Engineering Crew Strip: HIDDEN — Click to show animated BIM/CAD crew strip'
+          }
+          aria-label={`Engineering Crew Strip ${crewStripEnabled ? 'SHOWN' : 'HIDDEN'}`}
+          className={`${iconBtnBase} ${
+            crewStripEnabled
+              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'
+              : 'text-slate-500 dark:text-[#93A4B7]/75 hover:text-slate-800 dark:hover:text-[#F0F5FA] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+          }`}
+        >
+          <HardHat className="w-3.5 h-3.5" />
         </button>
 
         {/* Fullscreen Toggle Button */}

@@ -33,6 +33,7 @@ import { getAllClientReplyHistory } from '../lib/geminiEmailService';
 import { getProjectStalenessInfo } from '../lib/productivityUtils';
 import type { InspectableEntity, WorkspaceTab } from '../types/models';
 import { PWAInstallButton } from './PWAInstallButton';
+import type { TaskQuadMenuRequest } from './TaskQuadMenu';
 
 const SIDEBAR_COLLAPSED_KEY = 'cadence:sidebar-collapsed';
 
@@ -89,6 +90,7 @@ interface SidebarProps {
   onInspectItem?: (item: InspectableEntity) => void;
   onOpenAddClient?: () => void;
   onOpenAddProject?: (clientId: string | null) => void;
+  onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -108,6 +110,7 @@ export const Sidebar = memo(function Sidebar({
   onInspectItem,
   onOpenAddClient,
   onOpenAddProject,
+  onOpenTaskQuadMenu,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -874,6 +877,17 @@ export const Sidebar = memo(function Sidebar({
               {/* All Clients tab (default selected) — transforms into Selected Client Name when a client is clicked */}
               {!viewingArchived && activeClientGroup !== null ? (
                 <div
+                  onContextMenu={(e) => {
+                    if (!onOpenTaskQuadMenu || activeClientGroup.id === '__unassigned__') return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onOpenTaskQuadMenu({
+                      kind: 'client',
+                      x: e.clientX,
+                      y: e.clientY,
+                      clientId: activeClientGroup.id,
+                    });
+                  }}
                   className={`group w-full h-9 flex items-center gap-0.5 rounded-lg border transition-colors ${
                     selectedProjectId === 'all'
                       ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
@@ -986,10 +1000,24 @@ export const Sidebar = memo(function Sidebar({
                     </div>
                     <ul className="space-y-0.5">
                       {archivedClients.map((client) => (
-                        <li key={client.id}>
+                        <li
+                          key={client.id}
+                          onContextMenu={(e) => {
+                            if (!onOpenTaskQuadMenu) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onOpenTaskQuadMenu({
+                              kind: 'client',
+                              x: e.clientX,
+                              y: e.clientY,
+                              clientId: client.id,
+                            });
+                          }}
+                        >
                           <button
                             type="button"
                             onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
+                            title="Click to inspect · Right-click for options"
                             className="w-full h-9 px-2.5 flex items-center justify-between gap-2 rounded-lg text-left text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
                           >
                             <span className="text-[13.5px] font-medium truncate">{client.name}</span>
@@ -1019,8 +1047,22 @@ export const Sidebar = memo(function Sidebar({
                         const totalSecs = projectSecondsMap.get(project.id) || 0;
 
                         return (
-                          <li key={project.id}>
+                          <li
+                            key={project.id}
+                            onContextMenu={(e) => {
+                              if (!onOpenTaskQuadMenu) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onOpenTaskQuadMenu({
+                                kind: 'project',
+                                x: e.clientX,
+                                y: e.clientY,
+                                projectId: project.id,
+                              });
+                            }}
+                          >
                             <div
+                              title="Click to inspect · Right-click for options"
                               className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                                 isSelected
                                   ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-900 dark:text-cadence-text'
@@ -1154,6 +1196,17 @@ export const Sidebar = memo(function Sidebar({
                             setClientDropTarget(null);
                             markDragFinished();
                           }}
+                          onContextMenu={(e) => {
+                            if (!onOpenTaskQuadMenu || !canManageClient) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onOpenTaskQuadMenu({
+                              kind: 'client',
+                              x: e.clientX,
+                              y: e.clientY,
+                              clientId: group.id,
+                            });
+                          }}
                           className={`relative rounded-md transition-opacity ${
                             isDraggingThis ? 'opacity-40' : ''
                           }`}
@@ -1193,8 +1246,10 @@ export const Sidebar = memo(function Sidebar({
                                 }
                               }}
                               title={
-                                canReorderClients
-                                  ? 'Click to filter & open projects · Drag to reorder'
+                                canManageClient
+                                  ? canReorderClients
+                                    ? 'Click to open projects · Drag to reorder · Right-click for options'
+                                    : 'Click to open projects · Right-click for options'
                                   : 'Click to filter & open projects'
                               }
                               className={`flex-1 min-w-0 h-9 flex items-center justify-between gap-2 pr-1.5 text-left ${
@@ -1373,6 +1428,17 @@ export const Sidebar = memo(function Sidebar({
                                 setProjectDropTarget(null);
                                 markDragFinished();
                               }}
+                              onContextMenu={(e) => {
+                                if (!onOpenTaskQuadMenu) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onOpenTaskQuadMenu({
+                                  kind: 'project',
+                                  x: e.clientX,
+                                  y: e.clientY,
+                                  projectId: project.id,
+                                });
+                              }}
                               className={`relative rounded-md transition-opacity ${
                                 isDraggingThis ? 'opacity-40' : ''
                               }`}
@@ -1413,8 +1479,8 @@ export const Sidebar = memo(function Sidebar({
                                   }}
                                   title={
                                     canReorderProjects
-                                      ? 'Click to select · Drag to reorder'
-                                      : undefined
+                                      ? 'Click to select · Drag to reorder · Right-click for options'
+                                      : 'Click to select · Right-click for options'
                                   }
                                   className={`flex-1 min-w-0 flex items-center justify-between gap-2 pr-1.5 text-left ${
                                     canReorderProjects
@@ -1548,8 +1614,22 @@ export const Sidebar = memo(function Sidebar({
                               const totalSecs = projectSecondsMap.get(project.id) || 0;
 
                               return (
-                                <li key={project.id}>
+                                <li
+                                  key={project.id}
+                                  onContextMenu={(e) => {
+                                    if (!onOpenTaskQuadMenu) return;
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    onOpenTaskQuadMenu({
+                                      kind: 'project',
+                                      x: e.clientX,
+                                      y: e.clientY,
+                                      projectId: project.id,
+                                    });
+                                  }}
+                                >
                                   <div
+                                    title="Click to inspect · Right-click for options"
                                     className={`group flex items-center gap-0.5 rounded-md transition-colors ${
                                       isSelected
                                         ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-900 dark:text-cadence-text'
@@ -1650,7 +1730,7 @@ export const Sidebar = memo(function Sidebar({
     <>
       <aside
         data-cadence-sidebar="left"
-        className="hidden lg:block shrink-0 h-[calc(100vh-32px)] sticky top-0 no-print"
+        className="hidden lg:block shrink-0 h-[calc(100vh-var(--cadence-bottom-offset,32px))] sticky top-0 no-print"
       >
         {renderSidebarContent(desktopCollapsed)}
       </aside>

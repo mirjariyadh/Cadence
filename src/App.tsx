@@ -15,6 +15,7 @@ import {
   type BottomCaptureLaunchRequest,
 } from './components/BottomTelemetryBar';
 import type { CreateEntityModalState } from './components/CreateClientProjectModal';
+import { EngineeringCrewStrip } from './components/EngineeringCrewStrip';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
 import { GlobalClipboardMenu } from './components/GlobalClipboardMenu';
@@ -28,6 +29,11 @@ import {
 } from './components/TaskQuadMenu';
 import { AgentInboxProvider, useAgentInbox } from './context/AgentInboxContext';
 import { isProjectLockedForTracking } from './lib/autoTrackerUtils';
+import {
+  applyCrewStripOffsetToDom,
+  DEVICE_PREFS_UPDATED_EVENT,
+  getStoredCrewStripEnabled,
+} from './lib/devicePrefsService';
 
 // Lazy-loaded workspace tabs (loaded on demand when the user navigates to them)
 const OverviewView = lazy(() =>
@@ -196,12 +202,32 @@ function WorkspaceShell() {
     useState<ChangeSheetPreselectRequest | null>(null);
   const [isPopoutOpen, setIsPopoutOpen] = useState(false);
   const [showFloatingTimerOverlay, setShowFloatingTimerOverlay] = useState(false);
+  const [showCrewStrip, setShowCrewStrip] = useState<boolean>(() =>
+    getStoredCrewStripEnabled()
+  );
   const [checkInRequest, setCheckInRequest] = useState<CheckInDraftRequest | null>(null);
   const [taskUpdateRequest, setTaskUpdateRequest] = useState<TaskUpdateDraftRequest | null>(null);
   const [clockTick, setClockTick] = useState(() => Date.now());
   const [syncFeedback, setSyncFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null
   );
+
+  // Sync device-local Engineering Crew Strip toggle and bottom layout clearance
+  useEffect(() => {
+    applyCrewStripOffsetToDom(showCrewStrip);
+  }, [showCrewStrip]);
+
+  useEffect(() => {
+    const syncCrewStrip = () => {
+      setShowCrewStrip(getStoredCrewStripEnabled());
+    };
+    window.addEventListener(DEVICE_PREFS_UPDATED_EVENT, syncCrewStrip);
+    window.addEventListener('storage', syncCrewStrip);
+    return () => {
+      window.removeEventListener(DEVICE_PREFS_UPDATED_EVENT, syncCrewStrip);
+      window.removeEventListener('storage', syncCrewStrip);
+    };
+  }, []);
 
   // Tick every 30s so client local time in top header stays live
   useEffect(() => {
@@ -551,7 +577,9 @@ function WorkspaceShell() {
   return (
     <div
       className={`cadence-glass-app ${
-        isFullHeightView ? 'h-[calc(100vh-32px)] overflow-hidden' : 'min-h-screen pb-8 overflow-x-clip'
+        isFullHeightView
+          ? 'h-[calc(100vh-var(--cadence-bottom-offset,32px))] overflow-hidden'
+          : 'min-h-screen pb-[var(--cadence-bottom-offset,32px)] overflow-x-clip'
       } flex bg-transparent text-slate-900 dark:bg-transparent dark:text-cadence-text transition-colors`}
     >
       <Sidebar
@@ -569,6 +597,7 @@ function WorkspaceShell() {
         onInspectItem={setInspectedItem}
         onOpenAddClient={() => setCreateModal({ kind: 'client' })}
         onOpenAddProject={(clientId) => setCreateModal({ kind: 'project', clientId })}
+        onOpenTaskQuadMenu={setQuadMenuRequest}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -1270,6 +1299,9 @@ function WorkspaceShell() {
 
       {/* CAD-style floating Copy / Paste context window for editable fields and text selections */}
       <GlobalClipboardMenu />
+
+      {/* Toggleable 40px Animated Mini-Engineering Crew Strip (pure SVG + CSS) */}
+      <EngineeringCrewStrip visible={showCrewStrip} />
 
       {/* Persistent 32px CAD-Style Bottom Telemetry & Command Bar */}
       <BottomTelemetryBar
