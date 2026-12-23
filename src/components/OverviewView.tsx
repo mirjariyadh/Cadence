@@ -2,16 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
-  Calendar,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Circle,
   Mail,
   Pause,
   Play,
   Plus,
-  RotateCcw,
   Square,
 } from 'lucide-react';
 import {
@@ -26,8 +22,15 @@ import {
 } from 'recharts';
 import { useTheme } from '../context/ThemeContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { buildWeeklyReport, getWeekBounds, type ReportPeriodMode } from '../lib/analytics';
+import { buildWeeklyReport, getWeekBounds } from '../lib/analytics';
 import { getProjectTrackingLockReason } from '../lib/autoTrackerUtils';
+import {
+  createDefaultCadenceFilter,
+  hasActiveCadenceFilter,
+  resolveFilterDateBounds,
+  toReportPeriodParams,
+  type CadenceFilterState,
+} from '../lib/filterSystem';
 import {
   formatCurrency,
   formatDecimalHours,
@@ -50,11 +53,13 @@ import {
   type CheckInDraftRequest,
   type InspectableEntity,
   type Task,
+  type TaskPriority,
   type TimeEntry,
   type WorkspaceTab,
 } from '../types/models';
 import { PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import type { TaskQuadMenuRequest } from './TaskQuadMenu';
+import { UnifiedFilterBar } from './UnifiedFilterBar';
 import { WorkConcentrationCard } from './WorkConcentrationCard';
 
 interface OverviewViewProps {
@@ -68,44 +73,6 @@ interface OverviewViewProps {
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
   onInspectItem?: (item: InspectableEntity) => void;
   onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
-}
-
-const PERIOD_SWITCH_OPTIONS: Array<{ value: ReportPeriodMode; label: string }> = [
-  { value: 'today', label: 'Today' },
-  { value: 'week', label: 'Week' },
-  { value: 'month', label: 'Month' },
-];
-
-type MonthSubFilterMode = 'full' | 'date' | 'range';
-
-function shiftOverviewDateKey(dateKey: string, deltaDays: number): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
-  if (!match) {
-    const d = new Date();
-    d.setDate(d.getDate() + deltaDays);
-    return toDateKey(d);
-  }
-  const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays);
-  return toDateKey(d);
-}
-
-function shiftOverviewMonthKey(monthKey: string, deltaMonths: number): string {
-  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
-  const now = new Date();
-  const baseYear = match ? Number(match[1]) : now.getFullYear();
-  const baseMonth = match ? Number(match[2]) - 1 : now.getMonth();
-  const next = new Date(baseYear, baseMonth + deltaMonths, 1);
-  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function getOverviewMonthBounds(monthKey: string): { startKey: string; endKey: string } {
-  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
-  const now = new Date();
-  const year = match ? Number(match[1]) : now.getFullYear();
-  const monthIdx = match ? Number(match[2]) - 1 : now.getMonth();
-  const start = new Date(year, monthIdx, 1);
-  const end = new Date(year, monthIdx + 1, 0);
-  return { startKey: toDateKey(start), endKey: toDateKey(end) };
 }
 
 function KpiCornerReticles() {
@@ -164,16 +131,22 @@ export function OverviewView({
   } = useWorkspace();
 
   const todayKey = toDateKey(new Date());
-  const currentMonthKey = todayKey.slice(0, 7);
 
-  const [periodMode, setPeriodMode] = useState<ReportPeriodMode>('week');
-  const [monthSubMode, setMonthSubMode] = useState<MonthSubFilterMode>('full');
-  const [selectedMonthKey, setSelectedMonthKey] = useState<string>(currentMonthKey);
-  const [monthSingleDate, setMonthSingleDate] = useState<string>(todayKey);
-  const [monthRangeStart, setMonthRangeStart] = useState<string>(`${currentMonthKey}-01`);
-  const [monthRangeEnd, setMonthRangeEnd] = useState<string>(todayKey);
+  const [filter, setFilter] = useState<CadenceFilterState>(() =>
+    createDefaultCadenceFilter(todayKey, 'week')
+  );
   const [rightQueueTab, setRightQueueTab] = useState<'priority' | 'sessions'>('priority');
   const [seeding, setSeeding] = useState(false);
+
+  const handleFilterChange = (patch: Partial<CadenceFilterState>) => {
+    setFilter((prev) => ({ ...prev, ...patch }));
+  };
+
+  const resetOverviewFilter = () => {
+    setFilter(createDefaultCadenceFilter(todayKey, 'week'));
+  };
+
+  const hasCustomFilter = hasActiveCadenceFilter(filter, 'week');
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const taskMap = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
@@ -265,39 +238,22 @@ export function OverviewView({
     });
   }, [scopedProject, timeEntries, activeTimer, replyHistoryVersion]);
 
-  const selectedMonthBounds = useMemo(
-    () => getOverviewMonthBounds(selectedMonthKey),
-    [selectedMonthKey]
+  const activeDateBounds = useMemo(
+    () => resolveFilterDateBounds(filter, todayKey, settings.workweekStart ?? 'monday'),
+    [filter, todayKey, settings.workweekStart]
   );
 
   const report = useMemo(() => {
-    let effectiveMode: ReportPeriodMode = periodMode;
-    let customStart: string | undefined;
-    let customEnd: string | undefined;
-
-    if (periodMode === 'month') {
-      if (monthSubMode === 'date') {
-        const d = monthSingleDate || todayKey;
-        effectiveMode = 'custom';
-        customStart = d;
-        customEnd = d;
-      } else if (monthSubMode === 'range') {
-        effectiveMode = 'custom';
-        customStart = monthRangeStart || selectedMonthBounds.startKey;
-        customEnd = monthRangeEnd || selectedMonthBounds.endKey;
-      } else if (selectedMonthKey !== currentMonthKey) {
-        effectiveMode = 'custom';
-        customStart = selectedMonthBounds.startKey;
-        customEnd = selectedMonthBounds.endKey;
-      }
-    }
-
+    const periodParams = toReportPeriodParams(filter, todayKey);
     return buildWeeklyReport(new Date(), timeEntries, tasks, projects, settings, {
-      periodMode: effectiveMode,
-      customStart,
-      customEnd,
+      periodMode: periodParams.periodMode,
+      customStart: periodParams.customStart,
+      customEnd: periodParams.customEnd,
       clientId: effectiveClientFilter,
       projectId: isAllScope ? 'all' : selectedProjectId,
+      billable: filter.billing,
+      taskStatus: filter.status,
+      taskPriority: filter.priority,
       clients,
     });
   }, [
@@ -305,14 +261,7 @@ export function OverviewView({
     tasks,
     projects,
     settings,
-    periodMode,
-    monthSubMode,
-    selectedMonthKey,
-    currentMonthKey,
-    selectedMonthBounds,
-    monthSingleDate,
-    monthRangeStart,
-    monthRangeEnd,
+    filter,
     todayKey,
     effectiveClientFilter,
     isAllScope,
@@ -337,8 +286,17 @@ export function OverviewView({
       activity: entry.activity,
     }));
 
+    const activeTask = activeTimer?.taskId ? taskMap.get(activeTimer.taskId) : undefined;
+    const liveMatchesFilters =
+      !activeTimer ||
+      ((filter.billing === 'all' ||
+        (filter.billing === 'billable' ? activeTimer.billable : !activeTimer.billable)) &&
+        (filter.status === 'all' || (activeTask && activeTask.status === filter.status)) &&
+        (filter.priority === 'all' || (activeTask && activeTask.priority === filter.priority)));
+
     if (
       activeTimer &&
+      liveMatchesFilters &&
       quantizedLiveSeconds > 0 &&
       todayKey >= report.weekStart &&
       todayKey <= report.weekEnd &&
@@ -366,6 +324,10 @@ export function OverviewView({
     todayKey,
     scopedProjectIds,
     liveActivity,
+    filter.billing,
+    filter.status,
+    filter.priority,
+    taskMap,
   ]);
 
   // KPI 1: Today's total hours in current scope (saved + live)
@@ -478,15 +440,135 @@ export function OverviewView({
     [report.weekEntries, projectMap]
   );
 
-  const openTasks = useMemo(() => {
-    const priorityRank = { high: 0, medium: 1, low: 2 };
-    return tasks
-      .filter((t) => {
-        if (t.archived || t.status === 'done') return false;
+  const scopedAllTasks = useMemo(
+    () =>
+      tasks.filter((t) => {
+        if (t.archived) return false;
         if (scopedProjectIds && !scopedProjectIds.has(t.projectId)) return false;
         if (isAllScope) {
           const proj = projectMap.get(t.projectId);
           if (proj?.status === 'archived' || proj?.completed) return false;
+        }
+        return true;
+      }),
+    [tasks, projectMap, isAllScope, scopedProjectIds]
+  );
+
+  // Logged seconds per task within active date + billing bounds (matches Focus)
+  const taskLoggedInScopeMap = useMemo(() => {
+    const map = new Map<string, number>();
+    const billableMap = new Map<string, number>();
+    const nonBillableMap = new Map<string, number>();
+    const inDateRange = (dateKey?: string) =>
+      !activeDateBounds ||
+      (Boolean(dateKey) &&
+        dateKey! >= activeDateBounds.startKey &&
+        dateKey! <= activeDateBounds.endKey);
+
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId || !inDateRange(entry.dateKey)) continue;
+      if (entry.billable) {
+        billableMap.set(entry.taskId, (billableMap.get(entry.taskId) ?? 0) + entry.durationSeconds);
+      } else {
+        nonBillableMap.set(
+          entry.taskId,
+          (nonBillableMap.get(entry.taskId) ?? 0) + entry.durationSeconds
+        );
+      }
+      if (
+        filter.billing === 'all' ||
+        (filter.billing === 'billable' ? entry.billable : !entry.billable)
+      ) {
+        map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
+      }
+    }
+    if (activeTimer?.taskId && elapsedSeconds > 0 && inDateRange(todayKey)) {
+      if (activeTimer.billable) {
+        billableMap.set(
+          activeTimer.taskId,
+          (billableMap.get(activeTimer.taskId) ?? 0) + elapsedSeconds
+        );
+      } else {
+        nonBillableMap.set(
+          activeTimer.taskId,
+          (nonBillableMap.get(activeTimer.taskId) ?? 0) + elapsedSeconds
+        );
+      }
+      if (
+        filter.billing === 'all' ||
+        (filter.billing === 'billable' ? activeTimer.billable : !activeTimer.billable)
+      ) {
+        map.set(activeTimer.taskId, (map.get(activeTimer.taskId) ?? 0) + elapsedSeconds);
+      }
+    }
+    return { map, billableMap, nonBillableMap };
+  }, [timeEntries, activeTimer, elapsedSeconds, activeDateBounds, todayKey, filter.billing]);
+
+  const taskMatchesBilling = (task: Task): boolean => {
+    if (filter.billing === 'all') return true;
+    const bSec = taskLoggedInScopeMap.billableMap.get(task.id) ?? 0;
+    const nbSec = taskLoggedInScopeMap.nonBillableMap.get(task.id) ?? 0;
+    if (filter.billing === 'billable') {
+      return bSec > 0 || (nbSec === 0 && task.billable !== false);
+    }
+    return nbSec > 0 || (bSec === 0 && task.billable === false);
+  };
+
+  const overviewFilterCounts = useMemo(() => {
+    let loggedYes = 0;
+    let loggedNo = 0;
+    let billableCount = 0;
+    let nonBillableCount = 0;
+    const statusCounts = {
+      all: 0,
+      in_progress: 0,
+      review: 0,
+      todo: 0,
+      done: 0,
+    };
+    const priorityCounts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
+
+    for (const t of scopedAllTasks) {
+      const hasLogged = (taskLoggedInScopeMap.map.get(t.id) ?? 0) > 0;
+      if (hasLogged) loggedYes += 1;
+      else loggedNo += 1;
+
+      const bSec = taskLoggedInScopeMap.billableMap.get(t.id) ?? 0;
+      const nbSec = taskLoggedInScopeMap.nonBillableMap.get(t.id) ?? 0;
+      if (bSec > 0 || (nbSec === 0 && t.billable !== false)) billableCount += 1;
+      if (nbSec > 0 || (bSec === 0 && t.billable === false)) nonBillableCount += 1;
+
+      statusCounts.all += 1;
+      statusCounts[t.status] += 1;
+      priorityCounts[t.priority] += 1;
+    }
+
+    return {
+      logged: { all: scopedAllTasks.length, yes: loggedYes, no: loggedNo },
+      billing: {
+        all: scopedAllTasks.length,
+        billable: billableCount,
+        nonBillable: nonBillableCount,
+      },
+      status: statusCounts,
+      priority: priorityCounts,
+    };
+  }, [scopedAllTasks, taskLoggedInScopeMap]);
+
+  const openTasks = useMemo(() => {
+    const priorityRank = { high: 0, medium: 1, low: 2 };
+    return scopedAllTasks
+      .filter((t) => {
+        if (filter.status === 'all') {
+          if (t.status === 'done') return false;
+        } else if (t.status !== filter.status) {
+          return false;
+        }
+        if (filter.priority !== 'all' && t.priority !== filter.priority) return false;
+        if (!taskMatchesBilling(t)) return false;
+        if (filter.loggedHours !== 'all') {
+          const hasLogged = (taskLoggedInScopeMap.map.get(t.id) ?? 0) > 0;
+          if (filter.loggedHours === 'yes' ? !hasLogged : hasLogged) return false;
         }
         return true;
       })
@@ -497,7 +579,7 @@ export function OverviewView({
         return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
       })
       .slice(0, 6);
-  }, [tasks, projectMap, isAllScope, scopedProjectIds]);
+  }, [scopedAllTasks, filter, taskLoggedInScopeMap]);
 
   const scopedTaskBreakdown = useMemo(() => {
     if (!scopedProject) {
@@ -756,31 +838,6 @@ export function OverviewView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
-          {/* Compact Period Switcher */}
-          <div
-            role="group"
-            aria-label="Overview timeframe"
-            className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border"
-          >
-            {PERIOD_SWITCH_OPTIONS.map((opt) => {
-              const active = periodMode === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setPeriodMode(opt.value)}
-                  aria-pressed={active}
-                  className={`h-8 px-3 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-2xs border border-slate-200/70 dark:border-cadence-border'
-                      : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
 
           {scopedProject && scopedStaleness?.isStale && (
             <button
@@ -820,172 +877,29 @@ export function OverviewView({
         </div>
       </header>
 
-      {/* Month Date & Date Range Controls (shown when Month timeframe is active) */}
-      {periodMode === 'month' && (
-        <section
-          aria-label="Month date and range filter"
-          className="px-3.5 py-2.5 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] flex flex-wrap items-center justify-between gap-2.5 no-print"
-        >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.11em] text-slate-500 dark:text-[#64748B] shrink-0">
-              <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0" />
-              <span>Month Scope</span>
-            </span>
-
-            <div
-              role="group"
-              aria-label="Month date selection mode"
-              className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-            >
-              {(
-                [
-                  { value: 'full', label: 'Full Month' },
-                  { value: 'date', label: 'Date' },
-                  { value: 'range', label: 'Date Range' },
-                ] as const
-              ).map((opt) => {
-                const active = monthSubMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setMonthSubMode(opt.value)}
-                    className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-sky-50 dark:bg-[#42D5F5]/16 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
-                        : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {monthSubMode === 'full' && (
-              <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedMonthKey((m) => shiftOverviewMonthKey(m, -1))}
-                  title="Previous month"
-                  aria-label="Previous month"
-                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <input
-                  type="month"
-                  aria-label="Select month"
-                  value={selectedMonthKey}
-                  onChange={(e) => {
-                    if (e.target.value) setSelectedMonthKey(e.target.value);
-                  }}
-                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setSelectedMonthKey((m) => shiftOverviewMonthKey(m, 1))}
-                  title="Next month"
-                  aria-label="Next month"
-                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                {selectedMonthKey !== currentMonthKey && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMonthKey(currentMonthKey)}
-                    className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                  >
-                    This Month
-                  </button>
-                )}
-              </div>
-            )}
-
-            {monthSubMode === 'date' && (
-              <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setMonthSingleDate((d) => shiftOverviewDateKey(d || todayKey, -1))}
-                  title="Previous day"
-                  aria-label="Previous day"
-                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5" />
-                </button>
-                <input
-                  type="date"
-                  aria-label="Select overview date"
-                  value={monthSingleDate}
-                  onChange={(e) => setMonthSingleDate(e.target.value)}
-                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setMonthSingleDate((d) => shiftOverviewDateKey(d || todayKey, 1))}
-                  title="Next day"
-                  aria-label="Next day"
-                  className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                >
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                {monthSingleDate !== todayKey && (
-                  <button
-                    type="button"
-                    onClick={() => setMonthSingleDate(todayKey)}
-                    className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                  >
-                    Today
-                  </button>
-                )}
-              </div>
-            )}
-
-            {monthSubMode === 'range' && (
-              <div className="inline-flex flex-wrap items-center gap-1.5">
-                <input
-                  type="date"
-                  aria-label="Overview date range start"
-                  value={monthRangeStart}
-                  onChange={(e) => setMonthRangeStart(e.target.value)}
-                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                />
-                <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
-                  to
-                </span>
-                <input
-                  type="date"
-                  aria-label="Overview date range end"
-                  value={monthRangeEnd}
-                  onChange={(e) => setMonthRangeEnd(e.target.value)}
-                  className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMonthRangeStart(selectedMonthBounds.startKey);
-                    setMonthRangeEnd(selectedMonthBounds.endKey);
-                  }}
-                  title="Reset range to full month"
-                  className="h-7 px-2 inline-flex items-center gap-1 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Full Month</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6] shrink-0">
+      {/* Unified Filter Bar (same style and parameter system as Focus) */}
+      <UnifiedFilterBar
+        title="Task Customization"
+        ariaLabel="Overview filter customization sections"
+        tabs={['date', 'logged', 'billing', 'status', 'priority']}
+        filter={filter}
+        onFilterChange={handleFilterChange}
+        todayKey={todayKey}
+        counts={overviewFilterCounts}
+        hasChanges={hasCustomFilter}
+        onReset={resetOverviewFilter}
+        summary={
+          <span
+            title={`${formatDecimalHours(report.totalSeconds, 2)} logged across active Overview filter`}
+            className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+          >
             {report.weekLabel} ·{' '}
             <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
               {report.totalSeconds > 0 ? formatHoursMinutes(report.totalSeconds) : '0h'}
             </span>
           </span>
-        </section>
-      )}
+        }
+      />
 
       {/* Active Timer Strip (only shown while tracking) */}
       {activeTimer && (
@@ -1225,13 +1139,17 @@ export function OverviewView({
               <div>
                 <h2 className="text-[15px] font-semibold text-slate-900 dark:text-cadence-text">
                   Hours Telemetry ·{' '}
-                  {periodMode === 'today'
-                    ? 'Today'
-                    : periodMode === 'week'
-                      ? 'This Week'
-                      : monthSubMode === 'full' && selectedMonthKey === currentMonthKey
-                        ? 'This Month'
-                        : report.weekLabel}
+                  {filter.datePreset === 'all'
+                    ? 'All Dates'
+                    : filter.datePreset === 'today'
+                      ? 'Today'
+                      : filter.datePreset === 'yesterday'
+                        ? 'Yesterday'
+                        : filter.datePreset === 'week'
+                          ? 'This Week'
+                          : filter.datePreset === 'month'
+                            ? 'This Month'
+                            : report.weekLabel}
                 </h2>
                 <p className="text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted mt-0.5">
                   {formatHoursMinutes(report.totalSeconds)} total · {report.daysActive}{' '}

@@ -663,7 +663,6 @@ html[data-density="compact"] main {
   --crew-scan-opacity-max: 0.42;
 }
 
-.cadence-crew-strip[data-anim-state="paused"],
 .cadence-crew-strip[data-doc-hidden="true"] {
   --crew-paused: paused;
 }

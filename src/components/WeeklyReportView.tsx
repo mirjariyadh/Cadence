@@ -3,22 +3,15 @@ import { addMonths, addWeeks, subMonths, subWeeks } from 'date-fns';
 import {
   ArrowUpDown,
   BookmarkCheck,
-  Calendar,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
-  Clock,
   Copy,
-  DollarSign,
   Download,
-  Flag,
   Layers,
   Printer,
   RotateCcw,
   Search,
-  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -66,7 +59,13 @@ import {
   type ChangeSheetPreselectRequest,
 } from './BeforeAfterChangeSheetView';
 import { PaginationBar } from './PaginationBar';
-import { PriorityFilterBar } from './PriorityFlag';
+import {
+  FILTER_BAR_STYLES,
+  type CadenceDatePreset,
+  type CadenceFilterState,
+  type CadenceLoggedHoursFilter,
+} from '../lib/filterSystem';
+import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 
 const REPORT_ENTRIES_PAGE_SIZE = 20;
 const REPORT_COMPLETED_PAGE_SIZE = 15;
@@ -90,19 +89,9 @@ const FOCUS_STATUS_GROUPS: ReadonlyArray<{
   { status: 'todo', label: 'To Do', dotClass: 'bg-slate-400 dark:bg-cadence-muted' },
 ];
 
-type ReportDatePreset = 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'single' | 'range';
-type TaskLoggedHoursFilter = 'all' | 'yes' | 'no';
+type ReportDatePreset = CadenceDatePreset;
+type TaskLoggedHoursFilter = CadenceLoggedHoursFilter;
 type TaskCustomizationTab = 'date' | 'logged' | 'billing' | 'status' | 'priority' | 'sorting';
-
-const REPORT_DATE_PRESETS: ReadonlyArray<{ value: ReportDatePreset; label: string }> = [
-  { value: 'all', label: 'All Dates' },
-  { value: 'today', label: 'Today' },
-  { value: 'yesterday', label: 'Yesterday' },
-  { value: 'week', label: 'This Week' },
-  { value: 'month', label: 'This Month' },
-  { value: 'single', label: 'Select Date' },
-  { value: 'range', label: 'Date Range' },
-];
 
 function shiftDateKey(dateKey: string, deltaDays: number): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
@@ -193,7 +182,7 @@ export function WeeklyReportView({
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   const periodMode: ReportPeriodMode =
-    datePreset === 'single' || datePreset === 'range' ? 'custom' : datePreset;
+    datePreset === 'single' || datePreset === 'custom' ? 'custom' : datePreset;
   const effectiveCustomStart = datePreset === 'single' ? singleDate || todayKey : customStart;
   const effectiveCustomEnd = datePreset === 'single' ? singleDate || todayKey : customEnd;
 
@@ -822,627 +811,59 @@ export function WeeklyReportView({
               </div>
             )}
 
-            {/* Focus-Matched Task Customization Filter System (Date, Logged Hour, Billing, Status, Priority, Sorting) */}
+            {/* Unified Task Customization Filter System (same style & parameters as Focus) */}
             {(() => {
-              const dateBadgeLabel =
-                datePreset === 'all'
-                  ? null
-                  : datePreset === 'today'
-                    ? 'Today'
-                    : datePreset === 'yesterday'
-                      ? 'Yesterday'
-                      : datePreset === 'week'
-                        ? 'Week'
-                        : datePreset === 'month'
-                          ? 'Month'
-                          : datePreset === 'single'
-                            ? formatShortDate(singleDate || todayKey)
-                            : 'Range';
-              const loggedBadgeLabel =
-                loggedHoursFilter === 'yes'
-                  ? 'Yes'
-                  : loggedHoursFilter === 'no'
-                    ? 'No'
-                    : null;
-              const billingBadgeLabel =
-                billableFilter === 'billable'
-                  ? 'Billable'
-                  : billableFilter === 'non_billable'
-                    ? 'Non-Bill.'
-                    : projectBillingFilter !== 'all'
-                      ? projectBillingFilter === 'hourly'
-                        ? 'Hourly'
-                        : 'Fixed'
-                      : null;
-              const statusBadgeLabel =
-                taskStatusFilter === 'all' ? null : TASK_STATUS_LABEL[taskStatusFilter];
-              const priorityBadgeLabel =
-                taskPriorityFilter === 'all'
-                  ? null
-                  : taskPriorityFilter === 'high'
-                    ? 'High'
-                    : taskPriorityFilter === 'medium'
-                      ? 'Med'
-                      : 'Low';
               const sortExtrasCount =
                 (sortBy !== 'newest' ? 1 : 0) +
                 (selectedWorkTypes.length !== ALL_WORK_TYPES.length ? 1 : 0) +
                 (searchQuery.trim() ? 1 : 0);
-              const sortBadgeLabel =
-                sortExtrasCount > 0
-                  ? `${sortExtrasCount} active`
-                  : null;
+              const sortBadgeLabel = sortExtrasCount > 0 ? `${sortExtrasCount} active` : null;
 
-              const customizationTabs: ReadonlyArray<{
-                id: TaskCustomizationTab;
-                label: string;
-                icon: typeof Calendar;
-                activeBadge: string | null;
-                dotClass: string;
-              }> = [
-                {
-                  id: 'date',
-                  label: 'Date',
-                  icon: Calendar,
-                  activeBadge: dateBadgeLabel,
-                  dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
-                },
-                {
-                  id: 'logged',
-                  label: 'Logged Hour',
-                  icon: Clock,
-                  activeBadge: loggedBadgeLabel,
-                  dotClass:
-                    loggedHoursFilter === 'no'
-                      ? 'bg-amber-500 dark:bg-[#F5B942]'
-                      : 'bg-emerald-500 dark:bg-[#34D399]',
-                },
-                {
-                  id: 'billing',
-                  label: 'Billing',
-                  icon: DollarSign,
-                  activeBadge: billingBadgeLabel,
-                  dotClass:
-                    billableFilter === 'non_billable'
-                      ? 'bg-amber-500 dark:bg-[#F5B942]'
-                      : 'bg-emerald-500 dark:bg-[#34D399]',
-                },
-                {
-                  id: 'status',
-                  label: 'Status',
-                  icon: Layers,
-                  activeBadge: statusBadgeLabel,
-                  dotClass:
-                    taskStatusFilter === 'done'
-                      ? 'bg-emerald-500 dark:bg-[#34D399]'
-                      : taskStatusFilter === 'review'
-                        ? 'bg-amber-500 dark:bg-[#F5B942]'
-                        : 'bg-sky-500 dark:bg-[#42D5F5]',
-                },
-                {
-                  id: 'priority',
-                  label: 'Priority',
-                  icon: Flag,
-                  activeBadge: priorityBadgeLabel,
-                  dotClass:
-                    taskPriorityFilter === 'high'
-                      ? 'bg-red-500'
-                      : taskPriorityFilter === 'medium'
-                        ? 'bg-amber-500 dark:bg-[#F5B942]'
-                        : 'bg-sky-500 dark:bg-[#42D5F5]',
-                },
+              const filterState: CadenceFilterState = {
+                datePreset,
+                singleDate,
+                dateFrom: customStart,
+                dateTo: customEnd,
+                loggedHours: loggedHoursFilter,
+                billing: billableFilter,
+                status: taskStatusFilter,
+                priority: taskPriorityFilter,
+              };
+
+              const handleUnifiedFilterChange = (patch: Partial<CadenceFilterState>) => {
+                if (patch.datePreset !== undefined) {
+                  setDatePreset(patch.datePreset);
+                  setDateCursor(new Date());
+                }
+                if (patch.singleDate !== undefined) setSingleDate(patch.singleDate);
+                if (patch.dateFrom !== undefined) setCustomStart(patch.dateFrom);
+                if (patch.dateTo !== undefined) setCustomEnd(patch.dateTo);
+                if (patch.loggedHours !== undefined) {
+                  setLoggedHoursFilter(patch.loggedHours);
+                  if (
+                    patch.loggedHours === 'no' &&
+                    (breakdownTab === 'projects' || breakdownTab === 'entries')
+                  ) {
+                    setBreakdownTab('tasks');
+                  }
+                }
+                if (patch.billing !== undefined) setBillableFilter(patch.billing);
+                if (patch.status !== undefined) setTaskStatusFilter(patch.status);
+                if (patch.priority !== undefined) setTaskPriorityFilter(patch.priority);
+              };
+
+              const extraTabs: ExtraFilterTab[] = [
                 {
                   id: 'sorting',
                   label: 'Sorting',
                   icon: ArrowUpDown,
                   activeBadge: sortBadgeLabel,
                   dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
-                },
-              ];
-
-              return (
-                <div className="rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] overflow-hidden no-print">
-                  {/* Task Customization Header Bar */}
-                  <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/75 dark:bg-[#151E28]/70">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
-                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6] shrink-0 pr-1">
-                        <SlidersHorizontal
-                          className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>Task Customization</span>
-                      </span>
-
-                      <span
-                        aria-hidden="true"
-                        className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] shrink-0"
-                      />
-
-                      <div
-                        role="tablist"
-                        aria-label="Report customization sections"
-                        className="inline-flex flex-wrap items-center gap-1"
-                      >
-                        {customizationTabs.map((tab) => {
-                          const Icon = tab.icon;
-                          const isSelected = taskCustomizationTab === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              role="tab"
-                              aria-selected={isSelected}
-                              onClick={() =>
-                                setTaskCustomizationTab((prev) =>
-                                  prev === tab.id ? null : tab.id
-                                )
-                              }
-                              className={`h-7 px-2.5 rounded-[4px] border text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                                isSelected
-                                  ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
-                                  : 'bg-white/70 dark:bg-[#0B0F14]/60 text-slate-600 dark:text-[#9BB0C6] border-slate-200/80 dark:border-[#293746] hover:text-slate-900 dark:hover:text-[#F0F5FA] hover:border-slate-300 dark:hover:border-[#42D5F5]/35'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>{tab.label}</span>
-                              {tab.activeBadge && (
-                                <span className="inline-flex items-center gap-1 pl-1 border-l border-current/20 text-[10.5px] font-mono tabular-nums opacity-90">
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.dotClass}`}
-                                    aria-hidden="true"
-                                  />
-                                  <span>{tab.activeBadge}</span>
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span
-                        title={`${formatDecimalHours(displayedTotalSeconds, 2)} total logged across active report scope`}
-                        className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
-                      >
-                        {fullyFilteredTasks.length}/{scopedTasks.length} ·{' '}
-                        <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
-                          {displayedTotalSeconds > 0
-                            ? formatHoursMinutes(displayedTotalSeconds)
-                            : '0h'}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={resetAllFilters}
-                        disabled={!hasActiveFilters}
-                        title={
-                          hasActiveFilters
-                            ? 'Reset all task customization settings to default'
-                            : 'Task customization is at default'
-                        }
-                        className={`h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border text-[11px] font-medium transition-colors ${
-                          hasActiveFilters
-                            ? 'border-sky-300/90 dark:border-[#42D5F5]/45 bg-sky-50/80 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100 dark:hover:bg-[#42D5F5]/20 hover:border-sky-400 dark:hover:border-[#42D5F5]/70'
-                            : 'border-slate-200/80 dark:border-[#293746] bg-white/70 dark:bg-[#0B0F14]/60 text-slate-400 dark:text-[#64748B] opacity-60 cursor-not-allowed'
-                        }`}
-                      >
-                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                        <span>Reset</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTaskCustomizationTab((prev) => (prev ? null : 'date'))
-                        }
-                        title={
-                          taskCustomizationTab
-                            ? 'Collapse customization bar'
-                            : 'Expand customization bar'
-                        }
-                        aria-label={
-                          taskCustomizationTab
-                            ? 'Collapse customization bar'
-                            : 'Expand customization bar'
-                        }
-                        className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-[4px] border border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
-                      >
-                        {taskCustomizationTab ? (
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Active Customization Tab Panel */}
-                  {taskCustomizationTab === 'date' && (
-                    <div
-                      role="tabpanel"
-                      aria-label="Date customization"
-                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div
-                          role="group"
-                          aria-label="Filter report by date preset"
-                          className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                        >
-                          {REPORT_DATE_PRESETS.map((opt) => {
-                            const active = datePreset === opt.value;
-                            return (
-                              <button
-                                key={opt.value}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => {
-                                  setDatePreset(opt.value);
-                                  setDateCursor(new Date());
-                                }}
-                                className={`h-6.5 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                                  active
-                                    ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
-                                    : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {isNavigablePeriod && (
-                          <div className="inline-flex items-center border border-slate-200/90 dark:border-[#293746] rounded-[4px] bg-slate-50 dark:bg-[#151E28] overflow-hidden">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDateCursor((d) =>
-                                  datePreset === 'week' ? subWeeks(d, 1) : subMonths(d, 1)
-                                )
-                              }
-                              aria-label={`Previous ${datePreset}`}
-                              className="h-7 px-1.5 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
-                            >
-                              <ChevronLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDateCursor(new Date())}
-                              disabled={isCurrentPeriod}
-                              className="h-7 px-2 text-[11px] font-mono font-medium text-slate-700 dark:text-[#F0F5FA] hover:text-sky-600 dark:hover:text-[#42D5F5] border-x border-slate-200/80 dark:border-[#293746] disabled:opacity-45 whitespace-nowrap"
-                            >
-                              Current
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDateCursor((d) =>
-                                  datePreset === 'week' ? addWeeks(d, 1) : addMonths(d, 1)
-                                )
-                              }
-                              aria-label={`Next ${datePreset}`}
-                              className="h-7 px-1.5 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
-                            >
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-
-                        {datePreset === 'single' && (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSingleDate((d) => shiftDateKey(d || todayKey, -1))
-                              }
-                              title="Previous day"
-                              aria-label="Previous day"
-                              className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                            >
-                              <ChevronLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <input
-                              type="date"
-                              aria-label="Selected report date"
-                              value={singleDate}
-                              onChange={(e) => setSingleDate(e.target.value)}
-                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSingleDate((d) => shiftDateKey(d || todayKey, 1))
-                              }
-                              title="Next day"
-                              aria-label="Next day"
-                              className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                            >
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                            {singleDate !== todayKey && (
-                              <button
-                                type="button"
-                                onClick={() => setSingleDate(todayKey)}
-                                className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                              >
-                                Today
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {datePreset === 'range' && (
-                          <div className="inline-flex flex-wrap items-center gap-1.5">
-                            <input
-                              type="date"
-                              aria-label="Report start date"
-                              value={customStart}
-                              onChange={(e) => setCustomStart(e.target.value)}
-                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                            />
-                            <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
-                              to
-                            </span>
-                            <input
-                              type="date"
-                              aria-label="Report end date"
-                              value={customEnd}
-                              onChange={(e) => setCustomEnd(e.target.value)}
-                              className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                            />
-                          </div>
-                        )}
-                      </div>
-                      <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                        Filters Logged Time Entries &amp; completed tasks
-                      </span>
-                    </div>
-                  )}
-
-                  {taskCustomizationTab === 'logged' && (
-                    <div
-                      role="tabpanel"
-                      aria-label="Logged hour customization"
-                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div
-                        role="group"
-                        aria-label="Filter report by logged hour"
-                        className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                      >
-                        {(
-                          [
-                            {
-                              value: 'all',
-                              label: 'All Tasks',
-                              count: loggedHoursCounts.all,
-                              activeClass:
-                                'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
-                            },
-                            {
-                              value: 'yes',
-                              label: 'Yes',
-                              count: loggedHoursCounts.yes,
-                              activeClass:
-                                'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
-                            },
-                            {
-                              value: 'no',
-                              label: 'No',
-                              count: loggedHoursCounts.no,
-                              activeClass:
-                                'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
-                            },
-                          ] as const
-                        ).map((opt) => {
-                          const active = loggedHoursFilter === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => {
-                                setLoggedHoursFilter(opt.value);
-                                if (opt.value === 'no' && (breakdownTab === 'projects' || breakdownTab === 'entries')) {
-                                  setBreakdownTab('tasks');
-                                }
-                              }}
-                              className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                                active
-                                  ? opt.activeClass
-                                  : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                              }`}
-                            >
-                              <span>{opt.label}</span>
-                              <span className="font-mono tabular-nums text-[10.5px] opacity-80">
-                                ({opt.count})
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                        Logged hour: Yes (has logged time) or No (0h logged)
-                      </span>
-                    </div>
-                  )}
-
-                  {taskCustomizationTab === 'billing' && (
-                    <div
-                      role="tabpanel"
-                      aria-label="Billing customization"
-                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div
-                        role="group"
-                        aria-label="Filter report by billable status"
-                        className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                      >
-                        {(
-                          [
-                            {
-                              value: 'all',
-                              label: 'All Tasks',
-                              count: billableCounts.all,
-                              activeClass:
-                                'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
-                            },
-                            {
-                              value: 'billable',
-                              label: 'Billable',
-                              count: billableCounts.billable,
-                              activeClass:
-                                'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
-                            },
-                            {
-                              value: 'non_billable',
-                              label: 'Non-Billable',
-                              count: billableCounts.nonBillable,
-                              activeClass:
-                                'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
-                            },
-                          ] as const
-                        ).map((opt) => {
-                          const active = billableFilter === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              aria-pressed={active}
-                              onClick={() => setBillableFilter(opt.value)}
-                              className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                                active
-                                  ? opt.activeClass
-                                  : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                              }`}
-                            >
-                              <span>{opt.label}</span>
-                              <span className="font-mono tabular-nums text-[10.5px] opacity-80">
-                                ({opt.count})
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
-                        <span>Model</span>
-                        <select
-                          aria-label="Filter by project billing model"
-                          value={projectBillingFilter}
-                          onChange={(e) =>
-                            setProjectBillingFilter(e.target.value as ReportProjectBillingFilter)
-                          }
-                          className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                        >
-                          <option value="all" className="bg-white dark:bg-[#111821]">
-                            All Models
-                          </option>
-                          <option value="hourly" className="bg-white dark:bg-[#111821]">
-                            Hourly
-                          </option>
-                          <option value="fixed" className="bg-white dark:bg-[#111821]">
-                            Fixed-Price
-                          </option>
-                        </select>
-                      </label>
-                    </div>
-                  )}
-
-                  {taskCustomizationTab === 'status' && (
-                    <div
-                      role="tabpanel"
-                      aria-label="Status customization"
-                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div
-                        role="tablist"
-                        aria-label="Filter report tasks by status"
-                        className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                      >
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={taskStatusFilter === 'all'}
-                          onClick={() => setTaskStatusFilter('all')}
-                          className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                            taskStatusFilter === 'all'
-                              ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
-                              : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
-                          }`}
-                        >
-                          All ({statusCounts.all})
-                        </button>
-                        {FOCUS_STATUS_GROUPS.map((g) => {
-                          const count = statusCounts[g.status];
-                          const active = taskStatusFilter === g.status;
-                          return (
-                            <button
-                              key={g.status}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              onClick={() => setTaskStatusFilter(g.status)}
-                              className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                                active
-                                  ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
-                                  : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
-                              }`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
-                                aria-hidden="true"
-                              />
-                              <span>
-                                {g.label} ({count})
-                              </span>
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={taskStatusFilter === 'done'}
-                          onClick={() => setTaskStatusFilter('done')}
-                          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                            taskStatusFilter === 'done'
-                              ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#34D399]/55'
-                              : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
-                          }`}
-                        >
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success"
-                            aria-hidden="true"
-                          />
-                          <span>Done ({statusCounts.done})</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {taskCustomizationTab === 'priority' && (
-                    <div
-                      role="tabpanel"
-                      aria-label="Priority customization"
-                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <PriorityFilterBar
-                        value={taskPriorityFilter}
-                        onChange={setTaskPriorityFilter}
-                        counts={priorityCounts}
-                      />
-                      <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                        Filter by urgency level across entries &amp; tasks
-                      </span>
-                    </div>
-                  )}
-
-                  {taskCustomizationTab === 'sorting' && (
+                  panel: (
                     <div
                       role="tabpanel"
                       aria-label="Sorting and work mode customization"
-                      className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-3"
+                      className={FILTER_BAR_STYLES.panel}
                     >
                       <div className="flex flex-wrap items-center gap-3">
                         <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
@@ -1451,7 +872,7 @@ export function WeeklyReportView({
                             aria-label="Sort report entries"
                             value={sortBy}
                             onChange={(e) => setSortBy(e.target.value as ReportEntrySort)}
-                            className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                            className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
                           >
                             <option value="newest" className="bg-white dark:bg-[#111821]">
                               Newest First
@@ -1504,12 +925,111 @@ export function WeeklyReportView({
                           onChange={(e) => setSearchQuery(e.target.value)}
                           placeholder="Search task or note..."
                           aria-label="Search report tasks or notes"
-                          className="w-full h-7 pl-7 pr-2 text-[12px] bg-slate-50 dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] placeholder:text-slate-400 border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                          className={`w-full pl-7 pr-2 font-sans ${FILTER_BAR_STYLES.input}`}
                         />
                       </div>
                     </div>
-                  )}
-                </div>
+                  ),
+                },
+              ];
+
+              return (
+                <UnifiedFilterBar
+                  title="Task Customization"
+                  ariaLabel="Report customization sections"
+                  filter={filterState}
+                  onFilterChange={handleUnifiedFilterChange}
+                  todayKey={todayKey}
+                  activeTab={taskCustomizationTab}
+                  onActiveTabChange={(tab) =>
+                    setTaskCustomizationTab(tab as TaskCustomizationTab | null)
+                  }
+                  counts={{
+                    logged: loggedHoursCounts,
+                    billing: billableCounts,
+                    status: statusCounts,
+                    priority: priorityCounts,
+                  }}
+                  extraTabs={extraTabs}
+                  hasChanges={hasActiveFilters}
+                  onReset={resetAllFilters}
+                  dateHint="Filters Logged Time Entries & completed tasks"
+                  priorityHint="Filter by urgency level across entries & tasks"
+                  dateNavSlot={
+                    isNavigablePeriod ? (
+                      <div className="inline-flex items-center border border-slate-200/90 dark:border-[#293746] rounded-[4px] bg-slate-50 dark:bg-[#151E28] overflow-hidden">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDateCursor((d) =>
+                              datePreset === 'week' ? subWeeks(d, 1) : subMonths(d, 1)
+                            )
+                          }
+                          aria-label={`Previous ${datePreset}`}
+                          className="h-7 px-1.5 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDateCursor(new Date())}
+                          disabled={isCurrentPeriod}
+                          className="h-7 px-2 text-[11px] font-mono font-medium text-slate-700 dark:text-[#F0F5FA] hover:text-sky-600 dark:hover:text-[#42D5F5] border-x border-slate-200/80 dark:border-[#293746] disabled:opacity-45 whitespace-nowrap"
+                        >
+                          Current
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDateCursor((d) =>
+                              datePreset === 'week' ? addWeeks(d, 1) : addMonths(d, 1)
+                            )
+                          }
+                          aria-label={`Next ${datePreset}`}
+                          className="h-7 px-1.5 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : undefined
+                  }
+                  billingExtraSlot={
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                      <span>Model</span>
+                      <select
+                        aria-label="Filter by project billing model"
+                        value={projectBillingFilter}
+                        onChange={(e) =>
+                          setProjectBillingFilter(e.target.value as ReportProjectBillingFilter)
+                        }
+                        className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
+                      >
+                        <option value="all" className="bg-white dark:bg-[#111821]">
+                          All Models
+                        </option>
+                        <option value="hourly" className="bg-white dark:bg-[#111821]">
+                          Hourly
+                        </option>
+                        <option value="fixed" className="bg-white dark:bg-[#111821]">
+                          Fixed-Price
+                        </option>
+                      </select>
+                    </label>
+                  }
+                  summary={
+                    <span
+                      title={`${formatDecimalHours(displayedTotalSeconds, 2)} total logged across active report scope`}
+                      className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+                    >
+                      {fullyFilteredTasks.length}/{scopedTasks.length} ·{' '}
+                      <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                        {displayedTotalSeconds > 0
+                          ? formatHoursMinutes(displayedTotalSeconds)
+                          : '0h'}
+                      </span>
+                    </span>
+                  }
+                />
               );
             })()}
           </section>

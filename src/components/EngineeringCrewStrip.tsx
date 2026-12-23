@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
   computeSessionConcentration,
@@ -163,12 +163,16 @@ const TIER_SHORT_LABEL: Record<ConcentrationTier, string> = {
   low_idle: 'LOW',
 };
 
+const INPUT_ACTIVE_HOLD_MS = 4000;
+const INPUT_THROTTLE_MS = 250;
+
 /**
  * Lightweight, toggleable animated BIM & CAD crew scene embedded inside the
  * Stopwatch background bezel. Uses pure inline SVG + GPU-composited CSS animations
- * (0 rAF loops, ~0% CPU), drives lively stop-and-work studio choreography, drone
- * patrol, drafting cursor, and build sparks from live Work Concentration telemetry,
- * respects prefers-reduced-motion, and pauses automatically when hidden/minimized.
+ * (0 rAF loops, ~0% CPU), keeps full crew motion continuously visible, responds to
+ * live movement/clicks/keys even when a task is paused or stopped, drives speed & glow
+ * from live Work Concentration when running, respects prefers-reduced-motion, and
+ * pauses automatically when the window is minimized/hidden.
  */
 export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
   visible,
@@ -177,20 +181,78 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
   const [docHidden, setDocHidden] = useState<boolean>(() =>
     typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false
   );
+  const [hasRecentInput, setHasRecentInput] = useState(false);
+  const idleTimerRef = useRef<number | null>(null);
+  const lastTriggerRef = useRef<number>(0);
 
   useEffect(() => {
     const onVisibility = () => {
       setDocHidden(document.visibilityState === 'hidden');
     };
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('blur', onVisibility);
-    window.addEventListener('focus', onVisibility);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('blur', onVisibility);
-      window.removeEventListener('focus', onVisibility);
     };
   }, []);
+
+  // Track passive window input (movement/clicks/scroll/keys) and optional desktop global
+  // activity deltas so crew movement stays lively whenever activity is detected, even
+  // while a task is paused or stopped.
+  useEffect(() => {
+    if (!visible) return;
+
+    const triggerInputActivity = () => {
+      const now = Date.now();
+      if (now - lastTriggerRef.current < INPUT_THROTTLE_MS && idleTimerRef.current !== null) {
+        return;
+      }
+      lastTriggerRef.current = now;
+      setHasRecentInput((prev) => (prev ? prev : true));
+
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+      idleTimerRef.current = window.setTimeout(() => {
+        idleTimerRef.current = null;
+        setHasRecentInput(false);
+      }, INPUT_ACTIVE_HOLD_MS);
+    };
+
+    window.addEventListener('mousemove', triggerInputActivity, { passive: true });
+    window.addEventListener('pointermove', triggerInputActivity, { passive: true });
+    window.addEventListener('mousedown', triggerInputActivity, { passive: true });
+    window.addEventListener('click', triggerInputActivity, { passive: true });
+    window.addEventListener('wheel', triggerInputActivity, { passive: true });
+    window.addEventListener('keydown', triggerInputActivity, { passive: true });
+    window.addEventListener('touchstart', triggerInputActivity, { passive: true });
+
+    const unsubscribeDesktop = window.cadenceDesktop?.onActivityDelta?.((delta) => {
+      if (
+        (delta?.mouseMoves ?? 0) > 0 ||
+        (delta?.mouseDistancePx ?? 0) > 0 ||
+        (delta?.mouseClicks ?? 0) > 0 ||
+        (delta?.keyPresses ?? 0) > 0 ||
+        (delta?.activeSeconds ?? 0) > 0
+      ) {
+        triggerInputActivity();
+      }
+    });
+
+    return () => {
+      window.removeEventListener('mousemove', triggerInputActivity);
+      window.removeEventListener('pointermove', triggerInputActivity);
+      window.removeEventListener('mousedown', triggerInputActivity);
+      window.removeEventListener('click', triggerInputActivity);
+      window.removeEventListener('wheel', triggerInputActivity);
+      window.removeEventListener('keydown', triggerInputActivity);
+      window.removeEventListener('touchstart', triggerInputActivity);
+      unsubscribeDesktop?.();
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [visible]);
 
   if (!visible) return null;
 
@@ -208,56 +270,107 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
   const activeTier: ConcentrationTier = hasTelemetry ? sessionConc.tier : 'low_idle';
   const concScore = sessionConc.concentrationScore;
 
-  const tierProfile = TIER_MOTION_PROFILES[activeTier];
+  // Pick motion profile so the crew keeps moving continuously in every state:
+  // - Running with telemetry: follows live Work Concentration tier (or steady on active input)
+  // - Paused or stopped: lively steady motion when movement/click is detected, calm cruise otherwise
+  const motionTier: ConcentrationTier = isRunning
+    ? hasTelemetry && activeTier !== 'low_idle'
+      ? activeTier
+      : hasRecentInput
+        ? 'steady'
+        : 'light_review'
+    : hasRecentInput
+      ? 'steady'
+      : 'light_review';
+
+  const tierProfile = TIER_MOTION_PROFILES[motionTier];
   const emerald = '#34D399';
   const amber = '#F5B942';
   const cyan = '#42D5F5';
 
   const accent = isPaused ? amber : isRunning ? tierProfile.accent : cyan;
   const accentSoft = isPaused
-    ? 'rgba(245,185,66,0.22)'
+    ? hasRecentInput
+      ? 'rgba(245,185,66,0.28)'
+      : 'rgba(245,185,66,0.20)'
     : isRunning
       ? tierProfile.accentSoft
-      : 'rgba(66,213,245,0.14)';
+      : hasRecentInput
+        ? 'rgba(66,213,245,0.22)'
+        : 'rgba(66,213,245,0.14)';
   const accentGlow = isPaused
-    ? 'rgba(245,185,66,0.45)'
+    ? hasRecentInput
+      ? 'rgba(245,185,66,0.5)'
+      : 'rgba(245,185,66,0.34)'
     : isRunning
       ? tierProfile.accentGlow
-      : 'rgba(52,211,153,0.14)';
+      : hasRecentInput
+        ? 'rgba(66,213,245,0.34)'
+        : 'rgba(52,211,153,0.18)';
   const horizonBg = isPaused
-    ? 'linear-gradient(to top, rgba(245,185,66,0.14), transparent 70%)'
+    ? hasRecentInput
+      ? 'linear-gradient(to top, rgba(245,185,66,0.18), transparent 70%)'
+      : 'linear-gradient(to top, rgba(245,185,66,0.11), transparent 70%)'
     : isRunning
       ? tierProfile.horizonBg
-      : 'linear-gradient(to top, rgba(52,211,153,0.06), transparent 70%)';
+      : hasRecentInput
+        ? 'linear-gradient(to top, rgba(66,213,245,0.13), transparent 70%)'
+        : 'linear-gradient(to top, rgba(52,211,153,0.08), transparent 70%)';
   const datumColor = isPaused
-    ? 'rgba(245,185,66,0.48)'
+    ? 'rgba(245,185,66,0.52)'
     : isRunning
       ? tierProfile.datumColor
-      : 'rgba(41,55,70,0.85)';
+      : hasRecentInput
+        ? 'rgba(66,213,245,0.48)'
+        : 'rgba(41,55,70,0.85)';
 
-  const showWalkers = isPaused || (isRunning && tierProfile.showWalkers);
-  const showBeam = isPaused || (isRunning && tierProfile.showBeam);
-  const showDrone = isPaused || (isRunning && tierProfile.showDrone);
-  const showSparks = isRunning && hasTelemetry && tierProfile.showSparks;
-  const isAnimatingDraft = isRunning && hasTelemetry && activeTier !== 'low_idle';
+  // Always display full moving crew scene (walkers, laser beam, drone, drafting board & arms)
+  const showWalkers = true;
+  const showBeam = true;
+  const showDrone = true;
+  const isAnimatingDraft = true;
+  const showSparks = isRunning
+    ? (hasTelemetry ? TIER_MOTION_PROFILES[activeTier].showSparks : hasRecentInput)
+    : hasRecentInput;
+  const deskGlowOpacity = isPaused
+    ? hasRecentInput
+      ? 0.34
+      : 0.22
+    : isRunning
+      ? tierProfile.deskGlowOpacity
+      : hasRecentInput
+        ? 0.26
+        : 0.14;
 
   const leftTag = isPaused
-    ? 'HOLD:PAUSE'
+    ? hasRecentInput
+      ? 'HOLD:ACTV'
+      : 'HOLD:PAUSE'
     : isRunning
       ? hasTelemetry
-        ? tierProfile.leftTag
-        : 'SCAN:WAIT'
-      : 'SITE:IDLE';
+        ? TIER_MOTION_PROFILES[activeTier].leftTag
+        : hasRecentInput
+          ? 'SCAN:ACTV'
+          : 'SCAN:WAIT'
+      : hasRecentInput
+        ? 'SITE:ACTV'
+        : 'SITE:LOOP';
 
   const rightTag = isPaused
-    ? hasTelemetry
-      ? `HOLD · ${concScore}%`
-      : 'BIM:HOLD'
+    ? hasRecentInput
+      ? 'LIVE · MOVE'
+      : hasTelemetry
+        ? `HOLD · ${concScore}%`
+        : 'BIM:HOLD'
     : isRunning
       ? hasTelemetry
         ? `${TIER_SHORT_LABEL[activeTier]} · ${concScore}%`
-        : 'BIM:WAIT'
-      : 'CAD:STBY';
+        : hasRecentInput
+          ? 'LIVE · MOVE'
+          : 'BIM:WAIT'
+      : hasRecentInput
+        ? 'LIVE · MOVE'
+        : 'CAD:STBY';
 
   const crewStyleVars = {
     '--crew-walk-a-dur': tierProfile.walkADur,
@@ -281,6 +394,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
     <div
       data-cadence-chrome="crew-backdrop"
       data-anim-state={state}
+      data-input-active={hasRecentInput ? 'true' : 'false'}
       data-concentration-tier={isRunning || isPaused ? activeTier : 'idle'}
       data-doc-hidden={docHidden ? 'true' : 'false'}
       aria-hidden="true"
@@ -331,7 +445,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
               width="2"
               height="1.5"
               fill={isPaused ? amber : emerald}
-              className={isRunning ? 'cadence-crew-led' : undefined}
+              className="cadence-crew-led"
             />
           </g>
         ) : (
@@ -415,7 +529,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
             <rect x="31" y="35" width="4" height="2" fill="#1E293B" />
             <rect x="27" y="29" width="3" height="6" fill="#334155" />
             <rect x="31" y="29" width="3" height="6" fill="#334155" />
-            <g className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
+            <g className="cadence-crew-bob-slow">
               <rect x="26" y="22" width="9" height="7" fill="#1E293B" />
               <rect x="26" y="25" width="9" height="1.5" fill={accent} opacity="0.85" />
               <rect x="27" y="22" width="2" height="7" fill={amber} opacity="0.9" />
@@ -424,7 +538,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
                 <rect x="35" y="22" width="6" height="2" fill="#334155" />
                 <rect x="40" y="21" width="2" height="2" fill="#E2B48D" />
               </g>
-              <g className={isRunning ? 'cadence-crew-nod' : undefined}>
+              <g className="cadence-crew-nod">
                 <rect x="28" y="17" width="5" height="5" fill="#E2B48D" />
                 <rect x="27" y="14" width="7" height="3" fill={amber} />
                 <rect x="26" y="16" width="9" height="1.5" fill={amber} />
@@ -585,16 +699,14 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
 
           {/* Compact Drafting Desk + Dual Monitors + Sparks */}
           <g>
-            {(isRunning || isPaused) && (
-              <ellipse
-                cx="154"
-                cy="25"
-                rx="26"
-                ry="8"
-                fill={accentGlow}
-                opacity={isPaused ? 0.28 : tierProfile.deskGlowOpacity}
-              />
-            )}
+            <ellipse
+              cx="154"
+              cy="25"
+              rx="26"
+              ry="8"
+              fill={accentGlow}
+              opacity={deskGlowOpacity}
+            />
             {showSparks && (
               <>
                 <rect x="139" y="11" width="2" height="2" fill={accent} className="cadence-crew-spark-a" />
@@ -624,7 +736,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
               height="3"
               fill={isPaused ? amber : emerald}
               opacity={isAnimatingDraft ? 0.95 : 0.45}
-              className={isRunning ? 'cadence-crew-led' : undefined}
+              className="cadence-crew-led"
             />
             <rect x="161" y="26" width="2" height="3" fill="#475569" />
 
@@ -640,7 +752,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
             <rect x="193" y="35" width="4" height="2" fill="#1E293B" />
             <rect x="189" y="29" width="3" height="6" fill="#334155" />
             <rect x="193" y="29" width="3" height="6" fill="#334155" />
-            <g className={isRunning ? 'cadence-crew-bob-slow' : undefined}>
+            <g className="cadence-crew-bob-slow">
               <rect x="188" y="22" width="9" height="7" fill="#1E293B" />
               <rect x="189" y="22" width="2" height="6" fill={accent} opacity="0.78" />
               <rect x="194" y="22" width="2" height="6" fill={accent} opacity="0.78" />
@@ -648,7 +760,7 @@ export const EngineeringCrewStrip = memo(function EngineeringCrewStrip({
                 <rect x="180" y="25" width="8" height="2" fill="#334155" />
                 <rect x="178" y="25" width="2" height="2" fill="#E2B48D" />
               </g>
-              <g className={isRunning ? 'cadence-crew-nod' : undefined}>
+              <g className="cadence-crew-nod">
                 <rect x="190" y="17" width="5" height="5" fill="#E2B48D" />
                 <rect x="189" y="14" width="7" height="3" fill="#F1F5F9" />
                 <rect x="188" y="16" width="9" height="1.5" fill={isPaused ? amber : accent} />

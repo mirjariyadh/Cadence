@@ -366,16 +366,16 @@ export function PriorityFilterBar({
     <div
       role="group"
       aria-label="Filter tasks by priority"
-      className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100/90 dark:bg-cadence-panel border border-slate-200/80 dark:border-cadence-border ${className}`}
+      className={`inline-flex items-center gap-0.5 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746] ${className}`}
     >
       <button
         type="button"
         aria-pressed={value === 'all'}
         onClick={() => onChange('all')}
-        className={`h-6 px-2 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+        className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
           value === 'all'
-            ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-text shadow-2xs border border-slate-200/70 dark:border-cadence-border'
-            : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text border border-transparent'
+            ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#E2EBF3] shadow-2xs border border-slate-200/80 dark:border-[#293746]'
+            : 'text-slate-500 dark:text-[#96A9BC] hover:text-slate-800 dark:hover:text-[#E2EBF3] border border-transparent'
         }`}
       >
         All
@@ -391,10 +391,10 @@ export function PriorityFilterBar({
             aria-pressed={active}
             onClick={() => onChange(active ? 'all' : level)}
             title={`${meta.tooltipTitle} — ${meta.tooltipHint}`}
-            className={`h-6 px-2 inline-flex items-center gap-1 rounded-md text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+            className={`h-6.5 px-2.5 inline-flex items-center gap-1 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               active
-                ? `bg-white dark:bg-cadence-card shadow-2xs border border-slate-200/80 dark:border-cadence-border ${meta.textClass}`
-                : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
+                ? `bg-white dark:bg-[#151E28] shadow-2xs border border-slate-200/80 dark:border-[#293746] ${meta.textClass}`
+                : 'text-slate-600 dark:text-[#96A9BC] hover:text-slate-900 dark:hover:text-[#E2EBF3] border border-transparent'
             }`}
           >
             <Flag className={`w-3 h-3 shrink-0 ${meta.prominentIconClass}`} aria-hidden="true" />

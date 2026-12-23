@@ -4,17 +4,13 @@ import {
   Calendar,
   Camera,
   Check,
-  CheckCircle2,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   ChevronUp,
   Clock,
   CornerDownRight,
-  DollarSign,
   FileDown,
   FileText,
-  Flag,
   FolderOpen,
   GripVertical,
   Layers,
@@ -29,6 +25,13 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getWeekBounds, projectMatchesClient } from '../lib/analytics';
+import {
+  FILTER_BAR_STYLES,
+  normalizeLegacyDatePreset,
+  normalizeLegacyLoggedFilter,
+  type CadenceFilterState,
+} from '../lib/filterSystem';
+import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 import {
   formatDecimalHours,
   formatHoursMinutes,
@@ -2044,44 +2047,8 @@ export function BeforeAfterChangeSheetView({
           </div>
         </div>
 
-        {/* Focus-Matched Task Customization Filter System (Date, Billing, Status, Priority, Sorting) */}
+        {/* Unified Task Customization Filter System (same style & parameters as Focus) */}
         {(projectTasks.length > 0 || activeCustomFilterCount > 0) && (() => {
-          const dateBadgeLabel =
-            customFilter.dateMode === 'all'
-              ? null
-              : customFilter.dateMode === 'today'
-                ? 'Today'
-                : customFilter.dateMode === 'yesterday'
-                  ? 'Yesterday'
-                  : customFilter.dateMode === 'week'
-                    ? 'Week'
-                    : customFilter.dateMode === 'month'
-                      ? 'Month'
-                      : customFilter.dateMode === 'single'
-                        ? formatShortDate(customFilter.singleDate || todayKey)
-                        : 'Range';
-          const loggedBadgeLabel =
-            customFilter.loggedTime === 'with_time'
-              ? 'Yes'
-              : customFilter.loggedTime === 'without_time'
-                ? 'No'
-                : null;
-          const billingBadgeLabel =
-            customFilter.billable === 'billable'
-              ? 'Billable'
-              : customFilter.billable === 'non_billable'
-                ? 'Non-Bill.'
-                : null;
-          const statusBadgeLabel =
-            customFilter.status === 'all' ? null : FOCUS_STATUS_LABEL_MAP[customFilter.status];
-          const priorityBadgeLabel =
-            customFilter.priority === 'all'
-              ? null
-              : customFilter.priority === 'high'
-                ? 'High'
-                : customFilter.priority === 'medium'
-                  ? 'Med'
-                  : 'Low';
           const groupByBadgeLabel =
             sheetDesign.groupBy === 'none'
               ? null
@@ -2097,548 +2064,67 @@ export function BeforeAfterChangeSheetView({
                     'Sorted'
                   : null;
 
-          const customizationTabs: ReadonlyArray<{
-            id: TaskCustomizationTab;
-            label: string;
-            icon: typeof Calendar;
-            activeBadge: string | null;
-            dotClass: string;
-          }> = [
-            {
-              id: 'date',
-              label: 'Date',
-              icon: Calendar,
-              activeBadge: dateBadgeLabel,
-              dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
-            },
-            {
-              id: 'logged',
-              label: 'Logged Hour',
-              icon: Clock,
-              activeBadge: loggedBadgeLabel,
-              dotClass:
-                customFilter.loggedTime === 'without_time'
-                  ? 'bg-amber-500 dark:bg-[#F5B942]'
-                  : 'bg-emerald-500 dark:bg-[#34D399]',
-            },
-            {
-              id: 'billing',
-              label: 'Billing',
-              icon: DollarSign,
-              activeBadge: billingBadgeLabel,
-              dotClass:
-                customFilter.billable === 'non_billable'
-                  ? 'bg-amber-500 dark:bg-[#F5B942]'
-                  : 'bg-emerald-500 dark:bg-[#34D399]',
-            },
-            {
-              id: 'status',
-              label: 'Status',
-              icon: CheckCircle2,
-              activeBadge: statusBadgeLabel,
-              dotClass:
-                customFilter.status === 'done'
-                  ? 'bg-emerald-500 dark:bg-[#34D399]'
-                  : customFilter.status === 'review'
-                    ? 'bg-amber-500 dark:bg-[#F5B942]'
-                    : 'bg-sky-500 dark:bg-[#42D5F5]',
-            },
-            {
-              id: 'priority',
-              label: 'Priority',
-              icon: Flag,
-              activeBadge: priorityBadgeLabel,
-              dotClass:
-                customFilter.priority === 'high'
-                  ? 'bg-red-500'
-                  : customFilter.priority === 'medium'
-                    ? 'bg-amber-500 dark:bg-[#F5B942]'
-                    : 'bg-sky-500 dark:bg-[#42D5F5]',
-            },
+          const filterState: CadenceFilterState = {
+            datePreset: normalizeLegacyDatePreset(customFilter.dateMode),
+            singleDate: customFilter.singleDate,
+            dateFrom: customFilter.dateFrom,
+            dateTo: customFilter.dateTo,
+            loggedHours: normalizeLegacyLoggedFilter(customFilter.loggedTime),
+            billing: customFilter.billable,
+            status: customFilter.status,
+            priority: customFilter.priority,
+          };
+
+          const handleUnifiedFilterChange = (patch: Partial<CadenceFilterState>) => {
+            if (patch.datePreset !== undefined) {
+              const mode: CustomLoggedDateMode =
+                patch.datePreset === 'custom' ? 'range' : patch.datePreset;
+              handleSelectLoggedDateMode(mode);
+            }
+            const next: Partial<CustomTaskFilterState> = {};
+            if (patch.singleDate !== undefined) {
+              next.dateMode = patch.singleDate ? 'single' : 'all';
+              next.singleDate = patch.singleDate;
+            }
+            if (patch.dateFrom !== undefined) {
+              next.dateMode = patch.dateFrom || customFilter.dateTo ? 'range' : 'all';
+              next.dateFrom = patch.dateFrom;
+            }
+            if (patch.dateTo !== undefined) {
+              next.dateMode = customFilter.dateFrom || patch.dateTo ? 'range' : 'all';
+              next.dateTo = patch.dateTo;
+            }
+            if (patch.loggedHours !== undefined) {
+              next.loggedTime =
+                patch.loggedHours === 'yes'
+                  ? 'with_time'
+                  : patch.loggedHours === 'no'
+                    ? 'without_time'
+                    : 'all';
+            }
+            if (patch.billing !== undefined) next.billable = patch.billing;
+            if (patch.status !== undefined) next.status = patch.status;
+            if (patch.priority !== undefined) next.priority = patch.priority;
+            if (Object.keys(next).length > 0) handleUpdateCustomFilter(next);
+          };
+
+          const extraTabs: ExtraFilterTab[] = [
             {
               id: 'grouping',
               label: 'Group-Wise',
               icon: Layers,
               activeBadge: groupByBadgeLabel,
               dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
-            },
-            {
-              id: 'sorting',
-              label: 'Sorting',
-              icon: ArrowUpDown,
-              activeBadge: sortBadgeLabel,
-              dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
-            },
-          ];
-
-          return (
-            <div className="rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] overflow-hidden">
-              {/* Task Customization Header Bar */}
-              <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/75 dark:bg-[#151E28]/70">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6] shrink-0 pr-1">
-                    <SlidersHorizontal
-                      className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Task Customization</span>
-                  </span>
-
-                  <span
-                    aria-hidden="true"
-                    className="hidden sm:inline-block h-4 w-px bg-slate-200 dark:bg-[#293746] shrink-0"
-                  />
-
-                  <div
-                    role="tablist"
-                    aria-label="Task customization sections"
-                    className="inline-flex flex-wrap items-center gap-1"
-                  >
-                    {customizationTabs.map((tab) => {
-                      const Icon = tab.icon;
-                      const isSelected = taskCustomizationTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isSelected}
-                          onClick={() =>
-                            setTaskCustomizationTab((prev) => (prev === tab.id ? null : tab.id))
-                          }
-                          className={`h-7 px-2.5 rounded-[4px] border text-[11.5px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                            isSelected
-                              ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
-                              : 'bg-white/70 dark:bg-[#0B0F14]/60 text-slate-600 dark:text-[#9BB0C6] border-slate-200/80 dark:border-[#293746] hover:text-slate-900 dark:hover:text-[#F0F5FA] hover:border-slate-300 dark:hover:border-[#42D5F5]/35'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                          <span>{tab.label}</span>
-                          {tab.activeBadge && (
-                            <span className="inline-flex items-center gap-1 pl-1 border-l border-current/20 text-[10.5px] font-mono tabular-nums opacity-90">
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${tab.dotClass}`}
-                                aria-hidden="true"
-                              />
-                              <span>{tab.activeBadge}</span>
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {activeCustomFilterCount > 0 && (
-                    <span
-                      title={`${formatDecimalHours(visibleLoggedSecondsTotal, 2)} total logged across matching tasks`}
-                      className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
-                    >
-                      {visibleProjectTasks.length}/{projectTasks.length} ·{' '}
-                      <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
-                        {visibleLoggedSecondsTotal > 0
-                          ? formatHoursMinutes(visibleLoggedSecondsTotal)
-                          : '0h'}
-                      </span>
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={handleResetTaskCustomization}
-                    disabled={!hasTaskCustomizationChanges}
-                    title={
-                      hasTaskCustomizationChanges
-                        ? 'Reset all task customization settings to default'
-                        : 'Task customization is at default'
-                    }
-                    className={`h-6.5 px-2 inline-flex items-center gap-1 rounded-[4px] border text-[11px] font-medium transition-colors ${
-                      hasTaskCustomizationChanges
-                        ? 'border-sky-300/90 dark:border-[#42D5F5]/45 bg-sky-50/80 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100 dark:hover:bg-[#42D5F5]/20 hover:border-sky-400 dark:hover:border-[#42D5F5]/70'
-                        : 'border-slate-200/80 dark:border-[#293746] bg-white/70 dark:bg-[#0B0F14]/60 text-slate-400 dark:text-[#64748B] opacity-60 cursor-not-allowed'
-                    }`}
-                  >
-                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    <span>Reset</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTaskCustomizationTab((prev) => (prev ? null : 'date'))}
-                    title={
-                      taskCustomizationTab
-                        ? 'Collapse customization bar'
-                        : 'Expand customization bar'
-                    }
-                    aria-label={
-                      taskCustomizationTab
-                        ? 'Collapse customization bar'
-                        : 'Expand customization bar'
-                    }
-                    className="h-6.5 w-6.5 inline-flex items-center justify-center rounded-[4px] border border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] transition-colors"
-                  >
-                    {taskCustomizationTab ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Active Customization Tab Panel */}
-              {taskCustomizationTab === 'date' && (
-                <div
-                  role="tabpanel"
-                  aria-label="Date customization"
-                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div
-                      role="group"
-                      aria-label="Filter tasks by Logged Time Entries date preset"
-                      className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                    >
-                      {LOGGED_DATE_MODE_OPTIONS.map((opt) => {
-                        const active = customFilter.dateMode === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() => handleSelectLoggedDateMode(opt.value)}
-                            className={`h-6.5 px-2 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                              active
-                                ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
-                                : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {customFilter.dateMode === 'single' && (
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateCustomFilter({
-                              dateMode: 'single',
-                              singleDate: shiftDateKey(customFilter.singleDate || todayKey, -1),
-                            })
-                          }
-                          title="Previous day"
-                          aria-label="Previous day"
-                          className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                        >
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        </button>
-                        <input
-                          type="date"
-                          aria-label="Selected Logged Time Entries date"
-                          value={customFilter.singleDate}
-                          onChange={(e) =>
-                            handleUpdateCustomFilter({
-                              dateMode: e.target.value ? 'single' : 'all',
-                              singleDate: e.target.value,
-                            })
-                          }
-                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleUpdateCustomFilter({
-                              dateMode: 'single',
-                              singleDate: shiftDateKey(customFilter.singleDate || todayKey, 1),
-                            })
-                          }
-                          title="Next day"
-                          aria-label="Next day"
-                          className="h-7 w-7 inline-flex items-center justify-center rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#42D5F5] hover:border-slate-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                        >
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                        {customFilter.singleDate !== todayKey && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateCustomFilter({
-                                dateMode: 'single',
-                                singleDate: todayKey,
-                              })
-                            }
-                            className="h-7 px-2 text-[11px] font-mono font-medium rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-slate-600 dark:text-[#9BB0C6] hover:text-sky-600 dark:hover:text-[#42D5F5] hover:border-sky-300 dark:hover:border-[#42D5F5]/55 transition-colors"
-                          >
-                            Today
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {customFilter.dateMode === 'range' && (
-                      <div className="inline-flex flex-wrap items-center gap-1.5">
-                        <input
-                          type="date"
-                          aria-label="Filter Logged Time Entries start date"
-                          value={customFilter.dateFrom}
-                          onChange={(e) =>
-                            handleUpdateCustomFilter({
-                              dateMode: e.target.value || customFilter.dateTo ? 'range' : 'all',
-                              dateFrom: e.target.value,
-                            })
-                          }
-                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                        />
-                        <span className="text-[11.5px] font-mono text-slate-400 dark:text-[#64748B]">
-                          to
-                        </span>
-                        <input
-                          type="date"
-                          aria-label="Filter Logged Time Entries end date"
-                          value={customFilter.dateTo}
-                          onChange={(e) =>
-                            handleUpdateCustomFilter({
-                              dateMode: customFilter.dateFrom || e.target.value ? 'range' : 'all',
-                              dateTo: e.target.value,
-                            })
-                          }
-                          className="h-7 px-2 text-[12px] font-mono tabular-nums rounded-[4px] bg-slate-50 dark:bg-[#151E28] text-slate-800 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                    Filters by Logged Time Entries date
-                  </span>
-                </div>
-              )}
-
-              {taskCustomizationTab === 'logged' && (
-                <div
-                  role="tabpanel"
-                  aria-label="Logged hour customization"
-                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div
-                    role="group"
-                    aria-label="Filter tasks by logged hour"
-                    className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                  >
-                    {(
-                      [
-                        {
-                          value: 'all',
-                          label: 'All Tasks',
-                          count: loggedHoursCounts.all,
-                          activeClass:
-                            'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
-                        },
-                        {
-                          value: 'with_time',
-                          label: 'Yes',
-                          count: loggedHoursCounts.yes,
-                          activeClass:
-                            'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
-                        },
-                        {
-                          value: 'without_time',
-                          label: 'No',
-                          count: loggedHoursCounts.no,
-                          activeClass:
-                            'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = customFilter.loggedTime === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => handleUpdateCustomFilter({ loggedTime: opt.value })}
-                          className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                            active
-                              ? opt.activeClass
-                              : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                          }`}
-                        >
-                          <span>{opt.label}</span>
-                          <span className="font-mono tabular-nums text-[10.5px] opacity-80">
-                            ({opt.count})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                    Logged hour: Yes (has logged time) or No (0h logged)
-                  </span>
-                </div>
-              )}
-
-              {taskCustomizationTab === 'billing' && (
-                <div
-                  role="tabpanel"
-                  aria-label="Billing customization"
-                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div
-                    role="group"
-                    aria-label="Filter tasks by billable status"
-                    className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                  >
-                    {(
-                      [
-                        {
-                          value: 'all',
-                          label: 'All Tasks',
-                          count: billableCounts.all,
-                          activeClass:
-                            'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] border-slate-200/90 dark:border-[#42D5F5]/50 shadow-2xs',
-                        },
-                        {
-                          value: 'billable',
-                          label: 'Billable',
-                          count: billableCounts.billable,
-                          activeClass:
-                            'bg-emerald-50 dark:bg-[#34D399]/16 text-emerald-700 dark:text-[#34D399] border-emerald-300/90 dark:border-[#34D399]/55 shadow-2xs',
-                        },
-                        {
-                          value: 'non_billable',
-                          label: 'Non-Billable',
-                          count: billableCounts.nonBillable,
-                          activeClass:
-                            'bg-amber-50 dark:bg-[#F5B942]/16 text-amber-700 dark:text-[#F5B942] border-amber-300/90 dark:border-[#F5B942]/55 shadow-2xs',
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const active = customFilter.billable === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => handleUpdateCustomFilter({ billable: opt.value })}
-                          className={`h-6.5 px-2.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap inline-flex items-center gap-1 ${
-                            active
-                              ? opt.activeClass
-                              : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
-                          }`}
-                        >
-                          <span>{opt.label}</span>
-                          <span className="font-mono tabular-nums text-[10.5px] opacity-80">
-                            ({opt.count})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                    Applies across Change Sheet tasks &amp; sub-tasks
-                  </span>
-                </div>
-              )}
-
-              {taskCustomizationTab === 'status' && (
-                <div
-                  role="tabpanel"
-                  aria-label="Status customization"
-                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <div
-                    role="tablist"
-                    aria-label="Filter Change Sheet tasks by status"
-                    className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={customFilter.status === 'all'}
-                      onClick={() => handleUpdateCustomFilter({ status: 'all' })}
-                      className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                        customFilter.status === 'all'
-                          ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
-                          : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
-                      }`}
-                    >
-                      All ({statusCounts.all})
-                    </button>
-                    {FOCUS_STATUS_GROUPS.map((g) => {
-                      const count = statusCounts[g.status];
-                      const active = customFilter.status === g.status;
-                      return (
-                        <button
-                          key={g.status}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => handleUpdateCustomFilter({ status: g.status })}
-                          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                            active
-                              ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#42D5F5]/50'
-                              : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${g.dotClass}`}
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {g.label} ({count})
-                          </span>
-                        </button>
-                      );
-                    })}
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={customFilter.status === 'done'}
-                      onClick={() => handleUpdateCustomFilter({ status: 'done' })}
-                      className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] text-[11.5px] font-medium transition-colors whitespace-nowrap ${
-                        customFilter.status === 'done'
-                          ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] shadow-2xs border border-slate-200/80 dark:border-[#34D399]/55'
-                          : 'text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA] border border-transparent'
-                      }`}
-                    >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-cadence-success"
-                        aria-hidden="true"
-                      />
-                      <span>Done ({statusCounts.done})</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {taskCustomizationTab === 'priority' && (
-                <div
-                  role="tabpanel"
-                  aria-label="Priority customization"
-                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
-                >
-                  <PriorityFilterBar
-                    value={customFilter.priority}
-                    onChange={(next) => handleUpdateCustomFilter({ priority: next })}
-                    counts={priorityCounts}
-                  />
-                  <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B]">
-                    Filter by urgency level across all tasks
-                  </span>
-                </div>
-              )}
-
-              {taskCustomizationTab === 'grouping' && (
+              panel: (
                 <div
                   role="tabpanel"
                   aria-label="Group-wise presentation"
-                  className="px-3 py-2.5 border-t border-slate-200/80 dark:border-[#293746] bg-white dark:bg-[#0B0F14]/50 flex flex-wrap items-center justify-between gap-2"
+                  className={FILTER_BAR_STYLES.panel}
                 >
                   <div
                     role="group"
                     aria-label="Group Change Sheet tasks by"
-                    className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-[4px] bg-slate-100/90 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746]"
+                    className={FILTER_BAR_STYLES.segmentedGroup}
                   >
                     {CHANGE_SHEET_GROUP_BY_OPTIONS.map((opt) => {
                       const active = sheetDesign.groupBy === opt.value;
@@ -2653,10 +2139,10 @@ export function BeforeAfterChangeSheetView({
                               groupBy: opt.value,
                             })
                           }
-                          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-[3px] border text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                          className={`${FILTER_BAR_STYLES.segmentedBtnBase} ${
                             active
-                              ? 'bg-sky-50 dark:bg-[#42D5F5]/14 text-sky-700 dark:text-[#42D5F5] border-sky-300/90 dark:border-[#42D5F5]/55 shadow-2xs'
-                              : 'border-transparent text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                              ? FILTER_BAR_STYLES.segmentedBtnActiveCyan
+                              : FILTER_BAR_STYLES.segmentedBtnIdle
                           }`}
                         >
                           {opt.value === 'none' ? (
@@ -2669,15 +2155,21 @@ export function BeforeAfterChangeSheetView({
                       );
                     })}
                   </div>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-[#64748B]">
+                  <span className={`${FILTER_BAR_STYLES.hintText} tabular-nums`}>
                     {isGroupedPresentation
                       ? `${presentationGroups.length} ${presentationGroups.length === 1 ? 'group' : 'groups'} across ${selectedTasks.length} ${selectedTasks.length === 1 ? 'task' : 'tasks'}`
                       : 'Organize Change Sheet preview & PDF into group sections'}
                   </span>
                 </div>
-              )}
-
-              {taskCustomizationTab === 'sorting' && (
+              ),
+            },
+            {
+              id: 'sorting',
+              label: 'Sorting',
+              icon: ArrowUpDown,
+              activeBadge: sortBadgeLabel,
+              dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+              panel: (
                 <div
                   role="tabpanel"
                   aria-label="Sorting and report filters customization"
@@ -2689,7 +2181,7 @@ export function BeforeAfterChangeSheetView({
                       aria-label="Sort Change Sheet tasks"
                       value={taskSort}
                       onChange={(e) => handleTaskSortChange(e.target.value as ChangeSheetTaskSort)}
-                      className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                      className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
                     >
                       {CHANGE_SHEET_TASK_SORT_OPTIONS.map((opt) => (
                         <option
@@ -2713,7 +2205,7 @@ export function BeforeAfterChangeSheetView({
                           capture: e.target.value as CustomCaptureFilter,
                         })
                       }
-                      className="h-7 px-2 text-[12px] font-sans normal-case tracking-normal font-medium bg-slate-50 dark:bg-[#151E28] text-slate-700 dark:text-[#F0F5FA] border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                      className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
                     >
                       <option value="all" className="bg-white dark:bg-[#111821]">
                         All
@@ -2741,12 +2233,52 @@ export function BeforeAfterChangeSheetView({
                       onChange={(e) => handleUpdateCustomFilter({ keyword: e.target.value })}
                       placeholder="Search title, note, or caption..."
                       aria-label="Search tasks by keyword"
-                      className="w-full h-7 pl-7 pr-2 text-[12px] bg-slate-50 dark:bg-[#151E28] text-slate-900 dark:text-[#F0F5FA] placeholder:text-slate-400 border border-slate-200/90 dark:border-[#293746] rounded-[4px] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5]"
+                      className={`w-full pl-7 pr-2 font-sans ${FILTER_BAR_STYLES.input}`}
                     />
                   </div>
                 </div>
-              )}
-            </div>
+              ),
+            },
+          ];
+
+          return (
+            <UnifiedFilterBar
+              title="Task Customization"
+              ariaLabel="Task customization sections"
+              filter={filterState}
+              onFilterChange={handleUnifiedFilterChange}
+              todayKey={todayKey}
+              activeTab={taskCustomizationTab}
+              onActiveTabChange={(tab) =>
+                setTaskCustomizationTab(tab as TaskCustomizationTab | null)
+              }
+              counts={{
+                logged: loggedHoursCounts,
+                billing: billableCounts,
+                status: statusCounts,
+                priority: priorityCounts,
+              }}
+              extraTabs={extraTabs}
+              hasChanges={hasTaskCustomizationChanges}
+              onReset={handleResetTaskCustomization}
+              dateHint="Filters by Logged Time Entries date"
+              priorityHint="Filter by urgency level across all tasks"
+              summary={
+                activeCustomFilterCount > 0 ? (
+                  <span
+                    title={`${formatDecimalHours(visibleLoggedSecondsTotal, 2)} total logged across matching tasks`}
+                    className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+                  >
+                    {visibleProjectTasks.length}/{projectTasks.length} ·{' '}
+                    <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                      {visibleLoggedSecondsTotal > 0
+                        ? formatHoursMinutes(visibleLoggedSecondsTotal)
+                        : '0h'}
+                    </span>
+                  </span>
+                ) : undefined
+              }
+            />
           );
         })()}
 

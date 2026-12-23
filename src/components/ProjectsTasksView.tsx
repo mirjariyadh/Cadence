@@ -21,6 +21,13 @@ import {
 import { useWorkspace } from '../context/WorkspaceContext';
 import { getProjectTrackingLockReason, parseMatchKeywords } from '../lib/autoTrackerUtils';
 import {
+  createDefaultCadenceFilter,
+  FILTER_BAR_STYLES,
+  hasActiveCadenceFilter,
+  resolveFilterDateBounds,
+  type CadenceFilterState,
+} from '../lib/filterSystem';
+import {
   buildEarliestLoggedTimeByTaskMap,
   COMPLETED_TASK_SORT_OPTIONS,
   CURRENT_TASK_SORT_OPTIONS,
@@ -40,6 +47,7 @@ import {
   formatMinutesAsDuration,
   formatShortDate,
   getDeadlineMeta,
+  toDateKey,
 } from '../lib/formatters';
 import {
   FIELD_LIMITS,
@@ -52,9 +60,10 @@ import {
   type TaskStatus,
 } from '../types/models';
 import { PaginationBar } from './PaginationBar';
-import { PriorityFilterBar, PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
+import { PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import { TaskCaptureControls } from './TaskCaptureControls';
 import type { TaskQuadMenuRequest } from './TaskQuadMenu';
+import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 
 const MAIN_TASKS_PAGE_SIZE = 25;
 const FOLDER_TASKS_PAGE_SIZE = 20;
@@ -107,11 +116,19 @@ export function ProjectsTasksView({
     updateTaskPriority,
   } = useWorkspace();
 
+  const todayKey = toDateKey(new Date());
   const [selectedClientFilter, setSelectedClientFilter] = useState<string>('all');
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
   const [projectCompletionFilter, setProjectCompletionFilter] = useState<'all' | 'running' | 'completed'>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
-  const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
+  const [taskFilter, setTaskFilter] = useState<CadenceFilterState>(() =>
+    createDefaultCadenceFilter(todayKey, 'all')
+  );
+  const statusFilter = taskFilter.status;
+  const priorityFilter = taskFilter.priority;
+  const setStatusFilter = (status: 'all' | TaskStatus) =>
+    setTaskFilter((prev) => ({ ...prev, status }));
+  const setPriorityFilter = (priority: 'all' | TaskPriority) =>
+    setTaskFilter((prev) => ({ ...prev, priority }));
   const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
   const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
   const [archivedTasksFolderOpen, setArchivedTasksFolderOpen] = useState(false);
@@ -587,9 +604,43 @@ export function ProjectsTasksView({
     setQuickTaskTitle('');
   };
 
-  const scopedTasksBeforePriority = useMemo(() => {
-    const q = taskSearch.trim().toLowerCase();
+  const taskDateBounds = useMemo(
+    () => resolveFilterDateBounds(taskFilter, todayKey, settings?.workweekStart ?? 'monday'),
+    [taskFilter, todayKey, settings?.workweekStart]
+  );
 
+  const taskLoggedInScope = useMemo(() => {
+    const map = new Map<string, number>();
+    const billableMap = new Map<string, number>();
+    const nonBillableMap = new Map<string, number>();
+    const inRange = (dateKey?: string) =>
+      !taskDateBounds ||
+      (Boolean(dateKey) &&
+        dateKey! >= taskDateBounds.startKey &&
+        dateKey! <= taskDateBounds.endKey);
+
+    for (const entry of timeEntries) {
+      if (entry.archived || !entry.taskId || !inRange(entry.dateKey)) continue;
+      if (entry.billable) {
+        billableMap.set(entry.taskId, (billableMap.get(entry.taskId) ?? 0) + entry.durationSeconds);
+      } else {
+        nonBillableMap.set(
+          entry.taskId,
+          (nonBillableMap.get(entry.taskId) ?? 0) + entry.durationSeconds
+        );
+      }
+      if (
+        taskFilter.billing === 'all' ||
+        (taskFilter.billing === 'billable' ? entry.billable : !entry.billable)
+      ) {
+        map.set(entry.taskId, (map.get(entry.taskId) ?? 0) + entry.durationSeconds);
+      }
+    }
+    return { map, billableMap, nonBillableMap };
+  }, [timeEntries, taskDateBounds, taskFilter.billing]);
+
+  const baseScopedTasks = useMemo(() => {
+    const q = taskSearch.trim().toLowerCase();
     return tasks.filter((t) => {
       if (t.archived) return false;
       if (selectedProjectFilter !== 'all') {
@@ -599,7 +650,15 @@ export function ProjectsTasksView({
           return false;
         }
       }
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (taskDateBounds) {
+        const hasLog = (taskLoggedInScope.map.get(t.id) ?? 0) > 0;
+        const dueKey = t.dueDate || '';
+        const dueIn = dueKey >= taskDateBounds.startKey && dueKey <= taskDateBounds.endKey;
+        const createdKey = t.createdAt ? t.createdAt.slice(0, 10) : '';
+        const createdIn =
+          createdKey >= taskDateBounds.startKey && createdKey <= taskDateBounds.endKey;
+        if (!hasLog && !dueIn && !createdIn) return false;
+      }
       if (q) {
         const proj = projectMap.get(t.projectId);
         const pNameMatch = proj?.name.toLowerCase().includes(q) ?? false;
@@ -620,26 +679,73 @@ export function ProjectsTasksView({
     selectedClientFilter,
     selectedProjectFilter,
     projectClientCategoryMap,
-    statusFilter,
+    taskDateBounds,
+    taskLoggedInScope.map,
     taskSearch,
     projectMap,
   ]);
 
-  const priorityCounts = useMemo<Record<TaskPriority, number>>(() => {
-    const counts: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
-    for (const t of scopedTasksBeforePriority) {
-      counts[t.priority] = (counts[t.priority] ?? 0) + 1;
+  const projectsFilterCounts = useMemo(() => {
+    let loggedYes = 0;
+    let loggedNo = 0;
+    let billable = 0;
+    let nonBillable = 0;
+    const status = { all: 0, in_progress: 0, review: 0, todo: 0, done: 0 };
+    const priority: Record<TaskPriority, number> = { high: 0, medium: 0, low: 0 };
+    for (const t of baseScopedTasks) {
+      if ((taskLoggedInScope.map.get(t.id) ?? 0) > 0) loggedYes += 1;
+      else loggedNo += 1;
+      const bSec = taskLoggedInScope.billableMap.get(t.id) ?? 0;
+      const nbSec = taskLoggedInScope.nonBillableMap.get(t.id) ?? 0;
+      if (bSec > 0 || (nbSec === 0 && t.billable !== false)) billable += 1;
+      if (nbSec > 0 || (bSec === 0 && t.billable === false)) nonBillable += 1;
+      status.all += 1;
+      status[t.status] += 1;
+      priority[t.priority] += 1;
     }
-    return counts;
-  }, [scopedTasksBeforePriority]);
+    return {
+      logged: { all: baseScopedTasks.length, yes: loggedYes, no: loggedNo },
+      billing: { all: baseScopedTasks.length, billable, nonBillable },
+      status,
+      priority,
+    };
+  }, [baseScopedTasks, taskLoggedInScope]);
 
-  const filteredTasks = useMemo(
-    () =>
-      priorityFilter === 'all'
-        ? scopedTasksBeforePriority
-        : scopedTasksBeforePriority.filter((t) => t.priority === priorityFilter),
-    [scopedTasksBeforePriority, priorityFilter]
-  );
+  const filteredTasks = useMemo(() => {
+    return baseScopedTasks.filter((t) => {
+      if (taskFilter.loggedHours !== 'all') {
+        const hasLog = (taskLoggedInScope.map.get(t.id) ?? 0) > 0;
+        if (taskFilter.loggedHours === 'yes' ? !hasLog : hasLog) return false;
+      }
+      if (taskFilter.billing !== 'all') {
+        const bSec = taskLoggedInScope.billableMap.get(t.id) ?? 0;
+        const nbSec = taskLoggedInScope.nonBillableMap.get(t.id) ?? 0;
+        const matches =
+          taskFilter.billing === 'billable'
+            ? bSec > 0 || (nbSec === 0 && t.billable !== false)
+            : nbSec > 0 || (bSec === 0 && t.billable === false);
+        if (!matches) return false;
+      }
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
+      return true;
+    });
+  }, [baseScopedTasks, taskFilter.loggedHours, taskFilter.billing, statusFilter, priorityFilter, taskLoggedInScope]);
+
+  const hasTaskCustomizationChanges =
+    hasActiveCadenceFilter(taskFilter, 'all') ||
+    taskSearch.trim().length > 0 ||
+    currentTaskSort !== 'manual' ||
+    completedTaskSort !== 'completed_desc';
+
+  const resetTaskCustomization = () => {
+    setTaskFilter(createDefaultCadenceFilter(todayKey, 'all'));
+    setTaskSearch('');
+    handleCurrentTaskSortChange('manual');
+    handleCompletedTaskSortChange('completed_desc');
+    setMainTasksPage(1);
+    setCompletedTasksPage(1);
+  };
 
   const archivedTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -1568,83 +1674,7 @@ export function ProjectsTasksView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-cadence-bg border border-slate-200/80 dark:border-cadence-border rounded-lg max-w-full">
-              {(['all', 'todo', 'in_progress', 'review', 'done'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-2 sm:px-2.5 py-1 text-[12.5px] font-medium rounded-md transition-colors whitespace-nowrap ${
-                    statusFilter === st
-                      ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-cyan/35 shadow-xs'
-                      : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                  }`}
-                >
-                  {st === 'all' ? 'All' : STATUS_LABELS[st]}
-                </button>
-              ))}
-            </div>
-
-            <PriorityFilterBar
-              value={priorityFilter}
-              onChange={(next) => {
-                setPriorityFilter(next);
-                setMainTasksPage(1);
-                setCompletedTasksPage(1);
-              }}
-              counts={priorityCounts}
-            />
-
-            <label className="relative inline-flex items-center w-full sm:w-auto max-w-full min-w-0">
-              <ArrowUpDown
-                className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-2.5 pointer-events-none"
-                aria-hidden="true"
-              />
-              {statusFilter === 'done' ? (
-                <select
-                  aria-label="Sort completed tasks"
-                  value={completedTaskSort}
-                  onChange={(e) =>
-                    handleCompletedTaskSortChange(e.target.value as CompletedTaskSort)
-                  }
-                  className="min-h-[34px] w-full sm:w-auto max-w-full min-w-0 pl-8 pr-2.5 py-1 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                >
-                  {COMPLETED_TASK_SORT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <select
-                  aria-label="Sort current tasks"
-                  value={currentTaskSort}
-                  onChange={(e) =>
-                    handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
-                  }
-                  className="min-h-[34px] w-full sm:w-auto max-w-full min-w-0 pl-8 pr-2.5 py-1 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                >
-                  {CURRENT_TASK_SORT_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </label>
-
-            <div className="relative w-full sm:w-40">
-              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={taskSearch}
-                onChange={(e) => setTaskSearch(e.target.value)}
-                placeholder="Search tasks..."
-                className="min-h-[34px] pl-8 pr-3 py-1 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted border border-slate-300 dark:border-cadence-border rounded-lg w-full focus:outline-none focus:border-cadence-cyan"
-              />
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               disabled={activeProjects.length === 0}
@@ -1655,6 +1685,104 @@ export function ProjectsTasksView({
               Add Task
             </button>
           </div>
+        </div>
+
+        {/* Unified Filter Bar (same style & parameters as Focus) */}
+        <div className="px-4 sm:px-6 py-3 border-b border-slate-200/80 dark:border-cadence-border bg-white/60 dark:bg-cadence-card/40">
+          <UnifiedFilterBar
+            title="Task Customization"
+            ariaLabel="Projects and tasks filter customization sections"
+            filter={taskFilter}
+            onFilterChange={(patch) => {
+              setTaskFilter((prev) => ({ ...prev, ...patch }));
+              setMainTasksPage(1);
+              setCompletedTasksPage(1);
+            }}
+            todayKey={todayKey}
+            counts={projectsFilterCounts}
+            hasChanges={hasTaskCustomizationChanges}
+            onReset={resetTaskCustomization}
+            extraTabs={[
+              {
+                id: 'sorting',
+                label: 'Sorting',
+                icon: ArrowUpDown,
+                activeBadge:
+                  taskSearch.trim()
+                    ? 'Search'
+                    : currentTaskSort !== 'manual' || completedTaskSort !== 'completed_desc'
+                      ? 'Sorted'
+                      : null,
+                dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                panel: (
+                  <div
+                    role="tabpanel"
+                    aria-label="Sorting and search customization"
+                    className={FILTER_BAR_STYLES.panel}
+                  >
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                        <span>Open Sort</span>
+                        <select
+                          aria-label="Sort current tasks"
+                          value={currentTaskSort}
+                          onChange={(e) =>
+                            handleCurrentTaskSortChange(e.target.value as CurrentTaskSort)
+                          }
+                          className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
+                        >
+                          {CURRENT_TASK_SORT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value} className="bg-white dark:bg-[#111821]">
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                        <span>Done Sort</span>
+                        <select
+                          aria-label="Sort completed tasks"
+                          value={completedTaskSort}
+                          onChange={(e) =>
+                            handleCompletedTaskSortChange(e.target.value as CompletedTaskSort)
+                          }
+                          className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
+                        >
+                          {COMPLETED_TASK_SORT_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value} className="bg-white dark:bg-[#111821]">
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="relative min-w-[180px] flex-1 max-w-[260px]">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={taskSearch}
+                        onChange={(e) => {
+                          setTaskSearch(e.target.value);
+                          setMainTasksPage(1);
+                          setCompletedTasksPage(1);
+                        }}
+                        placeholder="Search tasks..."
+                        aria-label="Search tasks"
+                        className={`w-full pl-7 pr-2 font-sans ${FILTER_BAR_STYLES.input}`}
+                      />
+                    </div>
+                  </div>
+                ),
+              },
+            ] satisfies ExtraFilterTab[]}
+            summary={
+              <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]">
+                {filteredTasks.length}/{baseScopedTasks.length}
+              </span>
+            }
+          />
         </div>
 
         {/* Inline quick-add task bar */}

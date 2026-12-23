@@ -2286,7 +2286,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                         Stopwatch Engineering Crew Background
                       </p>
                       <p className="text-[12px] text-slate-500 dark:text-cadence-muted mt-0.5">
-                        Show a lightweight animated BIM/CAD engineering crew inside the Stopwatch background. Movement speed and glow track live Work Concentration and pause automatically when minimized.
+                        Show a lightweight animated BIM/CAD engineering crew inside the Stopwatch background. Movement stays active continuously, responds to mouse movement and clicks when paused or stopped, tracks live Work Concentration while running, and pauses automatically when minimized.
                       </p>
                     </div>
                     <ToggleSwitch

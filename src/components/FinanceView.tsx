@@ -44,7 +44,15 @@ import {
   YAxis,
 } from 'recharts';
 import { useWorkspace } from '../context/WorkspaceContext';
+import {
+  createDefaultCadenceFilter,
+  FILTER_BAR_STYLES,
+  hasActiveCadenceFilter,
+  resolveFilterDateBounds,
+  type CadenceFilterState,
+} from '../lib/filterSystem';
 import { PaginationBar } from './PaginationBar';
+import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 import {
   addManualBdtTransaction,
   ALL_BDT_BANKS,
@@ -84,7 +92,6 @@ interface FinanceViewProps {
 }
 
 type FinanceCurrencySubView = 'bdt' | 'usd';
-type UsdRangeOption = 'this_month' | 'last_month' | 'this_year' | 'all_time';
 type CashflowChartMode = 'timeline' | 'bank';
 
 function formatShortSyncTime(iso: string | null): string {
@@ -155,8 +162,11 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
   const [manualTxId, setManualTxId] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
 
-  // USD View State
-  const [usdRange, setUsdRange] = useState<UsdRangeOption>('this_month');
+  // USD View State (uses canonical Focus filter system)
+  const todayKey = useMemo(() => getTodayKey(), []);
+  const [usdFilter, setUsdFilter] = useState<CadenceFilterState>(() =>
+    createDefaultCadenceFilter(getTodayKey(), 'month')
+  );
   const [ledgerPage, setLedgerPage] = useState(1);
   const [usdRowsPage, setUsdRowsPage] = useState(1);
 
@@ -165,11 +175,11 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
 
   useEffect(() => {
     setLedgerPage(1);
-  }, [timeframe, anchorDate, bankFilter, categoryFilter, searchQuery, showArchived]);
+  }, [timeframe, anchorDate, bankFilter, typeFilter, categoryFilter, searchQuery, showArchived]);
 
   useEffect(() => {
     setUsdRowsPage(1);
-  }, [usdRange]);
+  }, [usdFilter]);
 
   const refreshFromStorage = useCallback(() => {
     setTransactions(getStoredBdtTransactions());
@@ -567,18 +577,25 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
 
   const usdData = useMemo(() => {
     const now = new Date();
-    const thisMonthPrefix = format(now, 'yyyy-MM');
-    const lastMonthPrefix = format(subMonths(now, 1), 'yyyy-MM');
-    const thisYearPrefix = format(now, 'yyyy');
+    const usdDateBounds = resolveFilterDateBounds(
+      usdFilter,
+      todayKey,
+      settings.workweekStart ?? 'monday'
+    );
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
     const clientMap = new Map(clients.map((c) => [c.id, c.name]));
 
     const filteredEntries = timeEntries.filter((entry) => {
       if (entry.archived) return false;
-      if (usdRange === 'this_month') return entry.dateKey.startsWith(thisMonthPrefix);
-      if (usdRange === 'last_month') return entry.dateKey.startsWith(lastMonthPrefix);
-      if (usdRange === 'this_year') return entry.dateKey.startsWith(thisYearPrefix);
+      if (
+        usdDateBounds &&
+        (entry.dateKey < usdDateBounds.startKey || entry.dateKey > usdDateBounds.endKey)
+      ) {
+        return false;
+      }
+      if (usdFilter.billing === 'billable' && !entry.billable) return false;
+      if (usdFilter.billing === 'non_billable' && entry.billable) return false;
       return true;
     });
 
@@ -704,7 +721,7 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
         hours: Math.round(m.hours * 10) / 10,
       })),
     };
-  }, [projects, clients, timeEntries, settings.defaultHourlyRate, usdRange]);
+  }, [projects, clients, timeEntries, settings.defaultHourlyRate, settings.workweekStart, usdFilter, todayKey]);
 
   const isDesktop = Boolean(window.cadenceDesktop?.inboxHubScanAll);
 
@@ -819,16 +836,16 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
           {/* Timeframe Bar + Last Sync Info */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-panel border border-slate-200/80 dark:border-cadence-border">
+              <div className={FILTER_BAR_STYLES.segmentedGroup}>
                 {(['daily', 'monthly', 'yearly'] as FinanceTimeframe[]).map((tf) => (
                   <button
                     key={tf}
                     type="button"
                     onClick={() => setTimeframe(tf)}
-                    className={`px-2.5 py-1 text-sm font-medium rounded-md capitalize transition-colors ${
+                    className={`${FILTER_BAR_STYLES.segmentedBtnBase} capitalize ${
                       timeframe === tf
-                        ? 'bg-white dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan shadow-xs'
-                        : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
+                        ? FILTER_BAR_STYLES.segmentedBtnActiveCyan
+                        : FILTER_BAR_STYLES.segmentedBtnIdle
                     }`}
                   >
                     {tf}
@@ -1462,80 +1479,29 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
 
           {/* Searchable & Filterable BDT Transaction Ledger */}
           <div className="rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border overflow-hidden">
-            <div className="p-4 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
-                  {showArchived ? 'Archived BDT Transactions' : 'BDT Transaction Ledger'}
-                </h2>
-                <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted">
-                  <span className="font-mono tabular-nums">
-                    {filteredLedger.length} of {ledgerSource.length}
-                  </span>{' '}
-                  entries shown · Click any transaction to inspect, edit, archive, or delete
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search description or TXN ID..."
-                    className="pl-8 pr-3 py-1.5 text-sm w-52 bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-200 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                  />
+            <div className="p-4 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-cadence-text">
+                    {showArchived ? 'Archived BDT Transactions' : 'BDT Transaction Ledger'}
+                  </h2>
+                  <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted">
+                    <span className="font-mono tabular-nums">
+                      {filteredLedger.length} of {ledgerSource.length}
+                    </span>{' '}
+                    entries shown · Click any transaction to inspect, edit, archive, or delete
+                  </p>
                 </div>
-
-                <select
-                  aria-label="Filter by bank"
-                  value={bankFilter}
-                  onChange={(e) => setBankFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-700 dark:text-cadence-text border border-slate-200 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                >
-                  <option value="all">All Banks</option>
-                  {ALL_BDT_BANKS.map((bank) => (
-                    <option key={bank} value={bank}>
-                      {bank}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Filter by transaction type"
-                  value={typeFilter}
-                  onChange={(e) => setTypeFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-700 dark:text-cadence-text border border-slate-200 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                >
-                  <option value="all">All Types</option>
-                  <option value="Credit">Credit</option>
-                  <option value="Debit">Debit</option>
-                  <option value="Transfer">Transfer</option>
-                </select>
-
-                <select
-                  aria-label="Filter by category"
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-700 dark:text-cadence-text border border-slate-200 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                >
-                  <option value="all">All Categories</option>
-                  {ALL_BDT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
 
                 {(archivedTransactions.length > 0 || showArchived) && (
                   <button
                     type="button"
                     onClick={() => setShowArchived((v) => !v)}
                     aria-pressed={showArchived}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    className={`h-7 inline-flex items-center gap-1.5 px-2.5 text-[11.5px] font-medium rounded-[4px] border transition-colors whitespace-nowrap ${
                       showArchived
-                        ? 'bg-amber-500/15 dark:bg-cadence-warning/15 border-amber-500/35 dark:border-cadence-warning/40 text-amber-700 dark:text-cadence-warning'
-                        : 'bg-white dark:bg-cadence-bg border-slate-200 dark:border-cadence-border text-slate-600 dark:text-cadence-muted hover:bg-slate-100 dark:hover:bg-cadence-card'
+                        ? 'bg-amber-50 dark:bg-[#F5B942]/16 border-amber-300/90 dark:border-[#F5B942]/55 text-amber-700 dark:text-[#F5B942]'
+                        : 'bg-slate-50 dark:bg-[#151E28] border-slate-200/90 dark:border-[#293746] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
                     }`}
                   >
                     <Archive className="w-3.5 h-3.5" />
@@ -1543,6 +1509,153 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
                   </button>
                 )}
               </div>
+
+              <UnifiedFilterBar
+                title="Ledger Filter"
+                ariaLabel="BDT ledger filter sections"
+                tabs={[]}
+                todayKey={todayKey}
+                hasChanges={
+                  bankFilter !== 'all' ||
+                  typeFilter !== 'all' ||
+                  categoryFilter !== 'all' ||
+                  searchQuery.trim().length > 0
+                }
+                onReset={() => {
+                  setBankFilter('all');
+                  setTypeFilter('all');
+                  setCategoryFilter('all');
+                  setSearchQuery('');
+                }}
+                extraTabs={[
+                  {
+                    id: 'bank',
+                    label: 'Bank',
+                    icon: Landmark,
+                    activeBadge: bankFilter === 'all' ? null : bankFilter,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                    panel: (
+                      <div role="tabpanel" aria-label="Filter by bank" className={FILTER_BAR_STYLES.panel}>
+                        <div className={FILTER_BAR_STYLES.segmentedGroup}>
+                          <button
+                            type="button"
+                            aria-pressed={bankFilter === 'all'}
+                            onClick={() => setBankFilter('all')}
+                            className={`${FILTER_BAR_STYLES.segmentedBtnBase} ${
+                              bankFilter === 'all'
+                                ? FILTER_BAR_STYLES.segmentedBtnActiveNeutral
+                                : FILTER_BAR_STYLES.segmentedBtnIdle
+                            }`}
+                          >
+                            All Banks
+                          </button>
+                          {ALL_BDT_BANKS.map((bank) => (
+                            <button
+                              key={bank}
+                              type="button"
+                              aria-pressed={bankFilter === bank}
+                              onClick={() => setBankFilter(bank)}
+                              className={`${FILTER_BAR_STYLES.segmentedBtnBase} ${
+                                bankFilter === bank
+                                  ? FILTER_BAR_STYLES.segmentedBtnActiveCyan
+                                  : FILTER_BAR_STYLES.segmentedBtnIdle
+                              }`}
+                            >
+                              {bank}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    id: 'type',
+                    label: 'Type',
+                    icon: ArrowUpRight,
+                    activeBadge: typeFilter === 'all' ? null : typeFilter,
+                    dotClass:
+                      typeFilter === 'Debit'
+                        ? 'bg-amber-500 dark:bg-[#F5B942]'
+                        : 'bg-emerald-500 dark:bg-[#34D399]',
+                    panel: (
+                      <div role="tabpanel" aria-label="Filter by transaction type" className={FILTER_BAR_STYLES.panel}>
+                        <div className={FILTER_BAR_STYLES.segmentedGroup}>
+                          {(['all', 'Credit', 'Debit', 'Transfer'] as const).map((t) => (
+                            <button
+                              key={t}
+                              type="button"
+                              aria-pressed={typeFilter === t}
+                              onClick={() => setTypeFilter(t)}
+                              className={`${FILTER_BAR_STYLES.segmentedBtnBase} ${
+                                typeFilter === t
+                                  ? t === 'Credit'
+                                    ? FILTER_BAR_STYLES.segmentedBtnActiveEmerald
+                                    : t === 'Debit'
+                                      ? FILTER_BAR_STYLES.segmentedBtnActiveAmber
+                                      : FILTER_BAR_STYLES.segmentedBtnActiveNeutral
+                                  : FILTER_BAR_STYLES.segmentedBtnIdle
+                              }`}
+                            >
+                              {t === 'all' ? 'All Types' : t}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    id: 'category',
+                    label: 'Category',
+                    icon: Wallet,
+                    activeBadge: categoryFilter === 'all' ? null : categoryFilter,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                    panel: (
+                      <div role="tabpanel" aria-label="Filter by category" className={FILTER_BAR_STYLES.panel}>
+                        <select
+                          aria-label="Filter by category"
+                          value={categoryFilter}
+                          onChange={(e) => setCategoryFilter(e.target.value)}
+                          className={`${FILTER_BAR_STYLES.input} font-sans font-medium`}
+                        >
+                          <option value="all" className="bg-white dark:bg-[#111821]">All Categories</option>
+                          {ALL_BDT_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat} className="bg-white dark:bg-[#111821]">
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ),
+                  },
+                  {
+                    id: 'search',
+                    label: 'Search',
+                    icon: Search,
+                    activeBadge: searchQuery.trim() ? 'Active' : null,
+                    dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                    panel: (
+                      <div role="tabpanel" aria-label="Search transactions" className={FILTER_BAR_STYLES.panel}>
+                        <div className="relative min-w-[220px] flex-1 max-w-[360px]">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search description or TXN ID..."
+                            aria-label="Search description or TXN ID"
+                            className={`w-full pl-7 pr-2 font-sans ${FILTER_BAR_STYLES.input}`}
+                          />
+                        </div>
+                      </div>
+                    ),
+                  },
+                ] satisfies ExtraFilterTab[]}
+                summary={
+                  <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]">
+                    {filteredLedger.length}/{ledgerSource.length}
+                  </span>
+                }
+              />
             </div>
 
             {filteredLedger.length === 0 ? (
@@ -1772,35 +1885,26 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
       {/* ==================================================================== */}
       {currencyTab === 'usd' && (
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-panel border border-slate-200/80 dark:border-cadence-border">
-              {(
-                [
-                  { id: 'this_month', label: 'This Month' },
-                  { id: 'last_month', label: 'Last Month' },
-                  { id: 'this_year', label: 'This Year' },
-                  { id: 'all_time', label: 'All Time' },
-                ] as Array<{ id: UsdRangeOption; label: string }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setUsdRange(opt.id)}
-                  className={`px-3 py-1 text-sm font-medium rounded-md transition-colors whitespace-nowrap ${
-                    usdRange === opt.id
-                      ? 'bg-white dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan shadow-xs'
-                      : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <span className="text-[12px] font-mono text-slate-400 dark:text-cadence-muted">
-              Source: Cadence time logs &amp; project rates only (strictly isolated from BDT banking)
-            </span>
-          </div>
+          <UnifiedFilterBar
+            title="Revenue Filter"
+            ariaLabel="USD work and earnings filter sections"
+            tabs={['date', 'billing']}
+            filter={usdFilter}
+            onFilterChange={(patch) => setUsdFilter((prev) => ({ ...prev, ...patch }))}
+            todayKey={todayKey}
+            itemNoun="Logs"
+            hasChanges={hasActiveCadenceFilter(usdFilter, 'month')}
+            onReset={() => setUsdFilter(createDefaultCadenceFilter(todayKey, 'month'))}
+            dateHint="Source: Cadence time logs & project rates (isolated from BDT banking)"
+            billingHint="Filters USD earnings & project hours by billable status"
+            summary={
+              <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]">
+                <span className="text-emerald-600 dark:text-[#34D399] font-semibold">
+                  {formatUsd(usdData.totalUsdEarned)}
+                </span>
+              </span>
+            }
+          />
 
           {/* USD Summary Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">

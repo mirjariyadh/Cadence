@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
+  ArrowUpDown,
+  Layers,
   Pause,
   Play,
   Plus,
-  RotateCcw,
   Search,
   Square,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { projectMatchesClient } from '../lib/analytics';
 import {
-  getMonthBounds,
-  getWeekBounds,
-  projectMatchesClient,
-} from '../lib/analytics';
+  createDefaultCadenceFilter,
+  FILTER_BAR_STYLES,
+  hasActiveCadenceFilter,
+  resolveFilterDateBounds,
+  type CadenceFilterState,
+} from '../lib/filterSystem';
 import { getProjectTrackingLockReason } from '../lib/autoTrackerUtils';
 import {
   formatCompactCount,
@@ -34,10 +38,11 @@ import {
 import { DotMatrixClock } from './DotMatrixClock';
 import { PaginationBar } from './PaginationBar';
 import type { TaskQuadMenuRequest } from './TaskQuadMenu';
+import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 
 const LOGS_PAGE_SIZE = 30;
 
-type LogDateRange = 'all' | 'today' | 'week' | 'month' | 'custom';
+type LogSortOption = 'newest' | 'oldest' | 'longest' | 'shortest';
 
 interface TimerLogsViewProps {
   selectedProjectId: string | 'all';
@@ -98,20 +103,22 @@ export function TimerLogsView({
   const [draftBillable, setDraftBillable] = useState(true);
   const [draftMode, setDraftMode] = useState<TimerMode>('stopwatch');
 
-  // Filters for time log table
+  // Unified filters for time log table
+  const todayKey = toDateKey(new Date());
   const [searchQuery, setSearchQuery] = useState('');
   const [filterClient, setFilterClient] = useState('all');
   const [filterProject, setFilterProject] = useState('all');
   const [filterCategory, setFilterCategory] = useState<'all' | WorkType>('all');
-  const [dateRange, setDateRange] = useState<LogDateRange>('all');
-  const [customStart, setCustomStart] = useState<string>(
-    () => getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey
-  );
-  const [customEnd, setCustomEnd] = useState<string>(
-    () => getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
+  const [logSort, setLogSort] = useState<LogSortOption>('newest');
+  const [logFilter, setLogFilter] = useState<CadenceFilterState>(() =>
+    createDefaultCadenceFilter(todayKey, 'all')
   );
   const [showArchived, setShowArchived] = useState(false);
   const [logsPage, setLogsPage] = useState(1);
+
+  const handleLogFilterChange = (patch: Partial<CadenceFilterState>) => {
+    setLogFilter((prev) => ({ ...prev, ...patch }));
+  };
 
   const hasUnassignedClientProjects = useMemo(
     () => projects.some((p) => projectMatchesClient(p, '__unassigned__', clients)),
@@ -212,27 +219,10 @@ export function TimerLogsView({
     });
   };
 
-  const dateBounds = useMemo(() => {
-    const now = new Date();
-    if (dateRange === 'today') {
-      const todayKey = toDateKey(now);
-      return { startKey: todayKey, endKey: todayKey };
-    }
-    if (dateRange === 'week') {
-      const b = getWeekBounds(now, settings?.workweekStart ?? 'monday');
-      return { startKey: b.startKey, endKey: b.endKey };
-    }
-    if (dateRange === 'month') {
-      const b = getMonthBounds(now);
-      return { startKey: b.startKey, endKey: b.endKey };
-    }
-    if (dateRange === 'custom') {
-      const startKey = customStart <= customEnd ? customStart : customEnd;
-      const endKey = customStart <= customEnd ? customEnd : customStart;
-      return { startKey, endKey };
-    }
-    return null;
-  }, [dateRange, customStart, customEnd, settings?.workweekStart]);
+  const dateBounds = useMemo(
+    () => resolveFilterDateBounds(logFilter, todayKey, settings?.workweekStart ?? 'monday'),
+    [logFilter, todayKey, settings?.workweekStart]
+  );
 
   const archivedEntryCount = useMemo(
     () =>
@@ -242,7 +232,7 @@ export function TimerLogsView({
     [timeEntries, isAllScope, selectedProjectId]
   );
 
-  const filteredEntries = useMemo(() => {
+  const baseScopedEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return timeEntries.filter((entry) => {
       if (showArchived ? !entry.archived : Boolean(entry.archived)) return false;
@@ -288,17 +278,59 @@ export function TimerLogsView({
     clients,
   ]);
 
+  const logFilterCounts = useMemo(() => {
+    let billable = 0;
+    let nonBillable = 0;
+    const status = { all: 0, in_progress: 0, review: 0, todo: 0, done: 0 };
+    const priority = { high: 0, medium: 0, low: 0 };
+
+    for (const entry of baseScopedEntries) {
+      if (entry.billable) billable += 1;
+      else nonBillable += 1;
+      const linkedTask = entry.taskId ? taskMap.get(entry.taskId) : undefined;
+      if (linkedTask) {
+        status.all += 1;
+        status[linkedTask.status] += 1;
+        priority[linkedTask.priority] += 1;
+      }
+    }
+
+    return {
+      billing: { all: baseScopedEntries.length, billable, nonBillable },
+      status,
+      priority,
+    };
+  }, [baseScopedEntries, taskMap]);
+
+  const filteredEntries = useMemo(() => {
+    return baseScopedEntries.filter((entry) => {
+      if (logFilter.billing === 'billable' && !entry.billable) return false;
+      if (logFilter.billing === 'non_billable' && entry.billable) return false;
+      if (logFilter.status !== 'all') {
+        const linkedTask = entry.taskId ? taskMap.get(entry.taskId) : undefined;
+        if (!linkedTask || linkedTask.status !== logFilter.status) return false;
+      }
+      if (logFilter.priority !== 'all') {
+        const linkedTask = entry.taskId ? taskMap.get(entry.taskId) : undefined;
+        if (!linkedTask || linkedTask.priority !== logFilter.priority) return false;
+      }
+      return true;
+    });
+  }, [baseScopedEntries, logFilter.billing, logFilter.status, logFilter.priority, taskMap]);
+
   const hasActiveFilters =
     (isAllScope && (filterClient !== 'all' || filterProject !== 'all')) ||
     filterCategory !== 'all' ||
-    dateRange !== 'all' ||
+    logSort !== 'newest' ||
+    hasActiveCadenceFilter(logFilter, 'all') ||
     searchQuery.trim().length > 0;
 
   const resetFilters = () => {
     setFilterClient('all');
     setFilterProject('all');
     setFilterCategory('all');
-    setDateRange('all');
+    setLogSort('newest');
+    setLogFilter(createDefaultCadenceFilter(todayKey, 'all'));
     setSearchQuery('');
   };
 
@@ -311,21 +343,28 @@ export function TimerLogsView({
     filterClient,
     filterProject,
     filterCategory,
-    dateRange,
-    customStart,
-    customEnd,
+    logSort,
+    logFilter,
   ]);
 
   const pagedEntries = useMemo(() => {
-    const sorted = [...filteredEntries].sort(
-      (a, b) =>
-        b.dateKey.localeCompare(a.dateKey) || b.startTime.localeCompare(a.startTime)
-    );
+    const sorted = [...filteredEntries].sort((a, b) => {
+      if (logSort === 'oldest') {
+        return a.dateKey.localeCompare(b.dateKey) || a.startTime.localeCompare(b.startTime);
+      }
+      if (logSort === 'longest') {
+        return b.durationSeconds - a.durationSeconds;
+      }
+      if (logSort === 'shortest') {
+        return a.durationSeconds - b.durationSeconds;
+      }
+      return b.dateKey.localeCompare(a.dateKey) || b.startTime.localeCompare(a.startTime);
+    });
     const totalPages = Math.max(1, Math.ceil(sorted.length / LOGS_PAGE_SIZE));
     const safePage = Math.min(logsPage, totalPages);
     const start = (safePage - 1) * LOGS_PAGE_SIZE;
     return sorted.slice(start, start + LOGS_PAGE_SIZE);
-  }, [filteredEntries, logsPage]);
+  }, [filteredEntries, logsPage, logSort]);
 
   const groupedByDay = useMemo(() => {
     const groups = new Map<
@@ -663,33 +702,24 @@ export function TimerLogsView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <div className="relative w-full sm:w-48">
-                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={isAllScope ? 'Search notes, projects...' : 'Search notes or tasks...'}
-                  className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-                />
-              </div>
-
               {isAllScope && (
                 <>
                   <select
                     aria-label="Filter logs by client"
                     value={filterClient}
                     onChange={(e) => setFilterClient(e.target.value)}
-                    className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[180px] min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
+                    className={`${FILTER_BAR_STYLES.input} font-sans font-medium w-full sm:w-auto sm:max-w-[180px]`}
                   >
-                    <option value="all">All Clients</option>
+                    <option value="all" className="bg-white dark:bg-[#111821]">All Clients</option>
                     {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
+                      <option key={c.id} value={c.id} className="bg-white dark:bg-[#111821]">
                         {c.name}
                       </option>
                     ))}
                     {hasUnassignedClientProjects && (
-                      <option value="__unassigned__">Other / Unassigned</option>
+                      <option value="__unassigned__" className="bg-white dark:bg-[#111821]">
+                        Other / Unassigned
+                      </option>
                     )}
                   </select>
 
@@ -697,11 +727,11 @@ export function TimerLogsView({
                     aria-label="Filter logs by project"
                     value={filterProject}
                     onChange={(e) => setFilterProject(e.target.value)}
-                    className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[200px] min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
+                    className={`${FILTER_BAR_STYLES.input} font-sans font-medium w-full sm:w-auto sm:max-w-[200px]`}
                   >
-                    <option value="all">All Projects</option>
+                    <option value="all" className="bg-white dark:bg-[#111821]">All Projects</option>
                     {availableFilterProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
+                      <option key={p.id} value={p.id} className="bg-white dark:bg-[#111821]">
                         {filterClient === 'all' && p.client ? `${p.client} · ` : ''}
                         {p.name}
                       </option>
@@ -710,84 +740,158 @@ export function TimerLogsView({
                 </>
               )}
 
-              <select
-                aria-label="Filter logs by date range"
-                value={dateRange}
-                onChange={(e) => setDateRange(e.target.value as LogDateRange)}
-                className="w-full sm:w-auto min-w-0 max-w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-              >
-                <option value="all">All Dates</option>
-                <option value="today">Today</option>
-                <option value="week">This Week</option>
-                <option value="month">This Month</option>
-                <option value="custom">Custom Range</option>
-              </select>
-
-              <select
-                aria-label="Filter logs by category"
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value as 'all' | WorkType)}
-                className="w-full sm:w-auto min-w-0 max-w-full min-h-[36px] px-2.5 py-1.5 text-sm bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg focus:outline-none focus:border-cadence-cyan"
-              >
-                <option value="all">All Categories</option>
-                {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => (
-                  <option key={key} value={key}>
-                    {WORK_TYPE_META[key].shortLabel}
-                  </option>
-                ))}
-              </select>
-
               <button
                 type="button"
                 onClick={() => setShowArchived((v) => !v)}
-                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                className={`h-7 inline-flex items-center gap-1.5 px-2.5 text-[11.5px] font-medium rounded-[4px] border transition-colors whitespace-nowrap ${
                   showArchived
-                    ? 'bg-amber-50 dark:bg-cadence-warning/15 border-amber-300 dark:border-cadence-warning/40 text-amber-800 dark:text-cadence-warning'
-                    : 'bg-white dark:bg-cadence-bg border-slate-300 dark:border-cadence-border text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    ? 'bg-amber-50 dark:bg-[#F5B942]/16 border-amber-300/90 dark:border-[#F5B942]/55 text-amber-700 dark:text-[#F5B942]'
+                    : 'bg-slate-50 dark:bg-[#151E28] border-slate-200/90 dark:border-[#293746] text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
                 }`}
               >
                 <Archive className="w-3.5 h-3.5" />
                 <span>Archived</span>
                 {archivedEntryCount > 0 && (
-                  <span className="text-[12px] font-mono tabular-nums opacity-80">
+                  <span className="text-[10.5px] font-mono tabular-nums opacity-80">
                     ({archivedEntryCount})
                   </span>
                 )}
               </button>
-
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="inline-flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-blue-600 dark:text-cadence-cyan hover:underline transition-colors whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset
-                </button>
-              )}
             </div>
           </div>
 
-          {dateRange === 'custom' && (
-            <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2 pt-1">
-              <span className="text-[12.5px] text-slate-500 dark:text-cadence-muted">Date range:</span>
-              <input
-                type="date"
-                aria-label="Filter logs start date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="min-w-0 max-w-full min-h-[34px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg"
-              />
-              <span className="text-[12.5px] text-slate-400 dark:text-cadence-muted">to</span>
-              <input
-                type="date"
-                aria-label="Filter logs end date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="min-w-0 max-w-full min-h-[34px] px-2.5 py-1 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg"
-              />
-            </div>
-          )}
+          <UnifiedFilterBar
+            title="Log Filter"
+            ariaLabel="Time log filter sections"
+            tabs={['date', 'billing', 'status', 'priority']}
+            filter={logFilter}
+            onFilterChange={handleLogFilterChange}
+            todayKey={todayKey}
+            itemNoun="Logs"
+            counts={logFilterCounts}
+            hasChanges={hasActiveFilters}
+            onReset={resetFilters}
+            billingHint="Filters logged sessions by billable status"
+            statusHint="Filters sessions linked to tasks of this status"
+            priorityHint="Filters sessions linked to tasks of this priority"
+            extraTabs={[
+              {
+                id: 'category',
+                label: 'Category',
+                icon: Layers,
+                activeBadge:
+                  filterCategory === 'all' ? null : WORK_TYPE_META[filterCategory].shortLabel,
+                dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                panel: (
+                  <div
+                    role="tabpanel"
+                    aria-label="Category customization"
+                    className={FILTER_BAR_STYLES.panel}
+                  >
+                    <div
+                      role="group"
+                      aria-label="Filter logs by category"
+                      className={FILTER_BAR_STYLES.segmentedGroup}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={filterCategory === 'all'}
+                        onClick={() => setFilterCategory('all')}
+                        className={`${FILTER_BAR_STYLES.segmentedBtnBase} ${
+                          filterCategory === 'all'
+                            ? FILTER_BAR_STYLES.segmentedBtnActiveNeutral
+                            : FILTER_BAR_STYLES.segmentedBtnIdle
+                        }`}
+                      >
+                        All Categories
+                      </button>
+                      {(Object.keys(WORK_TYPE_META) as WorkType[]).map((key) => {
+                        const active = filterCategory === key;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setFilterCategory(key)}
+                            className={`${FILTER_BAR_STYLES.segmentedBtnBase} ${
+                              active
+                                ? FILTER_BAR_STYLES.segmentedBtnActiveCyan
+                                : FILTER_BAR_STYLES.segmentedBtnIdle
+                            }`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-[2px] shrink-0"
+                              style={{ backgroundColor: WORK_TYPE_META[key].color }}
+                              aria-hidden="true"
+                            />
+                            <span>{WORK_TYPE_META[key].shortLabel}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                id: 'sorting',
+                label: 'Sorting',
+                icon: ArrowUpDown,
+                activeBadge:
+                  logSort !== 'newest'
+                    ? logSort === 'oldest'
+                      ? 'Oldest'
+                      : logSort === 'longest'
+                        ? 'Longest'
+                        : 'Shortest'
+                    : searchQuery.trim()
+                      ? 'Search'
+                      : null,
+                dotClass: 'bg-sky-500 dark:bg-[#42D5F5]',
+                panel: (
+                  <div
+                    role="tabpanel"
+                    aria-label="Log sorting and search"
+                    className={FILTER_BAR_STYLES.panel}
+                  >
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.1em] text-slate-500 dark:text-[#64748B]">
+                      <span>Sort Logs</span>
+                      <select
+                        aria-label="Sort time logs"
+                        value={logSort}
+                        onChange={(e) => setLogSort(e.target.value as LogSortOption)}
+                        className={`${FILTER_BAR_STYLES.input} font-sans normal-case tracking-normal font-medium`}
+                      >
+                        <option value="newest" className="bg-white dark:bg-[#111821]">Newest First</option>
+                        <option value="oldest" className="bg-white dark:bg-[#111821]">Oldest First</option>
+                        <option value="longest" className="bg-white dark:bg-[#111821]">Longest Duration</option>
+                        <option value="shortest" className="bg-white dark:bg-[#111821]">Shortest Duration</option>
+                      </select>
+                    </label>
+
+                    <div className="relative min-w-[200px] flex-1 max-w-[280px]">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder={isAllScope ? 'Search notes, projects...' : 'Search notes or tasks...'}
+                        aria-label="Search time logs"
+                        className={`w-full pl-7 pr-2 font-sans ${FILTER_BAR_STYLES.input}`}
+                      />
+                    </div>
+                  </div>
+                ),
+              },
+            ] satisfies ExtraFilterTab[]}
+            summary={
+              <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]">
+                {filteredEntries.length} ·{' '}
+                <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+                  {filteredTotalSeconds > 0 ? formatHoursMinutes(filteredTotalSeconds) : '0h'}
+                </span>
+              </span>
+            }
+          />
         </div>
 
         {groupedByDay.length === 0 ? (
