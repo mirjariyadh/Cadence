@@ -17,6 +17,7 @@ import {
 import type { CreateEntityModalState } from './components/CreateClientProjectModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FocusWorkspaceView } from './components/FocusWorkspaceView';
+import { GlobalClipboardMenu } from './components/GlobalClipboardMenu';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PRIMARY_NAV_ITEMS, Sidebar, TOOL_NAV_ITEMS } from './components/Sidebar';
 import {
@@ -714,7 +715,7 @@ function WorkspaceShell() {
                 type="button"
                 onClick={() => handleSelectWorkspaceTab('focus')}
                 title="Jump back to Focus Watch"
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-sky-500/40 dark:border-cadence-cyan/45 bg-sky-500/10 dark:bg-cadence-cyan/10 font-mono tabular-nums text-[12.5px] font-semibold text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/15 dark:hover:bg-cadence-cyan/20 shrink-0 transition-colors"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-sky-500/40 dark:border-cadence-cyan/45 bg-sky-500/10 dark:bg-cadence-cyan/10 font-sans tabular-nums text-[12.5px] font-bold text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/15 dark:hover:bg-cadence-cyan/20 shrink-0 transition-colors"
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -1266,6 +1267,9 @@ function WorkspaceShell() {
         onOpenAddProject={(clientId) => setCreateModal({ kind: 'project', clientId })}
         onEditTimeEntry={(entry) => handleOpenManualEntry(entry)}
       />
+
+      {/* CAD-style floating Copy / Paste context window for editable fields and text selections */}
+      <GlobalClipboardMenu />
 
       {/* Persistent 32px CAD-Style Bottom Telemetry & Command Bar */}
       <BottomTelemetryBar

@@ -74,6 +74,9 @@ export type TaskQuadMenuRequest =
       taskId: string;
       subTaskId?: string;
       directModal?: 'edit' | 'inspectCaptures';
+      selectedCopyLines?: string[];
+      selectedTargets?: Array<{ taskId: string; subTaskId?: string }>;
+      selectionText?: string;
     }
   | {
       kind: 'project';
@@ -944,6 +947,95 @@ export function TaskQuadMenu({
       onClose();
     };
 
+    const taskReqMeta = request as Extract<TaskQuadMenuRequest, { taskId: string }>;
+    const multiCopyLines =
+      taskReqMeta.selectedCopyLines && taskReqMeta.selectedCopyLines.length > 1
+        ? taskReqMeta.selectedCopyLines
+        : null;
+    const highlightedText = (taskReqMeta.selectionText || '').trim();
+    const copyActionText = highlightedText
+      ? highlightedText
+      : multiCopyLines
+        ? multiCopyLines.join('\n')
+        : targetTitle;
+    const copyActionLabel = highlightedText
+      ? 'Copy Text'
+      : multiCopyLines
+        ? `Copy (${multiCopyLines.length})`
+        : 'Copy';
+
+    const handleCopyAction = async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(copyActionText);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = copyActionText;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showQuadToast(
+          multiCopyLines && !highlightedText
+            ? `Copied ${multiCopyLines.length} selected items`
+            : `Copied: ${copyActionText.slice(0, 48)}${copyActionText.length > 48 ? '…' : ''}`
+        );
+      } catch {
+        showQuadToast('Unable to copy to clipboard', 'warn');
+      }
+      onClose();
+    };
+
+    const handlePasteTextIntoNotes = async () => {
+      if (busyAction) return;
+      setBusyAction(true);
+      try {
+        if (!navigator.clipboard?.readText) {
+          showQuadToast('Clipboard read is not available here — press Ctrl+V in Edit', 'warn');
+          return;
+        }
+        let pasted = '';
+        try {
+          pasted = (await navigator.clipboard.readText()) || '';
+        } catch {
+          showQuadToast('Clipboard permission blocked — press Ctrl+V in Edit', 'warn');
+          return;
+        }
+        const trimmed = pasted.trim();
+        if (!trimmed) {
+          showQuadToast('Clipboard text is empty', 'warn');
+          return;
+        }
+        const nextNotes = targetNotes.trim() ? `${targetNotes.trim()}\n${trimmed}` : trimmed;
+        if (liveSubTask) {
+          await updateSubTask(liveTask.id, liveSubTask.id, { notes: nextNotes });
+        } else {
+          await updateTask(
+            liveTask.id,
+            {
+              projectId: liveTask.projectId,
+              issueNumber: liveTask.issueNumber,
+              title: liveTask.title,
+              notes: nextNotes,
+              priority: liveTask.priority,
+              status: liveTask.status,
+              estimatedMinutes: liveTask.estimatedMinutes,
+              billable: liveTask.billable !== false,
+              dueDate: liveTask.dueDate,
+            },
+            liveTask.completedAt
+          );
+        }
+        showQuadToast('Pasted clipboard text into notes');
+        onClose();
+      } finally {
+        setBusyAction(false);
+      }
+    };
+
     const handlePasteCapture = async (slot: CaptureSlot) => {
       if (busyAction) return;
       setBusyAction(true);
@@ -1044,11 +1136,27 @@ export function TaskQuadMenu({
       onClose();
     };
 
+    const bulkTargets =
+      taskReqMeta.selectedTargets && taskReqMeta.selectedTargets.length > 1
+        ? taskReqMeta.selectedTargets
+        : null;
+
     const handleQuickStatus = async (nextStatus: TaskStatus) => {
       if (busyAction) return;
       setBusyAction(true);
       try {
-        if (liveSubTask) {
+        if (bulkTargets) {
+          for (const target of bulkTargets) {
+            if (target.subTaskId) {
+              await setSubTaskStatus(target.taskId, target.subTaskId, nextStatus);
+            } else {
+              await setTaskStatus(target.taskId, nextStatus);
+            }
+          }
+          const label =
+            QUICK_STATUS_OPTIONS.find((o) => o.status === nextStatus)?.label || nextStatus;
+          showQuadToast(`Updated ${bulkTargets.length} selected items to ${label}`);
+        } else if (liveSubTask) {
           await setSubTaskStatus(liveTask.id, liveSubTask.id, nextStatus);
         } else {
           await setTaskStatus(liveTask.id, nextStatus);
@@ -1063,7 +1171,18 @@ export function TaskQuadMenu({
       if (busyAction) return;
       setBusyAction(true);
       try {
-        if (liveSubTask) {
+        if (bulkTargets) {
+          for (const target of bulkTargets) {
+            if (target.subTaskId) {
+              await updateSubTaskPriority(target.taskId, target.subTaskId, nextPriority);
+            } else {
+              await updateTaskPriority(target.taskId, nextPriority);
+            }
+          }
+          const label =
+            QUICK_PRIORITY_OPTIONS.find((o) => o.value === nextPriority)?.label || nextPriority;
+          showQuadToast(`Set ${bulkTargets.length} selected items to ${label} priority`);
+        } else if (liveSubTask) {
           await updateSubTaskPriority(liveTask.id, liveSubTask.id, nextPriority);
         } else {
           await updateTaskPriority(liveTask.id, nextPriority);
@@ -1715,6 +1834,37 @@ export function TaskQuadMenu({
                     ))}
                   </div>
 
+                  {/* Quick Copy / Paste Clipboard Strip */}
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      title={
+                        highlightedText
+                          ? 'Copy highlighted text to clipboard'
+                          : multiCopyLines
+                            ? `Copy ${multiCopyLines.length} selected items to clipboard`
+                            : `Copy "${targetTitle}" to clipboard`
+                      }
+                      onClick={() => void handleCopyAction()}
+                      className="h-6.5 px-2 rounded-[4px] border border-[#42D5F5]/30 bg-[#42D5F5]/[0.08] text-[#E0F7FF] hover:bg-[#42D5F5]/22 hover:border-[#42D5F5]/75 hover:text-white text-[11px] font-medium flex items-center justify-center gap-1.5 transition-none whitespace-nowrap"
+                    >
+                      <Copy className="w-3 h-3 text-[#42D5F5] shrink-0" />
+                      <span className="truncate">{copyActionLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busyAction}
+                      title={`Paste clipboard text into this ${isSubTask ? 'sub-task' : 'task'}'s notes`}
+                      onClick={() => void handlePasteTextIntoNotes()}
+                      className="h-6.5 px-2 rounded-[4px] border border-[#34D399]/30 bg-[#34D399]/[0.08] text-[#D1FAE5] hover:bg-[#34D399]/22 hover:border-[#34D399]/75 hover:text-white text-[11px] font-medium flex items-center justify-center gap-1.5 transition-none whitespace-nowrap disabled:opacity-40 disabled:pointer-events-none"
+                    >
+                      <ClipboardPaste className="w-3 h-3 text-[#34D399] shrink-0" />
+                      <span className="truncate">Paste</span>
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     role="menuitem"
@@ -1840,14 +1990,30 @@ export function TaskQuadMenu({
                 className="relative flex items-center gap-1.5 h-[24px] max-w-[340px] px-2.5 rounded-[4px] bg-[#0B0F14] border border-[#42D5F5]/75 shadow-[0_0_16px_rgba(66,213,245,0.28),0_4px_12px_rgba(0,0,0,0.85)]"
               >
                 <Crosshair
-                  className={`w-3 h-3 shrink-0 ${isSubTask ? 'text-[#F5B942]' : 'text-[#42D5F5]'}`}
+                  className={`w-3 h-3 shrink-0 ${
+                    bulkTargets
+                      ? 'text-[#34D399]'
+                      : isSubTask
+                        ? 'text-[#F5B942]'
+                        : 'text-[#42D5F5]'
+                  }`}
                 />
                 <span
                   className={`text-[9.5px] font-mono font-bold uppercase tracking-[0.12em] shrink-0 ${
-                    isSubTask ? 'text-[#F5B942]' : 'text-[#42D5F5]'
+                    bulkTargets
+                      ? 'text-[#34D399]'
+                      : isSubTask
+                        ? 'text-[#F5B942]'
+                        : 'text-[#42D5F5]'
                   }`}
                 >
-                  {targetIssueNumber ? targetIssueNumber : isSubTask ? 'SUB' : 'TASK'}
+                  {bulkTargets
+                    ? `${bulkTargets.length} SELECTED`
+                    : targetIssueNumber
+                      ? targetIssueNumber
+                      : isSubTask
+                        ? 'SUB'
+                        : 'TASK'}
                 </span>
                 <span className="text-[#293746] text-[10px]">|</span>
                 <span className="text-[11px] font-mono text-[#F0F5FA] truncate">

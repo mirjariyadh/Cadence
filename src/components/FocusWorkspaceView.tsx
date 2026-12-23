@@ -13,6 +13,7 @@ import {
   ChevronUp,
   Circle,
   Clock,
+  Copy,
   DollarSign,
   Flag,
   Folder,
@@ -351,6 +352,9 @@ export function FocusWorkspaceView({
     createTask,
     addSubTask,
     setTaskStatus,
+    updateTaskPriority,
+    setSubTaskStatus,
+    updateSubTaskPriority,
     reorderTasks,
     reorderSubTasks,
     loadSampleWorkspace,
@@ -476,6 +480,27 @@ export function FocusWorkspaceView({
     nonce: number;
   } | null>(null);
   const inlineSubTaskInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Set<string>>(() => new Set());
+  const [selectionAnchorKey, setSelectionAnchorKey] = useState<string | null>(null);
+  const [copiedSelectionNotice, setCopiedSelectionNotice] = useState(false);
+
+  useEffect(() => {
+    setSelectedRowKeys(new Set());
+    setSelectionAnchorKey(null);
+  }, [selectedProjectId]);
+
+  useEffect(() => {
+    if (selectedRowKeys.size === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      setSelectedRowKeys(new Set());
+      setSelectionAnchorKey(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedRowKeys.size]);
 
   const toggleSubTaskExpanded = (taskId: string) => {
     setExpandedSubTaskIds((prev) => {
@@ -1116,13 +1141,27 @@ export function FocusWorkspaceView({
                   ? 'bg-emerald-50/70 dark:bg-[#34D399]/[0.08] border-emerald-200/85 dark:border-[#34D399]/30 hover:border-emerald-300 dark:hover:border-[#34D399]/55'
                   : 'bg-[#F6F8FB] dark:bg-[#151E28] border-slate-200/90 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40';
 
+          const subSelectionKey = `sub:${task.id}:${sub.id}`;
+          const isSubSelected = selectedRowKeys.has(subSelectionKey);
+
           return (
             <div
               key={sub.id}
               data-subtask-row-id={sub.id}
+              aria-selected={isSubSelected}
               draggable={canDragSub}
               onDragStart={(e) => {
                 if (!canDragSub) return;
+                const dragTarget = e.target as HTMLElement | null;
+                if (
+                  dragTarget?.closest(
+                    'input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                  )
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  return;
+                }
                 e.stopPropagation();
                 const payload = { taskId: task.id, subTaskId: sub.id };
                 draggedSubTaskRef.current = payload;
@@ -1180,30 +1219,47 @@ export function FocusWorkspaceView({
                 e.stopPropagation();
                 clearSubTaskDragState();
               }}
+              onClick={(e) => {
+                e.stopPropagation();
+                handleSelectRow(subSelectionKey, e);
+              }}
               onContextMenu={(e) => {
                 if (!onOpenTaskQuadMenu) return;
+                const targetEl = e.target as HTMLElement | null;
+                if (targetEl?.closest('input, textarea, select, [contenteditable="true"]')) {
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
+                const selectionText = window.getSelection()?.toString().trim() || undefined;
+                const isMulti = isSubSelected && selectedRowKeys.size > 1;
+                const copyLines = isMulti ? getSelectedCopyLines() : undefined;
+                const selectedTargets = isMulti ? getSelectedTargets() : undefined;
                 onOpenTaskQuadMenu({
                   x: e.clientX,
                   y: e.clientY,
                   taskId: task.id,
                   subTaskId: sub.id,
+                  selectedCopyLines: copyLines,
+                  selectedTargets,
+                  selectionText,
                 });
               }}
               title={
                 canDragSub
-                  ? 'Right-click for options · Drag handle to reorder'
-                  : 'Right-click for options'
+                  ? 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
+                  : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
               }
               className={`relative group/sub flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border transition-colors cursor-default ${
                 isDraggingSub ? 'opacity-40' : sub.archived ? 'opacity-65' : ''
               } ${
-                isSubRunning
-                  ? 'bg-sky-50/85 dark:bg-[#42D5F5]/[0.12] border-sky-300/90 dark:border-[#42D5F5]/55 border-l-[2.5px] border-l-sky-500 dark:border-l-[#42D5F5] shadow-[inset_3px_0_12px_-4px_rgba(66,213,245,0.65)]'
-                  : isSubPaused
-                    ? 'bg-amber-50/75 dark:bg-[#F5B942]/[0.10] border-amber-300/85 dark:border-[#F5B942]/50 border-l-[2.5px] border-l-amber-500 dark:border-l-[#F5B942]'
-                    : subStatusSurfaceClass
+                isSubSelected
+                  ? 'ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80 bg-sky-50/95 dark:bg-[#42D5F5]/[0.14]'
+                  : isSubRunning
+                    ? 'bg-sky-50/85 dark:bg-[#42D5F5]/[0.12] border-sky-300/90 dark:border-[#42D5F5]/55 border-l-[2.5px] border-l-sky-500 dark:border-l-[#42D5F5] shadow-[inset_3px_0_12px_-4px_rgba(66,213,245,0.65)]'
+                    : isSubPaused
+                      ? 'bg-amber-50/75 dark:bg-[#F5B942]/[0.10] border-amber-300/85 dark:border-[#F5B942]/50 border-l-[2.5px] border-l-amber-500 dark:border-l-[#F5B942]'
+                      : subStatusSurfaceClass
               }`}
             >
               {subDropPos === 'before' && (
@@ -1323,8 +1379,22 @@ export function FocusWorkspaceView({
         {/* Always-shown inline new sub-task suggestion beneath existing sub-tasks (grayed out until clicked) */}
         {!task.archived && (
           <form
+            data-no-row-drag="true"
+            draggable={false}
             onSubmit={(e) => void handleInlineSubTaskSubmit(e, task.id, activeInlineDraft)}
-            onMouseDown={() => setActiveInlineSubTaskId(task.id)}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              const parentLi = e.currentTarget.closest('li[data-task-row-id]');
+              if (parentLi) parentLi.setAttribute('draggable', 'false');
+              setActiveInlineSubTaskId(task.id);
+            }}
+            onDragStart={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            onContextMenu={(e) => {
+              e.stopPropagation();
+            }}
             onFocus={() => setActiveInlineSubTaskId(task.id)}
             onBlur={(e) => {
               const nextFocused = e.relatedTarget as Node | null;
@@ -1359,6 +1429,17 @@ export function FocusWorkspaceView({
           >
             <input
               type="text"
+              draggable={false}
+              onDragStart={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                const parentLi = e.currentTarget.closest('li[data-task-row-id]');
+                if (parentLi) parentLi.setAttribute('draggable', 'false');
+                setActiveInlineSubTaskId(task.id);
+              }}
               value={activeInlineDraft.number}
               maxLength={FIELD_LIMITS.TASK_ISSUE_NUMBER_MAX}
               onChange={(e) =>
@@ -1373,7 +1454,7 @@ export function FocusWorkspaceView({
               placeholder={`${parentPrefix}.${allSortedSubs.length + 1}`}
               aria-label="Next sub-task number"
               title="Optional sub-task number"
-              className={`w-[60px] h-7 px-1.5 rounded-[4px] border font-mono tabular-nums text-[11.5px] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] shrink-0 transition-colors ${
+              className={`w-[60px] h-7 px-1.5 rounded-[4px] border font-mono tabular-nums text-[11.5px] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] shrink-0 transition-colors cursor-text ${
                 isInlineSuggestionEngaged
                   ? 'bg-white/95 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-700 dark:text-[#CBD5E1]'
                   : 'bg-transparent border-slate-200/60 dark:border-[#293746]/55 text-slate-400 dark:text-[#647B92] italic'
@@ -1388,6 +1469,17 @@ export function FocusWorkspaceView({
                 }
               }}
               type="text"
+              draggable={false}
+              onDragStart={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onMouseDown={(e) => {
+                e.stopPropagation();
+                const parentLi = e.currentTarget.closest('li[data-task-row-id]');
+                if (parentLi) parentLi.setAttribute('draggable', 'false');
+                setActiveInlineSubTaskId(task.id);
+              }}
               value={activeInlineDraft.title}
               maxLength={FIELD_LIMITS.TASK_TITLE_MAX}
               onChange={(e) =>
@@ -1401,7 +1493,7 @@ export function FocusWorkspaceView({
               }
               placeholder="Add another sub-task..."
               aria-label="Next sub-task title"
-              className={`flex-1 min-w-0 h-7 px-2 rounded-[4px] border text-[13px] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] transition-colors ${
+              className={`flex-1 min-w-0 h-7 px-2 rounded-[4px] border text-[13px] placeholder:text-slate-400 dark:placeholder:text-[#647B92] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] transition-colors cursor-text ${
                 isInlineSuggestionEngaged
                   ? 'bg-white/95 dark:bg-[#0B0F14] border-slate-200/90 dark:border-[#293746] text-slate-800 dark:text-[#F0F5FA]'
                   : 'bg-transparent border-slate-200/60 dark:border-[#293746]/55 text-slate-400 dark:text-[#647B92] italic'
@@ -2166,6 +2258,206 @@ export function FocusWorkspaceView({
       projectMap,
       taskRecordedMap,
     ]);
+
+  const visibleSelectableOrder = useMemo(() => {
+    const order: string[] = [];
+    const pushTaskAndSubs = (task: Task) => {
+      order.push(`task:${task.id}`);
+      if (!expandedSubTaskIds[task.id]) return;
+      const rawSubs = getVisibleSubTasksForTask(task);
+      const sortMode = task.subTaskSortMode ?? 'manual';
+      const sortedSubs =
+        sortMode === 'manual'
+          ? rawSubs
+          : sortSubTasks(rawSubs, sortMode, subTaskRecordedMap, task.id);
+      for (const sub of sortedSubs) {
+        order.push(`sub:${task.id}:${sub.id}`);
+      }
+    };
+
+    if (taskCategoryFilter !== 'done') {
+      if (focusGroupBy === 'status' && taskCategoryFilter === 'all') {
+        for (const group of FOCUS_TASK_GROUPS) {
+          const groupTasks = tasksByGroup[group.status];
+          if (groupTasks.length === 0 || collapsedGroups[group.status]) continue;
+          for (const task of groupTasks) pushTaskAndSubs(task);
+        }
+      } else if (isDynamicGrouping) {
+        for (const group of openDynamicGroups) {
+          if (collapsedDynamicGroups[group.key]) continue;
+          for (const task of group.tasks) pushTaskAndSubs(task);
+        }
+      } else {
+        for (const task of filteredOpenTasks) pushTaskAndSubs(task);
+      }
+    }
+
+    if (
+      (taskCategoryFilter === 'all' || taskCategoryFilter === 'done') &&
+      (taskCategoryFilter === 'done' || completedFolderOpen)
+    ) {
+      const start = (completedPage - 1) * FOCUS_FOLDER_PAGE_SIZE;
+      const slice = displayCompletedTasks.slice(start, completedPage * FOCUS_FOLDER_PAGE_SIZE);
+      for (const task of slice) pushTaskAndSubs(task);
+    }
+
+    if (archivedFolderOpen && archivedTasks.length > 0) {
+      const start = (archivedPage - 1) * FOCUS_FOLDER_PAGE_SIZE;
+      const slice = archivedTasks.slice(start, archivedPage * FOCUS_FOLDER_PAGE_SIZE);
+      for (const task of slice) pushTaskAndSubs(task);
+    }
+
+    return order;
+  }, [
+    taskCategoryFilter,
+    focusGroupBy,
+    tasksByGroup,
+    collapsedGroups,
+    isDynamicGrouping,
+    openDynamicGroups,
+    collapsedDynamicGroups,
+    filteredOpenTasks,
+    completedFolderOpen,
+    completedPage,
+    displayCompletedTasks,
+    archivedFolderOpen,
+    archivedPage,
+    archivedTasks,
+    expandedSubTaskIds,
+    taskBillableFilter,
+    subTaskRecordedMap,
+  ]);
+
+  const handleSelectRow = useCallback(
+    (key: string, e: React.MouseEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        setSelectedRowKeys((prev) => {
+          const next = new Set(prev);
+          if (next.has(key)) next.delete(key);
+          else next.add(key);
+          return next;
+        });
+        setSelectionAnchorKey(key);
+        return;
+      }
+
+      if (e.shiftKey) {
+        window.getSelection()?.removeAllRanges();
+        if (!selectionAnchorKey) {
+          setSelectedRowKeys(new Set([key]));
+          setSelectionAnchorKey(key);
+          return;
+        }
+        const anchorIdx = visibleSelectableOrder.indexOf(selectionAnchorKey);
+        const targetIdx = visibleSelectableOrder.indexOf(key);
+        if (anchorIdx === -1 || targetIdx === -1) {
+          setSelectedRowKeys(new Set([key]));
+          setSelectionAnchorKey(key);
+          return;
+        }
+        const start = Math.min(anchorIdx, targetIdx);
+        const end = Math.max(anchorIdx, targetIdx);
+        setSelectedRowKeys(new Set(visibleSelectableOrder.slice(start, end + 1)));
+        return;
+      }
+
+      setSelectedRowKeys(new Set([key]));
+      setSelectionAnchorKey(key);
+    },
+    [selectionAnchorKey, visibleSelectableOrder]
+  );
+
+  const getSelectedCopyLines = useCallback(() => {
+    const taskLookup = new Map(projectTasks.map((t) => [t.id, t]));
+    const keysInOrder = visibleSelectableOrder.filter((k) => selectedRowKeys.has(k));
+    const lines: string[] = [];
+    for (const key of keysInOrder) {
+      if (key.startsWith('task:')) {
+        const task = taskLookup.get(key.slice(5));
+        if (task) lines.push(task.title);
+      } else if (key.startsWith('sub:')) {
+        const parts = key.split(':');
+        const taskId = parts[1];
+        const subId = parts.slice(2).join(':');
+        const task = taskLookup.get(taskId);
+        const sub = task?.subTasks?.find((s) => s.id === subId);
+        if (task && sub) lines.push(`${task.title} › ${sub.title}`);
+      }
+    }
+    return lines;
+  }, [projectTasks, visibleSelectableOrder, selectedRowKeys]);
+
+  const handleCopySelectedRows = useCallback(async () => {
+    const lines = getSelectedCopyLines();
+    if (lines.length === 0) return;
+    const text = lines.join('\n');
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedSelectionNotice(true);
+      window.setTimeout(() => setCopiedSelectionNotice(false), 1600);
+    } catch {
+      // Ignore clipboard failures
+    }
+  }, [getSelectedCopyLines]);
+
+  const getSelectedTargets = useCallback(() => {
+    const keysInOrder = visibleSelectableOrder.filter((k) => selectedRowKeys.has(k));
+    const targets: Array<{ taskId: string; subTaskId?: string }> = [];
+    for (const key of keysInOrder) {
+      if (key.startsWith('task:')) {
+        targets.push({ taskId: key.slice(5) });
+      } else if (key.startsWith('sub:')) {
+        const parts = key.split(':');
+        const taskId = parts[1];
+        const subTaskId = parts.slice(2).join(':');
+        if (taskId && subTaskId) {
+          targets.push({ taskId, subTaskId });
+        }
+      }
+    }
+    return targets;
+  }, [visibleSelectableOrder, selectedRowKeys]);
+
+  const handleBulkStatusChange = useCallback(
+    async (nextStatus: TaskStatus) => {
+      const targets = getSelectedTargets();
+      if (targets.length === 0) return;
+      for (const target of targets) {
+        if (target.subTaskId) {
+          await setSubTaskStatus(target.taskId, target.subTaskId, nextStatus);
+        } else {
+          await setTaskStatus(target.taskId, nextStatus);
+        }
+      }
+    },
+    [getSelectedTargets, setSubTaskStatus, setTaskStatus]
+  );
+
+  const handleBulkPriorityChange = useCallback(
+    async (nextPriority: TaskPriority) => {
+      const targets = getSelectedTargets();
+      if (targets.length === 0) return;
+      for (const target of targets) {
+        if (target.subTaskId) {
+          await updateSubTaskPriority(target.taskId, target.subTaskId, nextPriority);
+        } else {
+          await updateTaskPriority(target.taskId, nextPriority);
+        }
+      }
+    },
+    [getSelectedTargets, updateSubTaskPriority, updateTaskPriority]
+  );
 
   const progressSummary = useMemo(() => {
     let inProgress = 0;
@@ -4589,6 +4881,109 @@ export function FocusWorkspaceView({
                     </div>
                   )}
 
+                  {/* Compact Multi-Selection Action Strip */}
+                  {selectedRowKeys.size > 1 && (
+                    <div className="mb-2.5 px-3 py-1.5 rounded-lg border border-sky-400/70 dark:border-[#42D5F5]/60 bg-sky-50/90 dark:bg-[#42D5F5]/[0.12] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono tabular-nums font-semibold text-sky-800 dark:text-[#E0F7FF] shrink-0">
+                          {selectedRowKeys.size} selected
+                        </span>
+                        <span className="hidden sm:inline-block h-3.5 w-px bg-sky-400/40 dark:bg-[#42D5F5]/30" />
+                        <div className="flex items-center gap-1" role="group" aria-label="Bulk status">
+                          {(
+                            [
+                              {
+                                value: 'todo' as TaskStatus,
+                                label: 'To Do',
+                                dot: 'bg-slate-400 dark:bg-[#9BB0C6]',
+                              },
+                              {
+                                value: 'in_progress' as TaskStatus,
+                                label: 'In Progress',
+                                dot: 'bg-sky-500 dark:bg-[#42D5F5]',
+                              },
+                              {
+                                value: 'review' as TaskStatus,
+                                label: 'In Review',
+                                dot: 'bg-amber-500 dark:bg-[#F5B942]',
+                              },
+                              {
+                                value: 'done' as TaskStatus,
+                                label: 'Done',
+                                dot: 'bg-emerald-500 dark:bg-[#34D399]',
+                              },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => void handleBulkStatusChange(opt.value)}
+                              title={`Set ${selectedRowKeys.size} selected items to ${opt.label}`}
+                              className="h-6 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-300/90 dark:border-[#293746] bg-white/90 dark:bg-[#0B0F14]/80 text-slate-700 dark:text-[#D9E6F2] hover:border-sky-400 dark:hover:border-[#42D5F5]/70 hover:bg-sky-50 dark:hover:bg-[#151E28] font-medium transition-colors whitespace-nowrap"
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dot}`} />
+                              <span>{opt.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                        <span className="hidden md:inline-block h-3.5 w-px bg-sky-400/40 dark:bg-[#42D5F5]/30" />
+                        <div className="flex items-center gap-1" role="group" aria-label="Bulk priority">
+                          {(
+                            [
+                              {
+                                value: 'high' as TaskPriority,
+                                label: 'High',
+                                cls: 'text-rose-600 dark:text-[#F87171] hover:border-rose-400/70 dark:hover:border-[#EF4444]/60',
+                              },
+                              {
+                                value: 'medium' as TaskPriority,
+                                label: 'Med',
+                                cls: 'text-amber-600 dark:text-[#F5B942] hover:border-amber-400/70 dark:hover:border-[#F5B942]/60',
+                              },
+                              {
+                                value: 'low' as TaskPriority,
+                                label: 'Low',
+                                cls: 'text-sky-600 dark:text-[#42D5F5] hover:border-sky-400/70 dark:hover:border-[#42D5F5]/60',
+                              },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => void handleBulkPriorityChange(opt.value)}
+                              title={`Set ${selectedRowKeys.size} selected items to ${opt.label} priority`}
+                              className={`h-6 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-300/90 dark:border-[#293746] bg-white/90 dark:bg-[#0B0F14]/80 hover:bg-slate-50 dark:hover:bg-[#151E28] font-medium transition-colors whitespace-nowrap ${opt.cls}`}
+                            >
+                              <Flag className="w-2.5 h-2.5 shrink-0" />
+                              <span>{opt.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySelectedRows()}
+                          className="h-6 px-2.5 inline-flex items-center gap-1 rounded-[4px] border border-sky-500/45 dark:border-[#42D5F5]/55 bg-white dark:bg-[#0B0F14]/80 text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100 dark:hover:bg-[#42D5F5]/20 font-medium transition-colors"
+                        >
+                          <Copy className="w-3 h-3 shrink-0" />
+                          <span>{copiedSelectionNotice ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedRowKeys(new Set());
+                            setSelectionAnchorKey(null);
+                          }}
+                          className="h-6 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-[#293746] bg-white/80 dark:bg-[#0B0F14]/60 text-slate-600 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-white transition-colors"
+                        >
+                          <X className="w-3 h-3 shrink-0" />
+                          <span>Clear</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Open Tasks with Group Categories */}
                   {taskCategoryFilter !== 'done' && (openTasks.length > 0 || taskCategoryFilter !== 'all') && (() => {
                     const renderOpenTaskRow = (
@@ -4632,12 +5027,27 @@ export function FocusWorkspaceView({
                       const subCount = visibleSubTasks.length;
                       const isSubsExpanded = Boolean(expandedSubTaskIds[task.id]);
 
+                      const taskSelectionKey = `task:${task.id}`;
+                      const isTaskSelected = selectedRowKeys.has(taskSelectionKey);
+
                       return (
                         <li
                           key={task.id}
                           data-task-row-id={task.id}
-                          draggable={canDragThis}
+                          aria-selected={isTaskSelected}
+                          draggable={canDragThis && activeInlineSubTaskId !== task.id}
                           onDragStart={(e) => {
+                            const dragTarget = e.target as HTMLElement | null;
+                            if (
+                              activeInlineSubTaskId === task.id ||
+                              dragTarget?.closest(
+                                'input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                              )
+                            ) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              return;
+                            }
                             if (!canDragThis || draggedSubTaskRef.current || draggedSubTask) return;
                             draggedTaskIdRef.current = task.id;
                             updateTaskDropTarget(null);
@@ -4697,32 +5107,75 @@ export function FocusWorkspaceView({
                           onDragEnd={() => {
                             clearTaskDragState();
                           }}
-                          onClick={() => {
+                          onClick={(e) => {
+                            const clickTarget = e.target as HTMLElement | null;
+                            if (
+                              clickTarget?.closest(
+                                'input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                              )
+                            ) {
+                              return;
+                            }
+                            handleSelectRow(taskSelectionKey, e);
+                          }}
+                          onDoubleClick={(e) => {
+                            const clickTarget = e.target as HTMLElement | null;
+                            if (
+                              clickTarget?.closest(
+                                'button, input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                              )
+                            ) {
+                              return;
+                            }
                             if (subCount > 0) {
                               toggleSubTaskExpanded(task.id);
                             }
                           }}
                           onContextMenu={(e) => {
                             if (!onOpenTaskQuadMenu) return;
+                            const targetEl = e.target as HTMLElement | null;
+                            if (
+                              targetEl?.closest(
+                                'input, textarea, select, [contenteditable="true"]'
+                              )
+                            ) {
+                              return;
+                            }
                             e.preventDefault();
                             e.stopPropagation();
-                            onOpenTaskQuadMenu({ x: e.clientX, y: e.clientY, taskId: task.id });
+                            const selectionText =
+                              window.getSelection()?.toString().trim() || undefined;
+                            const isMulti = isTaskSelected && selectedRowKeys.size > 1;
+                            const copyLines = isMulti ? getSelectedCopyLines() : undefined;
+                            const selectedTargets = isMulti ? getSelectedTargets() : undefined;
+                            onOpenTaskQuadMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              taskId: task.id,
+                              selectedCopyLines: copyLines,
+                              selectedTargets,
+                              selectionText,
+                            });
                           }}
                           title={
                             subCount > 0
-                              ? 'Click to toggle sub-tasks · Right-click for options · Drag handle to reorder'
-                              : 'Right-click for options · Drag handle to reorder'
+                              ? 'Click to select · Ctrl/Shift-click for multi-select · Double-click or chevron to toggle sub-tasks'
+                              : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                           }
-                          className={`relative group flex flex-col px-3 py-2 rounded-[4px] border transition-colors bg-[#F6F8FB] dark:bg-[#151E28] ${
-                            subCount > 0 ? 'cursor-pointer' : 'cursor-default'
-                          } ${
+                          className={`relative group flex flex-col px-3 py-2 rounded-[4px] border transition-colors ${
+                            isTaskSelected
+                              ? 'bg-sky-50/95 dark:bg-[#42D5F5]/[0.14] ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80'
+                              : 'bg-[#F6F8FB] dark:bg-[#151E28]'
+                          } cursor-default ${
                             isDraggingThis ? 'opacity-40' : ''
                           } ${
-                            isRunningThis
-                              ? 'border-sky-300/90 dark:border-[#42D5F5]/50 border-l-[2.5px] border-l-sky-500 dark:border-l-[#42D5F5] shadow-[inset_3px_0_12px_-4px_rgba(66,213,245,0.65)]'
-                              : isPausedThis
-                                ? 'border-amber-300/80 dark:border-[#F5B942]/45 border-l-[2.5px] border-l-amber-500 dark:border-l-[#F5B942]'
-                                : 'border-slate-200/90 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40'
+                            isTaskSelected
+                              ? ''
+                              : isRunningThis
+                                ? 'border-sky-300/90 dark:border-[#42D5F5]/50 border-l-[2.5px] border-l-sky-500 dark:border-l-[#42D5F5] shadow-[inset_3px_0_12px_-4px_rgba(66,213,245,0.65)]'
+                                : isPausedThis
+                                  ? 'border-amber-300/80 dark:border-[#F5B942]/45 border-l-[2.5px] border-l-amber-500 dark:border-l-[#F5B942]'
+                                  : 'border-slate-200/90 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40'
                           }`}
                         >
                           {dropPos === 'before' && (
@@ -5614,28 +6067,67 @@ export function FocusWorkspaceView({
                                       </li>
                                     )}
                                     <li
-                                      onClick={() => {
+                                      aria-selected={selectedRowKeys.has(`task:${task.id}`)}
+                                      onClick={(e) => {
+                                        const clickTarget = e.target as HTMLElement | null;
+                                        if (
+                                          clickTarget?.closest(
+                                            'input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                                          )
+                                        ) {
+                                          return;
+                                        }
+                                        handleSelectRow(`task:${task.id}`, e);
+                                      }}
+                                      onDoubleClick={(e) => {
+                                        const clickTarget = e.target as HTMLElement | null;
+                                        if (
+                                          clickTarget?.closest(
+                                            'button, input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                                          )
+                                        ) {
+                                          return;
+                                        }
                                         if (completedSubCount > 0) {
                                           toggleSubTaskExpanded(task.id);
                                         }
                                       }}
                                       onContextMenu={(e) => {
                                         if (!onOpenTaskQuadMenu) return;
+                                        const targetEl = e.target as HTMLElement | null;
+                                        if (
+                                          targetEl?.closest(
+                                            'input, textarea, select, [contenteditable="true"]'
+                                          )
+                                        ) {
+                                          return;
+                                        }
                                         e.preventDefault();
                                         e.stopPropagation();
+                                        const selectionText =
+                                          window.getSelection()?.toString().trim() || undefined;
+                                        const isSelected = selectedRowKeys.has(`task:${task.id}`);
+                                        const isMulti = isSelected && selectedRowKeys.size > 1;
+                                        const copyLines = isMulti ? getSelectedCopyLines() : undefined;
+                                        const selectedTargets = isMulti ? getSelectedTargets() : undefined;
                                         onOpenTaskQuadMenu({
                                           x: e.clientX,
                                           y: e.clientY,
                                           taskId: task.id,
+                                          selectedCopyLines: copyLines,
+                                          selectedTargets,
+                                          selectionText,
                                         });
                                       }}
                                       title={
                                         completedSubCount > 0
-                                          ? 'Click to toggle sub-tasks · Right-click for options'
-                                          : 'Right-click for options'
+                                          ? 'Click to select · Ctrl/Shift-click for multi-select · Double-click or chevron to toggle sub-tasks'
+                                          : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                                       }
-                                      className={`group flex flex-col py-2 px-3 rounded-[4px] bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45 transition-colors ${
-                                        completedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
+                                      className={`group flex flex-col py-2 px-3 rounded-[4px] border transition-colors cursor-default ${
+                                        selectedRowKeys.has(`task:${task.id}`)
+                                          ? 'bg-sky-50/95 dark:bg-[#42D5F5]/[0.14] ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80'
+                                          : 'bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45'
                                       }`}
                                     >
                                       <div className="flex items-center gap-3 h-[38px]">
@@ -5855,28 +6347,67 @@ export function FocusWorkspaceView({
                                 return (
                                   <li
                                     key={task.id}
-                                    onClick={() => {
+                                    aria-selected={selectedRowKeys.has(`task:${task.id}`)}
+                                    onClick={(e) => {
+                                      const clickTarget = e.target as HTMLElement | null;
+                                      if (
+                                        clickTarget?.closest(
+                                          'input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                                        )
+                                      ) {
+                                        return;
+                                      }
+                                      handleSelectRow(`task:${task.id}`, e);
+                                    }}
+                                    onDoubleClick={(e) => {
+                                      const clickTarget = e.target as HTMLElement | null;
+                                      if (
+                                        clickTarget?.closest(
+                                          'button, input, textarea, select, [contenteditable="true"], [data-no-row-drag="true"]'
+                                        )
+                                      ) {
+                                        return;
+                                      }
                                       if (archivedSubCount > 0) {
                                         toggleSubTaskExpanded(task.id);
                                       }
                                     }}
                                     onContextMenu={(e) => {
                                       if (!onOpenTaskQuadMenu) return;
+                                      const targetEl = e.target as HTMLElement | null;
+                                      if (
+                                        targetEl?.closest(
+                                          'input, textarea, select, [contenteditable="true"]'
+                                        )
+                                      ) {
+                                        return;
+                                      }
                                       e.preventDefault();
                                       e.stopPropagation();
+                                      const selectionText =
+                                        window.getSelection()?.toString().trim() || undefined;
+                                      const isSelected = selectedRowKeys.has(`task:${task.id}`);
+                                      const isMulti = isSelected && selectedRowKeys.size > 1;
+                                      const copyLines = isMulti ? getSelectedCopyLines() : undefined;
+                                      const selectedTargets = isMulti ? getSelectedTargets() : undefined;
                                       onOpenTaskQuadMenu({
                                         x: e.clientX,
                                         y: e.clientY,
                                         taskId: task.id,
+                                        selectedCopyLines: copyLines,
+                                        selectedTargets,
+                                        selectionText,
                                       });
                                     }}
                                     title={
                                       archivedSubCount > 0
-                                        ? 'Click to toggle sub-tasks · Right-click for options'
-                                        : 'Right-click for options'
+                                        ? 'Click to select · Ctrl/Shift-click for multi-select · Double-click or chevron to toggle sub-tasks'
+                                        : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                                     }
-                                    className={`flex flex-col py-2 px-3 rounded-[4px] bg-white dark:bg-[#151E28] border border-slate-200/80 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40 transition-colors ${
-                                      archivedSubCount > 0 ? 'cursor-pointer' : 'cursor-default'
+                                    className={`flex flex-col py-2 px-3 rounded-[4px] border transition-colors cursor-default ${
+                                      selectedRowKeys.has(`task:${task.id}`)
+                                        ? 'bg-sky-50/95 dark:bg-[#42D5F5]/[0.14] ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80'
+                                        : 'bg-white dark:bg-[#151E28] border-slate-200/80 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40'
                                     }`}
                                   >
                                     <div className="flex items-center gap-3 h-[38px]">

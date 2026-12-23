@@ -1018,7 +1018,7 @@ export function OverviewView({
             </p>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
-            <span className="font-mono tabular-nums text-lg font-semibold text-sky-700 dark:text-cadence-cyan pr-1">
+            <span className="font-sans tabular-nums text-lg font-bold text-sky-700 dark:text-cadence-cyan pr-1">
               {formatTimerClock(elapsedSeconds)}
             </span>
             <button

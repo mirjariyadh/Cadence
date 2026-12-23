@@ -2331,6 +2331,7 @@ export function ProjectsTasksView({
                     type="number"
                     min={0}
                     max={FIELD_LIMITS.MAX_BUDGET_HOURS}
+                    step="any"
                     value={pBudget}
                     onChange={(e) => setPBudget(e.target.value)}
                     className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white dark:bg-cadence-bg text-slate-900 dark:text-cadence-text border border-slate-300 dark:border-cadence-border rounded-lg"

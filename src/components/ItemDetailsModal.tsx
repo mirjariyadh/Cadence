@@ -1302,7 +1302,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                     <input
                       type="number"
                       min={0}
-                      step="1"
+                      step="any"
                       value={projRate}
                       onChange={(e) => setProjRate(e.target.value)}
                       className={`${inputClass} font-mono tabular-nums`}
@@ -1314,7 +1314,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                     <input
                       type="number"
                       min={0}
-                      step="10"
+                      step="any"
                       value={projFixed}
                       onChange={(e) => setProjFixed(e.target.value)}
                       className={`${inputClass} font-mono tabular-nums`}
@@ -1326,7 +1326,7 @@ export function ItemDetailsModal({ item, onClose, onAfterDelete }: ItemDetailsMo
                   <input
                     type="number"
                     min={0}
-                    step="0.5"
+                    step="any"
                     value={projBudget}
                     onChange={(e) => setProjBudget(e.target.value)}
                     className={`${inputClass} font-mono tabular-nums`}

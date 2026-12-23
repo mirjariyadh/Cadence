@@ -594,7 +594,7 @@ export function FloatingTimerOverlay({
           title="Return to Focus Watch"
         >
           <div className="flex items-center gap-2">
-            <span className="font-mono tabular-nums text-sm font-semibold tracking-tight text-white whitespace-nowrap">
+            <span className="font-sans tabular-nums text-sm font-bold tracking-tight text-white whitespace-nowrap">
               {activeTimer ? formatTimerClock(elapsedSeconds) : '00:00:00'}
             </span>
             {!compact && (

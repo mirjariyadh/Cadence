@@ -391,7 +391,7 @@ export function WatchFace({
 
       {/* Primary Digital Chronograph Readout */}
       <div className="mt-4 text-center w-full">
-        <p className="font-mono tabular-nums text-4xl sm:text-[42px] leading-none font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+        <p className="font-sans tabular-nums text-4xl sm:text-[42px] leading-none font-bold tracking-tight text-slate-900 dark:text-slate-50">
           {formatTimerClock(elapsedSeconds)}
         </p>
 

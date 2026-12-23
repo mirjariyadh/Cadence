@@ -390,7 +390,7 @@ export function CreateClientProjectModal({
                     <input
                       type="number"
                       min={0}
-                      step="1"
+                      step="any"
                       value={projRate}
                       onChange={(e) => setProjRate(e.target.value)}
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
@@ -404,7 +404,7 @@ export function CreateClientProjectModal({
                     <input
                       type="number"
                       min={0}
-                      step="10"
+                      step="any"
                       value={projFixed}
                       onChange={(e) => setProjFixed(e.target.value)}
                       className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"
@@ -418,7 +418,7 @@ export function CreateClientProjectModal({
                   <input
                     type="number"
                     min={0}
-                    step="0.5"
+                    step="any"
                     value={projBudget}
                     onChange={(e) => setProjBudget(e.target.value)}
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-[14px] text-slate-100 tabular-nums focus:border-blue-500 focus:outline-none"

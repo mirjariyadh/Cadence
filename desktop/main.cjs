@@ -2018,6 +2018,7 @@ function openMiniTimerWindow() {
   miniWindow.setAlwaysOnTop(true, 'floating');
   miniWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   miniWindow.loadFile(path.join(__dirname, 'mini-timer.html'));
+  attachContextMenuHandler(miniWindow.webContents);
 
   miniWindow.webContents.once('did-finish-load', () => {
     if (miniWindow && !miniWindow.isDestroyed()) {
@@ -2199,6 +2200,30 @@ function stopTimerAndFinalizeClose(mode = 'close') {
   }
 }
 
+function attachContextMenuHandler(webContents) {
+  if (!webContents) return;
+  webContents.on('context-menu', (_event, params) => {
+    const template = [];
+    if (params.isEditable) {
+      template.push(
+        { label: 'Cut', role: 'cut', enabled: Boolean(params.editFlags?.canCut) },
+        { label: 'Copy', role: 'copy', enabled: Boolean(params.editFlags?.canCopy) },
+        { label: 'Paste', role: 'paste', enabled: Boolean(params.editFlags?.canPaste) },
+        { type: 'separator' },
+        { label: 'Select All', role: 'selectAll', enabled: Boolean(params.editFlags?.canSelectAll) }
+      );
+    } else if (params.selectionText && params.selectionText.trim().length > 0) {
+      template.push(
+        { label: 'Copy', role: 'copy', enabled: Boolean(params.editFlags?.canCopy) },
+        { label: 'Select All', role: 'selectAll', enabled: Boolean(params.editFlags?.canSelectAll) }
+      );
+    }
+    if (template.length === 0) return;
+    const ownerWindow = BrowserWindow.fromWebContents(webContents) || undefined;
+    Menu.buildFromTemplate(template).popup({ window: ownerWindow });
+  });
+}
+
 function createMainWindow() {
   const windowIcon = fs.existsSync(ICON_PATH) ? ICON_PATH : ensureTrayIcons().idle;
   const workArea = screen.getPrimaryDisplay().workAreaSize;
@@ -2244,6 +2269,7 @@ function createMainWindow() {
   }
 
   attachAuthPopupHandlers(mainWindow.webContents);
+  attachContextMenuHandler(mainWindow.webContents);
 
   mainWindow.on('close', (event) => {
     // Automatically stop and save any running device timer when the app is closed

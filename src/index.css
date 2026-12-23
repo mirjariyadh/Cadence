@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Liberation Sans", sans-serif;
+  --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Liberation Sans", sans-serif;
+  --font-mono: "Consolas", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Cadence · Engineering Workspace v2 Glassmorphism Design Tokens */
   --color-cadence-bg: #080D14;
@@ -15,8 +15,8 @@
   --color-cadence-action: #3B82F6;
   --color-cadence-success: #34D399;
   --color-cadence-warning: #F5B942;
-  --color-cadence-text: #F0F5FA;
-  --color-cadence-muted: #9BB0C6;
+  --color-cadence-text: #FFFFFF;
+  --color-cadence-muted: #B4BDC8;
 }
 
 @layer base {
@@ -30,8 +30,8 @@
 
   body {
     font-family: var(--font-sans);
-    font-size: 14px;
-    line-height: 1.5;
+    font-size: 13.5px;
+    line-height: 1.45;
     background-color: #e6eef7;
     background-image:
       radial-gradient(ellipse 68% 58% at 12% 8%, rgba(56, 189, 248, 0.22) 0%, transparent 62%),
@@ -41,8 +41,10 @@
       linear-gradient(155deg, #eef4fb 0%, #e4edf7 50%, #eaeff8 100%);
     background-attachment: fixed;
     color: #0f172a;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    -webkit-font-smoothing: auto;
+    -moz-osx-font-smoothing: auto;
+    text-rendering: optimizeLegibility;
+    letter-spacing: 0;
   }
 
   .dark body {
@@ -55,16 +57,17 @@
       linear-gradient(160deg, #070b11 0%, #0b121c 52%, #080e17 100%);
     background-attachment: fixed;
     color: var(--color-cadence-text);
-    letter-spacing: 0.005em;
+    letter-spacing: 0;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
     text-wrap: balance;
+    letter-spacing: -0.01em;
   }
 
   textarea {
-    line-height: 1.55;
+    line-height: 1.5;
   }
 
   /* Keep native OS <select> option popups crisp & legible */
@@ -74,8 +77,8 @@
   }
 
   .dark select option {
-    background-color: #111821;
-    color: #f0f5fa;
+    background-color: #2b323b;
+    color: #ffffff;
   }
 
   /* ============================================================================
@@ -132,6 +135,52 @@
   [aria-disabled="true"] {
     cursor: var(--cadence-cursor-not-allowed);
   }
+}
+
+/* ============================================================================
+   Revit-Clear Dark Mode Typography & Contrast Overrides
+   Unlayered so Tailwind v4 @layer utilities muted slate colors sharpen cleanly.
+   ============================================================================ */
+.dark :is(.text-slate-300, .dark\:text-slate-300):not(:hover) {
+  color: #e6ebf0;
+}
+
+.dark :is(.text-slate-400, .dark\:text-slate-400):not(:hover) {
+  color: #c2cad4;
+}
+
+.dark :is(.text-slate-500, .dark\:text-slate-500):not(:hover) {
+  color: #a9b3bf;
+}
+
+.dark :is(.text-\[\#9BB0C6\], .dark\:text-\[\#9BB0C6\]):not(:hover) {
+  color: #ccd4de;
+}
+
+.dark :is(
+  .text-\[\#647B92\],
+  .dark\:text-\[\#647B92\],
+  .text-\[\#7890A8\],
+  .dark\:text-\[\#7890A8\],
+  .text-\[\#7A8FA6\],
+  .dark\:text-\[\#7A8FA6\]
+):not(:hover) {
+  color: #aab4c0;
+}
+
+.dark :is(.text-\[\#F0F5FA\], .dark\:text-\[\#F0F5FA\]):not(:hover) {
+  color: #ffffff;
+}
+
+.dark input,
+.dark textarea,
+.dark select {
+  color: #ffffff;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #9ea9b7;
 }
 
 /* Override Tailwind cursor-* utilities so custom cursor pack stays consistent everywhere */
