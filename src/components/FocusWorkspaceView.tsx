@@ -498,8 +498,29 @@ export function FocusWorkspaceView({
       setSelectedRowKeys(new Set());
       setSelectionAnchorKey(null);
     };
+    const onMouseDownOutside = (e: MouseEvent) => {
+      if (e.button === 2) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (
+        target.closest(
+          '[data-selectable-row="true"], [data-selection-toolbar="true"], [role="menu"], [data-cad-clipboard-menu="true"], [role="dialog"]'
+        )
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="menu"], [role="dialog"]')) {
+        return;
+      }
+      setSelectedRowKeys(new Set());
+      setSelectionAnchorKey(null);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onMouseDownOutside);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onMouseDownOutside);
+    };
   }, [selectedRowKeys.size]);
 
   const toggleSubTaskExpanded = (taskId: string) => {
@@ -1148,6 +1169,7 @@ export function FocusWorkspaceView({
             <div
               key={sub.id}
               data-subtask-row-id={sub.id}
+              data-selectable-row="true"
               aria-selected={isSubSelected}
               draggable={canDragSub}
               onDragStart={(e) => {
@@ -2361,10 +2383,16 @@ export function FocusWorkspaceView({
         return;
       }
 
+      if (selectedRowKeys.size === 1 && selectedRowKeys.has(key)) {
+        setSelectedRowKeys(new Set());
+        setSelectionAnchorKey(null);
+        return;
+      }
+
       setSelectedRowKeys(new Set([key]));
       setSelectionAnchorKey(key);
     },
-    [selectionAnchorKey, visibleSelectableOrder]
+    [selectedRowKeys, selectionAnchorKey, visibleSelectableOrder]
   );
 
   const getSelectedCopyLines = useCallback(() => {
@@ -3875,23 +3903,9 @@ export function FocusWorkspaceView({
             {hasSelectedProject && (
             <form
               onSubmit={(e) => void handleAddTask(e)}
-              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border focus-within:border-sky-500/70 dark:focus-within:border-cadence-cyan/60 transition-colors"
+              className="flex flex-col gap-2 p-2.5 rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border focus-within:border-sky-500/70 dark:focus-within:border-cadence-cyan/60 transition-colors"
             >
-              {isAllScope && allProjectFilter === 'all' && allScopeAvailableProjects.length > 0 && (
-                <select
-                  aria-label="Project for new task"
-                  value={resolvedNewTaskProjectId}
-                  onChange={(e) => setNewTaskProjectId(e.target.value)}
-                  className="h-9 max-w-[168px] px-2.5 text-[13px] font-medium bg-slate-50 dark:bg-cadence-panel text-slate-700 dark:text-cadence-text border border-slate-200/80 dark:border-cadence-border rounded-lg focus:outline-none focus:border-sky-500 dark:focus:border-cadence-cyan shrink-0"
-                >
-                  {allScopeAvailableProjects.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-white dark:bg-cadence-panel">
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
+              {/* First full line: Task name */}
               <input
                 ref={quickAddTaskInputRef}
                 type="text"
@@ -3899,125 +3913,143 @@ export function FocusWorkspaceView({
                 value={newTaskTitle}
                 onChange={(e) => setNewTaskTitle(e.target.value)}
                 placeholder="Add a task to your queue..."
-                className="flex-1 min-w-0 h-9 px-2.5 text-sm bg-transparent text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/65 focus:outline-none"
+                className="w-full min-w-0 h-9 px-2 text-sm bg-transparent text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/65 focus:outline-none"
               />
 
-              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 px-1 sm:px-0">
-                <div
-                  className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-panel border border-slate-200/70 dark:border-cadence-border/80"
-                  role="group"
-                  aria-label="Task time estimate"
-                >
-                  {ESTIMATE_OPTIONS.map((opt) => {
-                    const presetHours = String(opt.minutes / 60);
-                    const parsed =
-                      newTaskHours.trim() === '' ? NaN : parseFloat(newTaskHours);
-                    const isSelected =
-                      Number.isFinite(parsed) && parsed === opt.minutes / 60;
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        onClick={() => setNewTaskHours(presetHours)}
-                        className={`px-2 py-1 text-[12.5px] font-mono tabular-nums rounded-md transition-colors ${
-                          isSelected
-                            ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan font-semibold'
-                            : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-
-                  <span
-                    className="mx-0.5 h-4 w-px bg-slate-300/80 dark:bg-cadence-border"
-                    aria-hidden="true"
-                  />
+              {/* Second line: Options */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/70 dark:border-cadence-border/70">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  {isAllScope && allProjectFilter === 'all' && allScopeAvailableProjects.length > 0 && (
+                    <select
+                      aria-label="Project for new task"
+                      value={resolvedNewTaskProjectId}
+                      onChange={(e) => setNewTaskProjectId(e.target.value)}
+                      className="h-8 max-w-[180px] px-2.5 text-[12.5px] font-medium bg-slate-50 dark:bg-cadence-panel text-slate-700 dark:text-cadence-text border border-slate-200/80 dark:border-cadence-border rounded-lg focus:outline-none focus:border-sky-500 dark:focus:border-cadence-cyan shrink-0"
+                    >
+                      {allScopeAvailableProjects.map((p) => (
+                        <option key={p.id} value={p.id} className="bg-white dark:bg-cadence-panel">
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
                   <div
-                    className="inline-flex items-center bg-white dark:bg-cadence-bg rounded-md px-1.5 h-6 border border-slate-200/80 dark:border-cadence-border"
-                    title="Custom estimated hours"
+                    className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-cadence-panel border border-slate-200/70 dark:border-cadence-border/80"
+                    role="group"
+                    aria-label="Task time estimate"
+                  >
+                    {ESTIMATE_OPTIONS.map((opt) => {
+                      const presetHours = String(opt.minutes / 60);
+                      const parsed =
+                        newTaskHours.trim() === '' ? NaN : parseFloat(newTaskHours);
+                      const isSelected =
+                        Number.isFinite(parsed) && parsed === opt.minutes / 60;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setNewTaskHours(presetHours)}
+                          className={`px-2 py-1 text-[12.5px] font-mono tabular-nums rounded-md transition-colors ${
+                            isSelected
+                              ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan font-semibold'
+                              : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+
+                    <span
+                      className="mx-0.5 h-4 w-px bg-slate-300/80 dark:bg-cadence-border"
+                      aria-hidden="true"
+                    />
+
+                    <div
+                      className="inline-flex items-center bg-white dark:bg-cadence-bg rounded-md px-1.5 h-6 border border-slate-200/80 dark:border-cadence-border"
+                      title="Custom estimated hours"
+                    >
+                      <input
+                        type="number"
+                        min="0"
+                        max="1000"
+                        step="0.25"
+                        value={newTaskHours}
+                        onChange={(e) => setNewTaskHours(e.target.value)}
+                        placeholder="0"
+                        aria-label="Custom estimated hours"
+                        className="w-9 text-right font-mono tabular-nums text-[12.5px] font-medium bg-transparent text-slate-900 dark:text-cadence-text placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="ml-0.5 text-[11.5px] font-mono text-slate-400 dark:text-cadence-muted">
+                        h
+                      </span>
+                    </div>
+                  </div>
+
+                  <select
+                    aria-label="New task category"
+                    title="Initial task group category"
+                    value={newTaskStatus}
+                    onChange={(e) => setNewTaskStatus(e.target.value as ActiveTaskGroupStatus)}
+                    className={`h-8 px-2 text-[12px] font-medium rounded-lg border transition-colors focus:outline-none shrink-0 ${GROUP_STYLE_MAP[newTaskStatus].selectClass}`}
+                  >
+                    <option value="todo" className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text">
+                      To Do
+                    </option>
+                    <option value="in_progress" className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text">
+                      In Progress
+                    </option>
+                    <option value="review" className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text">
+                      In Review
+                    </option>
+                  </select>
+
+                  <PriorityFlagButton
+                    priority={newTaskPriority}
+                    onChange={setNewTaskPriority}
+                    size="md"
+                    showCaret
+                    align="left"
+                    ariaLabel="New task priority"
+                  />
+
+                  <label
+                    className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[12px] font-medium cursor-pointer select-none transition-colors shrink-0 ${
+                      newTaskBillable
+                        ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-cadence-success'
+                        : 'bg-slate-50 dark:bg-cadence-panel border-slate-200/80 dark:border-cadence-border text-slate-500 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text'
+                    }`}
+                    title={
+                      newTaskBillable
+                        ? 'Billable task (click to uncheck)'
+                        : 'Non-billable task (click to mark billable)'
+                    }
                   >
                     <input
-                      type="number"
-                      min="0"
-                      max="1000"
-                      step="0.25"
-                      value={newTaskHours}
-                      onChange={(e) => setNewTaskHours(e.target.value)}
-                      placeholder="0"
-                      aria-label="Custom estimated hours"
-                      className="w-9 text-right font-mono tabular-nums text-[12.5px] font-medium bg-transparent text-slate-900 dark:text-cadence-text placeholder:text-slate-400 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      type="checkbox"
+                      checked={newTaskBillable}
+                      onChange={(e) => setNewTaskBillable(e.target.checked)}
+                      className="sr-only"
+                      aria-label="Billable task"
                     />
-                    <span className="ml-0.5 text-[11.5px] font-mono text-slate-400 dark:text-cadence-muted">
-                      h
+                    <span
+                      className={`w-3.5 h-3.5 rounded-[4px] inline-flex items-center justify-center border transition-colors ${
+                        newTaskBillable
+                          ? 'bg-emerald-600 dark:bg-cadence-success border-emerald-600 dark:border-cadence-success text-white dark:text-cadence-bg'
+                          : 'border-slate-300 dark:border-cadence-border bg-transparent text-transparent'
+                      }`}
+                    >
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
                     </span>
-                  </div>
+                    <span>Billable</span>
+                  </label>
                 </div>
-
-                <select
-                  aria-label="New task category"
-                  title="Initial task group category"
-                  value={newTaskStatus}
-                  onChange={(e) => setNewTaskStatus(e.target.value as ActiveTaskGroupStatus)}
-                  className={`h-8 px-2 text-[12px] font-medium rounded-lg border transition-colors focus:outline-none shrink-0 ${GROUP_STYLE_MAP[newTaskStatus].selectClass}`}
-                >
-                  <option value="todo" className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text">
-                    To Do
-                  </option>
-                  <option value="in_progress" className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text">
-                    In Progress
-                  </option>
-                  <option value="review" className="bg-white dark:bg-cadence-panel text-slate-900 dark:text-cadence-text">
-                    In Review
-                  </option>
-                </select>
-
-                <PriorityFlagButton
-                  priority={newTaskPriority}
-                  onChange={setNewTaskPriority}
-                  size="md"
-                  showCaret
-                  align="left"
-                  ariaLabel="New task priority"
-                />
-
-                <label
-                  className={`h-8 inline-flex items-center gap-1.5 px-2.5 rounded-lg border text-[12px] font-medium cursor-pointer select-none transition-colors shrink-0 ${
-                    newTaskBillable
-                      ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-700 dark:text-cadence-success'
-                      : 'bg-slate-50 dark:bg-cadence-panel border-slate-200/80 dark:border-cadence-border text-slate-500 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text'
-                  }`}
-                  title={
-                    newTaskBillable
-                      ? 'Billable task (click to uncheck)'
-                      : 'Non-billable task (click to mark billable)'
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    checked={newTaskBillable}
-                    onChange={(e) => setNewTaskBillable(e.target.checked)}
-                    className="sr-only"
-                    aria-label="Billable task"
-                  />
-                  <span
-                    className={`w-3.5 h-3.5 rounded-[4px] inline-flex items-center justify-center border transition-colors ${
-                      newTaskBillable
-                        ? 'bg-emerald-600 dark:bg-cadence-success border-emerald-600 dark:border-cadence-success text-white dark:text-cadence-bg'
-                        : 'border-slate-300 dark:border-cadence-border bg-transparent text-transparent'
-                    }`}
-                  >
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                  </span>
-                  <span>Billable</span>
-                </label>
 
                 <button
                   type="submit"
                   disabled={!newTaskTitle.trim()}
-                  className="h-8 inline-flex items-center gap-1 px-3.5 text-[13px] font-medium text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-35 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  className="h-8 ml-auto inline-flex items-center gap-1 px-3.5 text-[13px] font-medium text-white bg-cadence-action hover:bg-blue-500 disabled:opacity-35 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add</span>
@@ -4883,7 +4915,10 @@ export function FocusWorkspaceView({
 
                   {/* Compact Multi-Selection Action Strip */}
                   {selectedRowKeys.size > 1 && (
-                    <div className="mb-2.5 px-3 py-1.5 rounded-lg border border-sky-400/70 dark:border-[#42D5F5]/60 bg-sky-50/90 dark:bg-[#42D5F5]/[0.12] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div
+                      data-selection-toolbar="true"
+                      className="mb-2.5 px-3 py-1.5 rounded-lg border border-sky-400/70 dark:border-[#42D5F5]/60 bg-sky-50/90 dark:bg-[#42D5F5]/[0.12] flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    >
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono tabular-nums font-semibold text-sky-800 dark:text-[#E0F7FF] shrink-0">
                           {selectedRowKeys.size} selected
@@ -5034,6 +5069,7 @@ export function FocusWorkspaceView({
                         <li
                           key={task.id}
                           data-task-row-id={task.id}
+                          data-selectable-row="true"
                           aria-selected={isTaskSelected}
                           draggable={canDragThis && activeInlineSubTaskId !== task.id}
                           onDragStart={(e) => {
@@ -6067,6 +6103,7 @@ export function FocusWorkspaceView({
                                       </li>
                                     )}
                                     <li
+                                      data-selectable-row="true"
                                       aria-selected={selectedRowKeys.has(`task:${task.id}`)}
                                       onClick={(e) => {
                                         const clickTarget = e.target as HTMLElement | null;
@@ -6347,6 +6384,7 @@ export function FocusWorkspaceView({
                                 return (
                                   <li
                                     key={task.id}
+                                    data-selectable-row="true"
                                     aria-selected={selectedRowKeys.has(`task:${task.id}`)}
                                     onClick={(e) => {
                                       const clickTarget = e.target as HTMLElement | null;
