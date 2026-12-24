@@ -1036,6 +1036,19 @@ export interface ConvertEmailReplyLanguageParams {
   styleProfile?: UserStyleProfile;
 }
 
+export interface ApplyEmailImprovementsParams {
+  currentReply: string;
+  improvements: string[];
+  tone: EmailReplyTone;
+  intent?: EmailReplyIntent;
+  chatMode?: boolean;
+  outputLanguage?: EmailOutputLanguage;
+  targetWordCount?: number | null;
+  signature?: string;
+  clientMessage?: string;
+  styleProfile?: UserStyleProfile;
+}
+
 export interface AnalyzeEmailReplyInsightsParams {
   clientMessage: string;
   customInstruction?: string;
@@ -1252,12 +1265,14 @@ function buildSystemInstruction(params: {
   signature: string;
   tone: EmailReplyTone;
   chatMode: boolean;
+  intent?: EmailReplyIntent;
   outputLanguage?: EmailOutputLanguage;
   styleProfile?: UserStyleProfile;
 }): string {
   const toneMeta =
     EMAIL_TONE_OPTIONS.find((item) => item.id === params.tone) || EMAIL_TONE_OPTIONS[0];
   const langMeta = getEmailOutputLanguageMeta(params.outputLanguage);
+  const isRewritePolish = params.intent === 'rewrite_polish';
 
   const formattingLines = params.chatMode
     ? [
@@ -1269,12 +1284,18 @@ function buildSystemInstruction(params: {
       ]
     : [
         '- Output ONLY the ready-to-send email body (no Subject line unless explicitly requested, no markdown code fences, and no introductory notes).',
-        `- Start with an appropriate natural greeting in ${langMeta.promptName} using the client name if clear from the email or context.`,
-        `- End cleanly with a natural sign-off in ${langMeta.promptName} signed as "${params.signature}".`,
+        isRewritePolish
+          ? `- Keep a natural greeting in ${langMeta.promptName} only if the user's draft already includes one or calls for one, and address a recipient name only if written in the user's draft (never assume or insert an external client name).`
+          : `- Start with an appropriate natural greeting in ${langMeta.promptName} using the client name if clear from the email or context.`,
+        isRewritePolish
+          ? `- Keep a clean sign-off in ${langMeta.promptName} (signed as "${params.signature}" only if a sign-off belongs in the draft).`
+          : `- End cleanly with a natural sign-off in ${langMeta.promptName} signed as "${params.signature}".`,
       ];
 
   const lines = [
-    `You are "${params.signature}", an independent solo BIM & Engineering specialist/consultant writing a personal ${params.chatMode ? 'chat message' : 'email reply'} directly to a client.`,
+    isRewritePolish
+      ? `You are "${params.signature}", an independent solo BIM & Engineering specialist/consultant rewriting and polishing your own ${params.chatMode ? 'chat message' : 'email or message'} strictly as written.`
+      : `You are "${params.signature}", an independent solo BIM & Engineering specialist/consultant writing a personal ${params.chatMode ? 'chat message' : 'email reply'} directly to a client.`,
     `Tone style: ${toneMeta.label} — ${toneMeta.guidance}`,
     'MULTILINGUAL INPUT & OUTPUT LANGUAGE RULE (CRITICAL):',
     '- The incoming client message AND the user\'s additional instructions / rough draft may be written in ANY language (including Bangla/Bengali, Banglish/romanized Bangla, English, French, Spanish, Arabic, Hindi, or mixed languages).',
@@ -1284,8 +1305,12 @@ function buildSystemInstruction(params: {
     '- You are ONE solo individual writing personally. NEVER use plural pronouns or agency phrasing.',
     `- ${langMeta.firstPersonRule}`,
     'Writing guidelines:',
-    '- Sound natural, human, polite, and confident—like an experienced solo freelancer/consultant replying directly to a client.',
-    '- Align directly with the pasted client message and the requested intent, instruction, or rough draft.',
+    isRewritePolish
+      ? '- Rewrite and polish strictly what the user wrote according to their instructions — do NOT target any pre-selected client or workspace project unless explicitly named inside the user\'s own text.'
+      : '- Sound natural, human, polite, and confident—like an experienced solo freelancer/consultant replying directly to a client.',
+    isRewritePolish
+      ? '- Preserve the user\'s exact meaning, facts, dates, numbers, and recipient (if any) without inventing unrequested client references.'
+      : '- Align directly with the pasted client message and the requested intent, instruction, or rough draft.',
     '- If the user supplies a rough reply draft (in any language), rewrite, translate if needed, and polish it cleanly in the target output language—preserving every exact point, date, and detail while keeping strict first-person singular phrasing.',
     '- Do NOT use robotic filler clichés (such as "I hope this email finds you well", "Thank you for reaching out", or "Please do not hesitate to contact me").',
     '- Avoid unnecessary technical jargon unless the client message specifically calls for it.',
@@ -1309,7 +1334,9 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
 
   const sections: string[] = [];
 
-  if (params.clientName || params.projectName || params.clientContextNote?.trim()) {
+  const isRewritePolish = params.intent === 'rewrite_polish';
+
+  if (!isRewritePolish && (params.clientName || params.projectName || params.clientContextNote?.trim())) {
     const contextParts: string[] = [];
     if (params.clientName) contextParts.push(`Client: ${params.clientName}`);
     if (params.projectName) contextParts.push(`Project: ${params.projectName}`);
@@ -1320,7 +1347,7 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
     sections.push(`Workspace Context:\n${contextParts.join('\n')}`);
   }
 
-  if (params.clientRecentReplies && params.clientRecentReplies.length > 0) {
+  if (!isRewritePolish && params.clientRecentReplies && params.clientRecentReplies.length > 0) {
     const recentBlock = params.clientRecentReplies
       .slice(0, MAX_CLIENT_HISTORY_PER_CLIENT)
       .map((item, idx) => {
@@ -1341,14 +1368,15 @@ function buildUserPrompt(params: GenerateEmailReplyParams): string {
 
   const wordLengthRule = buildWordLengthInstruction(params.targetWordCount);
 
-  if (params.intent === 'rewrite_polish') {
+  if (isRewritePolish) {
     sections.push(
       [
-        'Mode: STRICT REWRITE & POLISH ONLY',
+        'Mode: STRICT REWRITE & POLISH ONLY (STANDALONE — DO NOT TARGET ANY SELECTED CLIENT)',
         'Instructions:',
         '- The user draft may be written in ANY language (e.g., Bangla, Banglish, English, French, Spanish, etc.).',
         `- Rewrite, translate if needed, and polish the user draft strictly in ${langMeta.promptName} for grammar, clarity, flow, and tone.`,
-        '- Preserve the user\'s EXACT meaning, facts, dates, numbers, and points.',
+        '- Do NOT target, mention, or address any pre-selected workspace client or project unless the user explicitly mentions them in the draft below.',
+        '- Preserve the user\'s EXACT meaning, facts, dates, numbers, and points, following any instructions written inside the draft.',
         '- Do NOT add new unrequested sentences, filler remarks, invented updates, or extra questions.',
         ...(wordLengthRule ? [`- ${wordLengthRule}`] : []),
         `- ${langMeta.firstPersonRule}`,
@@ -1422,15 +1450,18 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
   const chatMode = Boolean(params.chatMode);
   const outputLanguage = params.outputLanguage ?? getStoredEmailOutputLanguage();
   const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
-  const clientRecentReplies =
-    params.clientRecentReplies ??
-    (params.clientId ? getClientRecentReplies(params.clientId) : []);
+  const isRewritePolish = params.intent === 'rewrite_polish';
+  const clientRecentReplies = isRewritePolish
+    ? []
+    : (params.clientRecentReplies ??
+        (params.clientId ? getClientRecentReplies(params.clientId) : []));
 
   return callGeminiInteraction({
     systemInstruction: buildSystemInstruction({
       signature,
       tone: params.tone,
       chatMode,
+      intent: params.intent,
       outputLanguage,
       styleProfile,
     }),
@@ -1541,6 +1572,80 @@ export async function convertEmailReplyLanguage(
   });
 }
 
+export async function applyEmailImprovements(
+  params: ApplyEmailImprovementsParams
+): Promise<string> {
+  const current = params.currentReply.trim();
+  if (!current) {
+    throw new GeminiEmailError(
+      'Generate or enter a reply first before applying improvements.',
+      'API_ERROR'
+    );
+  }
+
+  const agreedList = params.improvements.map((item) => item.trim()).filter(Boolean);
+  if (agreedList.length === 0) {
+    return current;
+  }
+
+  const signature =
+    (params.signature || getStoredEmailSignature()).trim() || DEFAULT_EMAIL_SIGNATURE;
+  const chatMode = Boolean(params.chatMode);
+  const outputLanguage = params.outputLanguage ?? getStoredEmailOutputLanguage();
+  const langMeta = getEmailOutputLanguageMeta(outputLanguage);
+  const styleProfile = params.styleProfile ?? getStoredUserStyleProfile();
+  const isRewritePolish = params.intent === 'rewrite_polish';
+  const wordLengthRule = buildWordLengthInstruction(params.targetWordCount);
+
+  const systemInstruction = buildSystemInstruction({
+    signature,
+    tone: params.tone,
+    chatMode,
+    intent: params.intent,
+    outputLanguage,
+    styleProfile,
+  });
+
+  const numberedImprovements = agreedList.map((note, idx) => `${idx + 1}. ${note}`).join('\n');
+
+  const inputParts: string[] = [
+    'Task: Apply the user-approved improvement(s) below directly to the Current Reply Draft.',
+    `Agreed Improvement(s) (may be written in English + Bangla mix — understand accurately):\n${numberedImprovements}`,
+    `Target Output Language: ${langMeta.promptName}`,
+    'Rules:',
+    `- Write the entire updated reply strictly in natural ${langMeta.promptName}.`,
+    '- Apply ONLY the agreed improvement(s) listed above cleanly and naturally.',
+    '- Preserve the rest of the reply\'s exact meaning, facts, dates, numbers, and commitments.',
+    '- Do NOT invent unrequested facts, deliverables, or dates not present in the draft, message, or agreed improvements.',
+    ...(isRewritePolish
+      ? [
+          '- Standalone Rewrite & Polish mode: do NOT target or mention any pre-selected workspace client or project unless already written in the draft.',
+        ]
+      : []),
+    ...(wordLengthRule ? [`- ${wordLengthRule}`] : []),
+    `- ${langMeta.firstPersonRule}`,
+    chatMode
+      ? '- Chat Mode is ON: ensure there is NO greeting and NO sign-off.'
+      : isRewritePolish
+        ? `- Keep a clean greeting and sign-off in ${langMeta.promptName} only if appropriate for the draft.`
+        : `- Preserve a clean greeting and sign-off in ${langMeta.promptName} as "${signature}".`,
+    '- Return ONLY the updated reply text with no commentary or markdown fences.',
+  ];
+
+  if (!isRewritePolish && params.clientMessage?.trim()) {
+    inputParts.push(
+      `Original Client Message (reference context only):\n"""\n${params.clientMessage.trim().slice(0, 1200)}\n"""`
+    );
+  }
+
+  inputParts.push(`Current Reply Draft:\n"""\n${current}\n"""`);
+
+  return callGeminiInteraction({
+    systemInstruction,
+    input: inputParts.join('\n\n'),
+  });
+}
+
 function sanitizeInsightList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -1607,7 +1712,7 @@ export async function analyzeEmailReplyInsights(
   ].join('\n');
 
   const parts: string[] = [];
-  if (params.clientName || params.projectName) {
+  if (params.intent !== 'rewrite_polish' && (params.clientName || params.projectName)) {
     parts.push(
       `Context: ${[params.clientName ? `Client: ${params.clientName}` : '', params.projectName ? `Project: ${params.projectName}` : ''].filter(Boolean).join(' · ')}`
     );

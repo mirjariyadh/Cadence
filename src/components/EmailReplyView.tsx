@@ -22,6 +22,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import {
   analyzeAndLearnUserStyle,
   analyzeEmailReplyInsights,
+  applyEmailImprovements,
   AUTO_LEARN_EVERY_N_COPIES,
   convertEmailReplyLanguage,
   EMAIL_INTENT_OPTIONS,
@@ -194,6 +195,13 @@ export function EmailReplyView({
   });
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState<string | null>(null);
+  const [applyingImprovement, setApplyingImprovement] = useState<number | 'all' | null>(null);
+  const [appliedImprovements, setAppliedImprovements] = useState<Record<number, boolean>>({});
+
+  // Reset applied checkmarks whenever insights are refreshed or cleared
+  useEffect(() => {
+    setAppliedImprovements({});
+  }, [insights]);
 
   useEffect(() => {
     try {
@@ -596,7 +604,11 @@ export function EmailReplyView({
     return [...active, ...archived];
   }, [projects]);
 
-  const isBusy = generating || refiningAction !== null || translatingLanguage;
+  const isBusy =
+    generating ||
+    refiningAction !== null ||
+    translatingLanguage ||
+    applyingImprovement !== null;
 
   const handleToggleChatMode = () => {
     const next = !chatMode;
@@ -618,13 +630,14 @@ export function EmailReplyView({
     setInsightsLoading(true);
     setInsightsError(null);
     try {
+      const isRewritePolish = selectedIntent === 'rewrite_polish';
       const result = await analyzeEmailReplyInsights({
         clientMessage: msg,
         customInstruction: instr,
         generatedReply: rep,
         intent: selectedIntent,
-        clientName: activeClientName || undefined,
-        projectName: activeContextProject?.name || undefined,
+        clientName: isRewritePolish ? undefined : activeClientName || undefined,
+        projectName: isRewritePolish ? undefined : activeContextProject?.name || undefined,
       });
       if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
       setInsights(result);
@@ -675,6 +688,28 @@ export function EmailReplyView({
     setTargetWordCount(null);
     setWordCountDraft('');
     saveStoredEmailTargetWords(null);
+  };
+
+  const hasAnyClearableContent = Boolean(
+    clientMessage ||
+      customInstruction ||
+      generatedReply ||
+      insights ||
+      insightsError ||
+      errorBanner ||
+      insightsLoading
+  );
+
+  const handleClearAll = () => {
+    insightsRequestIdRef.current += 1;
+    setClientMessage('');
+    setCustomInstruction('');
+    setGeneratedReply('');
+    setInsights(null);
+    setInsightsLoading(false);
+    setInsightsError(null);
+    setErrorBanner(null);
+    setCopied(false);
   };
 
   const handleChangeOutputLanguage = async (nextLang: EmailOutputLanguage) => {
@@ -759,8 +794,10 @@ export function EmailReplyView({
     setCopied(false);
 
     try {
+      const isRewritePolish = selectedIntent === 'rewrite_polish';
       const latestStyle = getStoredUserStyleProfile();
-      const clientRecentReplies = activeClientId ? getClientRecentReplies(activeClientId) : [];
+      const clientRecentReplies =
+        !isRewritePolish && activeClientId ? getClientRecentReplies(activeClientId) : [];
 
       const reply = await generateEmailReply({
         clientMessage,
@@ -770,11 +807,11 @@ export function EmailReplyView({
         chatMode,
         outputLanguage,
         targetWordCount,
-        clientId: activeClientId || undefined,
-        clientName: activeClientName || undefined,
-        clientContextNote: activeClient?.contextNote || undefined,
-        projectName: activeContextProject?.name || undefined,
-        projectDeadline: activeContextProject?.deadline || undefined,
+        clientId: isRewritePolish ? undefined : activeClientId || undefined,
+        clientName: isRewritePolish ? undefined : activeClientName || undefined,
+        clientContextNote: isRewritePolish ? undefined : activeClient?.contextNote || undefined,
+        projectName: isRewritePolish ? undefined : activeContextProject?.name || undefined,
+        projectDeadline: isRewritePolish ? undefined : activeContextProject?.deadline || undefined,
         signature,
         variationHint: isRegenerate,
         styleProfile: latestStyle,
@@ -792,7 +829,7 @@ export function EmailReplyView({
         reply,
       });
 
-      if (activeContextProject) {
+      if (!isRewritePolish && activeContextProject) {
         touchProjectActivity(activeContextProject.id);
       }
 
@@ -852,6 +889,79 @@ export function EmailReplyView({
     }
   };
 
+  const handleApplyImprovement = async (target: number | 'all') => {
+    const allItems = insights?.improvements ?? [];
+    if (!generatedReply.trim() || isBusy || allItems.length === 0) return;
+
+    const indicesToApply =
+      target === 'all'
+        ? allItems
+            .map((_, idx) => idx)
+            .filter((idx) => !appliedImprovements[idx])
+        : [target];
+
+    if (indicesToApply.length === 0) return;
+
+    const improvementsToApply = indicesToApply
+      .map((idx) => allItems[idx])
+      .filter((text): text is string => Boolean(text && text.trim()));
+
+    if (improvementsToApply.length === 0) return;
+
+    setErrorBanner(null);
+    setInsightsError(null);
+    setApplyingImprovement(target);
+    setCopied(false);
+
+    try {
+      const updatedReply = await applyEmailImprovements({
+        currentReply: generatedReply,
+        improvements: improvementsToApply,
+        tone,
+        intent: selectedIntent,
+        chatMode,
+        outputLanguage,
+        targetWordCount,
+        signature,
+        clientMessage: selectedIntent === 'rewrite_polish' ? undefined : clientMessage,
+        styleProfile: getStoredUserStyleProfile(),
+      });
+
+      if (!isMountedRef.current) return;
+      setGeneratedReply(updatedReply);
+      lastGeneratedBaselineRef.current = updatedReply;
+      lastRecordedCopyTextRef.current = '';
+      setAppliedImprovements((prev) => {
+        const next = { ...prev };
+        for (const idx of indicesToApply) {
+          next[idx] = true;
+        }
+        return next;
+      });
+
+      window.requestAnimationFrame(() => {
+        outputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      const msg =
+        err instanceof GeminiEmailError
+          ? err.message
+          : 'Could not apply the improvement right now. Please try again.';
+      setInsightsError(msg);
+      if (
+        err instanceof GeminiEmailError &&
+        (err.code === 'MISSING_API_KEY' || err.code === 'INVALID_KEY')
+      ) {
+        setErrorBanner({ message: msg, needsApiKey: true });
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setApplyingImprovement(null);
+      }
+    }
+  };
+
   const triggerSilentBackgroundLearning = (profileSnapshot: UserStyleProfile) => {
     if (backgroundLearnInFlightRef.current || !getStoredGeminiApiKey()) return;
     backgroundLearnInFlightRef.current = true;
@@ -894,16 +1004,18 @@ export function EmailReplyView({
     lastRecordedCopyTextRef.current = normalizedFinal;
 
     // 1. Save to client-specific continuity memory (last 2 copied replies per Client ID)
-    if (activeClientId) {
-      recordClientCopiedReply({
-        clientId: activeClientId,
-        projectName: activeContextProject?.name || undefined,
-        text: finalizedText,
-      });
-    }
+    if (selectedIntent !== 'rewrite_polish') {
+      if (activeClientId) {
+        recordClientCopiedReply({
+          clientId: activeClientId,
+          projectName: activeContextProject?.name || undefined,
+          text: finalizedText,
+        });
+      }
 
-    if (activeContextProject) {
-      touchProjectActivity(activeContextProject.id);
+      if (activeContextProject) {
+        touchProjectActivity(activeContextProject.id);
+      }
     }
 
     // 2. Save to self-learning writing style profile and silently analyze every 3rd copy
@@ -1110,10 +1222,25 @@ export function EmailReplyView({
                 )}
               </>
             )}
+            {selectedIntent === 'rewrite_polish' && (activeContextProject || activeClientName) && (
+              <span className="text-xs font-medium text-amber-700 dark:text-[#F5B942]">
+                (Not targeted in Rewrite &amp; Polish)
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            disabled={isBusy || !hasAnyClearableContent}
+            onClick={handleClearAll}
+            title="Clear client message, instructions, generated reply, and insights"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-card hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-700 dark:hover:text-red-300 hover:border-red-300 dark:hover:border-red-500/35 border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white dark:disabled:hover:bg-cadence-card disabled:hover:text-slate-700 dark:disabled:hover:text-cadence-text disabled:hover:border-slate-300 dark:disabled:hover:border-cadence-border"
+          >
+            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Clear All</span>
+          </button>
           <button
             type="button"
             onClick={openStyleModal}
@@ -1155,18 +1282,6 @@ export function EmailReplyView({
                 <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-cadence-muted" />
                 <span>Paste</span>
               </button>
-              {clientMessage && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClientMessage('');
-                    setErrorBanner(null);
-                  }}
-                  className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-cadence-muted border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text rounded-lg transition-colors"
-                >
-                  Clear
-                </button>
-              )}
             </div>
           </div>
           <textarea
@@ -1238,18 +1353,6 @@ export function EmailReplyView({
                   <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-cadence-muted" />
                   <span>Paste</span>
                 </button>
-                {customInstruction && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomInstruction('');
-                      setErrorBanner(null);
-                    }}
-                    className="h-8 px-3 text-sm font-medium text-slate-600 dark:text-cadence-muted border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-bg hover:text-slate-900 dark:hover:text-cadence-text rounded-lg transition-colors"
-                  >
-                    Clear
-                  </button>
-                )}
               </div>
             </div>
             <textarea
@@ -1523,15 +1626,25 @@ export function EmailReplyView({
                 rows={5}
                 value={generatedReply}
                 onChange={(e) => setGeneratedReply(e.target.value)}
-                disabled={refiningAction !== null || translatingLanguage}
+                disabled={
+                  refiningAction !== null ||
+                  translatingLanguage ||
+                  applyingImprovement !== null
+                }
                 placeholder={`Your generated reply in ${activeLanguageMeta.label} will appear here — or paste any draft to refine it directly.`}
                 aria-label="Generated email reply"
                 className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/50 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan disabled:opacity-60 transition-colors"
               />
-              {translatingLanguage && (
+              {(translatingLanguage || applyingImprovement !== null) && (
                 <div className="absolute inset-0 flex items-center justify-center gap-2 rounded-lg bg-white/70 dark:bg-cadence-bg/75 backdrop-blur-[1px] text-sm font-medium text-sky-700 dark:text-cadence-cyan">
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>Converting to {activeLanguageMeta.label}...</span>
+                  <span>
+                    {applyingImprovement !== null
+                      ? applyingImprovement === 'all'
+                        ? 'Applying improvements...'
+                        : 'Applying improvement...'
+                      : `Converting to ${activeLanguageMeta.label}...`}
+                  </span>
                 </div>
               )}
             </div>
@@ -1686,6 +1799,11 @@ export function EmailReplyView({
                   ] as const
                 ).map((section) => {
                   const Icon = section.icon;
+                  const isImprovements = section.key === 'improvements';
+                  const hasUnappliedImprovement =
+                    isImprovements &&
+                    section.items.some((_, idx) => !appliedImprovements[idx]);
+                  const canApplyReply = Boolean(generatedReply.trim());
                   return (
                     <section
                       key={section.key}
@@ -1695,11 +1813,38 @@ export function EmailReplyView({
                         <div className={`flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.04em] ${section.accentText}`}>
                           <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>{section.title}</span>
+                          {section.items.length > 0 && (
+                            <span className="font-mono text-[10.5px] font-normal tabular-nums text-slate-500 dark:text-cadence-muted">
+                              {section.items.length}
+                            </span>
+                          )}
                         </div>
-                        {section.items.length > 0 && (
-                          <span className="font-mono text-[10.5px] tabular-nums text-slate-500 dark:text-cadence-muted">
-                            {section.items.length}
-                          </span>
+                        {isImprovements && section.items.length > 0 && (
+                          hasUnappliedImprovement ? (
+                            <button
+                              type="button"
+                              disabled={isBusy || !canApplyReply}
+                              onClick={() => void handleApplyImprovement('all')}
+                              title={
+                                canApplyReply
+                                  ? 'Agree and apply all remaining improvements to the generated reply'
+                                  : 'Generate a reply first to apply improvements'
+                              }
+                              className="h-6 px-2 inline-flex items-center gap-1 text-[11px] font-medium rounded-md border border-emerald-300 dark:border-[#34D399]/35 bg-white dark:bg-cadence-card text-emerald-700 dark:text-[#34D399] hover:bg-emerald-50 dark:hover:bg-[#34D399]/15 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                            >
+                              {applyingImprovement === 'all' ? (
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              ) : (
+                                <Check className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>Apply All</span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-[#34D399] whitespace-nowrap shrink-0">
+                              <Check className="w-3 h-3 shrink-0" />
+                              <span>All applied</span>
+                            </span>
+                          )
                         )}
                       </div>
 
@@ -1709,18 +1854,55 @@ export function EmailReplyView({
                         </p>
                       ) : (
                         <ul className="space-y-1.5">
-                          {section.items.map((item, idx) => (
-                            <li
-                              key={`${section.key}-${idx}`}
-                              className="flex items-start gap-2 text-[12.5px] leading-[1.45] text-slate-700 dark:text-cadence-text"
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 mt-[6px] ${section.dotClass}`}
-                                aria-hidden="true"
-                              />
-                              <span dir="auto">{item}</span>
-                            </li>
-                          ))}
+                          {section.items.map((item, idx) => {
+                            const isApplied = isImprovements && Boolean(appliedImprovements[idx]);
+                            const isApplyingThis =
+                              isImprovements &&
+                              (applyingImprovement === idx ||
+                                (applyingImprovement === 'all' && !appliedImprovements[idx]));
+                            return (
+                              <li
+                                key={`${section.key}-${idx}`}
+                                className="flex items-start justify-between gap-2 text-[12.5px] leading-[1.45] text-slate-700 dark:text-cadence-text"
+                              >
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 mt-[6px] ${section.dotClass}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span dir="auto" className={isApplied ? 'opacity-75' : ''}>
+                                    {item}
+                                  </span>
+                                </div>
+                                {isImprovements && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || !canApplyReply || isApplied}
+                                    onClick={() => void handleApplyImprovement(idx)}
+                                    title={
+                                      isApplied
+                                        ? 'Applied to the generated reply'
+                                        : canApplyReply
+                                          ? 'Agree and apply this improvement to the generated reply'
+                                          : 'Generate a reply first to apply this improvement'
+                                    }
+                                    className={`h-6 px-2 mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                                      isApplied
+                                        ? 'border-emerald-300/70 dark:border-[#34D399]/30 bg-emerald-100/70 dark:bg-[#34D399]/15 text-emerald-800 dark:text-[#34D399] cursor-default'
+                                        : 'border-emerald-300 dark:border-[#34D399]/35 bg-white dark:bg-cadence-card text-emerald-700 dark:text-[#34D399] hover:bg-emerald-50 dark:hover:bg-[#34D399]/15 disabled:opacity-45 disabled:cursor-not-allowed'
+                                    }`}
+                                  >
+                                    {isApplyingThis ? (
+                                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                                    ) : (
+                                      <Check className="w-3 h-3 shrink-0" />
+                                    )}
+                                    <span>{isApplied ? 'Applied' : 'Apply'}</span>
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
                         </ul>
                       )}
                     </section>
