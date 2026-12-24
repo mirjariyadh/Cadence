@@ -8,6 +8,472 @@ const IMAP_SOCKET_TIMEOUT_MS = 15000;
 const CREDENTIALS_FILENAME = 'gmail-imap-credentials.json';
 const MAX_MESSAGE_FETCH_BYTES = 262144; // 256 KB cap so large CAD/Revit attachments never stall reading
 const MAX_SCAN_FETCH_BYTES = 24576; // 24 KB cap for fast unread scanning
+const MAX_DEFAULT_LITERAL_BYTES = 2 * 1024 * 1024; // 2 MB cap for normal IMAP reads
+const MAX_ATTACHMENT_FETCH_BYTES = 36 * 1024 * 1024; // ~36 MB encoded cap (~25 MB decoded attachment)
+const MAX_ATTACHMENT_DECODED_BYTES = 25 * 1024 * 1024; // 25 MB decoded save cap
+const MAX_PREVIEW_DECODED_BYTES = 18 * 1024 * 1024; // 18 MB in-app preview cap
+const ATTACHMENT_SOCKET_TIMEOUT_MS = 60000;
+const SAFE_PART_ID_RE = /^\d+(?:\.\d+)*$/;
+
+const PREVIEWABLE_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+]);
+
+const WINDOWS_RESERVED_NAMES = new Set([
+  'CON',
+  'PRN',
+  'AUX',
+  'NUL',
+  'COM1',
+  'COM2',
+  'COM3',
+  'COM4',
+  'COM5',
+  'COM6',
+  'COM7',
+  'COM8',
+  'COM9',
+  'LPT1',
+  'LPT2',
+  'LPT3',
+  'LPT4',
+  'LPT5',
+  'LPT6',
+  'LPT7',
+  'LPT8',
+  'LPT9',
+]);
+
+const MIME_EXT_MAP = {
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+  'application/zip': 'zip',
+  'application/x-zip-compressed': 'zip',
+  'application/x-rar-compressed': 'rar',
+  'application/x-7z-compressed': '7z',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'text/csv': 'csv',
+  'text/plain': 'txt',
+  'application/acad': 'dwg',
+  'image/vnd.dwg': 'dwg',
+  'image/vnd.dxf': 'dxf',
+};
+
+const EXT_MIME_MAP = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  dwg: 'image/vnd.dwg',
+  dxf: 'image/vnd.dxf',
+  zip: 'application/zip',
+  rar: 'application/x-rar-compressed',
+  '7z': 'application/x-7z-compressed',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  csv: 'text/csv',
+  txt: 'text/plain',
+};
+
+function decodeRfc2231Value(raw) {
+  const s = String(raw || '').trim();
+  const match = s.match(/^([^']*)'[^']*'(.*)$/);
+  const encoded = match ? match[2] : s;
+  try {
+    return decodeURIComponent(encoded.replace(/\+/g, '%2B'));
+  } catch {
+    return encoded;
+  }
+}
+
+function getEffectiveContentType(rawType, filename) {
+  const normalized = String(rawType || 'application/octet-stream')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (normalized && normalized !== 'application/octet-stream') {
+    return normalized;
+  }
+  const extMatch = String(filename || '').toLowerCase().match(/\.([a-z0-9]{1,10})$/);
+  if (extMatch && EXT_MIME_MAP[extMatch[1]]) {
+    return EXT_MIME_MAP[extMatch[1]];
+  }
+  return normalized || 'application/octet-stream';
+}
+
+function isPreviewableMimeType(contentType, filename) {
+  const effective = getEffectiveContentType(contentType, filename);
+  return effective === 'application/pdf' || PREVIEWABLE_IMAGE_TYPES.has(effective);
+}
+
+function sanitizeAttachmentFilename(rawName, partId, contentType) {
+  const decoded = decodeMimeWords(String(rawName || '')).trim();
+  const base = path.basename(decoded.replace(/\\/g, '/'));
+  let safe = base
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
+    .trim();
+
+  if (!safe || safe === '.' || safe === '..') {
+    const ext = MIME_EXT_MAP[String(contentType || '').toLowerCase()] || 'bin';
+    safe = `attachment-${String(partId || '1').replace(/[^0-9.]/g, '')}.${ext}`;
+  }
+
+  const ext = path.extname(safe);
+  const stem = safe.slice(0, safe.length - ext.length);
+  if (WINDOWS_RESERVED_NAMES.has(stem.toUpperCase())) {
+    safe = `_${safe}`;
+  }
+
+  if (safe.length > 180) {
+    const keptExt = ext.slice(0, 16);
+    safe = `${stem.slice(0, 180 - keptExt.length)}${keptExt}`;
+  }
+
+  return safe;
+}
+
+function resolveUniqueFilePath(baseDir, safeName) {
+  const resolvedBase = path.resolve(baseDir);
+  const ext = path.extname(safeName);
+  const stem = safeName.slice(0, safeName.length - ext.length) || 'attachment';
+
+  for (let i = 0; i < 1000; i += 1) {
+    const candidateName = i === 0 ? safeName : `${stem} (${i})${ext}`;
+    const candidatePath = path.resolve(resolvedBase, candidateName);
+    if (!candidatePath.startsWith(resolvedBase + path.sep)) {
+      throw new Error('Refused unsafe download file path.');
+    }
+    if (!fs.existsSync(candidatePath)) {
+      return candidatePath;
+    }
+  }
+  const fallbackName = `${stem}-${Date.now()}${ext}`;
+  const fallbackPath = path.resolve(resolvedBase, fallbackName);
+  if (!fallbackPath.startsWith(resolvedBase + path.sep)) {
+    throw new Error('Refused unsafe download file path.');
+  }
+  return fallbackPath;
+}
+
+function findBodyStructureStart(line) {
+  const upper = String(line || '').toUpperCase();
+  const bsIdx = upper.indexOf('BODYSTRUCTURE (');
+  if (bsIdx !== -1) {
+    return bsIdx + 'BODYSTRUCTURE '.length;
+  }
+  const bodyIdx = upper.indexOf('BODY (');
+  if (bodyIdx !== -1) {
+    return bodyIdx + 'BODY '.length;
+  }
+  return -1;
+}
+
+function parseImapSExpr(input, startIdx, literals) {
+  const str = String(input || '');
+  let idx = startIdx;
+  let literalIdx = 0;
+
+  function skipWs() {
+    while (idx < str.length) {
+      const ch = str[idx];
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') idx += 1;
+      else break;
+    }
+  }
+
+  function readValue() {
+    skipWs();
+    if (idx >= str.length) return undefined;
+    const ch = str[idx];
+
+    if (ch === '(') {
+      idx += 1;
+      const list = [];
+      while (idx < str.length) {
+        skipWs();
+        if (idx >= str.length) break;
+        if (str[idx] === ')') {
+          idx += 1;
+          break;
+        }
+        list.push(readValue());
+      }
+      return list;
+    }
+
+    if (ch === '"') {
+      idx += 1;
+      let out = '';
+      while (idx < str.length) {
+        const c = str[idx];
+        if (c === '\\' && idx + 1 < str.length) {
+          out += str[idx + 1];
+          idx += 2;
+          continue;
+        }
+        if (c === '"') {
+          idx += 1;
+          break;
+        }
+        out += c;
+        idx += 1;
+      }
+      return out;
+    }
+
+    if (ch === '{') {
+      const closeBrace = str.indexOf('}', idx);
+      if (closeBrace !== -1) {
+        idx = closeBrace + 1;
+        const litBuf = Array.isArray(literals) ? literals[literalIdx] : null;
+        literalIdx += 1;
+        if (Buffer.isBuffer(litBuf)) {
+          return litBuf.toString('utf8');
+        }
+        return '';
+      }
+    }
+
+    let token = '';
+    while (idx < str.length) {
+      const c = str[idx];
+      if (c === ' ' || c === '\t' || c === '\r' || c === '\n' || c === '(' || c === ')') {
+        break;
+      }
+      token += c;
+      idx += 1;
+    }
+    if (token.toUpperCase() === 'NIL') return null;
+    if (/^\d+$/.test(token)) return parseInt(token, 10);
+    return token;
+  }
+
+  return readValue();
+}
+
+function pairsToMap(rawParams) {
+  const map = {};
+  if (!Array.isArray(rawParams)) return map;
+  for (let i = 0; i + 1 < rawParams.length; i += 2) {
+    const k = String(rawParams[i] || '').toLowerCase().trim();
+    const v = rawParams[i + 1];
+    if (k && v !== null && v !== undefined) {
+      map[k] = String(v);
+    }
+  }
+  return map;
+}
+
+function extractFilenameFromMaps(dispParams, bodyParams) {
+  const candidates = [
+    dispParams['filename*'],
+    dispParams.filename,
+    bodyParams['name*'],
+    bodyParams.name,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const isExt = raw === dispParams['filename*'] || raw === bodyParams['name*'];
+    const val = isExt ? decodeRfc2231Value(raw) : decodeMimeWords(raw);
+    if (val && val.trim()) return val.trim();
+  }
+  // Support segmented RFC 2231 parameters like filename*0, filename*1
+  for (const [source, prefix] of [
+    [dispParams, 'filename*'],
+    [bodyParams, 'name*'],
+  ]) {
+    const segKeys = Object.keys(source)
+      .filter((k) => new RegExp(`^${prefix.replace('*', '\\*')}\\d+\\*?$`).test(k))
+      .sort((a, b) => {
+        const na = parseInt(a.replace(prefix, ''), 10);
+        const nb = parseInt(b.replace(prefix, ''), 10);
+        return na - nb;
+      });
+    if (segKeys.length > 0) {
+      const joined = segKeys.map((k) => source[k]).join('');
+      const decoded = joined.includes("'") ? decodeRfc2231Value(joined) : decodeMimeWords(joined);
+      if (decoded && decoded.trim()) return decoded.trim();
+    }
+  }
+  return '';
+}
+
+function isLikelyInlineSignatureAsset({ dispType, hasCid, contentType, approxSize, rawFilename }) {
+  if (dispType === 'attachment') return false;
+  if (!String(contentType || '').startsWith('image/')) return false;
+  if (dispType !== 'inline' && !hasCid) return false;
+  if (approxSize > 0 && approxSize < 15 * 1024) return true;
+  if (
+    approxSize > 0 &&
+    approxSize < 45 * 1024 &&
+    /^(?:image\d+|logo|icon|banner|sig|signature|outlook-[a-z0-9-]+|att\d+|facebook|twitter|linkedin|instagram|youtube)\.(?:png|jpe?g|gif|webp|bmp)$/i.test(
+      String(rawFilename || '').trim()
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function walkBodyStructureNode(node, partPath, results, includeAllParts = false) {
+  if (!Array.isArray(node) || node.length === 0) return;
+
+  // Multipart node: starts with child arrays followed by subtype string
+  if (Array.isArray(node[0])) {
+    let childCount = 0;
+    for (let i = 0; i < node.length; i += 1) {
+      if (Array.isArray(node[i])) {
+        childCount += 1;
+        const childPartId = partPath ? `${partPath}.${childCount}` : String(childCount);
+        walkBodyStructureNode(node[i], childPartId, results, includeAllParts);
+      } else {
+        break;
+      }
+    }
+    return;
+  }
+
+  const partId = partPath || '1';
+  const type = String(node[0] || '').toLowerCase();
+  const subtype = String(node[1] || '').toLowerCase();
+  const contentTypeRaw = type && subtype ? `${type}/${subtype}` : 'application/octet-stream';
+  const bodyParams = pairsToMap(node[2]);
+  const contentId = node[3] ? String(node[3]).trim() : '';
+  const encoding = String(node[5] || '').toLowerCase().trim();
+  const encodedSize = typeof node[6] === 'number' && Number.isFinite(node[6]) ? Math.max(0, node[6]) : 0;
+
+  // Locate Content-Disposition extension field based on IMAP BODYSTRUCTURE layout
+  let dispIdx = 8;
+  if (type === 'text') {
+    dispIdx = 9; // text/* includes lines count at index 7, md5 at 8
+  } else if (type === 'message' && subtype === 'rfc822') {
+    dispIdx = 11; // message/rfc822 includes envelope, body, lines
+  } else {
+    dispIdx = 8; // standard part: md5 at 7, disposition at 8
+  }
+
+  const rawDisp = node[dispIdx];
+  let dispType = '';
+  let dispParams = {};
+  if (Array.isArray(rawDisp) && rawDisp.length >= 1) {
+    dispType = String(rawDisp[0] || '').toLowerCase().trim();
+    dispParams = pairsToMap(rawDisp[1]);
+  }
+
+  const rawFilename = extractFilenameFromMaps(dispParams, bodyParams);
+  const effectiveType = getEffectiveContentType(contentTypeRaw, rawFilename);
+  const approxSize =
+    encoding === 'base64' ? Math.round(encodedSize * 0.75) : encodedSize;
+
+  if (includeAllParts) {
+    results.push({
+      partId,
+      filename: sanitizeAttachmentFilename(rawFilename, partId, effectiveType),
+      contentType: effectiveType,
+      size: approxSize,
+      encoding: encoding || 'binary',
+      dispType,
+    });
+    return;
+  }
+
+  const isMainBodyText =
+    dispType !== 'attachment' &&
+    !rawFilename &&
+    (effectiveType === 'text/plain' || effectiveType === 'text/html');
+  if (isMainBodyText) return;
+
+  const isSignaturePart =
+    dispType !== 'attachment' &&
+    effectiveType === 'application/pgp-signature';
+  if (isSignaturePart) return;
+
+  const isCandidateAttachment =
+    dispType === 'attachment' ||
+    (Boolean(rawFilename) &&
+      !isLikelyInlineSignatureAsset({
+        dispType,
+        hasCid: Boolean(contentId),
+        contentType: effectiveType,
+        approxSize,
+        rawFilename,
+      }));
+
+  if (!isCandidateAttachment) return;
+
+  results.push({
+    partId,
+    filename: sanitizeAttachmentFilename(rawFilename, partId, effectiveType),
+    contentType: effectiveType,
+    size: approxSize,
+    encoding: encoding || 'binary',
+  });
+}
+
+function extractAttachmentsFromFetchResponse(resp, { includeAllParts = false } = {}) {
+  const line = String((resp && resp.line) || '');
+  const bsStart = findBodyStructureStart(line);
+  if (bsStart === -1) return [];
+  try {
+    // Only pass literals belonging to BODYSTRUCTURE (exclude BODY[] literal at end if present)
+    const bsLiterals = [];
+    const bsSlice = line.slice(bsStart);
+    const bodyMarkerIdx = bsSlice.toUpperCase().search(/\bBODY(?:\.PEEK)?\[/);
+    const scopedText = bodyMarkerIdx === -1 ? bsSlice : bsSlice.slice(0, bodyMarkerIdx);
+    const litMatches = scopedText.match(/\{\d+\}/g);
+    if (litMatches && Array.isArray(resp.literals)) {
+      for (let i = 0; i < litMatches.length && i < resp.literals.length; i += 1) {
+        bsLiterals.push(resp.literals[i]);
+      }
+    }
+    const tree = parseImapSExpr(scopedText, 0, bsLiterals);
+    const results = [];
+    walkBodyStructureNode(tree, '', results, includeAllParts);
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+function extractFirstLiteralBuffer(resp) {
+  if (resp && Array.isArray(resp.literals) && resp.literals.length > 0) {
+    return Buffer.concat(resp.literals);
+  }
+  return Buffer.alloc(0);
+}
+
+function decodeAttachmentBuffer(rawBuf, encoding) {
+  const enc = String(encoding || '').toLowerCase().trim();
+  if (enc === 'base64') {
+    const cleaned = rawBuf.toString('latin1').replace(/[^A-Za-z0-9+/=]/g, '');
+    return Buffer.from(cleaned, 'base64');
+  }
+  if (enc === 'quoted-printable') {
+    return decodeQuotedPrintableToBuffer(rawBuf.toString('latin1'));
+  }
+  return rawBuf;
+}
 
 function normalizeEmail(raw) {
   return String(raw || '')
@@ -440,7 +906,7 @@ function parseRawMimeMessage(rawMessage) {
  * Handles byte-exact IMAP literals `{N}\r\n<N bytes>` so binary/UTF-8 messages never corrupt framing.
  */
 class GmailImapSession {
-  constructor() {
+  constructor(options = {}) {
     this.socket = null;
     this.buffer = Buffer.alloc(0);
     this.pendingChunks = [];
@@ -453,6 +919,14 @@ class GmailImapSession {
     this.currentLiterals = [];
     this.expectedLiteralBytes = 0;
     this.closed = false;
+    this.maxLiteralBytes =
+      typeof options.maxLiteralBytes === 'number' && options.maxLiteralBytes > 0
+        ? options.maxLiteralBytes
+        : MAX_DEFAULT_LITERAL_BYTES;
+    this.timeoutMs =
+      typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+        ? options.timeoutMs
+        : IMAP_SOCKET_TIMEOUT_MS;
   }
 
   connect() {
@@ -469,7 +943,7 @@ class GmailImapSession {
       });
 
       this.socket = socket;
-      socket.setTimeout(IMAP_SOCKET_TIMEOUT_MS);
+      socket.setTimeout(this.timeoutMs);
 
       socket.on('data', (chunk) => {
         this._onData(chunk);
@@ -560,7 +1034,7 @@ class GmailImapSession {
       const literalMatch = lineStr.match(/\{(\d+)\}$/);
       if (literalMatch) {
         const size = parseInt(literalMatch[1], 10);
-        if (!Number.isFinite(size) || size < 0 || size > 2 * 1024 * 1024) {
+        if (!Number.isFinite(size) || size < 0 || size > this.maxLiteralBytes) {
           this._failAll(new Error('Gmail IMAP response exceeded safe size limit.'));
           if (this.socket) this.socket.destroy();
           return;
@@ -687,17 +1161,20 @@ function parseFetchResponseMeta(resp) {
   const internalDateMatch = firstLine.match(/\bINTERNALDATE\s+"([^"]+)"/i);
   const internalDate = internalDateMatch ? internalDateMatch[1] : '';
 
+  // Only decode the BODY[...] literal (the last literal when BODYSTRUCTURE also has literals)
   const rawBuf =
     Array.isArray(resp.literals) && resp.literals.length > 0
-      ? Buffer.concat(resp.literals)
+      ? resp.literals[resp.literals.length - 1]
       : Buffer.alloc(0);
-  const rawText = rawBuf.toString('utf8');
+  const rawText = Buffer.isBuffer(rawBuf) ? rawBuf.toString('utf8') : '';
+  const attachments = extractAttachmentsFromFetchResponse(resp);
 
   return {
     uid,
     isUnread,
     internalDate,
     rawText,
+    attachments,
   };
 }
 
@@ -768,8 +1245,8 @@ function createGmailImapClient({ app, safeStorage }) {
     };
   }
 
-  async function withAuthenticatedSession(creds, fn) {
-    const imap = new GmailImapSession();
+  async function withAuthenticatedSession(creds, fn, options = {}) {
+    const imap = new GmailImapSession(options);
     try {
       await imap.connect();
       await imap.login(creds.email, creds.appPassword);
@@ -892,7 +1369,7 @@ function createGmailImapClient({ app, safeStorage }) {
             return { messages: [], unreadCount, email: creds.email };
           }
           fetchRes = await imap.sendCommand(
-            `UID FETCH ${targetUids.join(',')} (UID FLAGS INTERNALDATE BODY.PEEK[]<0.${MAX_SCAN_FETCH_BYTES}>)`
+            `UID FETCH ${targetUids.join(',')} (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[]<0.${MAX_SCAN_FETCH_BYTES}>)`
           );
         } else {
           if (totalExists === 0) {
@@ -900,7 +1377,7 @@ function createGmailImapClient({ app, safeStorage }) {
           }
           const startSeq = Math.max(1, totalExists - safeLimit + 1);
           fetchRes = await imap.sendCommand(
-            `FETCH ${startSeq}:${totalExists} (UID FLAGS INTERNALDATE BODY.PEEK[]<0.${MAX_SCAN_FETCH_BYTES}>)`
+            `FETCH ${startSeq}:${totalExists} (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[]<0.${MAX_SCAN_FETCH_BYTES}>)`
           );
         }
 
@@ -915,6 +1392,7 @@ function createGmailImapClient({ app, safeStorage }) {
             const d = new Date(meta.internalDate);
             if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
           }
+          const attachments = Array.isArray(meta.attachments) ? meta.attachments : [];
 
           messages.push({
             uid: meta.uid,
@@ -927,6 +1405,8 @@ function createGmailImapClient({ app, safeStorage }) {
             messageId: parsed.messageId,
             preview: parsed.preview,
             bodyText: parsed.bodyText,
+            hasAttachments: attachments.length > 0,
+            attachmentCount: attachments.length,
             threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
               parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
             )}`,
@@ -981,7 +1461,7 @@ function createGmailImapClient({ app, safeStorage }) {
       const msg = await withAuthenticatedSession(creds, async (imap) => {
         await imap.sendCommand('EXAMINE INBOX');
         const fetchRes = await imap.sendCommand(
-          `UID FETCH ${uid} (UID FLAGS INTERNALDATE BODY.PEEK[]<0.${MAX_MESSAGE_FETCH_BYTES}>)`
+          `UID FETCH ${uid} (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[]<0.${MAX_MESSAGE_FETCH_BYTES}>)`
         );
         for (const r of fetchRes.responses) {
           if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
@@ -993,6 +1473,14 @@ function createGmailImapClient({ app, safeStorage }) {
             const d = new Date(meta.internalDate);
             if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
           }
+          const attachments = Array.isArray(meta.attachments)
+            ? meta.attachments.map((att) => ({
+                partId: att.partId,
+                filename: att.filename,
+                contentType: att.contentType,
+                size: att.size,
+              }))
+            : [];
           return {
             uid: meta.uid || uid,
             isUnread: meta.isUnread,
@@ -1004,6 +1492,9 @@ function createGmailImapClient({ app, safeStorage }) {
             messageId: parsed.messageId,
             preview: parsed.preview,
             bodyText: parsed.bodyText,
+            hasAttachments: attachments.length > 0,
+            attachmentCount: attachments.length,
+            attachments,
             threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
               parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
             )}`,
@@ -1045,6 +1536,223 @@ function createGmailImapClient({ app, safeStorage }) {
       return {
         ok: false,
         error: err && err.message ? String(err.message) : 'Could not mark message as read.',
+      };
+    }
+  }
+
+  async function fetchAttachmentDataInSession(imap, uid, partId) {
+    const structRes = await imap.sendCommand(`UID FETCH ${uid} (UID BODYSTRUCTURE)`);
+    let partMeta = null;
+    for (const r of structRes.responses) {
+      if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+      const allParts = extractAttachmentsFromFetchResponse(r, { includeAllParts: true });
+      const match = allParts.find((p) => p.partId === partId);
+      if (match) {
+        partMeta = match;
+        break;
+      }
+    }
+    if (!partMeta) {
+      throw new Error('Attachment part was not found in this email.');
+    }
+    if (partMeta.size > MAX_ATTACHMENT_DECODED_BYTES) {
+      throw new Error('Attachment exceeds the 25 MB safe download limit. Open the email in Gmail Web to download larger files.');
+    }
+
+    const bodyRes = await imap.sendCommand(`UID FETCH ${uid} (UID BODY.PEEK[${partId}])`);
+    let rawBuf = Buffer.alloc(0);
+    for (const r of bodyRes.responses) {
+      if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+      rawBuf = extractFirstLiteralBuffer(r);
+      if (rawBuf.length > 0) break;
+    }
+    if (rawBuf.length === 0) {
+      throw new Error('Could not read attachment content from Gmail.');
+    }
+
+    const decodedBuf = decodeAttachmentBuffer(rawBuf, partMeta.encoding);
+    if (decodedBuf.length > MAX_ATTACHMENT_DECODED_BYTES) {
+      throw new Error('Decoded attachment exceeds the 25 MB safe limit.');
+    }
+
+    return {
+      filename: partMeta.filename,
+      contentType: partMeta.contentType,
+      size: decodedBuf.length,
+      buffer: decodedBuf,
+    };
+  }
+
+  async function getAttachmentPreview({ uid: uidInput, partId: partIdInput } = {}) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return { ok: false, error: 'Gmail App Password is not configured.' };
+    }
+    const uid = Number(uidInput);
+    const partId = String(partIdInput || '').trim();
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return { ok: false, error: 'Invalid email UID.' };
+    }
+    if (!SAFE_PART_ID_RE.test(partId)) {
+      return { ok: false, error: 'Invalid attachment part identifier.' };
+    }
+
+    try {
+      const att = await withAuthenticatedSession(
+        creds,
+        async (imap) => {
+          await imap.sendCommand('EXAMINE INBOX');
+          return fetchAttachmentDataInSession(imap, uid, partId);
+        },
+        {
+          maxLiteralBytes: MAX_ATTACHMENT_FETCH_BYTES,
+          timeoutMs: ATTACHMENT_SOCKET_TIMEOUT_MS,
+        }
+      );
+
+      if (!isPreviewableMimeType(att.contentType, att.filename)) {
+        return {
+          ok: false,
+          error: 'Inline preview is available for Images and PDFs only. Use Download to open this file.',
+        };
+      }
+      if (att.size > MAX_PREVIEW_DECODED_BYTES) {
+        return {
+          ok: false,
+          error: 'This file is too large for inline preview (max 18 MB). Use Download to view it locally.',
+        };
+      }
+
+      return {
+        ok: true,
+        filename: att.filename,
+        contentType: getEffectiveContentType(att.contentType, att.filename),
+        size: att.size,
+        dataBase64: att.buffer.toString('base64'),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Could not load attachment preview.',
+      };
+    }
+  }
+
+  async function downloadAttachment({ uid: uidInput, partId: partIdInput, targetDir } = {}) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return { ok: false, error: 'Gmail App Password is not configured.' };
+    }
+    const uid = Number(uidInput);
+    const partId = String(partIdInput || '').trim();
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return { ok: false, error: 'Invalid email UID.' };
+    }
+    if (!SAFE_PART_ID_RE.test(partId)) {
+      return { ok: false, error: 'Invalid attachment part identifier.' };
+    }
+
+    const baseDir = path.resolve(targetDir || app.getPath('downloads'));
+    try {
+      fs.mkdirSync(baseDir, { recursive: true });
+      const att = await withAuthenticatedSession(
+        creds,
+        async (imap) => {
+          await imap.sendCommand('EXAMINE INBOX');
+          return fetchAttachmentDataInSession(imap, uid, partId);
+        },
+        {
+          maxLiteralBytes: MAX_ATTACHMENT_FETCH_BYTES,
+          timeoutMs: ATTACHMENT_SOCKET_TIMEOUT_MS,
+        }
+      );
+
+      const filePath = resolveUniqueFilePath(baseDir, att.filename);
+      fs.writeFileSync(filePath, att.buffer);
+
+      return {
+        ok: true,
+        filePath,
+        filename: path.basename(filePath),
+        size: att.size,
+        contentType: att.contentType,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? String(err.message) : 'Could not download attachment.',
+      };
+    }
+  }
+
+  async function downloadAllAttachments({ uid: uidInput, partIds, targetDir } = {}) {
+    const creds = readStoredCredentials();
+    if (!creds) {
+      return { ok: false, error: 'Gmail App Password is not configured.', files: [] };
+    }
+    const uid = Number(uidInput);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      return { ok: false, error: 'Invalid email UID.', files: [] };
+    }
+    const cleanPartIds = Array.isArray(partIds)
+      ? Array.from(new Set(partIds.map((p) => String(p || '').trim()).filter((p) => SAFE_PART_ID_RE.test(p))))
+      : [];
+    if (cleanPartIds.length === 0) {
+      return { ok: false, error: 'No valid attachments to download.', files: [] };
+    }
+
+    const baseDir = path.resolve(targetDir || app.getPath('downloads'));
+    try {
+      fs.mkdirSync(baseDir, { recursive: true });
+      const result = await withAuthenticatedSession(
+        creds,
+        async (imap) => {
+          await imap.sendCommand('EXAMINE INBOX');
+          const files = [];
+          const errors = [];
+          for (const pid of cleanPartIds) {
+            try {
+              const att = await fetchAttachmentDataInSession(imap, uid, pid);
+              const filePath = resolveUniqueFilePath(baseDir, att.filename);
+              fs.writeFileSync(filePath, att.buffer);
+              files.push({
+                partId: pid,
+                filePath,
+                filename: path.basename(filePath),
+                size: att.size,
+              });
+            } catch (err) {
+              errors.push(
+                err && err.message ? String(err.message) : `Failed to download part ${pid}`
+              );
+            }
+          }
+          return { files, errors };
+        },
+        {
+          maxLiteralBytes: MAX_ATTACHMENT_FETCH_BYTES,
+          timeoutMs: ATTACHMENT_SOCKET_TIMEOUT_MS,
+        }
+      );
+
+      if (result.files.length === 0) {
+        return {
+          ok: false,
+          files: [],
+          error: result.errors[0] || 'Could not download attachments.',
+        };
+      }
+
+      return {
+        ok: true,
+        files: result.files,
+        ...(result.errors.length > 0 ? { warning: `${result.errors.length} attachment(s) could not be saved.` } : {}),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        files: [],
+        error: err && err.message ? String(err.message) : 'Could not download attachments.',
       };
     }
   }
@@ -1151,6 +1859,9 @@ function createGmailImapClient({ app, safeStorage }) {
     listMessages,
     getMessageByUid,
     markMessageAsRead,
+    getAttachmentPreview,
+    downloadAttachment,
+    downloadAllAttachments,
     scanUnreadForHub,
   };
 }

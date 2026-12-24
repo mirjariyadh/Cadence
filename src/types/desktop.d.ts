@@ -372,6 +372,22 @@ export interface CadenceDesktopBridge {
     uid?: number;
     error?: string;
   }>;
+  gmailImapGetAttachmentPreview?: (payload: {
+    uid: number;
+    partId: string;
+  }) => Promise<CadenceGmailImapAttachmentPreviewResult>;
+  gmailImapDownloadAttachment?: (payload: {
+    uid: number;
+    partId: string;
+    useDialog?: boolean;
+  }) => Promise<CadenceGmailImapAttachmentDownloadResult>;
+  gmailImapDownloadAllAttachments?: (payload: {
+    uid: number;
+    partIds: string[];
+    useDialog?: boolean;
+  }) => Promise<CadenceGmailImapAttachmentBatchDownloadResult>;
+  openSavedAttachment?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
+  showSavedAttachmentInFolder?: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
   showDesktopNotification?: (payload: {
     title: string;
     body: string;
@@ -574,6 +590,45 @@ export interface CadenceGmailImapConfig {
   encrypted: boolean;
 }
 
+export interface CadenceGmailImapAttachment {
+  partId: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
+export interface CadenceGmailImapAttachmentPreviewResult {
+  ok: boolean;
+  filename?: string;
+  contentType?: string;
+  size?: number;
+  dataBase64?: string;
+  error?: string;
+}
+
+export interface CadenceGmailImapAttachmentDownloadResult {
+  ok: boolean;
+  canceled?: boolean;
+  filePath?: string;
+  filename?: string;
+  size?: number;
+  contentType?: string;
+  error?: string;
+}
+
+export interface CadenceGmailImapAttachmentBatchDownloadResult {
+  ok: boolean;
+  canceled?: boolean;
+  files: Array<{
+    partId: string;
+    filePath: string;
+    filename: string;
+    size: number;
+  }>;
+  warning?: string;
+  error?: string;
+}
+
 export interface CadenceGmailImapMessage {
   uid: number;
   isUnread: boolean;
@@ -587,6 +642,9 @@ export interface CadenceGmailImapMessage {
   bodyText: string;
   threadUrl: string;
   marketplaceUrl?: string;
+  hasAttachments?: boolean;
+  attachmentCount?: number;
+  attachments?: CadenceGmailImapAttachment[];
 }
 
 export interface CadenceGmailImapListResult {

@@ -6030,6 +6030,134 @@ ipcMain.handle('cadence:gmail-imap-mark-read', async (_event, uid) => {
   return gmailImapClient.markMessageAsRead(uid);
 });
 
+const savedAttachmentPaths = new Set();
+
+function recordSavedAttachmentPath(filePath) {
+  if (!filePath || typeof filePath !== 'string') return;
+  const resolved = path.resolve(filePath);
+  savedAttachmentPaths.add(resolved);
+  if (savedAttachmentPaths.size > 200) {
+    const first = savedAttachmentPaths.values().next().value;
+    if (first) savedAttachmentPaths.delete(first);
+  }
+}
+
+ipcMain.handle('cadence:gmail-imap-get-attachment-preview', async (_event, payload) => {
+  return gmailImapClient.getAttachmentPreview(payload || {});
+});
+
+ipcMain.handle('cadence:gmail-imap-download-attachment', async (_event, payload) => {
+  const opts = payload || {};
+  let targetDir = '';
+  try {
+    targetDir = app.getPath('downloads');
+  } catch {
+    targetDir = '';
+  }
+
+  if (opts.useDialog || !targetDir) {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const picked = await dialog.showOpenDialog(parentWin, {
+      title: 'Choose Folder to Save Attachment',
+      defaultPath: targetDir || undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+      return { ok: false, canceled: true };
+    }
+    targetDir = picked.filePaths[0];
+  }
+
+  const res = await gmailImapClient.downloadAttachment({
+    uid: opts.uid,
+    partId: opts.partId,
+    targetDir,
+  });
+  if (res && res.ok && res.filePath) {
+    recordSavedAttachmentPath(res.filePath);
+  }
+  return res;
+});
+
+ipcMain.handle('cadence:gmail-imap-download-all-attachments', async (_event, payload) => {
+  const opts = payload || {};
+  let targetDir = '';
+  try {
+    targetDir = app.getPath('downloads');
+  } catch {
+    targetDir = '';
+  }
+
+  if (opts.useDialog || !targetDir) {
+    const parentWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const picked = await dialog.showOpenDialog(parentWin, {
+      title: 'Choose Folder to Save All Attachments',
+      defaultPath: targetDir || undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (picked.canceled || !picked.filePaths || picked.filePaths.length === 0) {
+      return { ok: false, canceled: true, files: [] };
+    }
+    targetDir = picked.filePaths[0];
+  }
+
+  const res = await gmailImapClient.downloadAllAttachments({
+    uid: opts.uid,
+    partIds: opts.partIds,
+    targetDir,
+  });
+  if (res && res.ok && Array.isArray(res.files)) {
+    for (const f of res.files) {
+      if (f && f.filePath) recordSavedAttachmentPath(f.filePath);
+    }
+  }
+  return res;
+});
+
+ipcMain.handle('cadence:attachment-open-path', async (_event, filePath) => {
+  if (!filePath || typeof filePath !== 'string') {
+    return { ok: false, error: 'Invalid file path.' };
+  }
+  const resolved = path.resolve(filePath);
+  if (!savedAttachmentPaths.has(resolved)) {
+    return { ok: false, error: 'File path is not an authorized downloaded attachment.' };
+  }
+  if (!fs.existsSync(resolved)) {
+    return { ok: false, error: 'File no longer exists at the saved location.' };
+  }
+  try {
+    const errText = await shell.openPath(resolved);
+    if (errText) {
+      return { ok: false, error: errText };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? String(err.message) : 'Could not open file.' };
+  }
+});
+
+ipcMain.handle('cadence:attachment-show-in-folder', async (_event, filePath) => {
+  if (!filePath || typeof filePath !== 'string') {
+    return { ok: false, error: 'Invalid file path.' };
+  }
+  const resolved = path.resolve(filePath);
+  if (!savedAttachmentPaths.has(resolved)) {
+    return { ok: false, error: 'File path is not an authorized downloaded attachment.' };
+  }
+  if (!fs.existsSync(resolved)) {
+    return { ok: false, error: 'File no longer exists at the saved location.' };
+  }
+  try {
+    shell.showItemInFolder(resolved);
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err && err.message ? String(err.message) : 'Could not reveal file in folder.',
+    };
+  }
+});
+
 ipcMain.handle('cadence:show-desktop-notification', async (_event, payload) => {
   return agentBrowserHub.showDesktopNotification(payload || {});
 });

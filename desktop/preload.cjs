@@ -199,6 +199,26 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:gmail-imap-mark-read', uid);
   },
 
+  gmailImapGetAttachmentPreview(payload) {
+    return ipcRenderer.invoke('cadence:gmail-imap-get-attachment-preview', payload || {});
+  },
+
+  gmailImapDownloadAttachment(payload) {
+    return ipcRenderer.invoke('cadence:gmail-imap-download-attachment', payload || {});
+  },
+
+  gmailImapDownloadAllAttachments(payload) {
+    return ipcRenderer.invoke('cadence:gmail-imap-download-all-attachments', payload || {});
+  },
+
+  openSavedAttachment(filePath) {
+    return ipcRenderer.invoke('cadence:attachment-open-path', filePath);
+  },
+
+  showSavedAttachmentInFolder(filePath) {
+    return ipcRenderer.invoke('cadence:attachment-show-in-folder', filePath);
+  },
+
   showDesktopNotification(payload) {
     return ipcRenderer.invoke('cadence:show-desktop-notification', payload || {});
   },

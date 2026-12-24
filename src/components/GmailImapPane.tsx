@@ -1,10 +1,19 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Box,
+  CheckCircle2,
   CheckCheck,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
+  File,
+  FileArchive,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  Image as ImageIcon,
   Inbox,
   KeyRound,
   Loader2,
@@ -12,11 +21,17 @@ import {
   LogOut,
   Mail,
   MailOpen,
+  Paperclip,
   RefreshCw,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import type { PendingHubFocusTarget } from '../context/AgentInboxContext';
-import type { CadenceGmailImapConfig, CadenceGmailImapMessage } from '../types/desktop';
+import type {
+  CadenceGmailImapAttachment,
+  CadenceGmailImapConfig,
+  CadenceGmailImapMessage,
+} from '../types/desktop';
 
 interface GmailImapPaneProps {
   config: CadenceGmailImapConfig | null;
@@ -66,6 +81,156 @@ function isSafeGmailExternalUrl(url?: string): boolean {
   }
 }
 
+function formatFileSize(bytes: number): string {
+  const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safe === 0) return '—';
+  if (safe < 1024) return `${safe} B`;
+  const kb = safe / 1024;
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  const mb = kb / 1024;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+function getFileExtension(filename: string): string {
+  const m = String(filename || '').toLowerCase().match(/\.([a-z0-9]{1,10})$/);
+  return m ? m[1] : '';
+}
+
+function isPreviewableAttachment(att: CadenceGmailImapAttachment): boolean {
+  const type = String(att.contentType || '').toLowerCase();
+  const ext = getFileExtension(att.filename);
+  if (type === 'application/pdf' || ext === 'pdf') return true;
+  if (
+    type === 'image/png' ||
+    type === 'image/jpeg' ||
+    type === 'image/jpg' ||
+    type === 'image/gif' ||
+    type === 'image/webp' ||
+    type === 'image/bmp'
+  ) {
+    return true;
+  }
+  return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext);
+}
+
+function isPdfAttachment(att: { contentType?: string; filename: string }): boolean {
+  const type = String(att.contentType || '').toLowerCase();
+  return type === 'application/pdf' || getFileExtension(att.filename) === 'pdf';
+}
+
+interface AttachmentVisualMeta {
+  label: string;
+  badgeClass: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}
+
+function getAttachmentVisualMeta(att: CadenceGmailImapAttachment): AttachmentVisualMeta {
+  const ext = getFileExtension(att.filename);
+  const type = String(att.contentType || '').toLowerCase();
+
+  if (type === 'application/pdf' || ext === 'pdf') {
+    return {
+      label: 'PDF',
+      badgeClass:
+        'bg-rose-500/12 text-rose-600 dark:text-rose-300 border-rose-500/30 dark:border-rose-400/30',
+      Icon: FileText,
+    };
+  }
+  if (
+    type.startsWith('image/') ||
+    ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tif', 'tiff'].includes(ext)
+  ) {
+    return {
+      label: 'IMG',
+      badgeClass:
+        'bg-sky-500/12 text-sky-700 dark:text-[#42D5F5] border-sky-500/30 dark:border-[#42D5F5]/35',
+      Icon: ImageIcon,
+    };
+  }
+  if (
+    ['dwg', 'dxf', 'rvt', 'rfa', 'ifc', 'nwd', 'nwc', 'skp', '3dm', 'step', 'stp'].includes(ext) ||
+    type.includes('acad') ||
+    type.includes('dwg') ||
+    type.includes('dxf')
+  ) {
+    return {
+      label: ext === 'rvt' || ext === 'rfa' ? 'BIM' : 'CAD/DWG',
+      badgeClass:
+        'bg-amber-500/12 text-amber-700 dark:text-[#F5B942] border-amber-500/30 dark:border-[#F5B942]/35',
+      Icon: Box,
+    };
+  }
+  if (
+    ['zip', 'rar', '7z', 'tar', 'gz'].includes(ext) ||
+    type.includes('zip') ||
+    type.includes('compressed') ||
+    type.includes('archive')
+  ) {
+    return {
+      label: 'ZIP',
+      badgeClass:
+        'bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 dark:border-indigo-400/30',
+      Icon: FileArchive,
+    };
+  }
+  if (['xls', 'xlsx', 'csv'].includes(ext) || type.includes('spreadsheet') || type.includes('excel')) {
+    return {
+      label: 'XLS',
+      badgeClass:
+        'bg-emerald-500/12 text-emerald-700 dark:text-[#34D399] border-emerald-500/30 dark:border-[#34D399]/35',
+      Icon: FileSpreadsheet,
+    };
+  }
+  if (
+    ['doc', 'docx', 'rtf', 'txt', 'odt'].includes(ext) ||
+    type.includes('wordprocessing') ||
+    type === 'application/msword' ||
+    type === 'text/plain'
+  ) {
+    return {
+      label: 'DOC',
+      badgeClass:
+        'bg-cyan-500/10 text-cyan-700 dark:text-[#42D5F5] border-cyan-500/25 dark:border-[#42D5F5]/25',
+      Icon: FileText,
+    };
+  }
+  return {
+    label: ext ? ext.toUpperCase().slice(0, 5) : 'FILE',
+    badgeClass:
+      'bg-slate-200/70 dark:bg-[#1B2634] text-slate-600 dark:text-slate-300 border-slate-300 dark:border-[#293746]',
+    Icon: File,
+  };
+}
+
+function base64ToBlobUrl(base64: string, contentType: string): string {
+  const binary = window.atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: contentType || 'application/octet-stream' });
+  return URL.createObjectURL(blob);
+}
+
+interface AttachmentPreviewState {
+  uid: number;
+  attachment: CadenceGmailImapAttachment;
+  loading: boolean;
+  error: string | null;
+  blobUrl: string | null;
+  contentType: string;
+}
+
+interface SavedAttachmentToast {
+  id: number;
+  title: string;
+  subtitle: string;
+  filePath: string;
+  isBatch: boolean;
+  warning?: string;
+}
+
 interface GmailMessageRowProps {
   msg: CadenceGmailImapMessage;
   isSelected: boolean;
@@ -77,34 +242,59 @@ const GmailMessageRow = memo(function GmailMessageRow({
   isSelected,
   onSelect,
 }: GmailMessageRowProps) {
+  const attachmentCount =
+    typeof msg.attachmentCount === 'number'
+      ? msg.attachmentCount
+      : Array.isArray(msg.attachments)
+        ? msg.attachments.length
+        : msg.hasAttachments
+          ? 1
+          : 0;
+  const hasAttachments = Boolean(msg.hasAttachments || attachmentCount > 0);
+
   return (
     <button
       type="button"
       onClick={() => onSelect(msg.uid)}
       className={`w-full text-left px-3.5 py-3 transition-colors ${
         isSelected
-          ? 'bg-blue-50/95 dark:bg-blue-500/15 border-l-2 border-l-blue-600'
-          : 'hover:bg-slate-100/90 dark:hover:bg-white/[0.04]'
+          ? 'bg-sky-50/90 dark:bg-[#151E28] border-l-2 border-l-sky-600 dark:border-l-[#42D5F5]'
+          : 'hover:bg-slate-100/90 dark:hover:bg-[#151E28]/65'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           {msg.isUnread && (
-            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" aria-label="Unread" />
+            <span
+              className="w-2 h-2 rounded-full bg-sky-500 dark:bg-[#42D5F5] shrink-0"
+              aria-label="Unread"
+            />
           )}
           <span
             className={`text-[13px] truncate ${
               msg.isUnread
-                ? 'font-semibold text-slate-900 dark:text-white'
+                ? 'font-semibold text-slate-900 dark:text-slate-100'
                 : 'font-medium text-slate-700 dark:text-slate-300'
             }`}
           >
             {msg.sender}
           </span>
         </div>
-        <span className="text-[11px] font-mono text-slate-400 shrink-0">
-          {formatMessageTime(msg.date)}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {hasAttachments && (
+            <span
+              className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-[4px] border border-sky-500/30 dark:border-[#42D5F5]/30 bg-sky-500/10 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5] font-mono text-[10px] leading-none tabular-nums"
+              title={`${attachmentCount} ${attachmentCount === 1 ? 'attachment' : 'attachments'}`}
+              aria-label={`${attachmentCount} ${attachmentCount === 1 ? 'attachment' : 'attachments'}`}
+            >
+              <Paperclip className="w-2.5 h-2.5 shrink-0" />
+              {attachmentCount > 1 && <span>{attachmentCount}</span>}
+            </span>
+          )}
+          <span className="text-[11px] font-mono tabular-nums text-slate-400">
+            {formatMessageTime(msg.date)}
+          </span>
+        </div>
       </div>
       <p
         className={`mt-0.5 text-[12.5px] truncate ${
@@ -154,12 +344,68 @@ export function GmailImapPane({
   const [markingReadUid, setMarkingReadUid] = useState<number | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
 
+  // Attachment preview, download, and confirmation toast state
+  const [downloadingPartKey, setDownloadingPartKey] = useState<string | null>(null);
+  const [downloadingAllUid, setDownloadingAllUid] = useState<number | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<AttachmentPreviewState | null>(null);
+  const [savedToast, setSavedToast] = useState<SavedAttachmentToast | null>(null);
+
   const selectedUidRef = useRef<number | null>(null);
   selectedUidRef.current = selectedUid;
   const fullMessageByUidRef = useRef<Record<number, CadenceGmailImapMessage>>({});
   fullMessageByUidRef.current = fullMessageByUid;
+  const activePreviewBlobUrlRef = useRef<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const toastSeqRef = useRef(0);
 
   const isConfigured = Boolean(config?.configured);
+
+  const revokeActivePreviewBlob = useCallback(() => {
+    if (activePreviewBlobUrlRef.current) {
+      URL.revokeObjectURL(activePreviewBlobUrlRef.current);
+      activePreviewBlobUrlRef.current = null;
+    }
+  }, []);
+
+  const showSavedToast = useCallback((toast: Omit<SavedAttachmentToast, 'id'>) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastSeqRef.current += 1;
+    const id = toastSeqRef.current;
+    setSavedToast({ ...toast, id });
+    toastTimerRef.current = window.setTimeout(() => {
+      setSavedToast((curr) => (curr?.id === id ? null : curr));
+      toastTimerRef.current = null;
+    }, 9000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeActivePreviewBlob();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, [revokeActivePreviewBlob]);
+
+  useEffect(() => {
+    setAttachmentError(null);
+  }, [selectedUid]);
+
+  // Close inline preview modal on Escape
+  useEffect(() => {
+    if (!previewState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        revokeActivePreviewBlob();
+        setPreviewState(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewState, revokeActivePreviewBlob]);
 
   const loadInboxList = useCallback(
     async (mode: 'all' | 'unread' = filterMode) => {
@@ -342,6 +588,163 @@ export function GmailImapPane({
     }
   };
 
+  const handleClosePreview = useCallback(() => {
+    revokeActivePreviewBlob();
+    setPreviewState(null);
+  }, [revokeActivePreviewBlob]);
+
+  const handlePreviewAttachment = useCallback(
+    async (uid: number, attachment: CadenceGmailImapAttachment) => {
+      if (!window.cadenceDesktop?.gmailImapGetAttachmentPreview) {
+        setAttachmentError('Inline attachment preview is available inside the Cadence desktop app.');
+        return;
+      }
+      setAttachmentError(null);
+      revokeActivePreviewBlob();
+      setPreviewState({
+        uid,
+        attachment,
+        loading: true,
+        error: null,
+        blobUrl: null,
+        contentType: attachment.contentType,
+      });
+
+      try {
+        const res = await window.cadenceDesktop.gmailImapGetAttachmentPreview({
+          uid,
+          partId: attachment.partId,
+        });
+        if (!res.ok || !res.dataBase64) {
+          setPreviewState((curr) =>
+            curr && curr.uid === uid && curr.attachment.partId === attachment.partId
+              ? {
+                  ...curr,
+                  loading: false,
+                  error: res.error || 'Could not load attachment preview.',
+                }
+              : curr
+          );
+          return;
+        }
+        const effectiveType = res.contentType || attachment.contentType || 'application/octet-stream';
+        const blobUrl = base64ToBlobUrl(res.dataBase64, effectiveType);
+        activePreviewBlobUrlRef.current = blobUrl;
+        setPreviewState((curr) => {
+          if (!curr || curr.uid !== uid || curr.attachment.partId !== attachment.partId) {
+            URL.revokeObjectURL(blobUrl);
+            if (activePreviewBlobUrlRef.current === blobUrl) {
+              activePreviewBlobUrlRef.current = null;
+            }
+            return curr;
+          }
+          return {
+            ...curr,
+            loading: false,
+            error: null,
+            blobUrl,
+            contentType: effectiveType,
+          };
+        });
+      } catch (err) {
+        setPreviewState((curr) =>
+          curr && curr.uid === uid && curr.attachment.partId === attachment.partId
+            ? {
+                ...curr,
+                loading: false,
+                error: err instanceof Error ? err.message : 'Could not load attachment preview.',
+              }
+            : curr
+        );
+      }
+    },
+    [revokeActivePreviewBlob]
+  );
+
+  const handleDownloadAttachment = useCallback(
+    async (uid: number, attachment: CadenceGmailImapAttachment) => {
+      if (!window.cadenceDesktop?.gmailImapDownloadAttachment) {
+        setAttachmentError('Direct disk download is available inside the Cadence desktop app.');
+        return;
+      }
+      const key = `${uid}_${attachment.partId}`;
+      setAttachmentError(null);
+      setDownloadingPartKey(key);
+      try {
+        const res = await window.cadenceDesktop.gmailImapDownloadAttachment({
+          uid,
+          partId: attachment.partId,
+        });
+        if (res.canceled) return;
+        if (!res.ok || !res.filePath) {
+          setAttachmentError(res.error || 'Could not download attachment.');
+          return;
+        }
+        showSavedToast({
+          title: 'Saved',
+          subtitle: res.filename || attachment.filename,
+          filePath: res.filePath,
+          isBatch: false,
+        });
+      } catch (err) {
+        setAttachmentError(err instanceof Error ? err.message : 'Could not download attachment.');
+      } finally {
+        setDownloadingPartKey((curr) => (curr === key ? null : curr));
+      }
+    },
+    [showSavedToast]
+  );
+
+  const handleDownloadAllAttachments = useCallback(
+    async (uid: number, attachments: CadenceGmailImapAttachment[]) => {
+      if (!window.cadenceDesktop?.gmailImapDownloadAllAttachments || attachments.length === 0) {
+        setAttachmentError('Direct disk download is available inside the Cadence desktop app.');
+        return;
+      }
+      setAttachmentError(null);
+      setDownloadingAllUid(uid);
+      try {
+        const res = await window.cadenceDesktop.gmailImapDownloadAllAttachments({
+          uid,
+          partIds: attachments.map((a) => a.partId),
+        });
+        if (res.canceled) return;
+        if (!res.ok || !res.files || res.files.length === 0) {
+          setAttachmentError(res.error || 'Could not download attachments.');
+          return;
+        }
+        showSavedToast({
+          title: 'Saved',
+          subtitle: `${res.files.length} ${res.files.length === 1 ? 'file' : 'files'} saved to Downloads`,
+          filePath: res.files[0].filePath,
+          isBatch: res.files.length > 1,
+          warning: res.warning,
+        });
+      } catch (err) {
+        setAttachmentError(err instanceof Error ? err.message : 'Could not download attachments.');
+      } finally {
+        setDownloadingAllUid((curr) => (curr === uid ? null : curr));
+      }
+    },
+    [showSavedToast]
+  );
+
+  const handleOpenSavedFile = useCallback(async (filePath: string) => {
+    if (!window.cadenceDesktop?.openSavedAttachment) return;
+    const res = await window.cadenceDesktop.openSavedAttachment(filePath);
+    if (!res.ok) {
+      setAttachmentError(res.error || 'Could not open saved file.');
+    }
+  }, []);
+
+  const handleShowSavedInFolder = useCallback(async (filePath: string) => {
+    if (!window.cadenceDesktop?.showSavedAttachmentInFolder) return;
+    const res = await window.cadenceDesktop.showSavedAttachmentInFolder(filePath);
+    if (!res.ok) {
+      setAttachmentError(res.error || 'Could not show file in folder.');
+    }
+  }, []);
+
   // Setup View (not configured yet)
   if (!isConfigured) {
     return (
@@ -472,11 +875,11 @@ export function GmailImapPane({
 
   // Connected Native Gmail Inbox + Reader View
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex overflow-hidden bg-white dark:bg-[#0B0D12]">
+    <div className="relative flex-1 min-w-0 min-h-0 flex overflow-hidden bg-white dark:bg-[#0B0F14]">
       {/* Left Column: Gmail Message List */}
-      <div className="w-[320px] xl:w-[360px] shrink-0 border-r border-slate-200/90 dark:border-white/[0.08] flex flex-col min-h-0 bg-slate-50/70 dark:bg-[#0F121A]">
+      <div className="w-[320px] xl:w-[360px] shrink-0 border-r border-slate-200/90 dark:border-[#293746] flex flex-col min-h-0 bg-slate-50/70 dark:bg-[#111821]">
         {/* Account & Filter Header */}
-        <div className="px-3.5 py-2.5 border-b border-slate-200/80 dark:border-white/[0.08] space-y-2 shrink-0">
+        <div className="px-3.5 py-2.5 border-b border-slate-200/80 dark:border-[#293746] space-y-2 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Connected via App Password" />
@@ -580,10 +983,10 @@ export function GmailImapPane({
       </div>
 
       {/* Center Column: Selected Email Reader */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-white dark:bg-[#0B0D12]">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-white dark:bg-[#0B0F14]">
         {selectedFullMsg ? (
           <>
-            <div className="px-6 py-4 border-b border-slate-200/80 dark:border-white/[0.08] space-y-2 shrink-0 bg-slate-50/40 dark:bg-[#10131C]">
+            <div className="px-6 py-4 border-b border-slate-200/80 dark:border-[#293746] space-y-2 shrink-0 bg-slate-50/40 dark:bg-[#111821]">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <h2 className="text-[16px] font-semibold text-slate-900 dark:text-slate-100 leading-snug">
                   {selectedFullMsg.subject}
@@ -594,7 +997,7 @@ export function GmailImapPane({
                       type="button"
                       disabled={markingReadUid === selectedFullMsg.uid}
                       onClick={() => void handleMarkAsRead(selectedFullMsg.uid)}
-                      className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-medium border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#161B28] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                      className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] text-[12px] font-medium border border-slate-300 dark:border-[#293746] bg-white dark:bg-[#151E28] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:border-[#42D5F5]/45 disabled:opacity-50 transition-colors"
                     >
                       {markingReadUid === selectedFullMsg.uid ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -609,7 +1012,7 @@ export function GmailImapPane({
                       href={selectedFullMsg.threadUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-[12px] font-medium border border-slate-300 dark:border-white/[0.12] bg-white dark:bg-[#161B28] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="h-8 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] text-[12px] font-medium border border-slate-300 dark:border-[#293746] bg-white dark:bg-[#151E28] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:border-[#42D5F5]/45 transition-colors"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Open in Gmail Web</span>
@@ -630,15 +1033,135 @@ export function GmailImapPane({
                     </span>
                   )}
                 </div>
-                <span className="text-[12px] font-mono text-slate-400 shrink-0">
+                <span className="text-[12px] font-mono tabular-nums text-slate-400 shrink-0">
                   {formatFullDateTime(selectedFullMsg.date)}
                 </span>
               </div>
             </div>
 
+            {/* Attachments Strip (rendered directly below metadata header only when present) */}
+            {Array.isArray(selectedFullMsg.attachments) && selectedFullMsg.attachments.length > 0 && (
+              <div className="px-6 py-3 border-b border-slate-200/80 dark:border-[#293746] bg-slate-50/70 dark:bg-[#111821] space-y-2.5 shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.04em] text-slate-700 dark:text-slate-200">
+                    <Paperclip className="w-3.5 h-3.5 text-sky-600 dark:text-[#42D5F5] shrink-0" />
+                    <span className="font-mono tabular-nums">
+                      Attachments ({selectedFullMsg.attachments.length})
+                    </span>
+                  </div>
+                  {selectedFullMsg.attachments.length >= 2 && (
+                    <button
+                      type="button"
+                      disabled={downloadingAllUid === selectedFullMsg.uid}
+                      onClick={() =>
+                        void handleDownloadAllAttachments(
+                          selectedFullMsg.uid,
+                          selectedFullMsg.attachments || []
+                        )
+                      }
+                      className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-sky-500/35 dark:border-[#42D5F5]/40 bg-sky-500/10 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5] hover:bg-sky-500/15 dark:hover:bg-[#42D5F5]/18 text-[11.5px] font-medium disabled:opacity-50 transition-colors whitespace-nowrap"
+                    >
+                      {downloadingAllUid === selectedFullMsg.uid ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {downloadingAllUid === selectedFullMsg.uid ? 'Saving...' : 'Download All'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {attachmentError && (
+                  <div
+                    role="alert"
+                    className="flex items-start justify-between gap-2 px-3 py-2 rounded-[4px] border border-rose-500/30 bg-rose-500/10 text-[12px] text-rose-700 dark:text-rose-300"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span className="leading-snug">{attachmentError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttachmentError(null)}
+                      aria-label="Dismiss attachment error"
+                      className="text-rose-500 hover:text-rose-300 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {selectedFullMsg.attachments.map((att) => {
+                    const meta = getAttachmentVisualMeta(att);
+                    const TypeIcon = meta.Icon;
+                    const canPreview = isPreviewableAttachment(att);
+                    const key = `${selectedFullMsg.uid}_${att.partId}`;
+                    const isDownloading = downloadingPartKey === key;
+
+                    return (
+                      <div
+                        key={att.partId}
+                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-[4px] bg-white dark:bg-[#151E28] border border-slate-200 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40 transition-colors max-w-full sm:max-w-[340px]"
+                      >
+                        <div className={`px-1.5 py-1 rounded-[4px] border flex items-center gap-1 shrink-0 ${meta.badgeClass}`}>
+                          <TypeIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span className="font-mono text-[10px] font-semibold leading-none tracking-[0.02em]">
+                            {meta.label}
+                          </span>
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                          <p
+                            title={att.filename}
+                            className="text-[12.5px] font-medium text-slate-800 dark:text-slate-100 truncate"
+                          >
+                            {att.filename}
+                          </p>
+                          <p className="font-mono text-[10.5px] tabular-nums text-slate-500 dark:text-slate-400">
+                            {formatFileSize(att.size)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {canPreview && (
+                            <button
+                              type="button"
+                              onClick={() => void handlePreviewAttachment(selectedFullMsg.uid, att)}
+                              title="Preview inline inside Cadence"
+                              className="h-7 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-[#293746] bg-slate-50 dark:bg-[#111821] text-slate-700 dark:text-[#42D5F5] hover:bg-sky-50 dark:hover:bg-[#42D5F5]/12 dark:hover:border-[#42D5F5]/45 text-[11px] font-medium transition-colors"
+                            >
+                              <Eye className="w-3 h-3 shrink-0" />
+                              <span>Preview</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isDownloading || downloadingAllUid === selectedFullMsg.uid}
+                            onClick={() => void handleDownloadAttachment(selectedFullMsg.uid, att)}
+                            title="Download to Downloads folder"
+                            className="h-7 px-2 inline-flex items-center gap-1 rounded-[4px] border border-slate-300 dark:border-[#293746] bg-slate-50 dark:bg-[#111821] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:border-[#42D5F5]/45 text-[11px] font-medium disabled:opacity-50 transition-colors"
+                          >
+                            {isDownloading ? (
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                            ) : (
+                              <Download className="w-3 h-3 shrink-0" />
+                            )}
+                            <span>Download</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto px-6 py-5">
               {loadingFullUid === selectedFullMsg.uid && !fullMessageByUid[selectedFullMsg.uid] && (
-                <div className="mb-3 inline-flex items-center gap-1.5 text-[12px] text-blue-600 dark:text-blue-400">
+                <div className="mb-3 inline-flex items-center gap-1.5 text-[12px] text-sky-600 dark:text-[#42D5F5]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Loading full message...</span>
                 </div>
@@ -660,6 +1183,174 @@ export function GmailImapPane({
           </div>
         )}
       </div>
+
+      {/* Inline Attachment Preview Lightbox (Images & PDFs) */}
+      {previewState && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B0F14]/90 backdrop-blur-[2px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              handleClosePreview();
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview ${previewState.attachment.filename}`}
+            className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-[4px] bg-[#111821] border border-[#293746] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 bg-[#151E28] border-b border-[#293746] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {(() => {
+                  const meta = getAttachmentVisualMeta(previewState.attachment);
+                  const TypeIcon = meta.Icon;
+                  return (
+                    <span className={`px-1.5 py-0.5 rounded-[4px] border inline-flex items-center gap-1 shrink-0 ${meta.badgeClass}`}>
+                      <TypeIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="font-mono text-[10px] font-semibold">{meta.label}</span>
+                    </span>
+                  );
+                })()}
+                <span
+                  title={previewState.attachment.filename}
+                  className="text-[13px] font-semibold text-slate-100 truncate"
+                >
+                  {previewState.attachment.filename}
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">
+                  {formatFileSize(previewState.attachment.size)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={downloadingPartKey === `${previewState.uid}_${previewState.attachment.partId}`}
+                  onClick={() =>
+                    void handleDownloadAttachment(previewState.uid, previewState.attachment)
+                  }
+                  className="h-8 px-3 inline-flex items-center gap-1.5 rounded-[4px] border border-[#42D5F5]/40 bg-[#42D5F5]/12 text-[#42D5F5] hover:bg-[#42D5F5]/20 text-[12px] font-medium disabled:opacity-50 transition-colors"
+                >
+                  {downloadingPartKey === `${previewState.uid}_${previewState.attachment.partId}` ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClosePreview}
+                  aria-label="Close preview"
+                  className="h-8 w-8 inline-flex items-center justify-center rounded-[4px] border border-[#293746] bg-[#111821] text-slate-300 hover:text-white hover:border-[#42D5F5]/45 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-[320px] p-4 bg-[#0B0F14] flex items-center justify-center overflow-auto">
+              {previewState.loading ? (
+                <div className="py-16 flex flex-col items-center gap-2 text-slate-300 text-sm">
+                  <Loader2 className="w-6 h-6 animate-spin text-[#42D5F5]" />
+                  <span>Loading attachment preview...</span>
+                </div>
+              ) : previewState.error ? (
+                <div className="max-w-md text-center space-y-3 py-10">
+                  <AlertTriangle className="w-7 h-7 text-rose-400 mx-auto" />
+                  <p className="text-sm text-rose-300">{previewState.error}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleDownloadAttachment(previewState.uid, previewState.attachment)
+                    }
+                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-[4px] border border-[#42D5F5]/40 bg-[#42D5F5]/12 text-[#42D5F5] text-[12px] font-medium hover:bg-[#42D5F5]/20"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Instead</span>
+                  </button>
+                </div>
+              ) : previewState.blobUrl ? (
+                isPdfAttachment({
+                  contentType: previewState.contentType,
+                  filename: previewState.attachment.filename,
+                }) ? (
+                  <iframe
+                    src={previewState.blobUrl}
+                    title={previewState.attachment.filename}
+                    className="w-full h-[76vh] rounded-[4px] border border-[#293746] bg-[#151E28]"
+                  />
+                ) : (
+                  <img
+                    src={previewState.blobUrl}
+                    alt={previewState.attachment.filename}
+                    className="max-h-[76vh] max-w-full object-contain rounded-[4px] border border-[#293746]"
+                  />
+                )
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Subtle "Saved" Confirmation Toast with Open File & Show in Folder */}
+      {savedToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 w-[340px] max-w-[calc(100vw-2.5rem)] rounded-[4px] bg-[#111821] border border-[#293746] shadow-2xl p-3.5 space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-[12.5px] font-semibold text-slate-100 leading-tight">
+                  {savedToast.title}
+                </p>
+                <p
+                  title={savedToast.subtitle}
+                  className="mt-0.5 text-[11.5px] font-mono text-slate-400 truncate"
+                >
+                  {savedToast.subtitle}
+                </p>
+                {savedToast.warning && (
+                  <p className="mt-1 text-[11px] text-[#F5B942]">{savedToast.warning}</p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSavedToast(null)}
+              aria-label="Dismiss saved notification"
+              className="text-slate-400 hover:text-slate-100 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {!savedToast.isBatch && (
+              <button
+                type="button"
+                onClick={() => void handleOpenSavedFile(savedToast.filePath)}
+                className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-[#42D5F5]/40 bg-[#42D5F5]/12 text-[#42D5F5] hover:bg-[#42D5F5]/20 text-[11.5px] font-medium transition-colors"
+              >
+                <ExternalLink className="w-3 h-3 shrink-0" />
+                <span>Open File</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleShowSavedInFolder(savedToast.filePath)}
+              className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-[#293746] bg-[#151E28] text-slate-200 hover:border-[#42D5F5]/45 text-[11.5px] font-medium transition-colors"
+            >
+              <FolderOpen className="w-3 h-3 shrink-0" />
+              <span>Show in Folder</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
