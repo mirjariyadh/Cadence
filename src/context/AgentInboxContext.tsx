@@ -318,14 +318,26 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     setActivePopupAlert((curr) => (curr?.platform === platform ? null : curr));
   }, []);
 
-  const mergeIncomingClientMessages = useCallback((incoming: ClientMarketplaceMessage[]) => {
-    if (!incoming || incoming.length === 0) return;
-    setClientMessages((prev) => {
-      const next = mergeClientMessageLists(prev, incoming, readClientHashesRef.current);
+  const persistClientMessagesAsync = useCallback((next: ClientMarketplaceMessage[]) => {
+    clientMessagesRef.current = next;
+    window.setTimeout(() => {
       saveStoredClientMarketplaceMessages(next);
-      return next;
-    });
+    }, 0);
   }, []);
+
+  const mergeIncomingClientMessages = useCallback(
+    (incoming: ClientMarketplaceMessage[]) => {
+      if (!incoming || incoming.length === 0) return;
+      const next = mergeClientMessageLists(
+        clientMessagesRef.current,
+        incoming,
+        readClientHashesRef.current
+      );
+      setClientMessages(next);
+      persistClientMessagesAsync(next);
+    },
+    [persistClientMessagesAsync]
+  );
 
   const ingestGmailImapMessages = useCallback(
     (messages: CadenceGmailImapMessage[]) => {
@@ -360,25 +372,26 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     [mergeIncomingClientMessages]
   );
 
-  const markClientMessageRead = useCallback((messageId: string) => {
-    const target = clientMessagesRef.current.find(
-      (m) => m.id === messageId || m.threadHash === messageId
-    );
-    const hash = target?.threadHash || messageId;
-    readClientHashesRef.current.add(hash);
-    saveStoredReadClientHashes(readClientHashesRef.current);
+  const markClientMessageRead = useCallback(
+    (messageId: string) => {
+      const target = clientMessagesRef.current.find(
+        (m) => m.id === messageId || m.threadHash === messageId
+      );
+      const hash = target?.threadHash || messageId;
+      readClientHashesRef.current.add(hash);
+      saveStoredReadClientHashes(readClientHashesRef.current);
 
-    setClientMessages((prev) => {
-      const next = prev.map((m) =>
+      const next = clientMessagesRef.current.map((m) =>
         m.id === messageId || m.threadHash === hash ? { ...m, isUnread: false } : m
       );
-      saveStoredClientMarketplaceMessages(next);
-      return next;
-    });
+      setClientMessages(next);
+      persistClientMessagesAsync(next);
 
-    setUnreadAlerts((prev) => prev.filter((a) => a.threadHash !== hash));
-    setActivePopupAlert((curr) => (curr?.threadHash === hash ? null : curr));
-  }, []);
+      setUnreadAlerts((prev) => prev.filter((a) => a.threadHash !== hash));
+      setActivePopupAlert((curr) => (curr?.threadHash === hash ? null : curr));
+    },
+    [persistClientMessagesAsync]
+  );
 
   const markAllClientMessagesRead = useCallback(() => {
     for (const m of clientMessagesRef.current) {
@@ -386,17 +399,15 @@ export function AgentInboxProvider({ children }: { children: React.ReactNode }) 
     }
     saveStoredReadClientHashes(readClientHashesRef.current);
 
-    setClientMessages((prev) => {
-      const next = prev.map((m) => ({ ...m, isUnread: false }));
-      saveStoredClientMarketplaceMessages(next);
-      return next;
-    });
+    const next = clientMessagesRef.current.map((m) => ({ ...m, isUnread: false }));
+    setClientMessages(next);
+    persistClientMessagesAsync(next);
 
     setUnreadAlerts((prev) => prev.filter((a) => a.platform !== 'upwork' && a.platform !== 'fiverr'));
     setActivePopupAlert((curr) =>
       curr && (curr.platform === 'upwork' || curr.platform === 'fiverr') ? null : curr
     );
-  }, []);
+  }, [persistClientMessagesAsync]);
 
   const setAutoScanEnabled = useCallback((enabled: boolean) => {
     setAutoScanEnabledState(enabled);

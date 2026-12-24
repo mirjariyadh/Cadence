@@ -75,8 +75,6 @@ interface MeetingRecorderContextValue {
   stoppingAndSummarizing: boolean;
   generatingMinutes: boolean;
   sourceMode: AudioCaptureSourceMode | null;
-  elapsedSeconds: number;
-  audioLevel: number;
   inFlightChunks: number;
   detectedMeeting: DetectedMeetingCall | null;
   autoStartedMeeting: DetectedMeetingCall | null;
@@ -105,6 +103,55 @@ interface MeetingRecorderContextValue {
 
 const MeetingRecorderContext = createContext<MeetingRecorderContextValue | null>(null);
 
+// Lightweight external stores for high-frequency live audio level and 1s clock ticks
+// so App.tsx, Inbox Hub, and unrelated views never re-render while recording.
+let currentAudioLevel = 0;
+const audioLevelListeners = new Set<() => void>();
+
+function setSharedAudioLevel(next: number): void {
+  const clamped = next <= 0.005 ? 0 : Math.min(1, next);
+  if (Math.abs(clamped - currentAudioLevel) < 0.015 && !(clamped === 0 && currentAudioLevel !== 0)) {
+    return;
+  }
+  currentAudioLevel = clamped;
+  audioLevelListeners.forEach((fn) => fn());
+}
+
+export function useMeetingAudioLevel(): number {
+  const [level, setLevel] = useState<number>(currentAudioLevel);
+  useEffect(() => {
+    const sync = () => setLevel(currentAudioLevel);
+    sync();
+    audioLevelListeners.add(sync);
+    return () => {
+      audioLevelListeners.delete(sync);
+    };
+  }, []);
+  return level;
+}
+
+let currentMeetingElapsedSeconds = 0;
+const elapsedListeners = new Set<() => void>();
+
+function setSharedMeetingElapsedSeconds(next: number): void {
+  if (next === currentMeetingElapsedSeconds) return;
+  currentMeetingElapsedSeconds = next;
+  elapsedListeners.forEach((fn) => fn());
+}
+
+export function useMeetingElapsedSeconds(): number {
+  const [secs, setSecs] = useState<number>(currentMeetingElapsedSeconds);
+  useEffect(() => {
+    const sync = () => setSecs(currentMeetingElapsedSeconds);
+    sync();
+    elapsedListeners.add(sync);
+    return () => {
+      elapsedListeners.delete(sync);
+    };
+  }, []);
+  return secs;
+}
+
 export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
   const { settings, clients, projects, createTask, toggleAutoMeetingMinutes } = useWorkspace();
 
@@ -122,8 +169,6 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
   const [stoppingAndSummarizing, setStoppingAndSummarizing] = useState(false);
   const [generatingMinutes, setGeneratingMinutes] = useState(false);
   const [sourceMode, setSourceMode] = useState<AudioCaptureSourceMode | null>(null);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [audioLevel, setAudioLevel] = useState(0);
   const [inFlightChunks, setInFlightChunks] = useState(0);
 
   // Auto-detection state (Teams / Zoom / Google Meet)
@@ -247,11 +292,11 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Live 1-second session timer while actively listening
+  // Live 1-second session timer while actively listening (updates only timer subscribers)
   useEffect(() => {
     if (!isListening) return;
     const interval = window.setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
+      setSharedMeetingElapsedSeconds(currentMeetingElapsedSeconds + 1);
     }, 1000);
     return () => window.clearInterval(interval);
   }, [isListening]);
@@ -422,7 +467,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
           onAudioChunk: (tempBlob) => {
             enqueueAudioChunkTranscription(tempBlob);
           },
-          onAudioLevel: (lvl) => setAudioLevel(lvl),
+          shouldEmitAudioLevel: () => audioLevelListeners.size > 0,
+          onAudioLevel: (lvl) => setSharedAudioLevel(lvl),
           onSourceEnded: (reason) => {
             if (captureSessionRef.current) {
               lastDiagnosticsRef.current = captureSessionRef.current.getDiagnostics();
@@ -432,14 +478,14 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
             isListeningRef.current = false;
             setAutoStartedMeeting(null);
             autoStartedMeetingRef.current = null;
-            setAudioLevel(0);
+            setSharedAudioLevel(0);
             captureSessionRef.current = null;
           },
         });
 
         captureSessionRef.current = session;
         setSourceMode(session.sourceMode);
-        setElapsedSeconds(0);
+        setSharedMeetingElapsedSeconds(0);
         setIsListening(true);
         isListeningRef.current = true;
         missedCallScansRef.current = 0;
@@ -499,7 +545,7 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
         }
         setIsListening(false);
         isListeningRef.current = false;
-        setAudioLevel(0);
+        setSharedAudioLevel(0);
         setAutoStartedMeeting(null);
         autoStartedMeetingRef.current = null;
 
@@ -731,8 +777,6 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       stoppingAndSummarizing,
       generatingMinutes,
       sourceMode,
-      elapsedSeconds,
-      audioLevel,
       inFlightChunks,
       detectedMeeting,
       autoStartedMeeting,
@@ -766,8 +810,6 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       stoppingAndSummarizing,
       generatingMinutes,
       sourceMode,
-      elapsedSeconds,
-      audioLevel,
       inFlightChunks,
       detectedMeeting,
       autoStartedMeeting,

@@ -735,7 +735,7 @@ function buildDomScannerScript(platformId, options = {}) {
             120
           );
           const openBodies = Array.from(document.querySelectorAll('div.a3s.aiL, div.a3s'))
-            .map((el) => clean(el.innerText || el.textContent || '', 1200))
+            .map((el) => clean(el.textContent || '', 1200))
             .filter(Boolean);
           const latestOpenBody = openBodies.length > 0 ? openBodies[openBodies.length - 1] : '';
 
@@ -1033,7 +1033,7 @@ function buildDomScannerScript(platformId, options = {}) {
           ).slice(0, 25);
 
           const openBody = clean(
-            document.querySelector('.zmMailContent, .zm_mail_content, [data-testid="mail-content"]')?.innerText || '',
+            document.querySelector('.zmMailContent, .zm_mail_content, [data-testid="mail-content"]')?.textContent || '',
             1000
           );
 
@@ -1477,30 +1477,38 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   };
 
   const stateFilePath = () => path.join(app.getPath('userData'), 'cadence-agent-platforms.json');
+  let activatedPlatformsCache = null;
 
   function loadActivatedPlatforms() {
+    if (activatedPlatformsCache !== null) {
+      return activatedPlatformsCache;
+    }
     try {
       const raw = fs.readFileSync(stateFilePath(), 'utf8');
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         // Strictly restrict embedded persisted platforms to email clients (never Upwork/Fiverr)
-        return parsed.filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
+        activatedPlatformsCache = parsed.filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
+        return activatedPlatformsCache;
       }
     } catch {
       // First run — no persisted activated platforms yet
     }
-    return [];
+    activatedPlatformsCache = [];
+    return activatedPlatformsCache;
   }
 
   function saveActivatedPlatform(platformId) {
     if (!EMBEDDED_PLATFORM_IDS.includes(platformId)) return;
-    try {
-      const current = new Set(loadActivatedPlatforms());
-      current.add(platformId);
-      fs.writeFileSync(stateFilePath(), JSON.stringify(Array.from(current)), 'utf8');
-    } catch {
-      // Ignore disk errors
-    }
+    const current = new Set(loadActivatedPlatforms());
+    if (current.has(platformId)) return;
+    current.add(platformId);
+    activatedPlatformsCache = Array.from(current);
+    fs.promises
+      .writeFile(stateFilePath(), JSON.stringify(activatedPlatformsCache), 'utf8')
+      .catch(() => {
+        // Ignore disk errors
+      });
   }
 
   let sessionCleanupPromise = Promise.resolve();
@@ -1676,6 +1684,9 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
       unreadCount: 0,
       url: meta.url,
       title: meta.label,
+      attached: false,
+      visible: false,
+      lastBoundsKey: '',
     };
 
     view.webContents.on('did-finish-load', () => {
@@ -1697,6 +1708,7 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
     if (isHubOpen && activePlatform === platformId && mainWindow && !mainWindow.isDestroyed()) {
       try {
         mainWindow.contentView.addChildView(view);
+        record.attached = true;
       } catch {
         // Already attached
       }
@@ -1931,20 +1943,39 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
         const y = Math.max(0, Math.round(currentBounds.y || 0));
         const width = Math.max(100, Math.round(currentBounds.width || 800));
         const height = Math.max(100, Math.round(currentBounds.height || 500));
-        try {
-          mainWindow.contentView.addChildView(rec.view);
-        } catch {
-          // Already attached
+        const boundsKey = `${x},${y},${width},${height}`;
+        if (!rec.attached) {
+          try {
+            mainWindow.contentView.addChildView(rec.view);
+            rec.attached = true;
+          } catch {
+            // Already attached
+          }
         }
-        rec.view.setBounds({ x, y, width, height });
-        rec.view.setVisible(true);
+        if (rec.lastBoundsKey !== boundsKey) {
+          rec.view.setBounds({ x, y, width, height });
+          rec.lastBoundsKey = boundsKey;
+        }
+        if (!rec.visible) {
+          rec.view.setVisible(true);
+          rec.visible = true;
+        }
       } else {
-        rec.view.setVisible(false);
-        rec.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-        try {
-          mainWindow.contentView.removeChildView(rec.view);
-        } catch {
-          // Already detached
+        if (rec.visible) {
+          rec.view.setVisible(false);
+          rec.visible = false;
+        }
+        if (rec.lastBoundsKey !== '') {
+          rec.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+          rec.lastBoundsKey = '';
+        }
+        if (rec.attached) {
+          try {
+            mainWindow.contentView.removeChildView(rec.view);
+            rec.attached = false;
+          } catch {
+            // Already detached
+          }
         }
       }
     }
@@ -2063,17 +2094,19 @@ function createAgentBrowserHub({ app, getMainWindow, showMainWindow, iconPath, g
   }
 
   async function scanPlatforms({ platforms, includeBankAlerts } = {}) {
-    const activated = loadActivatedPlatforms();
     const openedIds = Array.from(views.keys()).filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
     const gmailImapConfigured = Boolean(gmailImapClient && gmailImapClient.getConfig().configured);
+    const hasExplicitPlatforms = Array.isArray(platforms) && platforms.length > 0;
 
-    // Strictly restrict polling to email platforms (never poll Upwork or Fiverr directly)
+    // Strictly restrict polling to email platforms (never poll Upwork or Fiverr directly).
+    // In background/automatic scans, only poll already-open WebContentsViews or Gmail IMAP
+    // so opening Inbox Hub never spawns heavy hidden Chromium renderers for inactive tabs.
     let targetIds;
-    if (Array.isArray(platforms) && platforms.length > 0) {
+    if (hasExplicitPlatforms) {
       targetIds = platforms.filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
     } else {
       targetIds = Array.from(
-        new Set([...openedIds, ...activated, ...(gmailImapConfigured ? ['gmail'] : [])])
+        new Set([...openedIds, ...(gmailImapConfigured ? ['gmail'] : [])])
       ).filter((id) => EMBEDDED_PLATFORM_IDS.includes(id));
     }
 

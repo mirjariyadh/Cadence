@@ -137,6 +137,7 @@ export function InboxBrowserHubModal({
   }, [activeHubTab]);
 
   // Trigger a quiet Gmail scan once when opening Client Messages if no scan has run yet
+  // (deferred briefly so opening Inbox Hub during live recording paints immediately)
   useEffect(() => {
     if (!hubOpen) {
       autoCheckedOnOpenRef.current = false;
@@ -151,7 +152,10 @@ export function InboxBrowserHubModal({
       !autoCheckedOnOpenRef.current
     ) {
       autoCheckedOnOpenRef.current = true;
-      void runBackgroundInboxCheck();
+      const timerId = window.setTimeout(() => {
+        void runBackgroundInboxCheck();
+      }, 450);
+      return () => window.clearTimeout(timerId);
     }
   }, [
     hubOpen,
@@ -183,12 +187,12 @@ export function InboxBrowserHubModal({
       const bounds = measureBounds();
       if (!bounds || cancelled) return;
       lastBoundsRef.current = bounds;
-      await window.cadenceDesktop?.inboxHubOpen?.({
+      const openedStatus = await window.cadenceDesktop?.inboxHubOpen?.({
         platform: activeEmailPlatform,
         bounds,
       });
 
-      if (!cancelled) {
+      if (!cancelled && !openedStatus?.platforms) {
         void refreshHubStatus();
       }
     };
@@ -268,7 +272,9 @@ export function InboxBrowserHubModal({
     const el = viewportRef.current;
     if (!el) return;
 
-    const pushBounds = () => {
+    let pendingRafId: number | null = null;
+    const pushBoundsNow = () => {
+      pendingRafId = null;
       const bounds = measureBounds();
       if (!bounds) return;
       const prev = lastBoundsRef.current;
@@ -285,13 +291,21 @@ export function InboxBrowserHubModal({
       void window.cadenceDesktop?.inboxHubSetBounds?.(bounds);
     };
 
-    const observer = new ResizeObserver(() => pushBounds());
+    const schedulePushBounds = () => {
+      if (pendingRafId !== null) return;
+      pendingRafId = window.requestAnimationFrame(pushBoundsNow);
+    };
+
+    const observer = new ResizeObserver(schedulePushBounds);
     observer.observe(el);
-    window.addEventListener('resize', pushBounds);
+    window.addEventListener('resize', schedulePushBounds);
 
     return () => {
+      if (pendingRafId !== null) {
+        window.cancelAnimationFrame(pendingRafId);
+      }
       observer.disconnect();
-      window.removeEventListener('resize', pushBounds);
+      window.removeEventListener('resize', schedulePushBounds);
     };
   }, [hubOpen, shouldEmbedWebview, measureBounds]);
 

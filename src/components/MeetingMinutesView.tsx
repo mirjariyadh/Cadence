@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import {
   MEETING_SLICE_SECONDS,
+  useMeetingAudioLevel,
+  useMeetingElapsedSeconds,
   useMeetingRecorder,
 } from '../context/MeetingRecorderContext';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -38,6 +40,60 @@ const SOURCE_MODE_LABEL: Record<AudioCaptureSourceMode, string> = {
   system_only: 'System Audio Only',
 };
 
+function MeetingAudioMeter() {
+  const audioLevel = useMeetingAudioLevel();
+  return (
+    <div
+      className="w-12 h-1.5 bg-slate-200 dark:bg-cadence-bg rounded-full overflow-hidden"
+      aria-hidden="true"
+    >
+      <div
+        className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-150"
+        style={{ width: `${Math.max(8, Math.round(audioLevel * 100))}%` }}
+      />
+    </div>
+  );
+}
+
+function MeetingLiveClock() {
+  const elapsedSeconds = useMeetingElapsedSeconds();
+  return (
+    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-cadence-text">
+      {formatTimerClock(elapsedSeconds)}
+    </span>
+  );
+}
+
+function MeetingSliceProgress({ inFlightChunks }: { inFlightChunks: number }) {
+  const elapsedSeconds = useMeetingElapsedSeconds();
+  const sliceProgressPct =
+    ((elapsedSeconds % MEETING_SLICE_SECONDS) / MEETING_SLICE_SECONDS) * 100;
+  const secondsUntilNextSlice =
+    MEETING_SLICE_SECONDS - (elapsedSeconds % MEETING_SLICE_SECONDS);
+  return (
+    <div className="space-y-1">
+      <div className="h-1 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
+        <div
+          className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-500"
+          style={{ width: `${sliceProgressPct}%` }}
+        />
+      </div>
+      <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+        <span>
+          Next {MEETING_SLICE_SECONDS}s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately
+          after transcription
+        </span>
+        {inFlightChunks > 0 && (
+          <span className="inline-flex items-center gap-1 text-sky-600 dark:text-cadence-cyan">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            Transcribing...
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function MeetingMinutesView({
   selectedProjectId,
   onOpenSettings,
@@ -55,8 +111,6 @@ export function MeetingMinutesView({
     stoppingAndSummarizing,
     generatingMinutes,
     sourceMode,
-    elapsedSeconds,
-    audioLevel,
     inFlightChunks,
     detectedMeeting,
     autoStartedMeeting,
@@ -170,11 +224,6 @@ export function MeetingMinutesView({
     });
   };
 
-  const sliceProgressPct = isListening
-    ? ((elapsedSeconds % MEETING_SLICE_SECONDS) / MEETING_SLICE_SECONDS) * 100
-    : 0;
-  const secondsUntilNextSlice =
-    MEETING_SLICE_SECONDS - (elapsedSeconds % MEETING_SLICE_SECONDS);
   const isBusySummarizing = stoppingAndSummarizing || generatingMinutes;
   const liveCallBadge = autoStartedMeeting || detectedMeeting;
 
@@ -363,21 +412,11 @@ export function MeetingMinutesView({
             <div className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-100/80 dark:bg-cadence-panel border border-slate-200 dark:border-cadence-border text-[12.5px] text-slate-600 dark:text-cadence-muted">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
-                <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-cadence-text">
-                  {formatTimerClock(elapsedSeconds)}
-                </span>
+                <MeetingLiveClock />
               </div>
 
               {/* Minimal live voice level bar */}
-              <div
-                className="w-12 h-1.5 bg-slate-200 dark:bg-cadence-bg rounded-full overflow-hidden"
-                aria-hidden="true"
-              >
-                <div
-                  className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-100"
-                  style={{ width: `${Math.max(8, Math.round(audioLevel * 100))}%` }}
-                />
-              </div>
+              <MeetingAudioMeter />
 
               {sourceMode && (
                 <span className="text-[12px] font-mono text-slate-500 dark:text-cadence-muted whitespace-nowrap">
@@ -400,28 +439,7 @@ export function MeetingMinutesView({
         </div>
 
         {/* Subtle slice progress bar while listening */}
-        {isListening && (
-          <div className="space-y-1">
-            <div className="h-1 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
-              <div
-                className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-500"
-                style={{ width: `${sliceProgressPct}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-              <span>
-                Next {MEETING_SLICE_SECONDS}s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately
-                after transcription
-              </span>
-              {inFlightChunks > 0 && (
-                <span className="inline-flex items-center gap-1 text-sky-600 dark:text-cadence-cyan">
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  Transcribing...
-                </span>
-              )}
-            </div>
-          </div>
-        )}
+        {isListening && <MeetingSliceProgress inFlightChunks={inFlightChunks} />}
 
         {/* Info Notice (e.g., auto-started call or mic-only fallback notice) */}
         {infoNotice && (

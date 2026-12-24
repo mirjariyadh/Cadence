@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import {
   CheckCheck,
   ExternalLink,
@@ -78,7 +78,139 @@ function getCategoryStyle(category: ClientMarketplaceMessage['category']): strin
   }
 }
 
-export function ClientMessagesPane({
+interface ClientMessageCardProps {
+  msg: ClientMarketplaceMessage;
+  onMarkRead: (id: string) => void;
+  onOpenThread: (msg: ClientMarketplaceMessage) => void;
+  onDraftReply: (msg: ClientMarketplaceMessage) => void;
+}
+
+const ClientMessageCard = memo(function ClientMessageCard({
+  msg,
+  onMarkRead,
+  onOpenThread,
+  onDraftReply,
+}: ClientMessageCardProps) {
+  const isUpwork = msg.platform === 'upwork';
+  const showSeparateSubject =
+    msg.subject &&
+    msg.subject.trim().toLowerCase() !== msg.clientName.trim().toLowerCase();
+
+  return (
+    <article
+      className={`rounded-[4px] border transition-colors p-3.5 ${
+        msg.isUnread
+          ? 'bg-white dark:bg-[#151E28] border-sky-400/55 dark:border-[#42D5F5]/45 border-l-2 border-l-sky-500 dark:border-l-[#42D5F5]'
+          : 'bg-white/90 dark:bg-[#111821] border-slate-200/90 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#3A4D61]'
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {msg.isUnread && (
+            <span
+              className="w-2 h-2 rounded-full bg-sky-500 dark:bg-[#42D5F5] shrink-0"
+              title="Unread notification"
+            />
+          )}
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] border font-mono text-[10.5px] font-semibold uppercase tracking-wide shrink-0 ${
+              isUpwork
+                ? 'bg-lime-500/12 text-lime-700 dark:text-lime-300 border-lime-500/35'
+                : 'bg-emerald-500/12 dark:bg-[#34D399]/12 text-emerald-700 dark:text-[#34D399] border-emerald-500/35 dark:border-[#34D399]/35'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                isUpwork ? 'bg-lime-500' : 'bg-emerald-500 dark:bg-[#34D399]'
+              }`}
+            />
+            <span>{isUpwork ? 'Upwork' : 'Fiverr'}</span>
+          </span>
+
+          <span
+            className={`px-1.5 py-0.5 rounded-[4px] border font-mono text-[10px] font-semibold tracking-wider shrink-0 ${getCategoryStyle(
+              msg.category
+            )}`}
+          >
+            {msg.category}
+          </span>
+
+          {msg.matchedProjectName && (
+            <span className="px-1.5 py-0.5 rounded-[4px] border border-slate-300/80 dark:border-[#293746] bg-slate-100 dark:bg-[#0B0F14] font-mono text-[10px] text-slate-700 dark:text-[#D5E1EC] truncate max-w-[200px]">
+              {msg.matchedProjectName}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <time className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#93A4B7]">
+            {formatCompactTimestamp(msg.timestamp)}
+          </time>
+          {msg.isUnread && (
+            <button
+              type="button"
+              onClick={() => onMarkRead(msg.id)}
+              title="Mark as read"
+              className="p-1 rounded-[4px] text-slate-400 hover:text-emerald-600 dark:text-[#93A4B7] dark:hover:text-[#34D399] hover:bg-slate-100 dark:hover:bg-[#1A2634] transition-colors"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Client / Subject + Short Snippet */}
+      <div className="mt-2 space-y-1 min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+          <h3 className="text-[13.5px] font-semibold text-slate-900 dark:text-[#F0F5FA] truncate">
+            {msg.clientName}
+          </h3>
+          {showSeparateSubject && (
+            <span className="text-[12.5px] text-slate-600 dark:text-[#C4D1DF] truncate">
+              · {msg.subject}
+            </span>
+          )}
+        </div>
+        {msg.snippet && (
+          <p className="text-[12.5px] text-slate-600 dark:text-[#93A4B7] leading-relaxed line-clamp-2">
+            {msg.snippet}
+          </p>
+        )}
+      </div>
+
+      {/* Two Clean One-Click Actions: Open Thread + Draft Reply */}
+      <div className="mt-3 pt-2.5 border-t border-slate-200/75 dark:border-[#293746]/80 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B] truncate max-w-[280px]">
+          {msg.senderEmail || (isUpwork ? 'upwork.com' : 'fiverr.com')}
+        </span>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenThread(msg)}
+            title={`Open ${isUpwork ? 'Upwork' : 'Fiverr'} thread directly in your system browser (Firefox)`}
+            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-slate-300/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-[12px] font-medium text-slate-700 dark:text-[#D5E1EC] hover:border-sky-500/60 dark:hover:border-[#42D5F5]/60 hover:text-sky-700 dark:hover:text-[#42D5F5] transition-colors whitespace-nowrap"
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <span>Open Thread</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onDraftReply(msg)}
+            title="Send snippet into Tools → Email Reply to draft a clean reply before pasting on-platform"
+            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-emerald-500/40 dark:border-[#34D399]/40 bg-emerald-600 hover:bg-emerald-700 dark:bg-[#34D399]/18 dark:hover:bg-[#34D399]/28 text-white dark:text-[#34D399] text-[12px] font-semibold transition-colors whitespace-nowrap"
+          >
+            <Mail className="w-3.5 h-3.5 shrink-0" />
+            <span>Draft Reply</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});
+
+export const ClientMessagesPane = memo(function ClientMessagesPane({
   messages,
   unreadCount,
   isDesktopHubAvailable,
@@ -114,15 +246,21 @@ export function ClientMessagesPane({
     });
   }, [messages, platformFilter, unreadOnly]);
 
-  const handleOpenThread = (msg: ClientMarketplaceMessage) => {
-    onMarkRead(msg.id);
-    void openExternalMarketplaceUrl(msg.directThreadUrl);
-  };
+  const handleOpenThread = useCallback(
+    (msg: ClientMarketplaceMessage) => {
+      onMarkRead(msg.id);
+      void openExternalMarketplaceUrl(msg.directThreadUrl);
+    },
+    [onMarkRead]
+  );
 
-  const handleDraftReply = (msg: ClientMarketplaceMessage) => {
-    onMarkRead(msg.id);
-    onDraftReply(buildOpenInboxMessageFromMarketplace(msg));
-  };
+  const handleDraftReply = useCallback(
+    (msg: ClientMarketplaceMessage) => {
+      onMarkRead(msg.id);
+      onDraftReply(buildOpenInboxMessageFromMarketplace(msg));
+    },
+    [onMarkRead, onDraftReply]
+  );
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden bg-slate-50 dark:bg-[#0B0F14]">
@@ -235,126 +373,15 @@ export function ClientMessagesPane({
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
         <div className="max-w-4xl mx-auto space-y-2.5">
           {filteredMessages.length > 0 ? (
-            filteredMessages.map((msg) => {
-              const isUpwork = msg.platform === 'upwork';
-              const showSeparateSubject =
-                msg.subject &&
-                msg.subject.trim().toLowerCase() !== msg.clientName.trim().toLowerCase();
-
-              return (
-                <article
-                  key={msg.id}
-                  className={`rounded-[4px] border transition-colors p-3.5 ${
-                    msg.isUnread
-                      ? 'bg-white dark:bg-[#151E28] border-sky-400/55 dark:border-[#42D5F5]/45 border-l-2 border-l-sky-500 dark:border-l-[#42D5F5]'
-                      : 'bg-white/90 dark:bg-[#111821] border-slate-200/90 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#3A4D61]'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      {msg.isUnread && (
-                        <span
-                          className="w-2 h-2 rounded-full bg-sky-500 dark:bg-[#42D5F5] shrink-0"
-                          title="Unread notification"
-                        />
-                      )}
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] border font-mono text-[10.5px] font-semibold uppercase tracking-wide shrink-0 ${
-                          isUpwork
-                            ? 'bg-lime-500/12 text-lime-700 dark:text-lime-300 border-lime-500/35'
-                            : 'bg-emerald-500/12 dark:bg-[#34D399]/12 text-emerald-700 dark:text-[#34D399] border-emerald-500/35 dark:border-[#34D399]/35'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isUpwork ? 'bg-lime-500' : 'bg-emerald-500 dark:bg-[#34D399]'
-                          }`}
-                        />
-                        <span>{isUpwork ? 'Upwork' : 'Fiverr'}</span>
-                      </span>
-
-                      <span
-                        className={`px-1.5 py-0.5 rounded-[4px] border font-mono text-[10px] font-semibold tracking-wider shrink-0 ${getCategoryStyle(
-                          msg.category
-                        )}`}
-                      >
-                        {msg.category}
-                      </span>
-
-                      {msg.matchedProjectName && (
-                        <span className="px-1.5 py-0.5 rounded-[4px] border border-slate-300/80 dark:border-[#293746] bg-slate-100 dark:bg-[#0B0F14] font-mono text-[10px] text-slate-700 dark:text-[#D5E1EC] truncate max-w-[200px]">
-                          {msg.matchedProjectName}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <time className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#93A4B7]">
-                        {formatCompactTimestamp(msg.timestamp)}
-                      </time>
-                      {msg.isUnread && (
-                        <button
-                          type="button"
-                          onClick={() => onMarkRead(msg.id)}
-                          title="Mark as read"
-                          className="p-1 rounded-[4px] text-slate-400 hover:text-emerald-600 dark:text-[#93A4B7] dark:hover:text-[#34D399] hover:bg-slate-100 dark:hover:bg-[#1A2634] transition-colors"
-                        >
-                          <CheckCheck className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Client / Subject + Short Snippet */}
-                  <div className="mt-2 space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-                      <h3 className="text-[13.5px] font-semibold text-slate-900 dark:text-[#F0F5FA] truncate">
-                        {msg.clientName}
-                      </h3>
-                      {showSeparateSubject && (
-                        <span className="text-[12.5px] text-slate-600 dark:text-[#C4D1DF] truncate">
-                          · {msg.subject}
-                        </span>
-                      )}
-                    </div>
-                    {msg.snippet && (
-                      <p className="text-[12.5px] text-slate-600 dark:text-[#93A4B7] leading-relaxed line-clamp-2">
-                        {msg.snippet}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Two Clean One-Click Actions: Open Thread + Draft Reply */}
-                  <div className="mt-3 pt-2.5 border-t border-slate-200/75 dark:border-[#293746]/80 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono text-slate-400 dark:text-[#64748B] truncate max-w-[280px]">
-                      {msg.senderEmail || (isUpwork ? 'upwork.com' : 'fiverr.com')}
-                    </span>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenThread(msg)}
-                        title={`Open ${isUpwork ? 'Upwork' : 'Fiverr'} thread directly in your system browser (Firefox)`}
-                        className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-slate-300/90 dark:border-[#293746] bg-white dark:bg-[#0B0F14] text-[12px] font-medium text-slate-700 dark:text-[#D5E1EC] hover:border-sky-500/60 dark:hover:border-[#42D5F5]/60 hover:text-sky-700 dark:hover:text-[#42D5F5] transition-colors whitespace-nowrap"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                        <span>Open Thread</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDraftReply(msg)}
-                        title="Send snippet into Tools → Email Reply to draft a clean reply before pasting on-platform"
-                        className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded-[4px] border border-emerald-500/40 dark:border-[#34D399]/40 bg-emerald-600 hover:bg-emerald-700 dark:bg-[#34D399]/18 dark:hover:bg-[#34D399]/28 text-white dark:text-[#34D399] text-[12px] font-semibold transition-colors whitespace-nowrap"
-                      >
-                        <Mail className="w-3.5 h-3.5 shrink-0" />
-                        <span>Draft Reply</span>
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })
+            filteredMessages.map((msg) => (
+              <ClientMessageCard
+                key={msg.id}
+                msg={msg}
+                onMarkRead={onMarkRead}
+                onOpenThread={handleOpenThread}
+                onDraftReply={handleDraftReply}
+              />
+            ))
           ) : (
             <div className="mt-6 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-white dark:bg-[#111821] p-8 text-center space-y-4">
               <div className="w-10 h-10 rounded-[4px] bg-sky-500/10 dark:bg-[#42D5F5]/10 border border-sky-500/25 dark:border-[#42D5F5]/25 text-sky-600 dark:text-[#42D5F5] flex items-center justify-center mx-auto">
@@ -445,4 +472,4 @@ export function ClientMessagesPane({
       </div>
     </div>
   );
-}
+});

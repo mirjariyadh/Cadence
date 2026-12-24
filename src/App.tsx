@@ -99,6 +99,7 @@ function ViewLoadingFallback() {
 }
 import {
   MeetingRecorderProvider,
+  useMeetingElapsedSeconds,
   useMeetingRecorder,
 } from './context/MeetingRecorderContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -133,6 +134,15 @@ const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string
   settings: { group: 'System', label: 'Settings & Backup' },
 };
 
+function MeetingHeaderElapsedLabel({ label }: { label: string }) {
+  const meetingElapsedSeconds = useMeetingElapsedSeconds();
+  return (
+    <span>
+      {label} · {formatTimerClock(meetingElapsedSeconds)}
+    </span>
+  );
+}
+
 function WorkspaceShell() {
   const {
     settings,
@@ -157,7 +167,6 @@ function WorkspaceShell() {
     isListening: isMeetingListening,
     stoppingAndSummarizing: isMeetingStopping,
     generatingMinutes: isMeetingGenerating,
-    elapsedSeconds: meetingElapsedSeconds,
     autoStartedMeeting,
     detectedMeeting,
     setWorkspaceSelectedProjectId,
@@ -761,19 +770,21 @@ function WorkspaceShell() {
                   className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
                   aria-hidden="true"
                 />
-                <span>
-                  {isMeetingListening
-                    ? `${
-                        (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
-                          ? 'Teams'
-                          : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
-                            ? 'Zoom'
-                            : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
-                              ? 'Meet'
-                              : 'Meeting'
-                      } · ${formatTimerClock(meetingElapsedSeconds)}`
-                    : 'Summarizing...'}
-                </span>
+                {isMeetingListening ? (
+                  <MeetingHeaderElapsedLabel
+                    label={
+                      (autoStartedMeeting || detectedMeeting)?.platform === 'teams'
+                        ? 'Teams'
+                        : (autoStartedMeeting || detectedMeeting)?.platform === 'zoom'
+                          ? 'Zoom'
+                          : (autoStartedMeeting || detectedMeeting)?.platform === 'meet'
+                            ? 'Meet'
+                            : 'Meeting'
+                    }
+                  />
+                ) : (
+                  <span>Summarizing...</span>
+                )}
               </button>
             )}
 

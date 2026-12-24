@@ -4,7 +4,7 @@ const tls = require('tls');
 
 const GMAIL_IMAP_HOST = 'imap.gmail.com';
 const GMAIL_IMAP_PORT = 993;
-const IMAP_SOCKET_TIMEOUT_MS = 20000;
+const IMAP_SOCKET_TIMEOUT_MS = 15000;
 const CREDENTIALS_FILENAME = 'gmail-imap-credentials.json';
 const MAX_MESSAGE_FETCH_BYTES = 262144; // 256 KB cap so large CAD/Revit attachments never stall reading
 const MAX_SCAN_FETCH_BYTES = 24576; // 24 KB cap for fast unread scanning
@@ -60,10 +60,10 @@ function decodeHtmlEntities(input) {
 
 function htmlToPlainText(html) {
   if (!html) return '';
-  let text = String(html);
-  text = text.replace(/<head[\s\S]*?<\/head>/gi, ' ');
-  text = text.replace(/<style[\s\S]*?<\/style>/gi, ' ');
-  text = text.replace(/<script[\s\S]*?<\/script>/gi, ' ');
+  let text = String(html).slice(0, 100000);
+  text = text.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ');
+  text = text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
+  text = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
   text = text.replace(/<!--[\s\S]*?-->/g, ' ');
   text = text.replace(/<br\s*\/?>/gi, '\n');
   text = text.replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote|section|article)>/gi, '\n');
@@ -169,18 +169,27 @@ function extractMarketplaceThreadUrl(html, plainText, sender, senderEmail) {
 
 function decodeQuotedPrintableToBuffer(str) {
   const cleaned = String(str || '').replace(/=\r?\n/g, '');
-  const bytes = [];
-  for (let i = 0; i < cleaned.length; i += 1) {
-    const ch = cleaned[i];
-    if (ch === '=' && i + 2 < cleaned.length && /^[0-9a-fA-F]{2}$/.test(cleaned.slice(i + 1, i + 3))) {
-      bytes.push(parseInt(cleaned.slice(i + 1, i + 3), 16));
-      i += 2;
-    } else {
-      const code = cleaned.charCodeAt(i);
-      bytes.push(code & 0xff);
+  const len = cleaned.length;
+  const out = Buffer.allocUnsafe(len);
+  let outPos = 0;
+  for (let i = 0; i < len; i += 1) {
+    const code = cleaned.charCodeAt(i);
+    if (code === 61 /* '=' */ && i + 2 < len) {
+      const hi = cleaned.charCodeAt(i + 1);
+      const lo = cleaned.charCodeAt(i + 2);
+      const hiVal =
+        hi >= 48 && hi <= 57 ? hi - 48 : hi >= 65 && hi <= 70 ? hi - 55 : hi >= 97 && hi <= 102 ? hi - 87 : -1;
+      const loVal =
+        lo >= 48 && lo <= 57 ? lo - 48 : lo >= 65 && lo <= 70 ? lo - 55 : lo >= 97 && lo <= 102 ? lo - 87 : -1;
+      if (hiVal >= 0 && loVal >= 0) {
+        out[outPos++] = (hiVal << 4) | loVal;
+        i += 2;
+        continue;
+      }
     }
+    out[outPos++] = code & 0xff;
   }
-  return Buffer.from(bytes);
+  return out.subarray(0, outPos);
 }
 
 function decodeBufferWithCharset(buf, charset) {
@@ -434,6 +443,8 @@ class GmailImapSession {
   constructor() {
     this.socket = null;
     this.buffer = Buffer.alloc(0);
+    this.pendingChunks = [];
+    this.pendingBytes = 0;
     this.tagSeq = 0;
     this.activeCommand = null;
     this.greetingResolve = null;
@@ -497,21 +508,44 @@ class GmailImapSession {
   }
 
   _onData(chunk) {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
+    if (!chunk || chunk.length === 0) return;
+    this.pendingChunks.push(chunk);
+    this.pendingBytes += chunk.length;
     this._processBuffer();
   }
 
+  _compactBuffer() {
+    if (this.pendingChunks.length === 0) return;
+    if (this.buffer.length === 0 && this.pendingChunks.length === 1) {
+      this.buffer = this.pendingChunks[0];
+    } else if (this.buffer.length === 0) {
+      this.buffer = Buffer.concat(this.pendingChunks, this.pendingBytes);
+    } else {
+      this.buffer = Buffer.concat([this.buffer, ...this.pendingChunks], this.buffer.length + this.pendingBytes);
+    }
+    this.pendingChunks = [];
+    this.pendingBytes = 0;
+  }
+
   _processBuffer() {
-    while (this.buffer.length > 0) {
+    while (this.buffer.length > 0 || this.pendingBytes > 0) {
       if (this.expectedLiteralBytes > 0) {
-        if (this.buffer.length < this.expectedLiteralBytes) {
+        const totalAvailable = this.buffer.length + this.pendingBytes;
+        if (totalAvailable < this.expectedLiteralBytes) {
           return;
+        }
+        if (this.buffer.length < this.expectedLiteralBytes) {
+          this._compactBuffer();
         }
         const literalBuf = this.buffer.subarray(0, this.expectedLiteralBytes);
         this.buffer = this.buffer.subarray(this.expectedLiteralBytes);
         this.expectedLiteralBytes = 0;
         this.currentLiterals.push(literalBuf);
         continue;
+      }
+
+      if (this.pendingBytes > 0) {
+        this._compactBuffer();
       }
 
       const crlfIdx = this.buffer.indexOf('\r\n');
@@ -625,7 +659,7 @@ class GmailImapSession {
     try {
       await Promise.race([
         this.sendCommand('LOGOUT'),
-        new Promise((r) => setTimeout(r, 1500)),
+        new Promise((r) => setTimeout(r, 800)),
       ]);
     } catch {
       // Ignore logout errors
@@ -672,22 +706,55 @@ function createGmailImapClient({ app, safeStorage }) {
     return path.join(app.getPath('userData'), CREDENTIALS_FILENAME);
   }
 
+  let cachedCreds = undefined; // undefined = not loaded yet; null = not configured
+  let cachedCredsMtimeMs = 0;
+  const inFlightListPromises = new Map();
+
+  function invalidateCredsCache() {
+    cachedCreds = undefined;
+    cachedCredsMtimeMs = 0;
+  }
+
   function readStoredCredentials() {
     const filePath = getCredentialsPath();
-    if (!fs.existsSync(filePath)) return null;
+    let stat;
+    try {
+      stat = fs.statSync(filePath);
+    } catch {
+      cachedCreds = null;
+      cachedCredsMtimeMs = 0;
+      return null;
+    }
+    if (cachedCreds !== undefined && cachedCredsMtimeMs === stat.mtimeMs) {
+      return cachedCreds;
+    }
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       const email = normalizeEmail(parsed.email);
-      if (!email || !isValidEmailAddress(email)) return null;
+      if (!email || !isValidEmailAddress(email)) {
+        cachedCreds = null;
+        cachedCredsMtimeMs = stat.mtimeMs;
+        return null;
+      }
 
       if (!parsed.encryptedPassword || !safeStorage || !safeStorage.isEncryptionAvailable()) {
+        cachedCreds = null;
+        cachedCredsMtimeMs = stat.mtimeMs;
         return null;
       }
       const cipherBuf = Buffer.from(String(parsed.encryptedPassword), 'base64');
       const appPassword = normalizeAppPassword(safeStorage.decryptString(cipherBuf));
-      if (!appPassword) return null;
-      return { email, appPassword, encrypted: true };
+      if (!appPassword) {
+        cachedCreds = null;
+        cachedCredsMtimeMs = stat.mtimeMs;
+        return null;
+      }
+      cachedCreds = { email, appPassword, encrypted: true };
+      cachedCredsMtimeMs = stat.mtimeMs;
+      return cachedCreds;
     } catch {
+      cachedCreds = null;
+      cachedCredsMtimeMs = stat.mtimeMs;
       return null;
     }
   }
@@ -756,6 +823,7 @@ function createGmailImapClient({ app, safeStorage }) {
 
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+    invalidateCredsCache();
 
     return {
       ok: true,
@@ -774,6 +842,7 @@ function createGmailImapClient({ app, safeStorage }) {
     } catch {
       // Ignore unlink errors
     }
+    invalidateCredsCache();
     return { ok: true, configured: false, email: '' };
   }
 
@@ -784,6 +853,12 @@ function createGmailImapClient({ app, safeStorage }) {
     }
 
     const safeLimit = Math.max(1, Math.min(40, Math.floor(Number(limit) || 25)));
+    const dedupeKey = `${unreadOnly ? 'unread' : 'all'}_${safeLimit}`;
+    if (inFlightListPromises.has(dedupeKey)) {
+      return inFlightListPromises.get(dedupeKey);
+    }
+
+    const runPromise = (async () => {
 
     try {
       const data = await withAuthenticatedSession(creds, async (imap) => {
@@ -881,6 +956,14 @@ function createGmailImapClient({ app, safeStorage }) {
         messages: [],
         unreadCount: 0,
       };
+    }
+    })();
+
+    inFlightListPromises.set(dedupeKey, runPromise);
+    try {
+      return await runPromise;
+    } finally {
+      inFlightListPromises.delete(dedupeKey);
     }
   }
 

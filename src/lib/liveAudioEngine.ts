@@ -20,6 +20,7 @@ export interface LiveAudioCaptureOptions {
   includeSystemAudio?: boolean;
   includeMicrophone?: boolean;
   onAudioChunk: (blob: Blob, durationSec: number) => void;
+  shouldEmitAudioLevel?: () => boolean;
   onAudioLevel?: (level: number) => void; // 0..1 normalized live meter
   onSourceEnded?: (reason: string) => void;
 }
@@ -91,7 +92,7 @@ function downsampleAndNormalizeFloat32(
 }
 
 function encodeMonoWavBlob(pcm16: Int16Array, sampleRate: number): Blob {
-  const dataByteLength = pcm16.length * 2;
+  const dataByteLength = pcm16.byteLength;
   const buffer = new ArrayBuffer(44 + dataByteLength);
   const view = new DataView(buffer);
 
@@ -115,11 +116,8 @@ function encodeMonoWavBlob(pcm16: Int16Array, sampleRate: number): Blob {
   writeAscii(36, 'data');
   view.setUint32(40, dataByteLength, true);
 
-  let writeOffset = 44;
-  for (let i = 0; i < pcm16.length; i++) {
-    view.setInt16(writeOffset, pcm16[i], true);
-    writeOffset += 2;
-  }
+  // Fast bulk copy into WAV payload (little-endian on all x86/ARM desktop platforms)
+  new Int16Array(buffer, 44, pcm16.length).set(pcm16);
 
   return new Blob([buffer], { type: 'audio/wav' });
 }
@@ -403,20 +401,23 @@ export async function startLiveAudioCapture(
     pcmChunks.push(copy);
     accumulatedSamples += copy.length;
 
-    if (options.onAudioLevel) {
+    if (
+      options.onAudioLevel &&
+      (!options.shouldEmitAudioLevel || options.shouldEmitAudioLevel())
+    ) {
       const now = performance.now();
-      if (now - lastLevelEmitMs >= 110) {
+      if (now - lastLevelEmitMs >= 150) {
         lastLevelEmitMs = now;
         let sumSq = 0;
         let framePeak = 0;
-        for (let i = 0; i < copy.length; i += 4) {
+        for (let i = 0; i < copy.length; i += 8) {
           const s = copy[i];
           const abs = s < 0 ? -s : s;
           if (abs > framePeak) framePeak = abs;
           sumSq += s * s;
         }
         if (framePeak > maxPeakSeen) maxPeakSeen = framePeak;
-        const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(copy.length / 4)));
+        const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(copy.length / 8)));
         options.onAudioLevel(Math.min(1, Math.max(rms * 8.5, framePeak * 2.2)));
       }
     }

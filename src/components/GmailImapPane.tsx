@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCheck,
@@ -66,6 +66,64 @@ function isSafeGmailExternalUrl(url?: string): boolean {
   }
 }
 
+interface GmailMessageRowProps {
+  msg: CadenceGmailImapMessage;
+  isSelected: boolean;
+  onSelect: (uid: number) => void;
+}
+
+const GmailMessageRow = memo(function GmailMessageRow({
+  msg,
+  isSelected,
+  onSelect,
+}: GmailMessageRowProps) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(msg.uid)}
+      className={`w-full text-left px-3.5 py-3 transition-colors ${
+        isSelected
+          ? 'bg-blue-50/95 dark:bg-blue-500/15 border-l-2 border-l-blue-600'
+          : 'hover:bg-slate-100/90 dark:hover:bg-white/[0.04]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {msg.isUnread && (
+            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" aria-label="Unread" />
+          )}
+          <span
+            className={`text-[13px] truncate ${
+              msg.isUnread
+                ? 'font-semibold text-slate-900 dark:text-white'
+                : 'font-medium text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            {msg.sender}
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-400 shrink-0">
+          {formatMessageTime(msg.date)}
+        </span>
+      </div>
+      <p
+        className={`mt-0.5 text-[12.5px] truncate ${
+          msg.isUnread
+            ? 'font-semibold text-slate-800 dark:text-slate-100'
+            : 'text-slate-600 dark:text-slate-300'
+        }`}
+      >
+        {msg.subject}
+      </p>
+      {msg.preview && (
+        <p className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+          {msg.preview}
+        </p>
+      )}
+    </button>
+  );
+});
+
 export function GmailImapPane({
   config,
   pendingFocusTarget,
@@ -98,6 +156,8 @@ export function GmailImapPane({
 
   const selectedUidRef = useRef<number | null>(null);
   selectedUidRef.current = selectedUid;
+  const fullMessageByUidRef = useRef<Record<number, CadenceGmailImapMessage>>({});
+  fullMessageByUidRef.current = fullMessageByUid;
 
   const isConfigured = Boolean(config?.configured);
 
@@ -191,7 +251,7 @@ export function GmailImapPane({
       return;
     }
 
-    const cached = fullMessageByUid[selectedUid];
+    const cached = fullMessageByUidRef.current[selectedUid];
     if (cached) {
       onSelectMessage(cached);
       return;
@@ -223,7 +283,7 @@ export function GmailImapPane({
     return () => {
       cancelled = true;
     };
-  }, [isConfigured, selectedUid, fullMessageByUid, selectedSummaryMsg, onSelectMessage]);
+  }, [isConfigured, selectedUid, selectedSummaryMsg, onSelectMessage]);
 
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -507,55 +567,14 @@ export function GmailImapPane({
               </p>
             </div>
           ) : (
-            messages.map((msg) => {
-              const isSelected = msg.uid === selectedUid;
-              return (
-                <button
-                  key={msg.uid}
-                  type="button"
-                  onClick={() => setSelectedUid(msg.uid)}
-                  className={`w-full text-left px-3.5 py-3 transition-colors ${
-                    isSelected
-                      ? 'bg-blue-50/95 dark:bg-blue-500/15 border-l-2 border-l-blue-600'
-                      : 'hover:bg-slate-100/90 dark:hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {msg.isUnread && (
-                        <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" aria-label="Unread" />
-                      )}
-                      <span
-                        className={`text-[13px] truncate ${
-                          msg.isUnread
-                            ? 'font-semibold text-slate-900 dark:text-white'
-                            : 'font-medium text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {msg.sender}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-mono text-slate-400 shrink-0">
-                      {formatMessageTime(msg.date)}
-                    </span>
-                  </div>
-                  <p
-                    className={`mt-0.5 text-[12.5px] truncate ${
-                      msg.isUnread
-                        ? 'font-semibold text-slate-800 dark:text-slate-100'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {msg.subject}
-                  </p>
-                  {msg.preview && (
-                    <p className="mt-0.5 text-[12px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
-                      {msg.preview}
-                    </p>
-                  )}
-                </button>
-              );
-            })
+            messages.map((msg) => (
+              <GmailMessageRow
+                key={msg.uid}
+                msg={msg}
+                isSelected={msg.uid === selectedUid}
+                onSelect={setSelectedUid}
+              />
+            ))
           )}
         </div>
       </div>
