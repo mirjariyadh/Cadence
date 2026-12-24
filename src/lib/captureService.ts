@@ -1223,7 +1223,7 @@ export async function exportBeforeAfterChangeSheetPdf(
                   : 'status-todo';
           const issueText = (item.issueNumber || '').trim();
           return `${groupHeaderHtml}<tr>
-          <td class="col-num">${globalIdx + 1}</td>
+          <td class="col-num"><span class="serial-badge">#${globalIdx + 1}</span></td>
           ${
             design.showCoverIssueNumber
               ? `<td class="col-issue${issueText ? '' : ' col-issue-empty'}">${escapeHtmlSafe(issueText || '—')}</td>`
@@ -1381,14 +1381,8 @@ export async function exportBeforeAfterChangeSheetPdf(
 
     const issueNumberText = (item.issueNumber || '').trim();
     const showIssueTag = design.showIssueNumber && Boolean(issueNumberText);
-    const showLeftHeader =
-      design.showKicker ||
-      design.showTaskTitle ||
-      showIssueTag ||
-      design.showClientName ||
-      design.showProjectName ||
-      design.showTimeSpent;
-    const showHeader = showLeftHeader || (design.showExportDate && !isDualPage);
+    const showSerialBadge = hasCoverSheet || taskCount > 1;
+    const showHeader = true;
     const timeSpentText = (item.timeSpent || '').trim();
     const summaryDateText = (item.completedAt || '').trim() || payload.exportDate;
     const statusLabel =
@@ -1413,15 +1407,17 @@ export async function exportBeforeAfterChangeSheetPdf(
     const showBothNotes = Boolean(
       taskNoteText && customNoteText && taskNoteText !== customNoteText
     );
+    const noteIconSvg =
+      '<svg class="note-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>';
     const notesBoxHtml =
       !isTextOnlySummary && design.showNotes && (taskNoteText || customNoteText)
-        ? `<div class="notes-box">${
+        ? `<div class="notes-stack">${
             taskNoteText
-              ? `<div><div class="notes-title">Task Notes</div><div class="notes-body">${escapeHtmlSafe(taskNoteText)}</div></div>`
+              ? `<div class="task-note-callout"><div class="task-note-title">${noteIconSvg}Task Note</div><div class="task-note-body">${escapeHtmlSafe(taskNoteText)}</div></div>`
               : ''
           }${
             customNoteText && (!taskNoteText || showBothNotes)
-              ? `<div${showBothNotes ? ' class="notes-divider"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(customNoteText)}</div></div>`
+              ? `<div class="revision-note-callout"><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(customNoteText)}</div></div>`
               : ''
           }</div>`
         : '';
@@ -1429,7 +1425,7 @@ export async function exportBeforeAfterChangeSheetPdf(
     const textSummaryBodyHtml = `
       <div class="text-summary-card">
         <div class="text-summary-eyebrow">
-          <span>Text Summary · No Visual Capture Attached</span>
+          <span class="text-summary-eyebrow-left">${showSerialBadge ? `<span class="serial-badge serial-badge-sm">#${globalIdx + 1}</span>` : ''}Text Summary · No Visual Capture Attached</span>
           <span class="status-pill ${statusClass}">${statusLabel}</span>
         </div>
         <div class="text-summary-grid">
@@ -1446,18 +1442,18 @@ export async function exportBeforeAfterChangeSheetPdf(
             <div class="text-summary-val mono">${escapeHtmlSafe(summaryDateText)}</div>
           </div>
         </div>
-        <div class="text-summary-notes">
-          <div class="notes-title">Notes &amp; Activity Summary</div>
+        <div class="text-summary-notes${taskNoteText ? ' has-task-note' : ''}">
+          <div class="${taskNoteText ? 'task-note-title' : 'notes-title'}">${noteIconSvg}Notes &amp; Activity Summary</div>
           ${
             taskNoteText
-              ? `<div class="notes-body">${escapeHtmlSafe(taskNoteText)}</div>`
+              ? `<div class="task-note-body">${escapeHtmlSafe(taskNoteText)}</div>`
               : !customNoteText
                 ? `<div class="text-summary-muted">No additional notes recorded for this item.</div>`
                 : ''
           }
           ${
             customNoteText && (!taskNoteText || showBothNotes)
-              ? `<div${showBothNotes ? ' class="notes-divider"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(customNoteText)}</div></div>`
+              ? `<div${showBothNotes ? ' class="notes-divider notes-divider-amber"' : ''}><div class="notes-title">Revision Notes</div><div class="notes-body">${escapeHtmlSafe(customNoteText)}</div></div>`
               : ''
           }
         </div>
@@ -1477,15 +1473,17 @@ export async function exportBeforeAfterChangeSheetPdf(
                     : ''
                 }${escapeHtmlSafe(headerKickerText)}${
                   design.showItemCounter && taskCount > 1
-                    ? ` · Item ${globalIdx + 1} of ${taskCount}`
+                    ? ` · ${hasCoverSheet ? 'Cover' : 'Item'} #${globalIdx + 1} of ${taskCount}`
                     : ''
                 }</div>`
               : ''
           }
           ${
             design.showTaskTitle
-              ? `<div class="title">${showIssueTag ? `<span class="issue-badge">${escapeHtmlSafe(issueNumberText)}</span>` : ''}${escapeHtmlSafe(item.taskTitle)}</div>`
-              : ''
+              ? `<div class="title">${showSerialBadge ? `<span class="serial-badge serial-badge-title">#${globalIdx + 1}</span>` : ''}${showIssueTag ? `<span class="issue-badge">${escapeHtmlSafe(issueNumberText)}</span>` : ''}${escapeHtmlSafe(item.taskTitle)}</div>`
+              : showSerialBadge
+                ? `<div class="serial-only-row"><span class="serial-badge serial-badge-title">#${globalIdx + 1}</span></div>`
+                : ''
           }
           ${
             design.showClientName ||
@@ -1501,14 +1499,17 @@ export async function exportBeforeAfterChangeSheetPdf(
               : ''
           }
         </div>
-        ${
-          design.showExportDate && (!isDualPage || slotIdx === 0)
-            ? `<div class="right">
-          <div class="date-label">Export Date</div>
-          <div class="date-val">${escapeHtmlSafe(payload.exportDate)}</div>
-        </div>`
-            : ''
-        }
+        <div class="header-right-stack">
+          <span class="status-pill status-pill-header ${statusClass}">${statusLabel}</span>
+          ${
+            design.showExportDate && (!isDualPage || slotIdx === 0)
+              ? `<div class="right">
+            <div class="date-label">Export Date</div>
+            <div class="date-val">${escapeHtmlSafe(payload.exportDate)}</div>
+          </div>`
+              : ''
+          }
+        </div>
       </div>`
           : ''
       }
@@ -1675,7 +1676,7 @@ export async function exportBeforeAfterChangeSheetPdf(
           const dateText = (item.completedAt || '').trim() || payload.exportDate;
           const timeText = (item.timeSpent || '').trim() || '—';
           return `${groupHeaderHtml}<tr>
-          <td class="col-num">${globalIdx + 1}</td>
+          <td class="col-num"><span class="serial-badge">#${globalIdx + 1}</span></td>
           ${
             design.showIssueNumber
               ? `<td class="col-issue${issueText ? '' : ' col-issue-empty'}">${escapeHtmlSafe(issueText || '—')}</td>`
@@ -1791,9 +1792,15 @@ export async function exportBeforeAfterChangeSheetPdf(
   .dual-sheet .meta { margin-top: 2px; font-size: 11px; gap: 2px 12px; }
   .meta strong { color: #0f172a; font-weight: 600; }
   .meta-time, .meta-issue { font-variant-numeric: tabular-nums; }
+  .serial-badge { display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; background: ${theme.kickerColor}; color: #ffffff; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; font-weight: 700; line-height: 1; padding: 2.5px 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .serial-badge-title { font-size: 11.5px; padding: 3px 7px; margin-right: 8px; vertical-align: middle; }
+  .dual-sheet .serial-badge-title { font-size: 10px; padding: 2.5px 6px; margin-right: 6px; }
+  .serial-badge-sm { font-size: 9.5px; padding: 2px 5px; }
+  .serial-only-row { margin-bottom: 2px; }
+  .header-right-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex-shrink: 0; }
   .right { text-align: right; flex-shrink: 0; }
-  .date-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 600; }
-  .date-val { margin-top: 2px; font-size: 13px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; }
+  .date-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 600; line-height: 1.2; }
+  .date-val { margin-top: 1px; font-size: 12px; font-weight: 600; color: #0f172a; font-variant-numeric: tabular-nums; line-height: 1.2; }
   .grid { flex: 1 1 0%; min-height: 0; display: grid; grid-template-columns: ${frameCount === 1 || isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; grid-template-rows: ${frameCount === 1 || !isPortrait ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; gap: ${isCompact ? '8px' : '12px'}; margin-top: ${isCompact ? '7px' : '10px'}; align-items: stretch; }
   .dual-sheet .grid { grid-template-columns: ${frameCount === 1 ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)'}; grid-template-rows: minmax(0, 1fr); gap: 8px; margin-top: 6px; }
   .grid.side-by-side, .dual-sheet .grid.side-by-side { grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 6px; }
@@ -1821,18 +1828,32 @@ export async function exportBeforeAfterChangeSheetPdf(
   .text-summary-card { margin-top: ${isCompact ? '7px' : '10px'}; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; overflow: hidden; flex: 0 0 auto; }
   .dual-sheet .text-summary-card { margin-top: 6px; }
   .text-summary-eyebrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: ${isCompact ? '5px 10px' : '7px 12px'}; background: #ffffff; border-bottom: 1px solid #e2e8f0; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #475569; }
+  .text-summary-eyebrow-left { display: inline-flex; align-items: center; gap: 6px; }
   .text-summary-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); border-bottom: 1px solid #e2e8f0; background: #ffffff; }
   .text-summary-cell { padding: ${isCompact ? '6px 10px' : '8px 12px'}; min-width: 0; }
   .text-summary-cell + .text-summary-cell { border-left: 1px solid #e2e8f0; }
   .text-summary-label { font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #64748b; }
   .text-summary-val { margin-top: 2px; font-size: ${isCompact ? '12px' : '13px'}; font-weight: 600; color: #0f172a; overflow-wrap: break-word; }
   .text-summary-val.mono { font-variant-numeric: tabular-nums; }
-  .text-summary-notes { padding: ${isCompact ? '8px 10px' : '10px 12px'}; background: #f8fafc; }
+  .text-summary-notes { padding: ${isCompact ? '9px 12px' : '11px 14px'}; background: #f8fafc; }
+  .text-summary-notes.has-task-note { background: #fffbeb; border-left: 4px solid #d97706; }
   .text-summary-muted { font-size: 11.5px; color: #64748b; font-style: italic; }
+  .notes-stack { margin-top: ${isCompact ? '8px' : '10px'}; display: flex; flex-direction: column; gap: ${isCompact ? '5px' : '6px'}; flex-shrink: 0; }
+  .dual-sheet .notes-stack { margin-top: 6px; gap: 4px; }
+  .task-note-callout { padding: ${isCompact ? '8px 12px' : '10px 14px'}; border: 1px solid #fcd34d; border-left: 4px solid #d97706; border-radius: 6px; background: #fffbeb; }
+  .dual-sheet .task-note-callout { padding: 6px 10px; }
+  .task-note-title { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.09em; color: #92400e; margin-bottom: 3px; }
+  .dual-sheet .task-note-title { font-size: 9.5px; margin-bottom: 2px; }
+  .note-icon { width: 11px; height: 11px; flex-shrink: 0; }
+  .task-note-body { font-size: 12.5px; font-weight: 500; color: #0f172a; line-height: 1.5; white-space: pre-wrap; overflow-wrap: break-word; }
+  .dual-sheet .task-note-body { font-size: 11.5px; line-height: 1.4; }
+  .revision-note-callout { padding: ${isCompact ? '7px 12px' : '8px 14px'}; border: 1px solid #cbd5e1; border-left: 4px solid ${theme.kickerColor}; border-radius: 6px; background: #f8fafc; }
+  .dual-sheet .revision-note-callout { padding: 5px 10px; }
   .notes-box { margin-top: ${isCompact ? '7px' : '10px'}; padding: ${isCompact ? '6px 10px' : '8px 12px'}; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fafc; flex-shrink: 0; }
   .dual-sheet .notes-box { margin-top: 5px; padding: 4px 8px; }
   .notes-divider { margin-top: 5px; padding-top: 5px; border-top: 1px solid #e2e8f0; }
-  .notes-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569; margin-bottom: 3px; }
+  .notes-divider-amber { margin-top: 7px; padding-top: 7px; border-top: 1px solid #fde68a; }
+  .notes-title { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569; margin-bottom: 3px; }
   .dual-sheet .notes-title { font-size: 9.5px; margin-bottom: 1.5px; }
   .notes-body { font-size: 11.5px; color: #1e293b; line-height: 1.45; white-space: pre-wrap; overflow-wrap: break-word; }
   .dual-sheet .notes-body { font-size: 10.5px; line-height: 1.35; }
@@ -1858,7 +1879,7 @@ export async function exportBeforeAfterChangeSheetPdf(
   .cover-table.dense th { padding: 5px 8px; }
   .cover-table.dense td { padding: 4.5px 8px; font-size: 11.5px; }
   .cover-table tbody tr:nth-child(even) { background: #fafbfc; }
-  .cover-table .col-num { width: 36px; color: #64748b; font-variant-numeric: tabular-nums; }
+  .cover-table .col-num { width: 50px; color: #64748b; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cover-table .col-issue { width: 88px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; font-weight: 600; color: #334155; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .cover-table th.col-issue { font-family: inherit; font-size: 10.5px; font-weight: 700; }
   .cover-table .col-issue-empty { color: #94a3b8; font-weight: 400; }
@@ -1870,12 +1891,14 @@ export async function exportBeforeAfterChangeSheetPdf(
   .text-list-wrap { flex: 1 1 0%; min-height: 0; display: flex; flex-direction: column; margin-top: ${isCompact ? '10px' : '14px'}; overflow: hidden; }
   .text-list-table td { vertical-align: top; }
   .text-list-title { font-weight: 600; color: #0f172a; line-height: 1.35; overflow-wrap: break-word; }
-  .text-list-notes { margin-top: 3px; font-size: 11px; color: #475569; line-height: 1.4; white-space: pre-wrap; overflow-wrap: break-word; font-weight: 400; }
-  .status-pill { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; }
-  .status-done { background: #dcfce7; color: #166534; }
-  .status-progress { background: #dbeafe; color: #1e40af; }
-  .status-review { background: #fef3c7; color: #92400e; }
-  .status-todo { background: #e2e8f0; color: #334155; }
+  .text-list-notes { margin-top: 4px; padding: 4px 8px; background: #fffbeb; border-left: 3px solid #d97706; border-radius: 0 4px 4px 0; font-size: 11.5px; color: #0f172a; font-weight: 500; line-height: 1.45; white-space: pre-wrap; overflow-wrap: break-word; }
+  .status-pill { display: inline-flex; align-items: center; font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; border: 1px solid transparent; line-height: 1.1; white-space: nowrap; }
+  .status-pill-header { font-size: 10.5px; padding: 3.5px 8px; }
+  .dual-sheet .status-pill-header { font-size: 9.5px; padding: 3px 7px; }
+  .status-done { background: #dcfce7; color: #166534; border-color: #86efac; }
+  .status-progress { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
+  .status-review { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+  .status-todo { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
   .cover-table tfoot td { background: #f1f5f9; border-top: 1.5px solid #cbd5e1; border-bottom: none; font-weight: 700; color: #0f172a; }
   .cover-total-val { text-align: right; font-variant-numeric: tabular-nums; }
   .cover-spacer { flex: 1 1 0%; }

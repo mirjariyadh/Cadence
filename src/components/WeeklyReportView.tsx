@@ -130,15 +130,29 @@ export function WeeklyReportView({
   } = useWorkspace();
 
   const isAllScope = selectedProjectId === 'all';
-  const [reportSubTab, setReportSubTab] = useState<'productivity' | 'change_sheet'>(() =>
-    changeSheetRequest ? 'change_sheet' : 'productivity'
-  );
+  const [reportSubTab, setReportSubTab] = useState<'productivity' | 'change_sheet'>(() => {
+    if (changeSheetRequest) return 'change_sheet';
+    try {
+      const saved = window.localStorage.getItem('cadence_reports_subtab_v1');
+      return saved === 'change_sheet' ? 'change_sheet' : 'productivity';
+    } catch {
+      return 'productivity';
+    }
+  });
 
   useEffect(() => {
     if (changeSheetRequest) {
       setReportSubTab('change_sheet');
     }
   }, [changeSheetRequest]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('cadence_reports_subtab_v1', reportSubTab);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [reportSubTab]);
 
   // Focus-Matched Task Customization Filters
   const todayKey = toDateKey(new Date());

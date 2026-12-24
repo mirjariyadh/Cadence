@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   Calendar,
@@ -457,6 +457,158 @@ function getTaskCaptureStatusLabel(task: Task): string {
 
 const CHANGE_SHEET_TASK_ORDER_KEY = 'cadence_change_sheet_task_order_v1';
 const CHANGE_SHEET_CUSTOM_TIME_KEY = 'cadence_change_sheet_custom_time_v1';
+const CHANGE_SHEET_SETUP_KEY = 'cadence_change_sheet_setup_v1';
+
+interface SavedChangeSheetSetup {
+  selectedClientId: string;
+  selectedProjId: string;
+  selectedTaskIdsByProject: Record<string, string[]>;
+  customFilter: CustomTaskFilterState;
+  orientation: 'landscape' | 'portrait';
+  preparedBy: string;
+  customNotes: string;
+  additionalMinutesInput: string;
+  showCustomFilterPanel: boolean;
+  showCustomizeSheetPanel: boolean;
+  taskCustomizationTab: TaskCustomizationTab | null;
+}
+
+const VALID_TASK_STATUS_FILTERS = new Set<CustomTaskFilterState['status']>([
+  'all',
+  'todo',
+  'in_progress',
+  'review',
+  'done',
+]);
+const VALID_BILLABLE_FILTERS = new Set<TaskBillableFilter>(['all', 'billable', 'non_billable']);
+const VALID_CAPTURE_FILTERS = new Set<CustomCaptureFilter>(['all', 'any', 'both', 'single', 'none']);
+const VALID_PRIORITY_FILTERS = new Set<CustomTaskFilterState['priority']>([
+  'all',
+  'low',
+  'medium',
+  'high',
+]);
+const VALID_LOGGED_TIME_FILTERS = new Set<CustomLoggedTimeFilter>([
+  'all',
+  'with_time',
+  'without_time',
+]);
+const VALID_LOGGED_DATE_MODES = new Set<CustomLoggedDateMode>([
+  'all',
+  'today',
+  'yesterday',
+  'week',
+  'month',
+  'single',
+  'range',
+]);
+const VALID_CUSTOMIZATION_TABS = new Set<TaskCustomizationTab>([
+  'date',
+  'logged',
+  'billing',
+  'status',
+  'priority',
+  'grouping',
+  'sorting',
+]);
+
+function sanitizeSavedCustomFilter(raw: unknown): CustomTaskFilterState {
+  if (!raw || typeof raw !== 'object') {
+    return DEFAULT_CUSTOM_TASK_FILTER;
+  }
+  const obj = raw as Record<string, unknown>;
+  const str = (val: unknown, maxLen: number) =>
+    typeof val === 'string' ? val.slice(0, maxLen) : '';
+  return {
+    status:
+      typeof obj.status === 'string' &&
+      VALID_TASK_STATUS_FILTERS.has(obj.status as CustomTaskFilterState['status'])
+        ? (obj.status as CustomTaskFilterState['status'])
+        : 'all',
+    billable:
+      typeof obj.billable === 'string' &&
+      VALID_BILLABLE_FILTERS.has(obj.billable as TaskBillableFilter)
+        ? (obj.billable as TaskBillableFilter)
+        : 'all',
+    capture:
+      typeof obj.capture === 'string' &&
+      VALID_CAPTURE_FILTERS.has(obj.capture as CustomCaptureFilter)
+        ? (obj.capture as CustomCaptureFilter)
+        : 'all',
+    priority:
+      typeof obj.priority === 'string' &&
+      VALID_PRIORITY_FILTERS.has(obj.priority as CustomTaskFilterState['priority'])
+        ? (obj.priority as CustomTaskFilterState['priority'])
+        : 'all',
+    loggedTime:
+      typeof obj.loggedTime === 'string' &&
+      VALID_LOGGED_TIME_FILTERS.has(obj.loggedTime as CustomLoggedTimeFilter)
+        ? (obj.loggedTime as CustomLoggedTimeFilter)
+        : 'all',
+    dateMode:
+      typeof obj.dateMode === 'string' &&
+      VALID_LOGGED_DATE_MODES.has(obj.dateMode as CustomLoggedDateMode)
+        ? (obj.dateMode as CustomLoggedDateMode)
+        : 'all',
+    singleDate: str(obj.singleDate, 32),
+    dateFrom: str(obj.dateFrom, 32),
+    dateTo: str(obj.dateTo, 32),
+    keyword: str(obj.keyword, 200),
+  };
+}
+
+function sanitizeSavedTaskIdsByProject(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, string[]> = {};
+  const entries = Object.entries(raw as Record<string, unknown>).slice(0, 200);
+  for (const [projId, ids] of entries) {
+    if (!projId || !Array.isArray(ids)) continue;
+    result[projId] = ids.filter((id): id is string => typeof id === 'string').slice(0, 2000);
+  }
+  return result;
+}
+
+function readSavedChangeSheetSetup(): SavedChangeSheetSetup | null {
+  try {
+    const raw = window.localStorage.getItem(CHANGE_SHEET_SETUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const obj = parsed as Record<string, unknown>;
+    return {
+      selectedClientId:
+        typeof obj.selectedClientId === 'string' ? obj.selectedClientId.slice(0, 128) : '',
+      selectedProjId:
+        typeof obj.selectedProjId === 'string' ? obj.selectedProjId.slice(0, 128) : '',
+      selectedTaskIdsByProject: sanitizeSavedTaskIdsByProject(obj.selectedTaskIdsByProject),
+      customFilter: sanitizeSavedCustomFilter(obj.customFilter),
+      orientation: obj.orientation === 'portrait' ? 'portrait' : 'landscape',
+      preparedBy: typeof obj.preparedBy === 'string' ? obj.preparedBy.slice(0, 120) : 'Riyadh',
+      customNotes: typeof obj.customNotes === 'string' ? obj.customNotes.slice(0, 4000) : '',
+      additionalMinutesInput:
+        typeof obj.additionalMinutesInput === 'string'
+          ? obj.additionalMinutesInput.slice(0, 16)
+          : '0',
+      showCustomFilterPanel: obj.showCustomFilterPanel === true,
+      showCustomizeSheetPanel: obj.showCustomizeSheetPanel === true,
+      taskCustomizationTab:
+        typeof obj.taskCustomizationTab === 'string' &&
+        VALID_CUSTOMIZATION_TABS.has(obj.taskCustomizationTab as TaskCustomizationTab)
+          ? (obj.taskCustomizationTab as TaskCustomizationTab)
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveChangeSheetSetup(setup: SavedChangeSheetSetup): void {
+  try {
+    window.localStorage.setItem(CHANGE_SHEET_SETUP_KEY, JSON.stringify(setup));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function readSavedTaskOrderMap(): Record<string, string[]> {
   try {
@@ -527,9 +679,58 @@ export function BeforeAfterChangeSheetView({
     };
   }, [selectedProjectId, projectMap, tasks, projects, clients]);
 
-  const [selectedClientId, setSelectedClientId] = useState<string>(initialSelection.clientId);
-  const [selectedProjId, setSelectedProjId] = useState<string>(initialSelection.projectId);
-  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const savedSetupRef = useRef<SavedChangeSheetSetup | null | undefined>(undefined);
+  if (savedSetupRef.current === undefined) {
+    savedSetupRef.current = readSavedChangeSheetSetup();
+  }
+  const savedSetup = savedSetupRef.current;
+
+  const initialRestoredScope = useMemo(() => {
+    if (preselectRequest) {
+      const preselectProj = projectMap.get(preselectRequest.projectId);
+      return {
+        clientId: preselectProj?.clientId || 'all',
+        projectId: preselectRequest.projectId,
+      };
+    }
+    if (selectedProjectId !== 'all') {
+      return initialSelection;
+    }
+    if (savedSetup && (savedSetup.selectedProjId || savedSetup.selectedClientId)) {
+      return {
+        clientId: savedSetup.selectedClientId || 'all',
+        projectId: savedSetup.selectedProjId || initialSelection.projectId,
+      };
+    }
+    return initialSelection;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [selectedClientId, setSelectedClientId] = useState<string>(initialRestoredScope.clientId);
+  const [selectedProjId, setSelectedProjId] = useState<string>(initialRestoredScope.projectId);
+  const [selectedTaskIdsByProject, setSelectedTaskIdsByProject] = useState<
+    Record<string, string[]>
+  >(() => savedSetup?.selectedTaskIdsByProject ?? {});
+  const selectedTaskIds = useMemo(
+    () => (selectedProjId ? selectedTaskIdsByProject[selectedProjId] ?? [] : []),
+    [selectedProjId, selectedTaskIdsByProject]
+  );
+  const setSelectedTaskIds = useCallback(
+    (
+      nextOrUpdater: string[] | ((prev: string[]) => string[]),
+      explicitProjectId?: string
+    ) => {
+      const targetProjId = explicitProjectId ?? selectedProjId;
+      if (!targetProjId) return;
+      setSelectedTaskIdsByProject((prevMap) => {
+        const prevList = prevMap[targetProjId] ?? [];
+        const nextList =
+          typeof nextOrUpdater === 'function' ? nextOrUpdater(prevList) : nextOrUpdater;
+        if (nextList === prevList) return prevMap;
+        return { ...prevMap, [targetProjId]: nextList };
+      });
+    },
+    [selectedProjId]
+  );
   const [taskOrderByProject, setTaskOrderByProject] = useState<Record<string, string[]>>(() =>
     readSavedTaskOrderMap()
   );
@@ -538,23 +739,43 @@ export function BeforeAfterChangeSheetView({
     null
   );
   const lastClickedIdxRef = useRef<number | null>(null);
-  const lastProjectRef = useRef<string>('');
+  const hasSavedTasksForInitialProject = Boolean(
+    savedSetup &&
+      initialRestoredScope.projectId &&
+      Object.prototype.hasOwnProperty.call(
+        savedSetup.selectedTaskIdsByProject,
+        initialRestoredScope.projectId
+      )
+  );
+  const lastProjectRef = useRef<string>(
+    !preselectRequest && hasSavedTasksForInitialProject ? initialRestoredScope.projectId : ''
+  );
+  const preserveFilterOnFirstProjectRef = useRef<boolean>(Boolean(savedSetup && !preselectRequest));
+  const initialProjectIdRef = useRef<string>(initialRestoredScope.projectId);
   const lastAppliedPreselectNonceRef = useRef<number>(0);
   const pendingPreselectTargetIdRef = useRef<string | null>(null);
 
-  const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
+  const [orientation, setOrientation] = useState<'landscape' | 'portrait'>(
+    () => savedSetup?.orientation ?? 'landscape'
+  );
   const previewStageRef = useRef<HTMLDivElement | null>(null);
   const [previewStageWidth, setPreviewStageWidth] = useState<number>(1123);
-  const [preparedBy, setPreparedBy] = useState<string>('Riyadh');
-  const [customNotes, setCustomNotes] = useState<string>('');
-  const [additionalMinutesInput, setAdditionalMinutesInput] = useState<string>('0');
-  const [showCustomFilterPanel, setShowCustomFilterPanel] = useState(false);
-  const [showCustomizeSheetPanel, setShowCustomizeSheetPanel] = useState(false);
+  const [preparedBy, setPreparedBy] = useState<string>(() => savedSetup?.preparedBy ?? 'Riyadh');
+  const [customNotes, setCustomNotes] = useState<string>(() => savedSetup?.customNotes ?? '');
+  const [additionalMinutesInput, setAdditionalMinutesInput] = useState<string>(
+    () => savedSetup?.additionalMinutesInput ?? '0'
+  );
+  const [showCustomFilterPanel, setShowCustomFilterPanel] = useState<boolean>(
+    () => savedSetup?.showCustomFilterPanel ?? false
+  );
+  const [showCustomizeSheetPanel, setShowCustomizeSheetPanel] = useState<boolean>(
+    () => savedSetup?.showCustomizeSheetPanel ?? false
+  );
   const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
-    null
+    () => savedSetup?.taskCustomizationTab ?? null
   );
   const [customFilter, setCustomFilter] = useState<CustomTaskFilterState>(
-    DEFAULT_CUSTOM_TASK_FILTER
+    () => savedSetup?.customFilter ?? DEFAULT_CUSTOM_TASK_FILTER
   );
   const [customTimeByTask, setCustomTimeByTask] = useState<Record<string, string>>(() =>
     readSavedCustomTimeMap()
@@ -565,6 +786,38 @@ export function BeforeAfterChangeSheetView({
   const [taskSort, setTaskSort] = useState<ChangeSheetTaskSort>(() =>
     loadChangeSheetTaskSort()
   );
+
+  useEffect(() => {
+    if (projects.length === 0 && !selectedProjId && savedSetupRef.current?.selectedProjId) {
+      return;
+    }
+    saveChangeSheetSetup({
+      selectedClientId,
+      selectedProjId,
+      selectedTaskIdsByProject,
+      customFilter,
+      orientation,
+      preparedBy,
+      customNotes,
+      additionalMinutesInput,
+      showCustomFilterPanel,
+      showCustomizeSheetPanel,
+      taskCustomizationTab,
+    });
+  }, [
+    projects.length,
+    selectedClientId,
+    selectedProjId,
+    selectedTaskIdsByProject,
+    customFilter,
+    orientation,
+    preparedBy,
+    customNotes,
+    additionalMinutesInput,
+    showCustomFilterPanel,
+    showCustomizeSheetPanel,
+    taskCustomizationTab,
+  ]);
 
   const handleTaskSortChange = (next: ChangeSheetTaskSort) => {
     setTaskSort(next);
@@ -692,10 +945,11 @@ export function BeforeAfterChangeSheetView({
       : preselectRequest.taskId;
     pendingPreselectTargetIdRef.current = targetId;
     lastProjectRef.current = preselectRequest.projectId;
+    preserveFilterOnFirstProjectRef.current = false;
     lastClickedIdxRef.current = null;
     setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
-    setSelectedTaskIds([targetId]);
-  }, [preselectRequest, projectMap]);
+    setSelectedTaskIds([targetId], preselectRequest.projectId);
+  }, [preselectRequest, projectMap, setSelectedTaskIds]);
 
   // Sync when sidebar project selection changes explicitly
   useEffect(() => {
@@ -721,8 +975,17 @@ export function BeforeAfterChangeSheetView({
     return projects.filter((p) => projectMatchesClient(p, selectedClientId, clients));
   }, [projects, selectedClientId, clients]);
 
-  // Keep selectedProjId valid when Client changes
+  // Keep selectedProjId valid when Client changes (wait for workspace data to load first)
   useEffect(() => {
+    if (projects.length === 0) return;
+    if (
+      selectedClientId !== 'all' &&
+      clients.length > 0 &&
+      !clients.some((c) => c.id === selectedClientId)
+    ) {
+      setSelectedClientId('all');
+      return;
+    }
     if (clientProjects.length === 0) {
       setSelectedProjId('');
       return;
@@ -738,7 +1001,7 @@ export function BeforeAfterChangeSheetView({
       );
       setSelectedProjId((withCaptures || clientProjects[0]).id);
     }
-  }, [clientProjects, selectedProjId, tasks]);
+  }, [clientProjects, selectedProjId, tasks, projects.length, clients, selectedClientId]);
 
   // Effective base seconds per task (respects custom time override if parseable, else tracked time)
   const sortableSecondsByTask = useMemo(() => {
@@ -1065,37 +1328,63 @@ export function BeforeAfterChangeSheetView({
     [visibleProjectTasks]
   );
 
-  // Whenever a project is selected, select all parent tasks + captured sub-tasks by default and reset filters
+  // Whenever a project is selected, restore its remembered selection (or default to parent tasks + captured sub-tasks)
   useEffect(() => {
     const pendingTargetId = pendingPreselectTargetIdRef.current;
     if (pendingTargetId) {
       if (projectTasks.some((t) => t.id === pendingTargetId)) {
         pendingPreselectTargetIdRef.current = null;
         lastProjectRef.current = selectedProjId;
-        setSelectedTaskIds([pendingTargetId]);
+        preserveFilterOnFirstProjectRef.current = false;
+        setSelectedTaskIds([pendingTargetId], selectedProjId);
         return;
       }
     }
 
+    if (tasks.length === 0) return;
+
     if (selectedProjId !== lastProjectRef.current) {
+      const shouldPreserveFilter =
+        preserveFilterOnFirstProjectRef.current &&
+        Boolean(selectedProjId) &&
+        selectedProjId === initialProjectIdRef.current;
+      preserveFilterOnFirstProjectRef.current = false;
       lastProjectRef.current = selectedProjId;
       lastClickedIdxRef.current = null;
-      setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
-      setSelectedTaskIds(
-        projectTasks
+      if (!shouldPreserveFilter) {
+        setCustomFilter(DEFAULT_CUSTOM_TASK_FILTER);
+      }
+      if (!selectedProjId) return;
+      const validIds = new Set(projectTasks.map((t) => t.id));
+      setSelectedTaskIdsByProject((prevMap) => {
+        if (Object.prototype.hasOwnProperty.call(prevMap, selectedProjId)) {
+          const prevList = prevMap[selectedProjId];
+          const filtered = prevList.filter((id) => validIds.has(id));
+          return filtered.length === prevList.length
+            ? prevMap
+            : { ...prevMap, [selectedProjId]: filtered };
+        }
+        const defaults = projectTasks
           .filter((t) => !t.isSubTask || Boolean(t.beforeImagePath || t.afterImagePath))
-          .map((t) => t.id)
-      );
+          .map((t) => t.id);
+        return { ...prevMap, [selectedProjId]: defaults };
+      });
       return;
     }
 
+    if (!selectedProjId) return;
+
     // Prune deleted task/sub-task IDs without resetting user's manual selections
     const validIds = new Set(projectTasks.map((t) => t.id));
-    setSelectedTaskIds((prev) => {
-      const filtered = prev.filter((id) => validIds.has(id));
-      return filtered.length === prev.length ? prev : filtered;
+    setSelectedTaskIdsByProject((prevMap) => {
+      if (!Object.prototype.hasOwnProperty.call(prevMap, selectedProjId)) return prevMap;
+      const prevList = prevMap[selectedProjId];
+      const filtered = prevList.filter((id) => validIds.has(id));
+      return filtered.length === prevList.length
+        ? prevMap
+        : { ...prevMap, [selectedProjId]: filtered };
     });
-  }, [selectedProjId, projectTasks]);
+  }, [selectedProjId, projectTasks, tasks.length, setSelectedTaskIds]);
 
   const selectedTaskIdSet = useMemo(() => new Set(selectedTaskIds), [selectedTaskIds]);
 
@@ -3256,8 +3545,13 @@ export function BeforeAfterChangeSheetView({
                                             rowIdx % 2 === 1 ? 'bg-[#FAFBFC]' : 'bg-[#FFFFFF]'
                                           }`}
                                         >
-                                          <td className={`${cellPad} text-[#64748B] tabular-nums`}>
-                                            {globalIdx + 1}
+                                          <td className={`${cellPad} tabular-nums whitespace-nowrap`}>
+                                            <span
+                                              className="inline-flex items-center justify-center rounded-[4px] px-[6px] py-[1.5px] font-mono text-[10.5px] font-bold text-[#FFFFFF] leading-none"
+                                              style={{ backgroundColor: activeTheme.kickerColor }}
+                                            >
+                                              #{globalIdx + 1}
+                                            </span>
                                           </td>
                                           {sheetDesign.showCoverIssueNumber && (
                                             <td
@@ -3631,16 +3925,11 @@ export function BeforeAfterChangeSheetView({
                           const sheetIssueNumber = (sheetTask.issueNumber || '').trim();
                           const showSheetIssueTag =
                             sheetDesign.showIssueNumber && Boolean(sheetIssueNumber);
-                          const showLeftHeader =
-                            sheetDesign.showKicker ||
-                            sheetDesign.showTaskTitle ||
-                            showSheetIssueTag ||
-                            sheetDesign.showClientName ||
-                            sheetDesign.showProjectName ||
-                            sheetDesign.showTimeSpent;
+                          const showSerialBadge =
+                            sheetDesign.showCoverSheet || taskCount > 1;
                           const showExportDateForSlot =
                             sheetDesign.showExportDate && (!isDualPage || slotIdx === 0);
-                          const showHeader = showLeftHeader || showExportDateForSlot;
+                          const showHeader = true;
                           const showBeforeFrameHeader = isSingleShotMode
                             ? sheetDesign.showTimestamps && Boolean(sheetTask.beforeCapturedAt)
                             : sheetDesign.showFrameLabels || sheetDesign.showTimestamps;
@@ -3690,12 +3979,32 @@ export function BeforeAfterChangeSheetView({
                             : exportDateLabel;
                           const statusBadgeMeta =
                             sheetTask.status === 'done'
-                              ? { label: 'Done', bg: '#dcfce7', color: '#166534' }
+                              ? {
+                                  label: 'Done',
+                                  bg: '#dcfce7',
+                                  color: '#166534',
+                                  border: '#86efac',
+                                }
                               : sheetTask.status === 'in_progress'
-                                ? { label: 'In Progress', bg: '#dbeafe', color: '#1e40af' }
+                                ? {
+                                    label: 'In Progress',
+                                    bg: '#dbeafe',
+                                    color: '#1e40af',
+                                    border: '#93c5fd',
+                                  }
                                 : sheetTask.status === 'review'
-                                  ? { label: 'In Review', bg: '#fef3c7', color: '#92400e' }
-                                  : { label: 'To Do', bg: '#e2e8f0', color: '#334155' };
+                                  ? {
+                                      label: 'In Review',
+                                      bg: '#fef3c7',
+                                      color: '#92400e',
+                                      border: '#fcd34d',
+                                    }
+                                  : {
+                                      label: 'To Do',
+                                      bg: '#e2e8f0',
+                                      color: '#334155',
+                                      border: '#cbd5e1',
+                                    };
 
                           return (
                             <div
@@ -3743,11 +4052,11 @@ export function BeforeAfterChangeSheetView({
                                           : ''}
                                         {headerKickerText}
                                         {sheetDesign.showItemCounter && taskCount > 1
-                                          ? ` · Item ${globalIdx + 1} of ${taskCount}`
+                                          ? ` · ${sheetDesign.showCoverSheet ? 'Cover' : 'Item'} #${globalIdx + 1} of ${taskCount}`
                                           : ''}
                                       </div>
                                     )}
-                                    {sheetDesign.showTaskTitle && (
+                                    {sheetDesign.showTaskTitle ? (
                                       <h3
                                         className={`${
                                           isDualPage
@@ -3758,6 +4067,19 @@ export function BeforeAfterChangeSheetView({
                                         } font-bold text-[#0F172A] break-words`}
                                         style={{ fontFamily: 'inherit' }}
                                       >
+                                        {showSerialBadge && (
+                                          <span
+                                            className={`inline-flex items-center justify-center align-middle rounded-[4px] font-mono font-bold text-[#FFFFFF] tabular-nums leading-none ${
+                                              isDualPage
+                                                ? 'mr-[6px] px-[6px] py-[2.5px] text-[10px]'
+                                                : 'mr-[8px] px-[7px] py-[3px] text-[11.5px]'
+                                            }`}
+                                            style={{ backgroundColor: activeTheme.kickerColor }}
+                                            title={`Cover sheet serial #${globalIdx + 1}`}
+                                          >
+                                            #{globalIdx + 1}
+                                          </span>
+                                        )}
                                         {showSheetIssueTag && (
                                           <span
                                             className={`inline-block align-middle rounded-[4px] border border-[#CBD5E1] bg-[#FFFFFF] font-mono font-semibold text-[#334155] tabular-nums leading-[1.35] ${
@@ -3771,7 +4093,20 @@ export function BeforeAfterChangeSheetView({
                                         )}
                                         {sheetTask.title}
                                       </h3>
-                                    )}
+                                    ) : showSerialBadge ? (
+                                      <div className="mb-[2px]">
+                                        <span
+                                          className={`inline-flex items-center justify-center rounded-[4px] font-mono font-bold text-[#FFFFFF] tabular-nums leading-none ${
+                                            isDualPage
+                                              ? 'px-[6px] py-[2.5px] text-[10px]'
+                                              : 'px-[7px] py-[3px] text-[11.5px]'
+                                          }`}
+                                          style={{ backgroundColor: activeTheme.kickerColor }}
+                                        >
+                                          #{globalIdx + 1}
+                                        </span>
+                                      </div>
+                                    ) : null}
                                     {(sheetDesign.showClientName ||
                                       sheetDesign.showProjectName ||
                                       sheetDesign.showTimeSpent ||
@@ -3820,16 +4155,32 @@ export function BeforeAfterChangeSheetView({
                                       </div>
                                     )}
                                   </div>
-                                  {showExportDateForSlot && (
-                                    <div className="text-right shrink-0">
-                                      <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                                        Export Date
+                                  <div className="flex flex-col items-end gap-[5px] shrink-0">
+                                    <span
+                                      className={`inline-flex items-center rounded-[4px] border font-bold uppercase tracking-[0.06em] whitespace-nowrap leading-none ${
+                                        isDualPage
+                                          ? 'px-[7px] py-[3px] text-[9.5px]'
+                                          : 'px-[8px] py-[3.5px] text-[10.5px]'
+                                      }`}
+                                      style={{
+                                        backgroundColor: statusBadgeMeta.bg,
+                                        color: statusBadgeMeta.color,
+                                        borderColor: statusBadgeMeta.border,
+                                      }}
+                                    >
+                                      {statusBadgeMeta.label}
+                                    </span>
+                                    {showExportDateForSlot && (
+                                      <div className="text-right">
+                                        <div className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-slate-500 leading-tight">
+                                          Export Date
+                                        </div>
+                                        <div className="mt-[1px] text-[12px] font-semibold text-slate-900 tabular-nums leading-tight">
+                                          {exportDateLabel}
+                                        </div>
                                       </div>
-                                      <div className="mt-[2px] text-[13px] font-semibold text-slate-900 tabular-nums">
-                                        {exportDateLabel}
-                                      </div>
-                                    </div>
-                                  )}
+                                    )}
+                                  </div>
                                 </div>
                               )}
 
@@ -3851,14 +4202,23 @@ export function BeforeAfterChangeSheetView({
                                         : 'px-[12px] py-[7px]'
                                     }`}
                                   >
-                                    <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">
+                                    <span className="inline-flex items-center gap-[6px] text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">
+                                      {showSerialBadge && (
+                                        <span
+                                          className="inline-flex items-center rounded-[3px] px-[5px] py-[1.5px] font-mono text-[9.5px] font-bold text-[#FFFFFF] leading-none"
+                                          style={{ backgroundColor: activeTheme.kickerColor }}
+                                        >
+                                          #{globalIdx + 1}
+                                        </span>
+                                      )}
                                       Text Summary · No Visual Capture Attached
                                     </span>
                                     <span
-                                      className="rounded-[4px] px-[7px] py-[1.5px] text-[10px] font-bold uppercase tracking-[0.05em]"
+                                      className="rounded-[4px] border px-[7px] py-[2px] text-[10px] font-bold uppercase tracking-[0.05em] leading-none"
                                       style={{
                                         backgroundColor: statusBadgeMeta.bg,
                                         color: statusBadgeMeta.color,
+                                        borderColor: statusBadgeMeta.border,
                                       }}
                                     >
                                       {statusBadgeMeta.label}
@@ -3934,21 +4294,30 @@ export function BeforeAfterChangeSheetView({
                                   </div>
 
                                   <div
-                                    className={`bg-[#F8FAFC] ${
+                                    className={`${
+                                      taskNoteTrimmed
+                                        ? 'bg-[#FFFBEB] border-l-[4px] border-l-[#D97706]'
+                                        : 'bg-[#F8FAFC]'
+                                    } ${
                                       isDualPage || isCompactSheet
-                                        ? 'px-[10px] py-[8px]'
-                                        : 'px-[12px] py-[10px]'
+                                        ? 'px-[12px] py-[9px]'
+                                        : 'px-[14px] py-[11px]'
                                     }`}
                                   >
-                                    <div className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#475569] mb-[3px]">
+                                    <div
+                                      className={`inline-flex items-center gap-[5px] text-[10px] font-extrabold uppercase tracking-[0.09em] mb-[4px] ${
+                                        taskNoteTrimmed ? 'text-[#92400E]' : 'text-[#475569]'
+                                      }`}
+                                    >
+                                      <FileText className="w-[11px] h-[11px] shrink-0" />
                                       Notes &amp; Activity Summary
                                     </div>
                                     {taskNoteTrimmed ? (
                                       <p
-                                        className={`text-[#1E293B] whitespace-pre-wrap break-words ${
+                                        className={`text-[#0F172A] font-medium whitespace-pre-wrap break-words ${
                                           isDualPage
-                                            ? 'text-[10.5px] leading-[1.35]'
-                                            : 'text-[11.5px] leading-[1.45]'
+                                            ? 'text-[11.5px] leading-[1.45]'
+                                            : 'text-[12.5px] leading-[1.5]'
                                         }`}
                                       >
                                         {taskNoteTrimmed}
@@ -3964,7 +4333,7 @@ export function BeforeAfterChangeSheetView({
                                         <div
                                           className={
                                             showBothNotes
-                                              ? 'mt-[5px] pt-[5px] border-t border-[#E2E8F0]'
+                                              ? 'mt-[7px] pt-[7px] border-t border-[#FDE68A]'
                                               : ''
                                           }
                                         >
@@ -4260,30 +4629,39 @@ export function BeforeAfterChangeSheetView({
                                 sheetDesign.showNotes &&
                                 (taskNoteTrimmed || slotCustomNoteTrimmed) && (
                                   <div
-                                    className={`rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] shrink-0 ${
+                                    className={`shrink-0 flex flex-col ${
                                       isDualPage
-                                        ? 'mt-[5px] px-[8px] py-[4px]'
+                                        ? 'mt-[6px] gap-[4px]'
                                         : isCompactSheet
-                                          ? 'mt-[7px] px-[10px] py-[6px]'
-                                          : 'mt-[10px] px-[12px] py-[8px]'
+                                          ? 'mt-[8px] gap-[5px]'
+                                          : 'mt-[10px] gap-[6px]'
                                     }`}
                                   >
                                     {taskNoteTrimmed && (
-                                      <div>
+                                      <div
+                                        className={`rounded-[6px] border border-[#FCD34D] border-l-[4px] border-l-[#D97706] bg-[#FFFBEB] ${
+                                          isDualPage
+                                            ? 'px-[10px] py-[6px]'
+                                            : isCompactSheet
+                                              ? 'px-[12px] py-[8px]'
+                                              : 'px-[14px] py-[10px]'
+                                        }`}
+                                      >
                                         <div
-                                          className={`font-bold uppercase tracking-[0.08em] text-slate-600 ${
+                                          className={`inline-flex items-center gap-[5px] font-extrabold uppercase tracking-[0.09em] text-[#92400E] ${
                                             isDualPage
-                                              ? 'text-[9.5px] mb-[1.5px]'
+                                              ? 'text-[9.5px] mb-[2px]'
                                               : 'text-[10px] mb-[3px]'
                                           }`}
                                         >
-                                          Task Notes
+                                          <FileText className="w-[11px] h-[11px] shrink-0" />
+                                          Task Note
                                         </div>
                                         <p
-                                          className={`text-slate-800 whitespace-pre-wrap break-words ${
+                                          className={`text-[#0F172A] font-medium whitespace-pre-wrap break-words ${
                                             isDualPage
-                                              ? 'text-[10.5px] leading-[1.35]'
-                                              : 'text-[11.5px] leading-[1.45]'
+                                              ? 'text-[11.5px] leading-[1.4]'
+                                              : 'text-[12.5px] leading-[1.5]'
                                           }`}
                                         >
                                           {taskNoteTrimmed}
@@ -4293,23 +4671,26 @@ export function BeforeAfterChangeSheetView({
                                     {slotCustomNoteTrimmed &&
                                       (!taskNoteTrimmed || showBothNotes) && (
                                         <div
-                                          className={
-                                            showBothNotes
-                                              ? 'mt-[5px] pt-[5px] border-t border-[#E2E8F0]'
-                                              : ''
-                                          }
+                                          className={`rounded-[6px] border border-[#CBD5E1] border-l-[4px] bg-[#F8FAFC] ${
+                                            isDualPage
+                                              ? 'px-[10px] py-[5px]'
+                                              : isCompactSheet
+                                                ? 'px-[12px] py-[7px]'
+                                                : 'px-[14px] py-[8px]'
+                                          }`}
+                                          style={{ borderLeftColor: activeTheme.kickerColor }}
                                         >
                                           <div
-                                            className={`font-bold uppercase tracking-[0.08em] text-slate-600 ${
+                                            className={`font-bold uppercase tracking-[0.08em] text-[#475569] ${
                                               isDualPage
                                                 ? 'text-[9.5px] mb-[1.5px]'
-                                                : 'text-[10px] mb-[3px]'
+                                                : 'text-[10px] mb-[2px]'
                                             }`}
                                           >
                                             Revision Notes
                                           </div>
                                           <p
-                                            className={`text-slate-800 whitespace-pre-wrap break-words ${
+                                            className={`text-[#1E293B] whitespace-pre-wrap break-words ${
                                               isDualPage
                                                 ? 'text-[10.5px] leading-[1.35]'
                                                 : 'text-[11.5px] leading-[1.45]'
@@ -4734,9 +5115,14 @@ export function BeforeAfterChangeSheetView({
                                         }`}
                                       >
                                         <td
-                                          className={`${cellPad} align-top text-[#64748B] tabular-nums`}
+                                          className={`${cellPad} align-top tabular-nums whitespace-nowrap`}
                                         >
-                                          {globalIdx + 1}
+                                          <span
+                                            className="inline-flex items-center justify-center rounded-[4px] px-[6px] py-[1.5px] font-mono text-[10.5px] font-bold text-[#FFFFFF] leading-none"
+                                            style={{ backgroundColor: activeTheme.kickerColor }}
+                                          >
+                                            #{globalIdx + 1}
+                                          </span>
                                         </td>
                                         {sheetDesign.showIssueNumber && (
                                           <td
@@ -4754,7 +5140,7 @@ export function BeforeAfterChangeSheetView({
                                             {t.title}
                                           </div>
                                           {noteText && (
-                                            <div className="mt-[3px] text-[11px] text-[#475569] leading-[1.4] whitespace-pre-wrap break-words font-normal">
+                                            <div className="mt-[4px] px-[8px] py-[4px] rounded-r-[4px] border-l-[3px] border-l-[#D97706] bg-[#FFFBEB] text-[11.5px] text-[#0F172A] font-medium leading-[1.45] whitespace-pre-wrap break-words">
                                               {noteText}
                                             </div>
                                           )}
