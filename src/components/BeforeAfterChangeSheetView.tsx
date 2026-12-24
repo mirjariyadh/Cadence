@@ -471,6 +471,27 @@ interface SavedChangeSheetSetup {
   showCustomFilterPanel: boolean;
   showCustomizeSheetPanel: boolean;
   taskCustomizationTab: TaskCustomizationTab | null;
+  previewPageSize: number;
+  previewPage: number;
+}
+
+const PREVIEW_PAGE_SIZE_OPTIONS = [1, 2, 4, 6, 10, 0] as const;
+const VALID_PREVIEW_PAGE_SIZES = new Set<number>(PREVIEW_PAGE_SIZE_OPTIONS);
+
+function buildPreviewPageItems(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, idx) => idx + 1);
+  }
+  const items: Array<number | 'ellipsis'> = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) items.push('ellipsis');
+  for (let p = start; p <= end; p += 1) {
+    items.push(p);
+  }
+  if (end < total - 1) items.push('ellipsis');
+  items.push(total);
+  return items;
 }
 
 const VALID_TASK_STATUS_FILTERS = new Set<CustomTaskFilterState['status']>([
@@ -596,6 +617,16 @@ function readSavedChangeSheetSetup(): SavedChangeSheetSetup | null {
         VALID_CUSTOMIZATION_TABS.has(obj.taskCustomizationTab as TaskCustomizationTab)
           ? (obj.taskCustomizationTab as TaskCustomizationTab)
           : null,
+      previewPageSize:
+        typeof obj.previewPageSize === 'number' && VALID_PREVIEW_PAGE_SIZES.has(obj.previewPageSize)
+          ? obj.previewPageSize
+          : 2,
+      previewPage:
+        typeof obj.previewPage === 'number' &&
+        Number.isFinite(obj.previewPage) &&
+        obj.previewPage >= 1
+          ? Math.floor(obj.previewPage)
+          : 1,
     };
   } catch {
     return null;
@@ -783,6 +814,10 @@ export function BeforeAfterChangeSheetView({
   const [sheetDesign, setSheetDesign] = useState<ChangeSheetDesignConfig>(() =>
     loadChangeSheetDesignConfig()
   );
+  const [previewPageSize, setPreviewPageSize] = useState<number>(
+    () => savedSetup?.previewPageSize ?? 2
+  );
+  const [previewPage, setPreviewPage] = useState<number>(() => savedSetup?.previewPage ?? 1);
   const [taskSort, setTaskSort] = useState<ChangeSheetTaskSort>(() =>
     loadChangeSheetTaskSort()
   );
@@ -803,6 +838,8 @@ export function BeforeAfterChangeSheetView({
       showCustomFilterPanel,
       showCustomizeSheetPanel,
       taskCustomizationTab,
+      previewPageSize,
+      previewPage,
     });
   }, [
     projects.length,
@@ -817,6 +854,8 @@ export function BeforeAfterChangeSheetView({
     showCustomFilterPanel,
     showCustomizeSheetPanel,
     taskCustomizationTab,
+    previewPageSize,
+    previewPage,
   ]);
 
   const handleTaskSortChange = (next: ChangeSheetTaskSort) => {
@@ -2034,6 +2073,84 @@ export function BeforeAfterChangeSheetView({
   ]);
 
   const totalPreviewPages = coverPages.length + taskPages.length + textListPages.length;
+  const effectivePreviewPageSize =
+    previewPageSize > 0 ? previewPageSize : Math.max(1, totalPreviewPages);
+  const totalPreviewChunks = Math.max(1, Math.ceil(totalPreviewPages / effectivePreviewPageSize));
+  const safePreviewPage = Math.min(Math.max(1, previewPage), totalPreviewChunks);
+  const previewSliceStart = (safePreviewPage - 1) * effectivePreviewPageSize;
+  const previewSliceEnd = previewSliceStart + effectivePreviewPageSize;
+  const previewDisplayStart = totalPreviewPages === 0 ? 0 : previewSliceStart + 1;
+  const previewDisplayEnd = Math.min(totalPreviewPages, previewSliceEnd);
+
+  const handlePreviewPageChange = (nextPage: number, scrollToTop = false) => {
+    const clamped = Math.min(Math.max(1, nextPage), totalPreviewChunks);
+    setPreviewPage(clamped);
+    if (scrollToTop) {
+      previewStageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handlePreviewPageSizeChange = (nextSize: number) => {
+    setPreviewPageSize(nextSize);
+    setPreviewPage(1);
+  };
+
+  const renderPreviewPagination = (scrollToTop: boolean) => {
+    if (totalPreviewPages === 0 || (previewPageSize === 0 && totalPreviewChunks <= 1)) {
+      return null;
+    }
+    if (totalPreviewChunks <= 1) return null;
+    const pageItems = buildPreviewPageItems(safePreviewPage, totalPreviewChunks);
+    return (
+      <div className="print:hidden flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-card/95 px-3.5 py-2 text-[12px]">
+        <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+          Previewing pages {previewDisplayStart}–{previewDisplayEnd} of {totalPreviewPages}
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            disabled={safePreviewPage <= 1}
+            onClick={() => handlePreviewPageChange(safePreviewPage - 1, scrollToTop)}
+            className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-cadence-border bg-white dark:bg-cadence-bg text-slate-700 dark:text-slate-200 font-medium hover:bg-slate-50 dark:hover:bg-cadence-panel disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            Prev
+          </button>
+          {pageItems.map((item, idx) =>
+            item === 'ellipsis' ? (
+              <span
+                key={`ellipsis-${idx}`}
+                className="px-1.5 text-slate-400 dark:text-slate-500 select-none"
+              >
+                …
+              </span>
+            ) : (
+              <button
+                key={`preview-page-${item}`}
+                type="button"
+                aria-current={item === safePreviewPage ? 'page' : undefined}
+                onClick={() => handlePreviewPageChange(item, scrollToTop)}
+                className={`h-7 min-w-[28px] px-2 rounded-md border font-mono tabular-nums font-medium transition-colors ${
+                  item === safePreviewPage
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-cadence-cyan/15 dark:text-cadence-cyan dark:border-cadence-cyan/50'
+                    : 'bg-white dark:bg-cadence-bg text-slate-700 dark:text-slate-300 border-slate-200 dark:border-cadence-border hover:bg-slate-50 dark:hover:bg-cadence-panel'
+                }`}
+              >
+                {item}
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            disabled={safePreviewPage >= totalPreviewChunks}
+            onClick={() => handlePreviewPageChange(safePreviewPage + 1, scrollToTop)}
+            className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-cadence-border bg-white dark:bg-cadence-bg text-slate-700 dark:text-slate-200 font-medium hover:bg-slate-50 dark:hover:bg-cadence-panel disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const handleExportPdf = async () => {
     if (orderedTasks.length === 0 || !activeProject) return;
@@ -3081,6 +3198,21 @@ export function BeforeAfterChangeSheetView({
               <FileText className="w-3.5 h-3.5 text-slate-400 dark:text-cadence-muted" />
               <span>Include Cover Sheet</span>
             </label>
+            <label className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-slate-600 dark:text-cadence-muted">
+              <span className="whitespace-nowrap">Preview:</span>
+              <select
+                aria-label="Number of PDF sheet previews shown at a time"
+                value={previewPageSize}
+                onChange={(e) => handlePreviewPageSizeChange(Number(e.target.value))}
+                className="h-7 px-2 text-[11.5px] font-mono tabular-nums font-medium rounded-md border border-slate-300 dark:border-cadence-border bg-white dark:bg-cadence-bg text-slate-700 dark:text-cadence-text focus:outline-none focus:border-cadence-cyan"
+              >
+                {PREVIEW_PAGE_SIZE_OPTIONS.map((size) => (
+                  <option key={size} value={size}>
+                    {size === 0 ? 'All pages' : `${size} ${size === 1 ? 'page' : 'pages'}`}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-slate-700 dark:text-cadence-text cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -3098,6 +3230,7 @@ export function BeforeAfterChangeSheetView({
             </label>
           </div>
         </div>
+        {selectedTasks.length > 0 && activeProject && renderPreviewPagination(false)}
 
         {selectedTasks.length === 0 || !activeProject ? (
           <div className="rounded-xl border border-slate-200/90 dark:border-cadence-border bg-white dark:bg-cadence-card py-16 px-6 text-center space-y-3">
@@ -3163,6 +3296,8 @@ export function BeforeAfterChangeSheetView({
             {(() => {
               const seenCoverGroups = new Set<string>();
               return coverPages.map((coverPage, coverPageIdx) => {
+              const isVisiblePreviewPage =
+                coverPageIdx >= previewSliceStart && coverPageIdx < previewSliceEnd;
               const totalPagesAll = totalPreviewPages;
               const pageNumber = coverPageIdx + 1;
               const isFirstCoverPage = coverPageIdx === 0;
@@ -3194,6 +3329,16 @@ export function BeforeAfterChangeSheetView({
                 3 +
                 (sheetDesign.showCoverIssueNumber ? 1 : 0) +
                 (sheetDesign.showCoverCompletionTime ? 1 : 0);
+
+              if (!isVisiblePreviewPage) {
+                if (isGroupedPresentation) {
+                  for (const { item: t } of coverPage.entries) {
+                    const gk = groupMetaByTaskId.get(t.id)?.groupKey;
+                    if (gk) seenCoverGroups.add(gk);
+                  }
+                }
+                return null;
+              }
 
               return (
                 <div key={`cover-page-${coverPageIdx}`} className="space-y-2">
@@ -3675,9 +3820,13 @@ export function BeforeAfterChangeSheetView({
             })()}
 
             {taskPages.map(({ entries: pageEntries, groupBanner }, pageIdx) => {
+              const globalPreviewIdx = coverPages.length + pageIdx;
+              if (globalPreviewIdx < previewSliceStart || globalPreviewIdx >= previewSliceEnd) {
+                return null;
+              }
               const taskCount = orderedTasks.length;
               const totalPages = totalPreviewPages;
-              const pageNumber = coverPages.length + pageIdx + 1;
+              const pageNumber = globalPreviewIdx + 1;
               const isDualPage = pageEntries.length > 1;
 
               const footerRightParts: string[] = [];
@@ -4753,8 +4902,18 @@ export function BeforeAfterChangeSheetView({
             {(() => {
               const seenTextListGroups = new Set<string>();
               return textListPages.map((pageEntries, listPageIdx) => {
+              const globalPreviewIdx = coverPages.length + taskPages.length + listPageIdx;
+              if (globalPreviewIdx < previewSliceStart || globalPreviewIdx >= previewSliceEnd) {
+                if (isGroupedPresentation) {
+                  for (const { item: t } of pageEntries) {
+                    const gk = groupMetaByTaskId.get(t.id)?.groupKey;
+                    if (gk) seenTextListGroups.add(gk);
+                  }
+                }
+                return null;
+              }
               const totalPages = totalPreviewPages;
-              const pageNumber = coverPages.length + taskPages.length + listPageIdx + 1;
+              const pageNumber = globalPreviewIdx + 1;
               const isLastTextListPage = listPageIdx === textListPages.length - 1;
               const footerRightParts: string[] = [];
               if (sheetDesign.showFooterProjectDate) {
@@ -5220,6 +5379,7 @@ export function BeforeAfterChangeSheetView({
             })()}
           </div>
         )}
+        {selectedTasks.length > 0 && activeProject && renderPreviewPagination(true)}
       </section>
 
       {captureTarget && (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowUpDown,
@@ -27,6 +27,15 @@ import {
   formatTimerClock,
   toDateKey,
 } from '../lib/formatters';
+import {
+  pickBoolean,
+  pickEnum,
+  pickPositiveInt,
+  pickString,
+  readTabState,
+  sanitizeCadenceFilterState,
+  writeTabState,
+} from '../lib/tabStateStorage';
 import {
   FIELD_LIMITS,
   WORK_TYPE_META,
@@ -94,27 +103,103 @@ export function TimerLogsView({
 
   const scopedProject = !isAllScope ? projectMap.get(selectedProjectId) ?? null : null;
 
+  const savedTimerRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedTimerRef.current === undefined) {
+    savedTimerRef.current = readTabState('cadence_tab_state_timer_v1');
+  }
+  const savedTimer = savedTimerRef.current;
+
+  const VALID_WORK_TYPES: readonly WorkType[] = ['deep_work', 'meetings', 'planning', 'admin'];
+  const VALID_TIMER_MODES: readonly TimerMode[] = ['stopwatch', 'focus_25', 'focus_50'];
+  const VALID_LOG_SORTS: readonly LogSortOption[] = [
+    'newest',
+    'oldest',
+    'longest',
+    'shortest',
+  ];
+
   // Draft timer fields when idle
-  const [draftProjectId, setDraftProjectId] = useState('');
-  const [draftTaskId, setDraftTaskId] = useState('');
-  const [draftDesc, setDraftDesc] = useState('');
+  const [draftProjectId, setDraftProjectId] = useState<string>(() =>
+    pickString(savedTimer?.draftProjectId, '', 128)
+  );
+  const [draftTaskId, setDraftTaskId] = useState<string>(() =>
+    pickString(savedTimer?.draftTaskId, '', 128)
+  );
+  const [draftDesc, setDraftDesc] = useState<string>(() =>
+    pickString(savedTimer?.draftDesc, '', 500)
+  );
   const [liveDescDraft, setLiveDescDraft] = useState<string | null>(null);
-  const [draftWorkType, setDraftWorkType] = useState<WorkType>('deep_work');
-  const [draftBillable, setDraftBillable] = useState(true);
-  const [draftMode, setDraftMode] = useState<TimerMode>('stopwatch');
+  const [draftWorkType, setDraftWorkType] = useState<WorkType>(() =>
+    pickEnum(savedTimer?.draftWorkType, VALID_WORK_TYPES, 'deep_work')
+  );
+  const [draftBillable, setDraftBillable] = useState<boolean>(() =>
+    pickBoolean(savedTimer?.draftBillable, true)
+  );
+  const [draftMode, setDraftMode] = useState<TimerMode>(() =>
+    pickEnum(savedTimer?.draftMode, VALID_TIMER_MODES, 'stopwatch')
+  );
 
   // Unified filters for time log table
   const todayKey = toDateKey(new Date());
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterClient, setFilterClient] = useState('all');
-  const [filterProject, setFilterProject] = useState('all');
-  const [filterCategory, setFilterCategory] = useState<'all' | WorkType>('all');
-  const [logSort, setLogSort] = useState<LogSortOption>('newest');
-  const [logFilter, setLogFilter] = useState<CadenceFilterState>(() =>
-    createDefaultCadenceFilter(todayKey, 'all')
+  const [searchQuery, setSearchQuery] = useState<string>(() =>
+    pickString(savedTimer?.searchQuery, '', 200)
   );
-  const [showArchived, setShowArchived] = useState(false);
-  const [logsPage, setLogsPage] = useState(1);
+  const [filterClient, setFilterClient] = useState<string>(() =>
+    pickString(savedTimer?.filterClient, 'all', 128)
+  );
+  const [filterProject, setFilterProject] = useState<string>(() =>
+    pickString(savedTimer?.filterProject, 'all', 128)
+  );
+  const [filterCategory, setFilterCategory] = useState<'all' | WorkType>(() =>
+    pickEnum(savedTimer?.filterCategory, ['all', ...VALID_WORK_TYPES], 'all')
+  );
+  const [logSort, setLogSort] = useState<LogSortOption>(() =>
+    pickEnum(savedTimer?.logSort, VALID_LOG_SORTS, 'newest')
+  );
+  const [logFilter, setLogFilter] = useState<CadenceFilterState>(() =>
+    sanitizeCadenceFilterState(savedTimer?.logFilter, createDefaultCadenceFilter(todayKey, 'all'))
+  );
+  const [showArchived, setShowArchived] = useState<boolean>(() =>
+    pickBoolean(savedTimer?.showArchived, false)
+  );
+  const [logsPage, setLogsPage] = useState<number>(() =>
+    pickPositiveInt(savedTimer?.logsPage, 1)
+  );
+  const timerResetMountRef = useRef(true);
+
+  useEffect(() => {
+    writeTabState('cadence_tab_state_timer_v1', {
+      draftProjectId,
+      draftTaskId,
+      draftDesc,
+      draftWorkType,
+      draftBillable,
+      draftMode,
+      searchQuery,
+      filterClient,
+      filterProject,
+      filterCategory,
+      logSort,
+      logFilter,
+      showArchived,
+      logsPage,
+    });
+  }, [
+    draftProjectId,
+    draftTaskId,
+    draftDesc,
+    draftWorkType,
+    draftBillable,
+    draftMode,
+    searchQuery,
+    filterClient,
+    filterProject,
+    filterCategory,
+    logSort,
+    logFilter,
+    showArchived,
+    logsPage,
+  ]);
 
   const handleLogFilterChange = (patch: Partial<CadenceFilterState>) => {
     setLogFilter((prev) => ({ ...prev, ...patch }));
@@ -131,13 +216,14 @@ export function TimerLogsView({
   }, [projects, filterClient, clients]);
 
   useEffect(() => {
+    if (projects.length === 0) return;
     if (
       filterProject !== 'all' &&
       !availableFilterProjects.some((p) => p.id === filterProject)
     ) {
       setFilterProject('all');
     }
-  }, [availableFilterProjects, filterProject]);
+  }, [availableFilterProjects, filterProject, projects.length]);
 
   // Clear draft task when sidebar project scope changes
   useEffect(() => {
@@ -335,6 +421,10 @@ export function TimerLogsView({
   };
 
   useEffect(() => {
+    if (timerResetMountRef.current) {
+      timerResetMountRef.current = false;
+      return;
+    }
     setLogsPage(1);
   }, [
     showArchived,
@@ -761,6 +851,7 @@ export function TimerLogsView({
           </div>
 
           <UnifiedFilterBar
+            storageKey="cadence_filter_tab_timer_v1"
             title="Log Filter"
             ariaLabel="Time log filter sections"
             tabs={['date', 'billing', 'status', 'priority']}

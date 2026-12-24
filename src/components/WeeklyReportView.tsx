@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { addMonths, addWeeks, subMonths, subWeeks } from 'date-fns';
 import {
   ArrowUpDown,
@@ -48,6 +48,15 @@ import {
   formatShortDate,
   toDateKey,
 } from '../lib/formatters';
+import {
+  pickDateFromIso,
+  pickEnum,
+  pickPositiveInt,
+  pickString,
+  pickStringArray,
+  readTabState,
+  writeTabState,
+} from '../lib/tabStateStorage';
 import {
   WORK_TYPE_META,
   type TaskPriority,
@@ -157,38 +166,189 @@ export function WeeklyReportView({
   // Focus-Matched Task Customization Filters
   const todayKey = toDateKey(new Date());
   const workweekStart = settings?.workweekStart ?? 'monday';
-  const [datePreset, setDatePreset] = useState<ReportDatePreset>('week');
-  const [dateCursor, setDateCursor] = useState<Date>(() => new Date());
-  const [singleDate, setSingleDate] = useState<string>(todayKey);
+  const savedReportRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedReportRef.current === undefined) {
+    savedReportRef.current = readTabState('cadence_tab_state_reports_v1');
+  }
+  const savedReport = savedReportRef.current;
+
+  const VALID_DATE_PRESETS: readonly ReportDatePreset[] = [
+    'all',
+    'today',
+    'yesterday',
+    'week',
+    'month',
+    'single',
+    'custom',
+  ];
+  const VALID_LOGGED_FILTERS: readonly TaskLoggedHoursFilter[] = ['all', 'yes', 'no'];
+  const VALID_BILLABLE_FILTERS: readonly ReportBillableFilter[] = [
+    'all',
+    'billable',
+    'non_billable',
+  ];
+  const VALID_STATUS_FILTERS: readonly ReportTaskStatusFilter[] = [
+    'all',
+    'todo',
+    'in_progress',
+    'review',
+    'done',
+  ];
+  const VALID_PRIORITY_FILTERS: readonly ('all' | TaskPriority)[] = [
+    'all',
+    'low',
+    'medium',
+    'high',
+  ];
+  const VALID_CUSTOMIZATION_TABS: readonly TaskCustomizationTab[] = [
+    'date',
+    'logged',
+    'billing',
+    'status',
+    'priority',
+    'sorting',
+  ];
+  const VALID_PROJ_BILLING: readonly ReportProjectBillingFilter[] = ['all', 'hourly', 'fixed'];
+  const VALID_ENTRY_SORTS: readonly ReportEntrySort[] = [
+    'newest',
+    'oldest',
+    'longest',
+    'shortest',
+    'value_desc',
+  ];
+
+  const [datePreset, setDatePreset] = useState<ReportDatePreset>(() =>
+    pickEnum(savedReport?.datePreset, VALID_DATE_PRESETS, 'week')
+  );
+  const [dateCursor, setDateCursor] = useState<Date>(() =>
+    pickDateFromIso(savedReport?.dateCursor, () => new Date())
+  );
+  const [singleDate, setSingleDate] = useState<string>(() =>
+    pickString(savedReport?.singleDate, todayKey, 32)
+  );
   const [customStart, setCustomStart] = useState<string>(() =>
-    getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey
+    pickString(
+      savedReport?.customStart,
+      getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').startKey,
+      32
+    )
   );
   const [customEnd, setCustomEnd] = useState<string>(() =>
-    getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey
+    pickString(
+      savedReport?.customEnd,
+      getWeekBounds(new Date(), settings?.workweekStart ?? 'monday').endKey,
+      32
+    )
   );
-  const [clientFilter, setClientFilter] = useState<string>('all');
-  const [projectFilter, setProjectFilter] = useState<string>('all');
-  const [loggedHoursFilter, setLoggedHoursFilter] = useState<TaskLoggedHoursFilter>('all');
-  const [billableFilter, setBillableFilter] = useState<ReportBillableFilter>('all');
-  const [taskStatusFilter, setTaskStatusFilter] = useState<ReportTaskStatusFilter>('all');
-  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>('all');
+  const [clientFilter, setClientFilter] = useState<string>(() =>
+    pickString(savedReport?.clientFilter, 'all', 128)
+  );
+  const [projectFilter, setProjectFilter] = useState<string>(() =>
+    pickString(savedReport?.projectFilter, 'all', 128)
+  );
+  const [loggedHoursFilter, setLoggedHoursFilter] = useState<TaskLoggedHoursFilter>(() =>
+    pickEnum(savedReport?.loggedHoursFilter, VALID_LOGGED_FILTERS, 'all')
+  );
+  const [billableFilter, setBillableFilter] = useState<ReportBillableFilter>(() =>
+    pickEnum(savedReport?.billableFilter, VALID_BILLABLE_FILTERS, 'all')
+  );
+  const [taskStatusFilter, setTaskStatusFilter] = useState<ReportTaskStatusFilter>(() =>
+    pickEnum(savedReport?.taskStatusFilter, VALID_STATUS_FILTERS, 'all')
+  );
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>(() =>
+    pickEnum(savedReport?.taskPriorityFilter, VALID_PRIORITY_FILTERS, 'all')
+  );
   const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
-    null
+    () => {
+      if (savedReport && Object.prototype.hasOwnProperty.call(savedReport, 'taskCustomizationTab')) {
+        const raw = savedReport.taskCustomizationTab;
+        if (raw === null) return null;
+        return pickEnum(raw, VALID_CUSTOMIZATION_TABS, 'date');
+      }
+      return null;
+    }
   );
 
   // Additional Report Filters (integrated into Task Customization tabs)
-  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>(() =>
+    pickString(savedReport?.searchQuery, '', 200)
+  );
   const [projectBillingFilter, setProjectBillingFilter] =
-    useState<ReportProjectBillingFilter>('all');
-  const [selectedWorkTypes, setSelectedWorkTypes] = useState<WorkType[]>(ALL_WORK_TYPES);
-  const [sortBy, setSortBy] = useState<ReportEntrySort>('newest');
+    useState<ReportProjectBillingFilter>(() =>
+      pickEnum(savedReport?.projectBillingFilter, VALID_PROJ_BILLING, 'all')
+    );
+  const [selectedWorkTypes, setSelectedWorkTypes] = useState<WorkType[]>(() =>
+    pickStringArray(savedReport?.selectedWorkTypes, ALL_WORK_TYPES, ALL_WORK_TYPES)
+  );
+  const [sortBy, setSortBy] = useState<ReportEntrySort>(() =>
+    pickEnum(savedReport?.sortBy, VALID_ENTRY_SORTS, 'newest')
+  );
 
   // View State
-  const [chartMode, setChartMode] = useState<'category' | 'project'>('category');
-  const [breakdownTab, setBreakdownTab] = useState<BreakdownTab>('projects');
-  const [entriesPage, setEntriesPage] = useState(1);
-  const [completedPage, setCompletedPage] = useState(1);
-  const [snapshotsPage, setSnapshotsPage] = useState(1);
+  const [chartMode, setChartMode] = useState<'category' | 'project'>(() =>
+    pickEnum(savedReport?.chartMode, ['category', 'project'], 'category')
+  );
+  const [breakdownTab, setBreakdownTab] = useState<BreakdownTab>(() =>
+    pickEnum(savedReport?.breakdownTab, ['projects', 'entries', 'completed', 'snapshots'], 'projects')
+  );
+  const [entriesPage, setEntriesPage] = useState<number>(() =>
+    pickPositiveInt(savedReport?.entriesPage, 1)
+  );
+  const [completedPage, setCompletedPage] = useState<number>(() =>
+    pickPositiveInt(savedReport?.completedPage, 1)
+  );
+  const [snapshotsPage, setSnapshotsPage] = useState<number>(() =>
+    pickPositiveInt(savedReport?.snapshotsPage, 1)
+  );
+  const reportResetMountRef = useRef(true);
+
+  useEffect(() => {
+    writeTabState('cadence_tab_state_reports_v1', {
+      datePreset,
+      dateCursor: dateCursor.toISOString(),
+      singleDate,
+      customStart,
+      customEnd,
+      clientFilter,
+      projectFilter,
+      loggedHoursFilter,
+      billableFilter,
+      taskStatusFilter,
+      taskPriorityFilter,
+      taskCustomizationTab,
+      searchQuery,
+      projectBillingFilter,
+      selectedWorkTypes,
+      sortBy,
+      chartMode,
+      breakdownTab,
+      entriesPage,
+      completedPage,
+      snapshotsPage,
+    });
+  }, [
+    datePreset,
+    dateCursor,
+    singleDate,
+    customStart,
+    customEnd,
+    clientFilter,
+    projectFilter,
+    loggedHoursFilter,
+    billableFilter,
+    taskStatusFilter,
+    taskPriorityFilter,
+    taskCustomizationTab,
+    searchQuery,
+    projectBillingFilter,
+    selectedWorkTypes,
+    sortBy,
+    chartMode,
+    breakdownTab,
+    entriesPage,
+    completedPage,
+    snapshotsPage,
+  ]);
 
   // Actions feedback
   const [savingSnapshot, setSavingSnapshot] = useState(false);
@@ -201,6 +361,10 @@ export function WeeklyReportView({
   const effectiveCustomEnd = datePreset === 'single' ? singleDate || todayKey : customEnd;
 
   useEffect(() => {
+    if (reportResetMountRef.current) {
+      reportResetMountRef.current = false;
+      return;
+    }
     setEntriesPage(1);
     setCompletedPage(1);
   }, [

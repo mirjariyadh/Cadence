@@ -296,6 +296,7 @@ interface SettingsDraft {
 
 interface SettingsViewProps {
   initialCategory?: SettingsCategoryId;
+  onCategoryChange?: (category: SettingsCategoryId) => void;
   onClose?: () => void;
 }
 
@@ -405,7 +406,10 @@ const INPUT_CLASS =
 
 const MONO_INPUT_CLASS = `${INPUT_CLASS} font-mono tabular-nums`;
 
-export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProps) {
+export function SettingsView({
+  initialCategory = 'workspace',
+  onCategoryChange,
+}: SettingsViewProps) {
   const { theme, setTheme, previewTheme } = useTheme();
   const {
     isDesktopHubAvailable,
@@ -465,6 +469,14 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
   useEffect(() => {
     setActiveCategory(initialCategory);
   }, [initialCategory]);
+
+  const selectCategory = useCallback(
+    (category: SettingsCategoryId) => {
+      setActiveCategory(category);
+      onCategoryChange?.(category);
+    },
+    [onCategoryChange]
+  );
 
   const buildBaselineDraft = useCallback((): SettingsDraft => {
     return {
@@ -1503,7 +1515,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                 key={cat.id}
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => setActiveCategory(cat.id)}
+                onClick={() => selectCategory(cat.id)}
                 className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors border ${
                   isActive
                     ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-900 dark:text-cadence-text border-sky-200/90 dark:border-cadence-cyan/45'
@@ -1569,7 +1581,7 @@ export function SettingsView({ initialCategory = 'workspace' }: SettingsViewProp
                 key={cat.id}
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => setActiveCategory(cat.id)}
+                onClick={() => selectCategory(cat.id)}
                 className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                   isActive
                     ? 'bg-sky-50 dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan border-sky-300 dark:border-cadence-cyan/50'

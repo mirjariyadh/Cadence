@@ -134,10 +134,38 @@ export function MeetingMinutesView({
   } = useMeetingRecorder();
 
   const [copiedAll, setCopiedAll] = useState(false);
-  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPage, setHistoryPage] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem('cadence_tab_state_meetings_v1');
+      if (!raw) return 1;
+      const parsed = JSON.parse(raw);
+      return typeof parsed?.historyPage === 'number' &&
+        Number.isFinite(parsed.historyPage) &&
+        parsed.historyPage >= 1
+        ? Math.floor(parsed.historyPage)
+        : 1;
+    } catch {
+      return 1;
+    }
+  });
+  const lastMeetingProjectIdRef = useRef<string | undefined>(activeProject?.id);
 
   useEffect(() => {
-    setHistoryPage(1);
+    try {
+      window.localStorage.setItem(
+        'cadence_tab_state_meetings_v1',
+        JSON.stringify({ historyPage })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [historyPage]);
+
+  useEffect(() => {
+    if (lastMeetingProjectIdRef.current !== activeProject?.id) {
+      lastMeetingProjectIdRef.current = activeProject?.id;
+      setHistoryPage(1);
+    }
   }, [activeProject?.id]);
 
   const transcriptScrollRef = useRef<HTMLTextAreaElement | null>(null);

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDays,
   addMonths,
@@ -51,6 +51,17 @@ import {
   resolveFilterDateBounds,
   type CadenceFilterState,
 } from '../lib/filterSystem';
+import {
+  pickBoolean,
+  pickBooleanRecord,
+  pickDateFromIso,
+  pickEnum,
+  pickPositiveInt,
+  pickString,
+  readTabState,
+  sanitizeCadenceFilterState,
+  writeTabState,
+} from '../lib/tabStateStorage';
 import { PaginationBar } from './PaginationBar';
 import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 import {
@@ -113,7 +124,15 @@ function getTodayKey(): string {
 export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: FinanceViewProps) {
   const { projects, clients, timeEntries, settings, deviceId, livePowerTelemetry } = useWorkspace();
 
-  const [currencyTab, setCurrencyTab] = useState<FinanceCurrencySubView>('bdt');
+  const savedFinanceRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedFinanceRef.current === undefined) {
+    savedFinanceRef.current = readTabState('cadence_tab_state_finance_v1');
+  }
+  const savedFinance = savedFinanceRef.current;
+
+  const [currencyTab, setCurrencyTab] = useState<FinanceCurrencySubView>(() =>
+    pickEnum(savedFinance?.currencyTab, ['bdt', 'usd'], 'bdt')
+  );
 
   // BDT State
   const [transactions, setTransactions] = useState<BdtTransaction[]>(() =>
@@ -128,23 +147,41 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(() => getLastBankEmailSyncAt());
 
   // BDT Timeframe & Navigation
-  const [timeframe, setTimeframe] = useState<FinanceTimeframe>('monthly');
-  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
-  const [cashflowMode, setCashflowMode] = useState<CashflowChartMode>('timeline');
+  const [timeframe, setTimeframe] = useState<FinanceTimeframe>(() =>
+    pickEnum(savedFinance?.timeframe, ['daily', 'monthly', 'yearly'], 'monthly')
+  );
+  const [anchorDate, setAnchorDate] = useState<Date>(() =>
+    pickDateFromIso(savedFinance?.anchorDate, () => new Date())
+  );
+  const [cashflowMode, setCashflowMode] = useState<CashflowChartMode>(() =>
+    pickEnum(savedFinance?.cashflowMode, ['timeline', 'bank'], 'timeline')
+  );
 
   // BDT Ledger Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [bankFilter, setBankFilter] = useState<string>('all');
-  const [typeFilter, setTypeFilter] = useState<string>('all');
-  const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [showArchived, setShowArchived] = useState(false);
+  const [searchQuery, setSearchQuery] = useState<string>(() =>
+    pickString(savedFinance?.searchQuery, '', 200)
+  );
+  const [bankFilter, setBankFilter] = useState<string>(() =>
+    pickString(savedFinance?.bankFilter, 'all', 80)
+  );
+  const [typeFilter, setTypeFilter] = useState<string>(() =>
+    pickString(savedFinance?.typeFilter, 'all', 40)
+  );
+  const [categoryFilter, setCategoryFilter] = useState<string>(() =>
+    pickString(savedFinance?.categoryFilter, 'all', 80)
+  );
+  const [showArchived, setShowArchived] = useState<boolean>(() =>
+    pickBoolean(savedFinance?.showArchived, false)
+  );
 
   // Inline budget edit state
   const [editingBudgetCat, setEditingBudgetCat] = useState<string | null>(null);
   const [editingBudgetVal, setEditingBudgetVal] = useState('');
 
   // Read-only expandable transaction breakdown (splits) state
-  const [expandedTxIds, setExpandedTxIds] = useState<Record<string, boolean>>({});
+  const [expandedTxIds, setExpandedTxIds] = useState<Record<string, boolean>>(() =>
+    pickBooleanRecord(savedFinance?.expandedTxIds, {})
+  );
 
   // Sync feedback state
   const [syncing, setSyncing] = useState(false);
@@ -165,19 +202,68 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
   // USD View State (uses canonical Focus filter system)
   const todayKey = useMemo(() => getTodayKey(), []);
   const [usdFilter, setUsdFilter] = useState<CadenceFilterState>(() =>
-    createDefaultCadenceFilter(getTodayKey(), 'month')
+    sanitizeCadenceFilterState(
+      savedFinance?.usdFilter,
+      createDefaultCadenceFilter(getTodayKey(), 'month')
+    )
   );
-  const [ledgerPage, setLedgerPage] = useState(1);
-  const [usdRowsPage, setUsdRowsPage] = useState(1);
+  const [ledgerPage, setLedgerPage] = useState<number>(() =>
+    pickPositiveInt(savedFinance?.ledgerPage, 1)
+  );
+  const [usdRowsPage, setUsdRowsPage] = useState<number>(() =>
+    pickPositiveInt(savedFinance?.usdRowsPage, 1)
+  );
+  const ledgerResetMountRef = useRef(true);
+  const usdResetMountRef = useRef(true);
 
   const LEDGER_PAGE_SIZE = 25;
   const USD_ROWS_PAGE_SIZE = 15;
 
   useEffect(() => {
+    writeTabState('cadence_tab_state_finance_v1', {
+      currencyTab,
+      timeframe,
+      anchorDate: anchorDate.toISOString(),
+      cashflowMode,
+      searchQuery,
+      bankFilter,
+      typeFilter,
+      categoryFilter,
+      showArchived,
+      expandedTxIds,
+      usdFilter,
+      ledgerPage,
+      usdRowsPage,
+    });
+  }, [
+    currencyTab,
+    timeframe,
+    anchorDate,
+    cashflowMode,
+    searchQuery,
+    bankFilter,
+    typeFilter,
+    categoryFilter,
+    showArchived,
+    expandedTxIds,
+    usdFilter,
+    ledgerPage,
+    usdRowsPage,
+  ]);
+
+  useEffect(() => {
+    if (ledgerResetMountRef.current) {
+      ledgerResetMountRef.current = false;
+      return;
+    }
     setLedgerPage(1);
   }, [timeframe, anchorDate, bankFilter, typeFilter, categoryFilter, searchQuery, showArchived]);
 
   useEffect(() => {
+    if (usdResetMountRef.current) {
+      usdResetMountRef.current = false;
+      return;
+    }
     setUsdRowsPage(1);
   }, [usdFilter]);
 
@@ -1511,6 +1597,7 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
               </div>
 
               <UnifiedFilterBar
+                storageKey="cadence_filter_tab_finance_bdt_v1"
                 title="Ledger Filter"
                 ariaLabel="BDT ledger filter sections"
                 tabs={[]}
@@ -1886,6 +1973,7 @@ export function FinanceView({ onOpenSettings, onInspectItem, onOpenInboxHub }: F
       {currencyTab === 'usd' && (
         <div className="space-y-6">
           <UnifiedFilterBar
+            storageKey="cadence_filter_tab_finance_usd_v1"
             title="Revenue Filter"
             ariaLabel="USD work and earnings filter sections"
             tabs={['date', 'billing']}

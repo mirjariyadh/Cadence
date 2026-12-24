@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -131,12 +131,73 @@ export function OverviewView({
   } = useWorkspace();
 
   const todayKey = toDateKey(new Date());
+  const savedOverviewRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedOverviewRef.current === undefined) {
+    try {
+      const raw = window.localStorage.getItem('cadence_tab_state_overview_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      savedOverviewRef.current =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+    } catch {
+      savedOverviewRef.current = null;
+    }
+  }
+  const savedOverview = savedOverviewRef.current;
 
-  const [filter, setFilter] = useState<CadenceFilterState>(() =>
-    createDefaultCadenceFilter(todayKey, 'week')
+  const [filter, setFilter] = useState<CadenceFilterState>(() => {
+    const fallback = createDefaultCadenceFilter(todayKey, 'week');
+    const raw = savedOverview?.filter;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fallback;
+    const obj = raw as Record<string, unknown>;
+    const validPresets = new Set(['all', 'today', 'yesterday', 'week', 'month', 'single', 'custom']);
+    const validLogged = new Set(['all', 'yes', 'no']);
+    const validBilling = new Set(['all', 'billable', 'non_billable']);
+    const validStatus = new Set(['all', 'todo', 'in_progress', 'review', 'done']);
+    const validPriority = new Set(['all', 'low', 'medium', 'high']);
+    return {
+      datePreset:
+        typeof obj.datePreset === 'string' && validPresets.has(obj.datePreset)
+          ? (obj.datePreset as CadenceFilterState['datePreset'])
+          : fallback.datePreset,
+      singleDate:
+        typeof obj.singleDate === 'string' ? obj.singleDate.slice(0, 32) : fallback.singleDate,
+      dateFrom: typeof obj.dateFrom === 'string' ? obj.dateFrom.slice(0, 32) : fallback.dateFrom,
+      dateTo: typeof obj.dateTo === 'string' ? obj.dateTo.slice(0, 32) : fallback.dateTo,
+      loggedHours:
+        typeof obj.loggedHours === 'string' && validLogged.has(obj.loggedHours)
+          ? (obj.loggedHours as CadenceFilterState['loggedHours'])
+          : fallback.loggedHours,
+      billing:
+        typeof obj.billing === 'string' && validBilling.has(obj.billing)
+          ? (obj.billing as CadenceFilterState['billing'])
+          : fallback.billing,
+      status:
+        typeof obj.status === 'string' && validStatus.has(obj.status)
+          ? (obj.status as CadenceFilterState['status'])
+          : fallback.status,
+      priority:
+        typeof obj.priority === 'string' && validPriority.has(obj.priority)
+          ? (obj.priority as CadenceFilterState['priority'])
+          : fallback.priority,
+    };
+  });
+  const [rightQueueTab, setRightQueueTab] = useState<'priority' | 'sessions'>(() =>
+    savedOverview?.rightQueueTab === 'sessions' ? 'sessions' : 'priority'
   );
-  const [rightQueueTab, setRightQueueTab] = useState<'priority' | 'sessions'>('priority');
   const [seeding, setSeeding] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'cadence_tab_state_overview_v1',
+        JSON.stringify({ filter, rightQueueTab })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [filter, rightQueueTab]);
 
   const handleFilterChange = (patch: Partial<CadenceFilterState>) => {
     setFilter((prev) => ({ ...prev, ...patch }));
@@ -879,6 +940,7 @@ export function OverviewView({
 
       {/* Unified Filter Bar (same style and parameter system as Focus) */}
       <UnifiedFilterBar
+        storageKey="cadence_filter_tab_overview_v1"
         title="Task Customization"
         ariaLabel="Overview filter customization sections"
         tabs={['date', 'logged', 'billing', 'status', 'priority']}

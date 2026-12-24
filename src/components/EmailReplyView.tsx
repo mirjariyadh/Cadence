@@ -111,12 +111,56 @@ export function EmailReplyView({
 }: EmailReplyViewProps) {
   const { clients, projects, touchProjectActivity } = useWorkspace();
 
-  const [manualContextProjectId, setManualContextProjectId] = useState<string>('');
-  const [matchedClientOverrideId, setMatchedClientOverrideId] = useState<string>('');
-  const [clientMessage, setClientMessage] = useState('');
-  const [selectedIntent, setSelectedIntent] = useState<EmailReplyIntent>('agree');
-  const [customInstruction, setCustomInstruction] = useState('');
-  const [tone, setTone] = useState<EmailReplyTone>('professional_polite');
+  const savedEmailRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedEmailRef.current === undefined) {
+    try {
+      const raw = window.localStorage.getItem('cadence_tab_state_email_v1');
+      const parsed = raw ? JSON.parse(raw) : null;
+      savedEmailRef.current =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : null;
+    } catch {
+      savedEmailRef.current = null;
+    }
+  }
+  const savedEmail = savedEmailRef.current;
+
+  const [manualContextProjectId, setManualContextProjectId] = useState<string>(() =>
+    typeof savedEmail?.manualContextProjectId === 'string'
+      ? savedEmail.manualContextProjectId.slice(0, 128)
+      : ''
+  );
+  const [matchedClientOverrideId, setMatchedClientOverrideId] = useState<string>(() =>
+    typeof savedEmail?.matchedClientOverrideId === 'string'
+      ? savedEmail.matchedClientOverrideId.slice(0, 128)
+      : ''
+  );
+  const [clientMessage, setClientMessage] = useState<string>(() =>
+    typeof savedEmail?.clientMessage === 'string' ? savedEmail.clientMessage.slice(0, 12000) : ''
+  );
+  const [selectedIntent, setSelectedIntent] = useState<EmailReplyIntent>(() => {
+    const val = savedEmail?.selectedIntent;
+    return val === 'agree' ||
+      val === 'decline' ||
+      val === 'need_info' ||
+      val === 'project_update' ||
+      val === 'custom' ||
+      val === 'rewrite_polish'
+      ? val
+      : 'agree';
+  });
+  const [customInstruction, setCustomInstruction] = useState<string>(() =>
+    typeof savedEmail?.customInstruction === 'string'
+      ? savedEmail.customInstruction.slice(0, 4000)
+      : ''
+  );
+  const [tone, setTone] = useState<EmailReplyTone>(() => {
+    const val = savedEmail?.tone;
+    return val === 'professional_polite' || val === 'brief_direct'
+      ? val
+      : 'professional_polite';
+  });
   const [chatMode, setChatMode] = useState<boolean>(() => getStoredChatMode());
   const [outputLanguage, setOutputLanguage] = useState<EmailOutputLanguage>(() =>
     getStoredEmailOutputLanguage()
@@ -129,7 +173,9 @@ export function EmailReplyView({
     return initial ? String(initial) : '';
   });
 
-  const [generatedReply, setGeneratedReply] = useState('');
+  const [generatedReply, setGeneratedReply] = useState<string>(() =>
+    typeof savedEmail?.generatedReply === 'string' ? savedEmail.generatedReply.slice(0, 12000) : ''
+  );
   const [generating, setGenerating] = useState(false);
   const [refiningAction, setRefiningAction] = useState<EmailRefineAction | null>(null);
   const [translatingLanguage, setTranslatingLanguage] = useState(false);
@@ -140,9 +186,43 @@ export function EmailReplyView({
   } | null>(null);
 
   // Right-side Reply Insights panel state (Key Points, Action Needed, Improvements, Suggestions)
-  const [insights, setInsights] = useState<EmailReplyInsights | null>(null);
+  const [insights, setInsights] = useState<EmailReplyInsights | null>(() => {
+    const raw = savedEmail?.insights;
+    return raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as EmailReplyInsights)
+      : null;
+  });
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'cadence_tab_state_email_v1',
+        JSON.stringify({
+          manualContextProjectId,
+          matchedClientOverrideId,
+          clientMessage,
+          selectedIntent,
+          customInstruction,
+          tone,
+          generatedReply,
+          insights,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    manualContextProjectId,
+    matchedClientOverrideId,
+    clientMessage,
+    selectedIntent,
+    customInstruction,
+    tone,
+    generatedReply,
+    insights,
+  ]);
 
   const [hasApiKey, setHasApiKey] = useState<boolean>(() => Boolean(getStoredGeminiApiKey()));
   const [signature, setSignature] = useState<string>(() => getStoredEmailSignature());

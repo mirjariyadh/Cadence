@@ -64,6 +64,7 @@ interface UnifiedFilterBarProps {
   activeTab?: string | null;
   onActiveTabChange?: (tab: string | null) => void;
   defaultOpenTab?: string | null;
+  storageKey?: string;
   summary?: ReactNode;
   rightSlot?: ReactNode;
   hasChanges: boolean;
@@ -102,6 +103,7 @@ export function UnifiedFilterBar({
   activeTab: controlledActiveTab,
   onActiveTabChange,
   defaultOpenTab = null,
+  storageKey,
   summary,
   rightSlot,
   hasChanges,
@@ -119,7 +121,16 @@ export function UnifiedFilterBar({
   noPrint = true,
   itemNoun = 'Tasks',
 }: UnifiedFilterBarProps) {
-  const [internalTab, setInternalTab] = useState<string | null>(defaultOpenTab);
+  const [internalTab, setInternalTab] = useState<string | null>(() => {
+    if (!storageKey) return defaultOpenTab;
+    try {
+      const saved = window.localStorage.getItem(storageKey);
+      if (saved === null) return defaultOpenTab;
+      return saved === '__none__' ? null : saved;
+    } catch {
+      return defaultOpenTab;
+    }
+  });
   const isControlled = controlledActiveTab !== undefined;
   const openTab = isControlled ? controlledActiveTab : internalTab;
 
@@ -128,6 +139,13 @@ export function UnifiedFilterBar({
       onActiveTabChange?.(next);
     } else {
       setInternalTab(next);
+      if (storageKey) {
+        try {
+          window.localStorage.setItem(storageKey, next ?? '__none__');
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     }
   };
 

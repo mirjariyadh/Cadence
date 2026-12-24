@@ -106,6 +106,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { useWorkspace, WorkspaceProvider } from './context/WorkspaceContext';
 import { formatTimerClock } from './lib/formatters';
 import { resolveBackupFileName } from './lib/localStorageService';
+import { pickEnum, pickString, readTabState, writeTabState } from './lib/tabStateStorage';
 import { getClientLocalTimeInfo, resolveClientForProject } from './lib/productivityUtils';
 import {
   AGENT_PLATFORM_MAP,
@@ -185,11 +186,44 @@ function WorkspaceShell() {
     triggerReadyReplyFromOpenMessage,
   } = useAgentInbox();
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('focus');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>('all');
-  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
+  const savedNavState = useMemo(() => readTabState('cadence_app_nav_state_v1'), []);
+  const VALID_WORKSPACE_TABS: readonly WorkspaceTab[] = [
+    'focus',
+    'overview',
+    'timer',
+    'projects',
+    'reports',
+    'insights',
+    'email',
+    'meetings',
+    'finance',
+    'settings',
+  ];
+  const VALID_SETTINGS_CATEGORIES: readonly SettingsCategoryId[] = [
+    'workspace',
+    'device_power',
+    'appearance',
+    'notifications',
+    'sync_backup',
+    'ai_integrations',
+    'advanced',
+  ];
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() =>
+    pickEnum(savedNavState?.activeTab, VALID_WORKSPACE_TABS, 'focus')
+  );
+  const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>(() => {
+    const saved = pickString(savedNavState?.selectedProjectId, 'all', 128);
+    return saved || 'all';
+  });
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(() => {
+    const saved = savedNavState?.selectedClientId;
+    return typeof saved === 'string' && saved.trim() ? saved.slice(0, 128) : null;
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>('workspace');
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId>(() =>
+    pickEnum(savedNavState?.settingsCategory, VALID_SETTINGS_CATEGORIES, 'workspace')
+  );
   const [wrapUpOpen, setWrapUpOpen] = useState(false);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<TimeEntry | null>(null);
@@ -267,9 +301,28 @@ function WorkspaceShell() {
     }
   }, [activeTab, loadHistoricalModularData]);
 
+  // Persist last active tab, sidebar scope, and settings category across app reloads
+  useEffect(() => {
+    if (projects.length === 0 && selectedProjectId !== 'all') {
+      writeTabState('cadence_app_nav_state_v1', {
+        activeTab,
+        selectedProjectId,
+        selectedClientId,
+        settingsCategory,
+      });
+      return;
+    }
+    writeTabState('cadence_app_nav_state_v1', {
+      activeTab,
+      selectedProjectId,
+      selectedClientId,
+      settingsCategory,
+    });
+  }, [activeTab, selectedProjectId, selectedClientId, settingsCategory, projects.length]);
+
   // Preserve 'all' explicitly; only fall back to 'all' if a specific selected project was deleted
   useEffect(() => {
-    if (selectedProjectId === 'all') return;
+    if (selectedProjectId === 'all' || projects.length === 0) return;
     if (!projects.some((p) => p.id === selectedProjectId)) {
       setSelectedProjectId('all');
     }
@@ -939,6 +992,7 @@ function WorkspaceShell() {
                 <Suspense fallback={<div className="p-6"><ViewLoadingFallback /></div>}>
                   <SettingsView
                     initialCategory={settingsCategory}
+                    onCategoryChange={setSettingsCategory}
                     onClose={() => setActiveTab('focus')}
                   />
                 </Suspense>

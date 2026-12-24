@@ -491,15 +491,41 @@ export function AiInsightsView({ onOpenSettings }: AiInsightsViewProps) {
   const { timeEntries, tasks, projects, clients, settings } = useWorkspace();
 
   const [reports, setReports] = useState<AiInsightReport[]>(() => getStoredAiInsightReports());
-  const [selectedReportId, setSelectedReportId] = useState<string | null>(
-    () => getStoredAiInsightReports()[0]?.id ?? null
-  );
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(() => {
+    const stored = getStoredAiInsightReports();
+    try {
+      const raw = window.localStorage.getItem('cadence_tab_state_insights_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (
+          typeof parsed?.selectedReportId === 'string' &&
+          stored.some((r) => r.id === parsed.selectedReportId)
+        ) {
+          return parsed.selectedReportId;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return stored[0]?.id ?? null;
+  });
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [configuredModel, setConfiguredModel] = useState(
     () => getStoredGeminiModel() || AI_INSIGHTS_MODEL
   );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'cadence_tab_state_insights_v1',
+        JSON.stringify({ selectedReportId })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [selectedReportId]);
 
   // Stay in sync when cadence-backup.json restores/merges or settings change
   useEffect(() => {

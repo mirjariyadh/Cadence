@@ -58,6 +58,15 @@ import {
   toDateKey,
 } from '../lib/formatters';
 import {
+  pickBoolean,
+  pickBooleanRecord,
+  pickEnum,
+  pickPositiveInt,
+  pickString,
+  readTabState,
+  writeTabState,
+} from '../lib/tabStateStorage';
+import {
   computeWeeklyCapProgress,
   getProjectStalenessInfo,
   resolveClientForProject,
@@ -363,8 +372,55 @@ export function FocusWorkspaceView({
   } = useWorkspace();
 
   const todayKey = toDateKey(new Date());
-  const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>('stopwatch');
-  const [activityTab, setActivityTab] = useState<'today' | 'recent'>('today');
+  const savedFocusRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedFocusRef.current === undefined) {
+    savedFocusRef.current = readTabState('cadence_tab_state_focus_v1');
+  }
+  const savedFocus = savedFocusRef.current;
+  const VALID_FOCUS_STATUS_FILTERS: readonly ('all' | TaskStatus)[] = [
+    'all',
+    'todo',
+    'in_progress',
+    'review',
+    'done',
+  ];
+  const VALID_PRIORITY_FILTERS: readonly ('all' | TaskPriority)[] = [
+    'all',
+    'low',
+    'medium',
+    'high',
+  ];
+  const VALID_BILLABLE_FILTERS: readonly TaskBillableFilter[] = [
+    'all',
+    'billable',
+    'non_billable',
+  ];
+  const VALID_LOGGED_FILTERS: readonly TaskLoggedHoursFilter[] = ['all', 'yes', 'no'];
+  const VALID_DATE_PRESETS: readonly TaskDateFilterPreset[] = [
+    'all',
+    'today',
+    'yesterday',
+    'week',
+    'month',
+    'single',
+    'custom',
+  ];
+  const VALID_CUSTOMIZATION_TABS: readonly TaskCustomizationTab[] = [
+    'date',
+    'logged',
+    'billing',
+    'status',
+    'priority',
+    'grouping',
+    'sorting',
+  ];
+
+  const [draftMode, setDraftMode] = useState<'stopwatch' | 'focus_25'>(() =>
+    pickEnum(savedFocus?.draftMode, ['stopwatch', 'focus_25'], 'stopwatch')
+  );
+  const [activityTab, setActivityTab] = useState<'today' | 'recent'>(() =>
+    pickEnum(savedFocus?.activityTab, ['today', 'recent'], 'today')
+  );
 
   // Task composer state (presets + custom hours + status category + priority + billable toggle)
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -395,33 +451,77 @@ export function FocusWorkspaceView({
   }, []);
 
   // Filters when viewing "All Projects"
-  const [allClientFilter, setAllClientFilter] = useState<string>('all');
-  const [allProjectFilter, setAllProjectFilter] = useState<string>('all');
-  const [newTaskProjectId, setNewTaskProjectId] = useState<string>('');
-  const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
-  const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
-  const [completedPage, setCompletedPage] = useState(1);
-  const [archivedPage, setArchivedPage] = useState(1);
-  const [taskCategoryFilter, setTaskCategoryFilter] = useState<'all' | TaskStatus>('all');
-  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>('all');
-  const [taskBillableFilter, setTaskBillableFilter] = useState<TaskBillableFilter>('all');
-  const [taskLoggedHoursFilter, setTaskLoggedHoursFilter] = useState<TaskLoggedHoursFilter>('all');
-  const [taskDatePreset, setTaskDatePreset] = useState<TaskDateFilterPreset>('all');
-  const [taskSingleDate, setTaskSingleDate] = useState<string>(todayKey);
-  const [taskDateFrom, setTaskDateFrom] = useState<string>(todayKey);
-  const [taskDateTo, setTaskDateTo] = useState<string>(todayKey);
+  const [allClientFilter, setAllClientFilter] = useState<string>(() =>
+    pickString(savedFocus?.allClientFilter, 'all', 128)
+  );
+  const [allProjectFilter, setAllProjectFilter] = useState<string>(() =>
+    pickString(savedFocus?.allProjectFilter, 'all', 128)
+  );
+  const [newTaskProjectId, setNewTaskProjectId] = useState<string>(() =>
+    pickString(savedFocus?.newTaskProjectId, '', 128)
+  );
+  const [completedFolderOpen, setCompletedFolderOpen] = useState<boolean>(() =>
+    pickBoolean(savedFocus?.completedFolderOpen, false)
+  );
+  const [archivedFolderOpen, setArchivedFolderOpen] = useState<boolean>(() =>
+    pickBoolean(savedFocus?.archivedFolderOpen, false)
+  );
+  const [completedPage, setCompletedPage] = useState<number>(() =>
+    pickPositiveInt(savedFocus?.completedPage, 1)
+  );
+  const [archivedPage, setArchivedPage] = useState<number>(() =>
+    pickPositiveInt(savedFocus?.archivedPage, 1)
+  );
+  const [taskCategoryFilter, setTaskCategoryFilter] = useState<'all' | TaskStatus>(() =>
+    pickEnum(savedFocus?.taskCategoryFilter, VALID_FOCUS_STATUS_FILTERS, 'all')
+  );
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | TaskPriority>(() =>
+    pickEnum(savedFocus?.taskPriorityFilter, VALID_PRIORITY_FILTERS, 'all')
+  );
+  const [taskBillableFilter, setTaskBillableFilter] = useState<TaskBillableFilter>(() =>
+    pickEnum(savedFocus?.taskBillableFilter, VALID_BILLABLE_FILTERS, 'all')
+  );
+  const [taskLoggedHoursFilter, setTaskLoggedHoursFilter] = useState<TaskLoggedHoursFilter>(() =>
+    pickEnum(savedFocus?.taskLoggedHoursFilter, VALID_LOGGED_FILTERS, 'all')
+  );
+  const [taskDatePreset, setTaskDatePreset] = useState<TaskDateFilterPreset>(() =>
+    pickEnum(savedFocus?.taskDatePreset, VALID_DATE_PRESETS, 'all')
+  );
+  const [taskSingleDate, setTaskSingleDate] = useState<string>(() =>
+    pickString(savedFocus?.taskSingleDate, todayKey, 32)
+  );
+  const [taskDateFrom, setTaskDateFrom] = useState<string>(() =>
+    pickString(savedFocus?.taskDateFrom, todayKey, 32)
+  );
+  const [taskDateTo, setTaskDateTo] = useState<string>(() =>
+    pickString(savedFocus?.taskDateTo, todayKey, 32)
+  );
   const [taskCustomizationTab, setTaskCustomizationTab] = useState<TaskCustomizationTab | null>(
-    'date'
+    () => {
+      if (savedFocus && Object.prototype.hasOwnProperty.call(savedFocus, 'taskCustomizationTab')) {
+        const raw = savedFocus.taskCustomizationTab;
+        if (raw === null) return null;
+        return pickEnum(raw, VALID_CUSTOMIZATION_TABS, 'date');
+      }
+      return 'date';
+    }
   );
   const [focusGroupBy, setFocusGroupBy] = useState<FocusTaskGroupBy>(() =>
     loadFocusTaskGroupBy()
   );
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<ActiveTaskGroupStatus, boolean>>({
-    in_progress: false,
-    review: false,
-    todo: false,
-  });
-  const [collapsedDynamicGroups, setCollapsedDynamicGroups] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<ActiveTaskGroupStatus, boolean>>(
+    () => {
+      const savedMap = pickBooleanRecord(savedFocus?.collapsedGroups, {});
+      return {
+        in_progress: Boolean(savedMap.in_progress),
+        review: Boolean(savedMap.review),
+        todo: Boolean(savedMap.todo),
+      };
+    }
+  );
+  const [collapsedDynamicGroups, setCollapsedDynamicGroups] = useState<Record<string, boolean>>(
+    () => pickBooleanRecord(savedFocus?.collapsedDynamicGroups, {})
+  );
   const [dragOverGroupStatus, setDragOverGroupStatus] = useState<ActiveTaskGroupStatus | null>(
     null
   );
@@ -434,7 +534,59 @@ export function FocusWorkspaceView({
   );
 
   // Sub-tasks expand state (closed by default when sub-tasks exist) & sibling drag-and-drop state
-  const [expandedSubTaskIds, setExpandedSubTaskIds] = useState<Record<string, boolean>>({});
+  const [expandedSubTaskIds, setExpandedSubTaskIds] = useState<Record<string, boolean>>(() =>
+    pickBooleanRecord(savedFocus?.expandedSubTaskIds, {})
+  );
+  const lastFocusProjectIdRef = useRef<string>(selectedProjectId);
+  const focusClientSyncMountRef = useRef(true);
+
+  useEffect(() => {
+    writeTabState('cadence_tab_state_focus_v1', {
+      draftMode,
+      activityTab,
+      allClientFilter,
+      allProjectFilter,
+      newTaskProjectId,
+      completedFolderOpen,
+      archivedFolderOpen,
+      completedPage,
+      archivedPage,
+      taskCategoryFilter,
+      taskPriorityFilter,
+      taskBillableFilter,
+      taskLoggedHoursFilter,
+      taskDatePreset,
+      taskSingleDate,
+      taskDateFrom,
+      taskDateTo,
+      taskCustomizationTab,
+      collapsedGroups,
+      collapsedDynamicGroups,
+      expandedSubTaskIds,
+    });
+  }, [
+    draftMode,
+    activityTab,
+    allClientFilter,
+    allProjectFilter,
+    newTaskProjectId,
+    completedFolderOpen,
+    archivedFolderOpen,
+    completedPage,
+    archivedPage,
+    taskCategoryFilter,
+    taskPriorityFilter,
+    taskBillableFilter,
+    taskLoggedHoursFilter,
+    taskDatePreset,
+    taskSingleDate,
+    taskDateFrom,
+    taskDateTo,
+    taskCustomizationTab,
+    collapsedGroups,
+    collapsedDynamicGroups,
+    expandedSubTaskIds,
+  ]);
   const [draggedSubTask, setDraggedSubTask] = useState<{
     taskId: string;
     subTaskId: string;
@@ -1604,14 +1756,21 @@ export function FocusWorkspaceView({
   };
 
   useEffect(() => {
-    setCompletedFolderOpen(false);
-    setArchivedFolderOpen(false);
-    setCompletedPage(1);
-    setArchivedPage(1);
+    if (lastFocusProjectIdRef.current !== selectedProjectId) {
+      lastFocusProjectIdRef.current = selectedProjectId;
+      setCompletedFolderOpen(false);
+      setArchivedFolderOpen(false);
+      setCompletedPage(1);
+      setArchivedPage(1);
+    }
   }, [selectedProjectId]);
 
   // Keep Focus Watch client filter synced with Sidebar Client Quick-Filter Shortcuts
   useEffect(() => {
+    if (focusClientSyncMountRef.current) {
+      focusClientSyncMountRef.current = false;
+      return;
+    }
     if (selectedProjectId !== 'all') return;
     if (selectedClientId && selectedClientId !== '__unassigned__') {
       setAllClientFilter(selectedClientId);

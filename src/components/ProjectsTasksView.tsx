@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowUpDown,
@@ -49,6 +49,16 @@ import {
   getDeadlineMeta,
   toDateKey,
 } from '../lib/formatters';
+import {
+  pickBoolean,
+  pickBooleanRecord,
+  pickEnum,
+  pickPositiveInt,
+  pickString,
+  readTabState,
+  sanitizeCadenceFilterState,
+  writeTabState,
+} from '../lib/tabStateStorage';
 import {
   FIELD_LIMITS,
   PROJECT_PALETTE,
@@ -117,11 +127,28 @@ export function ProjectsTasksView({
   } = useWorkspace();
 
   const todayKey = toDateKey(new Date());
-  const [selectedClientFilter, setSelectedClientFilter] = useState<string>('all');
-  const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
-  const [projectCompletionFilter, setProjectCompletionFilter] = useState<'all' | 'running' | 'completed'>('all');
+  const savedProjectsRef = useRef<Record<string, unknown> | null | undefined>(undefined);
+  if (savedProjectsRef.current === undefined) {
+    savedProjectsRef.current = readTabState('cadence_tab_state_projects_v1');
+  }
+  const savedProjects = savedProjectsRef.current;
+
+  const [selectedClientFilter, setSelectedClientFilter] = useState<string>(() =>
+    pickString(savedProjects?.selectedClientFilter, 'all', 128)
+  );
+  const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>(() =>
+    pickString(savedProjects?.selectedProjectFilter, 'all', 128)
+  );
+  const [projectCompletionFilter, setProjectCompletionFilter] = useState<
+    'all' | 'running' | 'completed'
+  >(() =>
+    pickEnum(savedProjects?.projectCompletionFilter, ['all', 'running', 'completed'], 'all')
+  );
   const [taskFilter, setTaskFilter] = useState<CadenceFilterState>(() =>
-    createDefaultCadenceFilter(todayKey, 'all')
+    sanitizeCadenceFilterState(
+      savedProjects?.taskFilter,
+      createDefaultCadenceFilter(todayKey, 'all')
+    )
   );
   const statusFilter = taskFilter.status;
   const priorityFilter = taskFilter.priority;
@@ -129,19 +156,33 @@ export function ProjectsTasksView({
     setTaskFilter((prev) => ({ ...prev, status }));
   const setPriorityFilter = (priority: 'all' | TaskPriority) =>
     setTaskFilter((prev) => ({ ...prev, priority }));
-  const [archivedFolderOpen, setArchivedFolderOpen] = useState(false);
-  const [completedFolderOpen, setCompletedFolderOpen] = useState(false);
-  const [archivedTasksFolderOpen, setArchivedTasksFolderOpen] = useState(false);
-  const [taskSearch, setTaskSearch] = useState('');
+  const [archivedFolderOpen, setArchivedFolderOpen] = useState<boolean>(() =>
+    pickBoolean(savedProjects?.archivedFolderOpen, false)
+  );
+  const [completedFolderOpen, setCompletedFolderOpen] = useState<boolean>(() =>
+    pickBoolean(savedProjects?.completedFolderOpen, false)
+  );
+  const [archivedTasksFolderOpen, setArchivedTasksFolderOpen] = useState<boolean>(() =>
+    pickBoolean(savedProjects?.archivedTasksFolderOpen, false)
+  );
+  const [taskSearch, setTaskSearch] = useState<string>(() =>
+    pickString(savedProjects?.taskSearch, '', 200)
+  );
   const [currentTaskSort, setCurrentTaskSort] = useState<CurrentTaskSort>(() =>
     loadCurrentTaskSort()
   );
   const [completedTaskSort, setCompletedTaskSort] = useState<CompletedTaskSort>(() =>
     loadCompletedTaskSort()
   );
-  const [mainTasksPage, setMainTasksPage] = useState(1);
-  const [completedTasksPage, setCompletedTasksPage] = useState(1);
-  const [archivedTasksPage, setArchivedTasksPage] = useState(1);
+  const [mainTasksPage, setMainTasksPage] = useState<number>(() =>
+    pickPositiveInt(savedProjects?.mainTasksPage, 1)
+  );
+  const [completedTasksPage, setCompletedTasksPage] = useState<number>(() =>
+    pickPositiveInt(savedProjects?.completedTasksPage, 1)
+  );
+  const [archivedTasksPage, setArchivedTasksPage] = useState<number>(() =>
+    pickPositiveInt(savedProjects?.archivedTasksPage, 1)
+  );
 
   const handleCurrentTaskSortChange = (next: CurrentTaskSort) => {
     setCurrentTaskSort(next);
@@ -159,7 +200,9 @@ export function ProjectsTasksView({
   };
 
   // Client category expand/collapse & new client creation
-  const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>({});
+  const [collapsedClients, setCollapsedClients] = useState<Record<string, boolean>>(() =>
+    pickBooleanRecord(savedProjects?.collapsedClients, {})
+  );
   const [addingClient, setAddingClient] = useState(false);
   const [newClientName, setNewClientName] = useState('');
 
@@ -212,8 +255,46 @@ export function ProjectsTasksView({
 
   // Quick-add task inline state
   const [quickTaskTitle, setQuickTaskTitle] = useState('');
-  const [quickTaskProjectId, setQuickTaskProjectId] = useState('');
-  const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>('medium');
+  const [quickTaskProjectId, setQuickTaskProjectId] = useState<string>(() =>
+    pickString(savedProjects?.quickTaskProjectId, '', 128)
+  );
+  const [quickTaskPriority, setQuickTaskPriority] = useState<TaskPriority>(() =>
+    pickEnum(savedProjects?.quickTaskPriority, ['low', 'medium', 'high'], 'medium')
+  );
+
+  useEffect(() => {
+    writeTabState('cadence_tab_state_projects_v1', {
+      selectedClientFilter,
+      selectedProjectFilter,
+      projectCompletionFilter,
+      taskFilter,
+      archivedFolderOpen,
+      completedFolderOpen,
+      archivedTasksFolderOpen,
+      taskSearch,
+      mainTasksPage,
+      completedTasksPage,
+      archivedTasksPage,
+      collapsedClients,
+      quickTaskProjectId,
+      quickTaskPriority,
+    });
+  }, [
+    selectedClientFilter,
+    selectedProjectFilter,
+    projectCompletionFilter,
+    taskFilter,
+    archivedFolderOpen,
+    completedFolderOpen,
+    archivedTasksFolderOpen,
+    taskSearch,
+    mainTasksPage,
+    completedTasksPage,
+    archivedTasksPage,
+    collapsedClients,
+    quickTaskProjectId,
+    quickTaskPriority,
+  ]);
 
   // Create-only Modals (editing/archiving/deleting handled via unified Details Modal)
   const [projectModalOpen, setProjectModalOpen] = useState(false);
@@ -1690,6 +1771,7 @@ export function ProjectsTasksView({
         {/* Unified Filter Bar (same style & parameters as Focus) */}
         <div className="px-4 sm:px-6 py-3 border-b border-slate-200/80 dark:border-cadence-border bg-white/60 dark:bg-cadence-card/40">
           <UnifiedFilterBar
+            storageKey="cadence_filter_tab_projects_v1"
             title="Task Customization"
             ariaLabel="Projects and tasks filter customization sections"
             filter={taskFilter}
