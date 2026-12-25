@@ -6,8 +6,10 @@ const GMAIL_IMAP_HOST = 'imap.gmail.com';
 const GMAIL_IMAP_PORT = 993;
 const IMAP_SOCKET_TIMEOUT_MS = 15000;
 const CREDENTIALS_FILENAME = 'gmail-imap-credentials.json';
-const MAX_MESSAGE_FETCH_BYTES = 262144; // 256 KB cap so large CAD/Revit attachments never stall reading
+const MAX_MESSAGE_FETCH_BYTES = 262144; // 256 KB fallback cap so large CAD/Revit attachments never stall reading
 const MAX_SCAN_FETCH_BYTES = 24576; // 24 KB cap for fast unread scanning
+const MAX_HTML_PART_BYTES = 1024 * 1024; // 1 MB cap for HTML email body part
+const MAX_TEXT_PART_BYTES = 512 * 1024; // 512 KB cap for plain-text email body part
 const MAX_DEFAULT_LITERAL_BYTES = 2 * 1024 * 1024; // 2 MB cap for normal IMAP reads
 const MAX_ATTACHMENT_FETCH_BYTES = 36 * 1024 * 1024; // ~36 MB encoded cap (~25 MB decoded attachment)
 const MAX_ATTACHMENT_DECODED_BYTES = 25 * 1024 * 1024; // 25 MB decoded save cap
@@ -323,7 +325,7 @@ function isLikelyInlineSignatureAsset({ dispType, hasCid, contentType, approxSiz
   if (dispType === 'attachment') return false;
   if (!String(contentType || '').startsWith('image/')) return false;
   if (dispType !== 'inline' && !hasCid) return false;
-  if (approxSize > 0 && approxSize < 15 * 1024) return true;
+  if (approxSize > 0 && approxSize < 8 * 1024) return true;
   if (
     approxSize > 0 &&
     approxSize < 45 * 1024 &&
@@ -393,7 +395,9 @@ function walkBodyStructureNode(node, partPath, results, includeAllParts = false)
       contentType: effectiveType,
       size: approxSize,
       encoding: encoding || 'binary',
+      charset: bodyParams.charset || 'utf-8',
       dispType,
+      rawFilename,
     });
     return;
   }
@@ -431,20 +435,27 @@ function walkBodyStructureNode(node, partPath, results, includeAllParts = false)
   });
 }
 
+function getLiteralRangeBeforeIndex(text, endIdx) {
+  const prefix = String(text || '').slice(0, Math.max(0, endIdx));
+  const matches = prefix.match(/\{\d+\}/g);
+  return matches ? matches.length : 0;
+}
+
 function extractAttachmentsFromFetchResponse(resp, { includeAllParts = false } = {}) {
   const line = String((resp && resp.line) || '');
   const bsStart = findBodyStructureStart(line);
   if (bsStart === -1) return [];
   try {
-    // Only pass literals belonging to BODYSTRUCTURE (exclude BODY[] literal at end if present)
-    const bsLiterals = [];
+    const startLiteralOffset = getLiteralRangeBeforeIndex(line, bsStart);
     const bsSlice = line.slice(bsStart);
     const bodyMarkerIdx = bsSlice.toUpperCase().search(/\bBODY(?:\.PEEK)?\[/);
     const scopedText = bodyMarkerIdx === -1 ? bsSlice : bsSlice.slice(0, bodyMarkerIdx);
     const litMatches = scopedText.match(/\{\d+\}/g);
+    const bsLiterals = [];
     if (litMatches && Array.isArray(resp.literals)) {
-      for (let i = 0; i < litMatches.length && i < resp.literals.length; i += 1) {
-        bsLiterals.push(resp.literals[i]);
+      for (let i = 0; i < litMatches.length; i += 1) {
+        const idx = startLiteralOffset + i;
+        if (idx < resp.literals.length) bsLiterals.push(resp.literals[idx]);
       }
     }
     const tree = parseImapSExpr(scopedText, 0, bsLiterals);
@@ -454,6 +465,41 @@ function extractAttachmentsFromFetchResponse(resp, { includeAllParts = false } =
   } catch {
     return [];
   }
+}
+
+function extractBodyPartLiteralFromFetchResponse(resp, partTokenRegex) {
+  const line = String((resp && resp.line) || '');
+  const match = line.match(partTokenRegex);
+  if (match && Array.isArray(resp.literals)) {
+    const litIdx = getLiteralRangeBeforeIndex(line, match.index + match[0].length) - 1;
+    if (litIdx >= 0 && litIdx < resp.literals.length && Buffer.isBuffer(resp.literals[litIdx])) {
+      return resp.literals[litIdx];
+    }
+  }
+  return extractFirstLiteralBuffer(resp);
+}
+
+function filterAttachmentParts(allParts) {
+  if (!Array.isArray(allParts)) return [];
+  return allParts.filter((part) => {
+    const isMainBodyText =
+      part.dispType !== 'attachment' &&
+      !part.rawFilename &&
+      (part.contentType === 'text/plain' || part.contentType === 'text/html');
+    if (isMainBodyText) return false;
+    if (part.dispType !== 'attachment' && part.contentType === 'application/pgp-signature') {
+      return false;
+    }
+    if (part.dispType === 'attachment') return true;
+    if (!part.rawFilename) return false;
+    return !isLikelyInlineSignatureAsset({
+      dispType: part.dispType,
+      hasCid: false,
+      contentType: part.contentType,
+      approxSize: part.size,
+      rawFilename: part.rawFilename,
+    });
+  });
 }
 
 function extractFirstLiteralBuffer(resp) {
@@ -516,6 +562,7 @@ function decodeHtmlEntities(input) {
         ? String.fromCodePoint(code)
         : '';
     })
+    .replace(/&(?:zwnj|zwj|lrm|rlm|shy|wordjoiner|hairsp|thinsp|ensp|emsp);/gi, '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
@@ -524,21 +571,68 @@ function decodeHtmlEntities(input) {
     .replace(/&#39;|&apos;/gi, "'");
 }
 
+function stripInvisibleEmailChars(input) {
+  return String(input || '')
+    .replace(/&(?:zwnj|zwj|lrm|rlm|shy|wordjoiner);/gi, '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\u00AD\u034F\uFEFF]+/g, '');
+}
+
+function cleanEmailPreviewText(input) {
+  return stripInvisibleEmailChars(String(input || ''))
+    .replace(/<[^>]*$/g, ' ')
+    .replace(/<\/?[a-z][^>]*>/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 260);
+}
+
+function sanitizeEmailHtml(rawHtml) {
+  if (!rawHtml) return '';
+  let html = String(rawHtml).slice(0, MAX_HTML_PART_BYTES);
+  // Drop dangerous or active elements completely
+  html = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  html = html.replace(/<script\b[^>]*>[\s\S]*$/gi, '');
+  html = html.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '');
+  html = html.replace(/<iframe\b[^>]*\/?>/gi, '');
+  html = html.replace(/<object\b[^>]*>[\s\S]*?<\/object>/gi, '');
+  html = html.replace(/<embed\b[^>]*\/?>/gi, '');
+  html = html.replace(/<applet\b[^>]*>[\s\S]*?<\/applet>/gi, '');
+  html = html.replace(/<form\b[^>]*>[\s\S]*?<\/form>/gi, '');
+  html = html.replace(/<(?:base|link|meta|input|button|select|textarea)\b[^>]*>/gi, '');
+  // Strip inline JS event handlers (onclick, onerror, onload, etc.)
+  html = html.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // Block javascript:/vbscript:/unsafe data: URLs in href, src, background, action
+  html = html.replace(
+    /\b(href|src|background|action|formaction)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*'|\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^\s>]+)/gi,
+    '$1=""'
+  );
+  // Drop srcdoc attributes inside untrusted emails
+  html = html.replace(/\s+srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  return html.trim();
+}
+
 function htmlToPlainText(html) {
   if (!html) return '';
-  let text = String(html).slice(0, 100000);
+  let text = String(html).slice(0, 180000);
   text = text.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ');
   text = text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
   text = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
+  // Handle truncated unclosed head/style/script blocks at scan cutoff
+  text = text.replace(/<(?:head|style|script)\b[^>]*>[\s\S]*$/gi, ' ');
   text = text.replace(/<!--[\s\S]*?-->/g, ' ');
+  text = text.replace(/<!--[\s\S]*$/g, ' ');
   text = text.replace(/<br\s*\/?>/gi, '\n');
   text = text.replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote|section|article)>/gi, '\n');
   text = text.replace(/<li[^>]*>/gi, '• ');
-  text = text.replace(/<[^>]+>/g, '');
+  text = text.replace(/<[^>]+>/g, ' ');
+  // Remove trailing truncated HTML tag like `<td style="font` or `<p`
+  text = text.replace(/<[^>]*$/g, ' ');
   text = decodeHtmlEntities(text);
+  text = stripInvisibleEmailChars(text);
   text = text
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
+    .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -849,7 +943,7 @@ function parseRawMimeMessage(rawMessage) {
   const extracted = collectTextFromMimeEntity(rawMessage, 0);
   let bodyText = '';
   if (extracted.plain && extracted.plain.trim()) {
-    bodyText = extracted.plain
+    bodyText = stripInvisibleEmailChars(extracted.plain)
       .replace(/\r\n/g, '\n')
       .replace(/\r/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
@@ -866,12 +960,20 @@ function parseRawMimeMessage(rawMessage) {
         .replace(/--[^\r\n]+/g, '\n')
         .replace(/^Content-[^\r\n]+$/gim, '')
         .trim();
-      bodyText = /<[a-z][\s\S]*>/i.test(stripped) ? htmlToPlainText(stripped) : stripped;
+      bodyText = /<[a-z][\s\S]*>/i.test(stripped) ? htmlToPlainText(stripped) : stripInvisibleEmailChars(stripped);
     }
   }
 
-  bodyText = bodyText.slice(0, 12000);
-  const preview = bodyText.replace(/\s+/g, ' ').trim().slice(0, 260);
+  bodyText = stripInvisibleEmailChars(bodyText).slice(0, 12000);
+  // Prefer cleaner HTML-derived preview if plain text starts with raw HTML remnants
+  const previewSource =
+    bodyText && !/<[a-z][^>]*>?/i.test(bodyText.slice(0, 260))
+      ? bodyText
+      : extracted.html
+        ? htmlToPlainText(extracted.html)
+        : bodyText;
+  const preview = cleanEmailPreviewText(previewSource);
+  const bodyHtml = extracted.html ? sanitizeEmailHtml(extracted.html) : '';
 
   let dateIso = '';
   if (dateHeader) {
@@ -897,6 +999,7 @@ function parseRawMimeMessage(rawMessage) {
     messageId,
     preview,
     bodyText,
+    ...(bodyHtml ? { bodyHtml } : {}),
     ...(marketplaceUrl ? { marketplaceUrl } : {}),
   };
 }
@@ -1161,11 +1264,10 @@ function parseFetchResponseMeta(resp) {
   const internalDateMatch = firstLine.match(/\bINTERNALDATE\s+"([^"]+)"/i);
   const internalDate = internalDateMatch ? internalDateMatch[1] : '';
 
-  // Only decode the BODY[...] literal (the last literal when BODYSTRUCTURE also has literals)
-  const rawBuf =
-    Array.isArray(resp.literals) && resp.literals.length > 0
-      ? resp.literals[resp.literals.length - 1]
-      : Buffer.alloc(0);
+  const rawBuf = extractBodyPartLiteralFromFetchResponse(
+    resp,
+    /\bBODY(?:\.PEEK)?\[[^\]]*\](?:<\d+>)?\s*\{\d+\}/i
+  );
   const rawText = Buffer.isBuffer(rawBuf) ? rawBuf.toString('utf8') : '';
   const attachments = extractAttachmentsFromFetchResponse(resp);
 
@@ -1392,7 +1494,11 @@ function createGmailImapClient({ app, safeStorage }) {
             const d = new Date(meta.internalDate);
             if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
           }
-          const attachments = Array.isArray(meta.attachments) ? meta.attachments : [];
+          let attachments = Array.isArray(meta.attachments) ? meta.attachments : [];
+          // Fallback check for servers that omit BODYSTRUCTURE details when an attachment header is present
+          const hasMimeAttachmentFallback =
+            attachments.length === 0 &&
+            /content-disposition\s*:\s*attachment/i.test(meta.rawText || '');
 
           messages.push({
             uid: meta.uid,
@@ -1405,8 +1511,8 @@ function createGmailImapClient({ app, safeStorage }) {
             messageId: parsed.messageId,
             preview: parsed.preview,
             bodyText: parsed.bodyText,
-            hasAttachments: attachments.length > 0,
-            attachmentCount: attachments.length,
+            hasAttachments: attachments.length > 0 || hasMimeAttachmentFallback,
+            attachmentCount: attachments.length > 0 ? attachments.length : hasMimeAttachmentFallback ? 1 : 0,
             threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
               parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
             )}`,
@@ -1460,48 +1566,186 @@ function createGmailImapClient({ app, safeStorage }) {
     try {
       const msg = await withAuthenticatedSession(creds, async (imap) => {
         await imap.sendCommand('EXAMINE INBOX');
-        const fetchRes = await imap.sendCommand(
-          `UID FETCH ${uid} (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[]<0.${MAX_MESSAGE_FETCH_BYTES}>)`
+
+        // 1. Fetch lightweight headers + BODYSTRUCTURE first (never downloads attachment binaries)
+        const metaRes = await imap.sendCommand(
+          `UID FETCH ${uid} (UID FLAGS INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])`
         );
-        for (const r of fetchRes.responses) {
+
+        let metaLine = '';
+        let metaUid = uid;
+        let isUnread = false;
+        let internalDate = '';
+        let headerText = '';
+        let allParts = [];
+
+        for (const r of metaRes.responses) {
           if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
-          const meta = parseFetchResponseMeta(r);
-          if (meta.uid !== uid && !meta.rawText) continue;
-          const parsed = parseRawMimeMessage(meta.rawText);
-          let dateIso = parsed.date;
-          if (!dateIso && meta.internalDate) {
-            const d = new Date(meta.internalDate);
-            if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
-          }
-          const attachments = Array.isArray(meta.attachments)
-            ? meta.attachments.map((att) => ({
-                partId: att.partId,
-                filename: att.filename,
-                contentType: att.contentType,
-                size: att.size,
-              }))
-            : [];
-          return {
-            uid: meta.uid || uid,
-            isUnread: meta.isUnread,
-            sender: parsed.sender,
-            senderEmail: parsed.senderEmail,
-            to: parsed.to,
-            subject: parsed.subject,
-            date: dateIso,
-            messageId: parsed.messageId,
-            preview: parsed.preview,
-            bodyText: parsed.bodyText,
-            hasAttachments: attachments.length > 0,
-            attachmentCount: attachments.length,
-            attachments,
-            threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
-              parsed.messageId ? `rfc822msgid:${parsed.messageId.replace(/[<>]/g, '')}` : parsed.subject
-            )}`,
-            ...(parsed.marketplaceUrl ? { marketplaceUrl: parsed.marketplaceUrl } : {}),
-          };
+          metaLine = r.line;
+          const uidMatch = metaLine.split('\r\n')[0].match(/\bUID\s+(\d+)/i);
+          if (uidMatch) metaUid = parseInt(uidMatch[1], 10);
+          const flagsMatch = metaLine.split('\r\n')[0].match(/\bFLAGS\s+\(([^)]*)\)/i);
+          isUnread = !/\\Seen\b/i.test(flagsMatch ? flagsMatch[1] : '');
+          const dtMatch = metaLine.split('\r\n')[0].match(/\bINTERNALDATE\s+"([^"]+)"/i);
+          internalDate = dtMatch ? dtMatch[1] : '';
+          const headerBuf = extractBodyPartLiteralFromFetchResponse(
+            r,
+            /\bBODY(?:\.PEEK)?\[HEADER\](?:<\d+>)?\s*\{\d+\}/i
+          );
+          headerText = headerBuf.toString('utf8');
+          allParts = extractAttachmentsFromFetchResponse(r, { includeAllParts: true });
+          break;
         }
-        return null;
+
+        if (!metaLine) {
+          return null;
+        }
+
+        const headers = parseHeadersBlock(headerText);
+        const from = parseFromAddress(headers.from || '');
+        const to = decodeMimeWords(headers.to || '').trim();
+        const subject = decodeMimeWords(headers.subject || '').trim() || '(No subject)';
+        const dateHeader = (headers.date || '').trim();
+        const messageId = (headers['message-id'] || '').trim();
+
+        let dateIso = '';
+        if (dateHeader) {
+          const parsedDate = new Date(dateHeader);
+          if (!Number.isNaN(parsedDate.getTime())) dateIso = parsedDate.toISOString();
+        }
+        if (!dateIso && internalDate) {
+          const d = new Date(internalDate);
+          if (!Number.isNaN(d.getTime())) dateIso = d.toISOString();
+        }
+
+        const attachments = filterAttachmentParts(allParts).map((att) => ({
+          partId: att.partId,
+          filename: att.filename,
+          contentType: att.contentType,
+          size: att.size,
+        }));
+
+        const htmlPart = allParts.find(
+          (p) => p.contentType === 'text/html' && p.dispType !== 'attachment' && !p.rawFilename
+        );
+        const plainPart = allParts.find(
+          (p) => p.contentType === 'text/plain' && p.dispType !== 'attachment' && !p.rawFilename
+        );
+
+        let rawHtmlDecoded = '';
+        let rawPlainDecoded = '';
+
+        // 2. Fetch exact HTML and Plain parts lazily without downloading any attachments
+        if (htmlPart && SAFE_PART_ID_RE.test(htmlPart.partId) && htmlPart.size <= MAX_HTML_PART_BYTES) {
+          try {
+            const htmlRes = await imap.sendCommand(
+              `UID FETCH ${uid} (UID BODY.PEEK[${htmlPart.partId}]<0.${MAX_HTML_PART_BYTES}>)`
+            );
+            for (const r of htmlRes.responses) {
+              if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+              const buf = extractFirstLiteralBuffer(r);
+              if (buf.length > 0) {
+                rawHtmlDecoded = decodeMimePartBody(
+                  buf.toString('latin1'),
+                  htmlPart.encoding,
+                  htmlPart.charset || 'utf-8'
+                );
+              }
+              break;
+            }
+          } catch {
+            // Fall through to plain or raw fallback
+          }
+        }
+
+        if (plainPart && SAFE_PART_ID_RE.test(plainPart.partId) && plainPart.size <= MAX_TEXT_PART_BYTES) {
+          try {
+            const plainRes = await imap.sendCommand(
+              `UID FETCH ${uid} (UID BODY.PEEK[${plainPart.partId}]<0.${MAX_TEXT_PART_BYTES}>)`
+            );
+            for (const r of plainRes.responses) {
+              if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+              const buf = extractFirstLiteralBuffer(r);
+              if (buf.length > 0) {
+                rawPlainDecoded = decodeMimePartBody(
+                  buf.toString('latin1'),
+                  plainPart.encoding,
+                  plainPart.charset || 'utf-8'
+                );
+              }
+              break;
+            }
+          } catch {
+            // Fall through to HTML or raw fallback
+          }
+        }
+
+        // 3. Fallback to capped raw fetch only if BODYSTRUCTURE returned no readable text/html part
+        let bodyHtml = rawHtmlDecoded ? sanitizeEmailHtml(rawHtmlDecoded) : '';
+        let bodyText = '';
+        let fallbackPreview = '';
+
+        if (!rawHtmlDecoded && !rawPlainDecoded) {
+          const fallbackRes = await imap.sendCommand(
+            `UID FETCH ${uid} (UID BODY.PEEK[]<0.${MAX_MESSAGE_FETCH_BYTES}>)`
+          );
+          for (const r of fallbackRes.responses) {
+            if (!/^\*\s+\d+\s+FETCH\b/i.test(r.line)) continue;
+            const meta = parseFetchResponseMeta(r);
+            const parsed = parseRawMimeMessage(meta.rawText);
+            bodyText = parsed.bodyText;
+            bodyHtml = parsed.bodyHtml || '';
+            fallbackPreview = parsed.preview;
+            break;
+          }
+        } else {
+          if (rawPlainDecoded && rawPlainDecoded.trim()) {
+            bodyText = stripInvisibleEmailChars(rawPlainDecoded)
+              .replace(/\r\n/g, '\n')
+              .replace(/\r/g, '\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+          } else if (rawHtmlDecoded) {
+            bodyText = htmlToPlainText(rawHtmlDecoded);
+          }
+          bodyText = bodyText.slice(0, 12000);
+        }
+
+        const previewSource =
+          bodyText && !/<[a-z][^>]*>?/i.test(bodyText.slice(0, 260))
+            ? bodyText
+            : rawHtmlDecoded
+              ? htmlToPlainText(rawHtmlDecoded)
+              : bodyText;
+        const preview = fallbackPreview || cleanEmailPreviewText(previewSource);
+        const marketplaceUrl = extractMarketplaceThreadUrl(
+          rawHtmlDecoded || bodyHtml || '',
+          rawPlainDecoded || bodyText,
+          from.name,
+          from.email
+        );
+
+        return {
+          uid: metaUid || uid,
+          isUnread,
+          sender: from.name,
+          senderEmail: from.email,
+          to,
+          subject,
+          date: dateIso || dateHeader,
+          messageId,
+          preview,
+          bodyText,
+          ...(bodyHtml ? { bodyHtml } : {}),
+          hasHtml: Boolean(bodyHtml),
+          hasAttachments: attachments.length > 0,
+          attachmentCount: attachments.length,
+          attachments,
+          threadUrl: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(
+            messageId ? `rfc822msgid:${messageId.replace(/[<>]/g, '')}` : subject
+          )}`,
+          ...(marketplaceUrl ? { marketplaceUrl } : {}),
+        };
       });
 
       if (!msg) {

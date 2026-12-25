@@ -213,6 +213,60 @@ function base64ToBlobUrl(base64: string, contentType: string): string {
   return URL.createObjectURL(blob);
 }
 
+function buildSandboxedEmailSrcDoc(bodyHtml: string): string {
+  const csp =
+    "default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src https: data:;";
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="${csp}" />
+<base target="_blank" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #1e293b;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+  }
+  body {
+    padding: 20px 24px;
+  }
+  a {
+    color: #0284c7;
+    overflow-wrap: anywhere;
+  }
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+  table {
+    max-width: 100%;
+    border-collapse: collapse;
+  }
+  pre, code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  blockquote {
+    margin: 12px 0;
+    padding-left: 12px;
+    border-left: 3px solid #cbd5e1;
+    color: #475569;
+  }
+</style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+}
+
 interface AttachmentPreviewState {
   uid: number;
   attachment: CadenceGmailImapAttachment;
@@ -344,6 +398,9 @@ export function GmailImapPane({
   const [markingReadUid, setMarkingReadUid] = useState<number | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
 
+  // Reading pane view mode ('html' when rich bodyHtml is available, 'text' for plain view)
+  const [bodyViewMode, setBodyViewMode] = useState<'html' | 'text'>('html');
+
   // Attachment preview, download, and confirmation toast state
   const [downloadingPartKey, setDownloadingPartKey] = useState<string | null>(null);
   const [downloadingAllUid, setDownloadingAllUid] = useState<number | null>(null);
@@ -392,6 +449,7 @@ export function GmailImapPane({
 
   useEffect(() => {
     setAttachmentError(null);
+    setBodyViewMode('html');
   }, [selectedUid]);
 
   // Close inline preview modal on Escape
@@ -489,6 +547,26 @@ export function GmailImapPane({
     if (!selectedUid) return null;
     return fullMessageByUid[selectedUid] || selectedSummaryMsg;
   }, [selectedUid, fullMessageByUid, selectedSummaryMsg]);
+
+  const hasHtmlBody = Boolean(selectedFullMsg?.bodyHtml && selectedFullMsg.bodyHtml.trim());
+  const showHtmlView = hasHtmlBody && bodyViewMode === 'html';
+  const sandboxedSrcDoc = useMemo(() => {
+    if (!selectedFullMsg?.bodyHtml || !showHtmlView) return '';
+    return buildSandboxedEmailSrcDoc(selectedFullMsg.bodyHtml);
+  }, [selectedFullMsg?.bodyHtml, showHtmlView]);
+
+  const headerAttachmentCount = selectedFullMsg
+    ? typeof selectedFullMsg.attachmentCount === 'number'
+      ? selectedFullMsg.attachmentCount
+      : Array.isArray(selectedFullMsg.attachments)
+        ? selectedFullMsg.attachments.length
+        : selectedFullMsg.hasAttachments
+          ? 1
+          : 0
+    : 0;
+  const headerHasAttachments = Boolean(
+    selectedFullMsg && (selectedFullMsg.hasAttachments || headerAttachmentCount > 0)
+  );
 
   // Fetch full decoded body (up to 256 KB) when an email is opened
   useEffect(() => {
@@ -893,7 +971,7 @@ export function GmailImapPane({
                 disabled={loadingList}
                 onClick={() => void loadInboxList(filterMode)}
                 title="Refresh Gmail inbox"
-                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.07] disabled:opacity-50"
+                className="p-1.5 rounded-[4px] border border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#42D5F5] hover:bg-slate-200/70 dark:hover:bg-[#151E28] dark:hover:border-[#293746] disabled:opacity-50 transition-colors"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
               </button>
@@ -902,21 +980,21 @@ export function GmailImapPane({
                 disabled={disconnecting}
                 onClick={() => void handleDisconnect()}
                 title="Disconnect Gmail App Password"
-                className="p-1.5 rounded-md text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-200/70 dark:hover:bg-white/[0.07] disabled:opacity-50"
+                className="p-1.5 rounded-[4px] border border-transparent text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 hover:bg-slate-200/70 dark:hover:bg-[#151E28] dark:hover:border-[#293746] disabled:opacity-50 transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-white/[0.06]">
+          <div className="flex items-center gap-1 p-0.5 rounded-[4px] bg-slate-200/70 dark:bg-[#0B0F14] border border-slate-200 dark:border-[#293746]">
             <button
               type="button"
               onClick={() => setFilterMode('all')}
-              className={`flex-1 h-7 rounded-md text-[12px] font-medium transition-colors ${
+              className={`flex-1 h-7 rounded-[3px] text-[12px] font-medium transition-colors ${
                 filterMode === 'all'
-                  ? 'bg-white dark:bg-[#1B2030] text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-[#293746] shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
               }`}
             >
               Inbox
@@ -924,15 +1002,15 @@ export function GmailImapPane({
             <button
               type="button"
               onClick={() => setFilterMode('unread')}
-              className={`flex-1 h-7 rounded-md text-[12px] font-medium transition-colors inline-flex items-center justify-center gap-1.5 ${
+              className={`flex-1 h-7 rounded-[3px] text-[12px] font-medium transition-colors inline-flex items-center justify-center gap-1.5 ${
                 filterMode === 'unread'
-                  ? 'bg-white dark:bg-[#1B2030] text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-slate-100 border border-slate-200/80 dark:border-[#293746] shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
               }`}
             >
               <span>Unread</span>
               {unreadCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono bg-blue-600 text-white">
+                <span className="px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono tabular-nums leading-none bg-sky-600 dark:bg-[#42D5F5]/18 text-white dark:text-[#42D5F5] border border-transparent dark:border-[#42D5F5]/35">
                   {unreadCount}
                 </span>
               )}
@@ -941,7 +1019,7 @@ export function GmailImapPane({
         </div>
 
         {/* Scrollable Message List */}
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-200/70 dark:divide-[#293746]/70">
           {listError ? (
             <div className="p-4 text-[12.5px] text-rose-600 dark:text-rose-400 space-y-2">
               <p className="font-medium flex items-center gap-1.5">
@@ -952,14 +1030,14 @@ export function GmailImapPane({
               <button
                 type="button"
                 onClick={() => void loadInboxList(filterMode)}
-                className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[12px] font-medium hover:bg-rose-700"
+                className="px-2.5 py-1 rounded-[4px] bg-rose-600 text-white text-[12px] font-medium hover:bg-rose-700"
               >
                 Retry
               </button>
             </div>
           ) : loadingList && messages.length === 0 ? (
             <div className="py-16 text-center space-y-2 text-slate-500 dark:text-slate-400">
-              <Loader2 className="w-5 h-5 animate-spin text-blue-500 mx-auto" />
+              <Loader2 className="w-5 h-5 animate-spin text-sky-500 dark:text-[#42D5F5] mx-auto" />
               <p className="text-[12.5px]">Loading Gmail inbox...</p>
             </div>
           ) : messages.length === 0 ? (
@@ -992,6 +1070,36 @@ export function GmailImapPane({
                   {selectedFullMsg.subject}
                 </h2>
                 <div className="flex items-center gap-2 shrink-0">
+                  {hasHtmlBody && (
+                    <div
+                      role="group"
+                      aria-label="Email view format"
+                      className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-200/70 dark:bg-[#0B0F14] border border-slate-300 dark:border-[#293746]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBodyViewMode('html')}
+                        className={`h-7 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors ${
+                          bodyViewMode === 'html'
+                            ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#42D5F5] border border-slate-200/80 dark:border-[#42D5F5]/35'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
+                        }`}
+                      >
+                        HTML
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBodyViewMode('text')}
+                        className={`h-7 px-2.5 rounded-[3px] text-[11.5px] font-medium transition-colors ${
+                          bodyViewMode === 'text'
+                            ? 'bg-white dark:bg-[#151E28] text-slate-900 dark:text-[#42D5F5] border border-slate-200/80 dark:border-[#42D5F5]/35'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 border border-transparent'
+                        }`}
+                      >
+                        Plain
+                      </button>
+                    </div>
+                  )}
                   {selectedFullMsg.isUnread && (
                     <button
                       type="button"
@@ -1033,11 +1141,32 @@ export function GmailImapPane({
                     </span>
                   )}
                 </div>
-                <span className="text-[12px] font-mono tabular-nums text-slate-400 shrink-0">
-                  {formatFullDateTime(selectedFullMsg.date)}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {headerHasAttachments && (
+                    <span
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-sky-500/30 dark:border-[#42D5F5]/30 bg-sky-500/10 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5] font-mono text-[11px] tabular-nums"
+                      title={`${headerAttachmentCount} ${headerAttachmentCount === 1 ? 'attachment' : 'attachments'}`}
+                    >
+                      <Paperclip className="w-3 h-3 shrink-0" />
+                      <span>{headerAttachmentCount}</span>
+                    </span>
+                  )}
+                  <span className="text-[12px] font-mono tabular-nums text-slate-400 shrink-0">
+                    {formatFullDateTime(selectedFullMsg.date)}
+                  </span>
+                </div>
               </div>
             </div>
+
+            {/* Subtle loading strip while attachment metadata is being fetched for a message with attachments */}
+            {headerHasAttachments &&
+              loadingFullUid === selectedFullMsg.uid &&
+              (!Array.isArray(selectedFullMsg.attachments) || selectedFullMsg.attachments.length === 0) && (
+                <div className="px-6 py-2.5 border-b border-slate-200/80 dark:border-[#293746] bg-slate-50/70 dark:bg-[#111821] flex items-center gap-2 text-[12px] text-sky-600 dark:text-[#42D5F5] shrink-0">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Loading attachments...</span>
+                </div>
+              )}
 
             {/* Attachments Strip (rendered directly below metadata header only when present) */}
             {Array.isArray(selectedFullMsg.attachments) && selectedFullMsg.attachments.length > 0 && (
@@ -1159,17 +1288,35 @@ export function GmailImapPane({
               </div>
             )}
 
-            <div className="flex-1 overflow-y-auto px-6 py-5">
-              {loadingFullUid === selectedFullMsg.uid && !fullMessageByUid[selectedFullMsg.uid] && (
-                <div className="mb-3 inline-flex items-center gap-1.5 text-[12px] text-sky-600 dark:text-[#42D5F5]">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Loading full message...</span>
-                </div>
-              )}
-              <div className="max-w-3xl text-[14px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words">
-                {selectedFullMsg.bodyText || selectedFullMsg.preview || '(No message body)'}
+            {showHtmlView ? (
+              <div className="flex-1 min-h-0 flex flex-col p-4 bg-slate-100/70 dark:bg-[#0B0F14]">
+                {loadingFullUid === selectedFullMsg.uid && !fullMessageByUid[selectedFullMsg.uid] && (
+                  <div className="mb-2.5 inline-flex items-center gap-1.5 text-[12px] text-sky-600 dark:text-[#42D5F5] shrink-0">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Loading full message...</span>
+                  </div>
+                )}
+                <iframe
+                  srcDoc={sandboxedSrcDoc}
+                  sandbox="allow-popups allow-popups-to-escape-sandbox"
+                  referrerPolicy="no-referrer"
+                  title={selectedFullMsg.subject || 'Email message'}
+                  className="w-full flex-1 min-h-[420px] rounded-[4px] border border-slate-300 dark:border-[#293746] bg-white"
+                />
               </div>
-            </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto px-6 py-5">
+                {loadingFullUid === selectedFullMsg.uid && !fullMessageByUid[selectedFullMsg.uid] && (
+                  <div className="mb-3 inline-flex items-center gap-1.5 text-[12px] text-sky-600 dark:text-[#42D5F5]">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Loading full message...</span>
+                  </div>
+                )}
+                <div className="max-w-3xl text-[14px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                  {selectedFullMsg.bodyText || selectedFullMsg.preview || '(No message body)'}
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-500 dark:text-slate-400 space-y-2">

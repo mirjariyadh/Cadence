@@ -640,6 +640,8 @@ export interface CadenceGmailImapMessage {
   messageId?: string;
   preview: string;
   bodyText: string;
+  bodyHtml?: string;
+  hasHtml?: boolean;
   threadUrl: string;
   marketplaceUrl?: string;
   hasAttachments?: boolean;
