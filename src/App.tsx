@@ -142,7 +142,7 @@ const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string
   projects: { label: 'Projects & Tasks' },
   timer: { label: 'Time Logs' },
   reports: { index: '03', label: 'Reports' },
-  insights: { label: 'AI Insights' },
+  insights: { group: 'Tools', label: 'AI Insights' },
   email: { group: 'Tools', label: 'Email Reply' },
   meetings: { group: 'Tools', label: 'Meeting Minutes' },
   finance: { group: 'Tools', label: 'Finance' },
@@ -622,7 +622,8 @@ function WorkspaceShell() {
   const currentViewMeta = VIEW_BREADCRUMB_MAP[activeTab];
   const isToolViewActive =
     !hubOpen &&
-    (activeTab === 'email' ||
+    (activeTab === 'insights' ||
+      activeTab === 'email' ||
       activeTab === 'meetings' ||
       activeTab === 'finance' ||
       activeTab === 'timezone' ||
@@ -724,17 +725,33 @@ function WorkspaceShell() {
                 )}
               </span>
 
-              {/* Tools inline quick switcher when inside Email / Meetings / Finance */}
-              {isToolViewActive && (
-                <div className="hidden xl:inline-flex items-center gap-0.5 ml-1 p-0.5 rounded-md border border-slate-200/90 dark:border-cadence-border bg-slate-100/70 dark:bg-cadence-bg/70">
+              {/* Tools inline quick switcher matching sidebar Tools list */}
+              {(isToolViewActive || hubOpen) && (
+                <div className="hidden xl:inline-flex items-center gap-0.5 ml-1 p-0.5 rounded-md border border-slate-200/90 dark:border-cadence-border bg-slate-100/70 dark:bg-cadence-bg/70 max-w-full overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => openInboxHub()}
+                    className={`inline-flex items-center gap-1.5 h-6 px-2 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      hubOpen
+                        ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-2xs'
+                        : 'text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    }`}
+                  >
+                    <span>Inbox Hub</span>
+                    {unreadAlertCount > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-sky-500/20 text-sky-700 dark:bg-cadence-cyan/20 dark:text-cadence-cyan font-mono tabular-nums text-[9.5px] font-semibold">
+                        {unreadAlertCount > 99 ? '99+' : unreadAlertCount}
+                      </span>
+                    )}
+                  </button>
                   {TOOL_NAV_ITEMS.map((tool) => {
-                    const active = activeTab === tool.id;
+                    const active = !hubOpen && activeTab === tool.id;
                     return (
                       <button
                         key={tool.id}
                         type="button"
                         onClick={() => handleSelectWorkspaceTab(tool.id)}
-                        className={`h-6 px-2 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap ${
+                        className={`h-6 px-2 rounded text-[11.5px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-2xs'
                             : 'text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'

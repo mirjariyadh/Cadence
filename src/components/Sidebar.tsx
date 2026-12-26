@@ -65,6 +65,7 @@ export const TOOL_NAV_ITEMS: ReadonlyArray<{
   label: string;
   icon: typeof Mail;
 }> = [
+  { id: 'insights', label: 'AI Insights', icon: Sparkles },
   { id: 'email', label: 'Email Reply', icon: Mail },
   { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
   { id: 'finance', label: 'Finance', icon: Wallet },
@@ -74,14 +75,7 @@ export const TOOL_NAV_ITEMS: ReadonlyArray<{
   { id: 'quote_estimator', label: 'Quote Estimator', icon: Calculator },
 ];
 
-const SIDEBAR_TOOL_OPTIONS: ReadonlyArray<{
-  id: WorkspaceTab;
-  label: string;
-  icon: typeof Mail;
-}> = [
-  { id: 'insights', label: 'AI Insights', icon: Sparkles },
-  ...TOOL_NAV_ITEMS,
-];
+const SIDEBAR_TOOL_OPTIONS = TOOL_NAV_ITEMS;
 
 interface SidebarProps {
   activeTab: WorkspaceTab;
