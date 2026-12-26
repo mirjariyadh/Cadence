@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
+  Calculator,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -14,8 +15,10 @@ import {
   Layers,
   LayoutDashboard,
   Mail,
+  MessageSquareText,
   Mic,
   Moon,
+  NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -66,6 +69,9 @@ export const TOOL_NAV_ITEMS: ReadonlyArray<{
   { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
   { id: 'finance', label: 'Finance', icon: Wallet },
   { id: 'timezone', label: 'Time Zones', icon: Clock },
+  { id: 'chat_refiner', label: 'Chat Refiner', icon: MessageSquareText },
+  { id: 'scratchpad', label: 'Scratchpad', icon: NotebookPen },
+  { id: 'quote_estimator', label: 'Quote Estimator', icon: Calculator },
 ];
 
 const SIDEBAR_TOOL_OPTIONS: ReadonlyArray<{
@@ -134,7 +140,10 @@ export const Sidebar = memo(function Sidebar({
     activeTab === 'email' ||
     activeTab === 'meetings' ||
     activeTab === 'finance' ||
-    activeTab === 'timezone';
+    activeTab === 'timezone' ||
+    activeTab === 'chat_refiner' ||
+    activeTab === 'scratchpad' ||
+    activeTab === 'quote_estimator';
   const [navSectionTab, setNavSectionTab] = useState<'primary' | 'tools'>(() =>
     isToolTabActive ? 'tools' : 'primary'
   );

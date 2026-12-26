@@ -1117,3 +1117,34 @@ export async function runGmailBankEmailSync(
 
   return activeSyncPromise;
 }
+
+export const USD_TO_BDT_RATE_STORAGE_KEY = 'cadence_usd_to_bdt_rate_v1';
+export const DEFAULT_USD_TO_BDT_RATE = 120;
+
+export function getStoredUsdToBdtRate(): number {
+  try {
+    const raw = window.localStorage.getItem(USD_TO_BDT_RATE_STORAGE_KEY);
+    if (!raw) return DEFAULT_USD_TO_BDT_RATE;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 10 && n <= 1000) {
+      return Math.round(n * 100) / 100;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_USD_TO_BDT_RATE;
+}
+
+export function saveStoredUsdToBdtRate(rate: number): number {
+  const safe =
+    Number.isFinite(rate) && rate >= 10 && rate <= 1000
+      ? Math.round(rate * 100) / 100
+      : DEFAULT_USD_TO_BDT_RATE;
+  try {
+    window.localStorage.setItem(USD_TO_BDT_RATE_STORAGE_KEY, String(safe));
+    notifyFinanceSettingsUpdated();
+  } catch {
+    // Ignore storage errors
+  }
+  return safe;
+}

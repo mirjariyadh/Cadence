@@ -58,6 +58,17 @@ const FinanceView = lazy(() =>
 const TimeZoneCompareView = lazy(() =>
   import('./components/TimeZoneCompareView').then((m) => ({ default: m.TimeZoneCompareView }))
 );
+const QuickChatRefinerView = lazy(() =>
+  import('./components/QuickChatRefinerView').then((m) => ({ default: m.QuickChatRefinerView }))
+);
+const EngineeringScratchpadView = lazy(() =>
+  import('./components/EngineeringScratchpadView').then((m) => ({
+    default: m.EngineeringScratchpadView,
+  }))
+);
+const QuoteEstimatorView = lazy(() =>
+  import('./components/QuoteEstimatorView').then((m) => ({ default: m.QuoteEstimatorView }))
+);
 const InboxBrowserHubModal = lazy(() =>
   import('./components/InboxBrowserHubModal').then((m) => ({ default: m.InboxBrowserHubModal }))
 );
@@ -136,6 +147,9 @@ const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string
   meetings: { group: 'Tools', label: 'Meeting Minutes' },
   finance: { group: 'Tools', label: 'Finance' },
   timezone: { group: 'Tools', label: 'Time Zones' },
+  chat_refiner: { group: 'Tools', label: 'Chat Refiner' },
+  scratchpad: { group: 'Tools', label: 'Scratchpad' },
+  quote_estimator: { group: 'Tools', label: 'Quote Estimator' },
   settings: { group: 'System', label: 'Settings & Backup' },
 };
 
@@ -202,6 +216,9 @@ function WorkspaceShell() {
     'meetings',
     'finance',
     'timezone',
+    'chat_refiner',
+    'scratchpad',
+    'quote_estimator',
     'settings',
   ];
   const VALID_SETTINGS_CATEGORIES: readonly SettingsCategoryId[] = [
@@ -608,7 +625,10 @@ function WorkspaceShell() {
     (activeTab === 'email' ||
       activeTab === 'meetings' ||
       activeTab === 'finance' ||
-      activeTab === 'timezone');
+      activeTab === 'timezone' ||
+      activeTab === 'chat_refiner' ||
+      activeTab === 'scratchpad' ||
+      activeTab === 'quote_estimator');
   const isFullHeightView = hubOpen || activeTab === 'settings';
   const hasBackupPath = Boolean((settings.jsonBackupPath || '').trim());
 
@@ -1009,52 +1029,6 @@ function WorkspaceShell() {
 
               {activeTab !== 'focus' && activeTab !== 'settings' && (
                 <div className="max-w-[1180px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
-                  {/* Unified Segmented Sub-Navigation Header inside Tools Route */}
-                  {isToolViewActive && (
-                    <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl bg-white dark:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border">
-                      <div className="min-w-0">
-                        <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-sky-600 dark:text-cadence-cyan">
-                          Tools · Workspace Utilities
-                        </p>
-                        <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted mt-0.5 truncate">
-                          Switch between AI client email drafting, live meeting minutes, BDT/USD finance tracking, and time zone comparison.
-                        </p>
-                      </div>
-
-                      <nav
-                        aria-label="Tools sub-navigation"
-                        className="inline-flex items-center p-1 rounded-lg bg-slate-100/90 dark:bg-cadence-bg border border-slate-200/90 dark:border-cadence-border shrink-0 self-start sm:self-auto"
-                      >
-                        {TOOL_NAV_ITEMS.map((tool) => {
-                          const Icon = tool.icon;
-                          const active = activeTab === tool.id;
-                          return (
-                            <button
-                              key={tool.id}
-                              type="button"
-                              aria-current={active ? 'page' : undefined}
-                              onClick={() => handleSelectWorkspaceTab(tool.id)}
-                              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-[12.5px] font-medium transition-colors whitespace-nowrap ${
-                                active
-                                  ? 'bg-white dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan border border-slate-200/90 dark:border-cadence-cyan/40 shadow-2xs'
-                                  : 'text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text border border-transparent'
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5 shrink-0" />
-                              <span>{tool.label}</span>
-                              {tool.id === 'meetings' && isMeetingListening && (
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </nav>
-                    </div>
-                  )}
-
                   <Suspense fallback={<ViewLoadingFallback />}>
                     {activeTab === 'overview' && (
                       <OverviewView
@@ -1127,6 +1101,24 @@ function WorkspaceShell() {
                       />
                     )}
                     {activeTab === 'timezone' && <TimeZoneCompareView />}
+                    {activeTab === 'chat_refiner' && (
+                      <QuickChatRefinerView
+                        selectedProjectId={selectedProjectId}
+                        onOpenSettings={() => handleOpenSettings('ai_integrations')}
+                        onInsertedToScratchpad={() => {}}
+                      />
+                    )}
+                    {activeTab === 'scratchpad' && (
+                      <EngineeringScratchpadView selectedProjectId={selectedProjectId} />
+                    )}
+                    {activeTab === 'quote_estimator' && (
+                      <QuoteEstimatorView
+                        onProjectCreated={(projectId) => {
+                          setSelectedProjectId(projectId);
+                          setActiveTab('focus');
+                        }}
+                      />
+                    )}
                   </Suspense>
                 </div>
               )}

@@ -419,6 +419,19 @@ export interface CadenceDesktopBridge {
     imagePath: string;
     backupDir?: string;
   }) => Promise<{ ok: boolean; deleted: boolean; error?: string }>;
+  saveScratchpadImage?: (payload: {
+    noteId: string;
+    dataUrl: string;
+    backupDir?: string;
+  }) => Promise<CadenceSaveCaptureResult>;
+  readScratchpadImage?: (payload: {
+    imagePath: string;
+    backupDir?: string;
+  }) => Promise<CadenceReadCaptureResult>;
+  deleteScratchpadImage?: (payload: {
+    imagePath: string;
+    backupDir?: string;
+  }) => Promise<{ ok: boolean; deleted: boolean; error?: string }>;
   exportChangeSheetPdf?: (payload: CadenceExportChangeSheetPdfPayload) => Promise<{
     ok: boolean;
     canceled?: boolean;

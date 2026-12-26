@@ -676,6 +676,61 @@
         "status",
         "createdAt"
       ]
+    },
+    "ScratchpadNote": {
+      "title": "ScratchpadNote",
+      "description": "Lightweight project-tagged engineering scratchpad note metadata (raw images remain strictly local in CadenceData/scratchpad/).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the owning user."
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Short note title."
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 5000,
+          "description": "Plain-text engineering note content."
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Linked project ID or empty string for General."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned to the top of the board."
+        },
+        "imagePath": {
+          "type": "string",
+          "maxLength": 260,
+          "description": "Local-only relative path under scratchpad/ (never base64 data URIs)."
+        },
+        "createdAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Client ISO timestamp when the note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last update."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "content",
+        "projectId",
+        "pinned",
+        "imagePath",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -706,6 +761,10 @@
     "/weeklyReports/{reportId}": {
       "schema": { "$ref": "#/entities/WeeklyReport" },
       "description": "Saved immutable snapshots of weekly productivity reports."
+    },
+    "/scratchpadNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/ScratchpadNote" },
+      "description": "Lightweight project-tagged engineering scratchpad metadata owned by the user."
     }
   }
 }

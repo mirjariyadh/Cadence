@@ -110,6 +110,22 @@ import {
   saveStoredDailyWrapUpDeletedIds,
   saveStoredDailyWrapUps,
 } from './productivityUtils';
+import {
+  getStoredQuoteDrafts,
+  MAX_SAVED_QUOTE_DRAFTS,
+  saveStoredQuoteDrafts,
+  type SavedQuoteDraft,
+} from './quoteEstimatorService';
+import {
+  getScratchpadDeletedIds,
+  getStoredScratchpadNotes,
+  MAX_SCRATCHPAD_NOTES,
+  notifyScratchpadUpdated,
+  sanitizeScratchpadNote,
+  saveScratchpadDeletedIds,
+  saveStoredScratchpadNotes,
+  type ScratchpadNote,
+} from './scratchpadService';
 
 const PROCESSED_AGENT_ID_DATES_KEY = 'cadence_processed_agent_id_dates_v1';
 const SIXTY_DAYS_MS = 60 * 24 * 60 * 60 * 1000;
@@ -147,6 +163,9 @@ export interface CoreStateFile {
   dailyWrapUpDeletedIds: Record<string, string>;
   aiInsightDeletedIds: Record<string, string>;
   appPreferences: SyncedAppPreferences;
+  scratchpadNotes?: ScratchpadNote[];
+  scratchpadDeletedIds?: Record<string, string>;
+  quoteDrafts?: SavedQuoteDraft[];
 }
 
 export interface MonthlyLogFile {
@@ -340,6 +359,9 @@ export function buildCoreStateFile(
     dailyWrapUpDeletedIds: getStoredDailyWrapUpDeletedIds(),
     aiInsightDeletedIds: getStoredAiInsightDeletedIds(),
     appPreferences: getLocalSyncedAppPreferences(),
+    scratchpadNotes: getStoredScratchpadNotes(),
+    scratchpadDeletedIds: getScratchpadDeletedIds(),
+    quoteDrafts: getStoredQuoteDrafts(),
   };
 }
 
@@ -827,6 +849,85 @@ export function mergeCoreStateIntoLocal(
     }
   }
 
+  let scratchpadUpdated = false;
+  let mergedScratchpadDel = getScratchpadDeletedIds();
+  if (
+    remoteRaw.scratchpadDeletedIds &&
+    typeof remoteRaw.scratchpadDeletedIds === 'object' &&
+    !Array.isArray(remoteRaw.scratchpadDeletedIds)
+  ) {
+    const cleanRemoteDel: Record<string, string> = {};
+    for (const [k, v] of Object.entries(remoteRaw.scratchpadDeletedIds as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) cleanRemoteDel[k] = v.trim();
+    }
+    const delRes = mergeDeletedIdMaps(mergedScratchpadDel, cleanRemoteDel);
+    if (delRes.changed) {
+      mergedScratchpadDel = delRes.merged;
+      saveScratchpadDeletedIds(mergedScratchpadDel);
+      scratchpadUpdated = true;
+    }
+  }
+  if (Array.isArray(remoteRaw.scratchpadNotes)) {
+    const localNotes = getStoredScratchpadNotes();
+    const noteMap = new Map<string, ScratchpadNote>();
+    for (const ln of localNotes) {
+      if (!mergedScratchpadDel[ln.id]) noteMap.set(ln.id, ln);
+    }
+    let noteChanges = 0;
+    for (const rawNote of remoteRaw.scratchpadNotes) {
+      const sanitized = sanitizeScratchpadNote(rawNote);
+      if (!sanitized || mergedScratchpadDel[sanitized.id]) continue;
+      const existing = noteMap.get(sanitized.id);
+      if (!existing || sanitized.updatedAt > existing.updatedAt) {
+        noteMap.set(sanitized.id, {
+          ...sanitized,
+          imageWidth: existing?.imageWidth ?? sanitized.imageWidth,
+          imageHeight: existing?.imageHeight ?? sanitized.imageHeight,
+        });
+        noteChanges += 1;
+      }
+    }
+    if (noteChanges > 0 || noteMap.size !== localNotes.length) {
+      const nextNotes = Array.from(noteMap.values())
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, MAX_SCRATCHPAD_NOTES);
+      saveStoredScratchpadNotes(nextNotes, { silent: true });
+      pulledChanges += noteChanges;
+      scratchpadUpdated = true;
+    }
+  }
+
+  if (Array.isArray(remoteRaw.quoteDrafts)) {
+    const localDrafts = getStoredQuoteDrafts();
+    const draftMap = new Map<string, SavedQuoteDraft>();
+    for (const ld of localDrafts) draftMap.set(ld.id, ld);
+    let draftChanges = 0;
+    for (const rawDraft of remoteRaw.quoteDrafts) {
+      if (
+        !rawDraft ||
+        typeof rawDraft !== 'object' ||
+        typeof (rawDraft as SavedQuoteDraft).id !== 'string' ||
+        typeof (rawDraft as SavedQuoteDraft).title !== 'string' ||
+        !Array.isArray((rawDraft as SavedQuoteDraft).lineItems)
+      ) {
+        continue;
+      }
+      const d = rawDraft as SavedQuoteDraft;
+      const existing = draftMap.get(d.id);
+      if (!existing || (d.updatedAt || '') > (existing.updatedAt || '')) {
+        draftMap.set(d.id, d);
+        draftChanges += 1;
+      }
+    }
+    if (draftChanges > 0) {
+      const nextDrafts = Array.from(draftMap.values())
+        .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+        .slice(0, MAX_SAVED_QUOTE_DRAFTS);
+      saveStoredQuoteDrafts(nextDrafts);
+      pulledChanges += draftChanges;
+    }
+  }
+
   if (emailUpdated) notifyEmailUiRefresh();
   if (financeUpdated) {
     notifyFinanceDataUpdated();
@@ -834,6 +935,7 @@ export function mergeCoreStateIntoLocal(
   }
   if (agentInboxUpdated) notifyAgentInboxUpdated();
   if (insightsUpdated) notifyAiInsightsUpdated();
+  if (scratchpadUpdated) notifyScratchpadUpdated();
 
   return {
     mergedStore,

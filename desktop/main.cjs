@@ -4005,6 +4005,198 @@ ipcMain.handle('cadence:delete-capture-image', async (_event, payload) => {
   }
 });
 
+// ============================================================================
+// ENGINEERING SCRATCHPAD IMAGE STORAGE (CONFINED TO CadenceData/scratchpad/)
+// ============================================================================
+function getUserDataScratchpadDir() {
+  return path.resolve(path.join(app.getPath('userData'), CADENCE_DATA_DIR_NAME, 'scratchpad'));
+}
+
+function getBackupScratchpadDir(rawBackupDir) {
+  const dataRoot = getCadenceDataRoot(rawBackupDir);
+  if (!dataRoot) return null;
+  return path.resolve(path.join(dataRoot, 'scratchpad'));
+}
+
+function parseSafeScratchpadFileName(rawPath) {
+  const normalized = String(rawPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .trim();
+  if (!normalized || normalized.includes('..')) return '';
+  const match = normalized.match(/^(?:CadenceData\/)?(?:scratchpad\/)?([^/]+)$/);
+  if (!match) return '';
+  return sanitizeCaptureFileName(match[1]);
+}
+
+function buildScratchpadCandidatePaths(rawPath, rawBackupDir) {
+  const fileName = parseSafeScratchpadFileName(rawPath);
+  if (!fileName) return { fileName: '', candidates: [] };
+  const candidates = [];
+  const backupDir = getBackupScratchpadDir(rawBackupDir);
+  if (backupDir) {
+    const p = resolveConfinedFilePath(backupDir, fileName);
+    if (p) candidates.push(p);
+  }
+  const userDir = getUserDataScratchpadDir();
+  const userPath = resolveConfinedFilePath(userDir, fileName);
+  if (userPath && !candidates.includes(userPath)) {
+    candidates.push(userPath);
+  }
+  return { fileName, candidates };
+}
+
+ipcMain.handle('cadence:save-scratchpad-image', async (_event, payload) => {
+  try {
+    const rawDataUrl = typeof payload?.dataUrl === 'string' ? payload.dataUrl : '';
+    const match = rawDataUrl.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)$/);
+    if (!match) {
+      return { ok: false, error: 'Invalid image format. Use PNG, JPEG, WebP, or GIF.' };
+    }
+
+    const rawBuf = Buffer.from(match[2], 'base64');
+    if (rawBuf.length === 0 || rawBuf.length > MAX_CAPTURE_BUFFER_BYTES) {
+      return { ok: false, error: 'Scratchpad image exceeds the 24 MB size limit.' };
+    }
+
+    const img = nativeImage.createFromBuffer(rawBuf);
+    if (img.isEmpty()) {
+      return { ok: false, error: 'Failed to decode scratchpad image.' };
+    }
+
+    const origSize = img.getSize();
+    let processed = img;
+    const MAX_DIM = 2400;
+    if (origSize.width > MAX_DIM || origSize.height > MAX_DIM) {
+      processed =
+        origSize.width >= origSize.height
+          ? img.resize({ width: MAX_DIM, quality: 'best' })
+          : img.resize({ height: MAX_DIM, quality: 'best' });
+    }
+
+    const finalSize = processed.getSize();
+    const outBuf = processed.toPNG();
+
+    const safeNoteId =
+      String(payload?.noteId || 'note')
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 42) || 'note';
+    const fileName = sanitizeCaptureFileName(`scratch_${safeNoteId}_${Date.now()}.png`);
+    if (!fileName) {
+      return { ok: false, error: 'Could not generate a valid scratchpad filename.' };
+    }
+
+    const backupDir = getBackupScratchpadDir(payload?.backupDir);
+    const userDir = getUserDataScratchpadDir();
+    let savedFullPath = null;
+
+    if (backupDir) {
+      const target = resolveConfinedFilePath(backupDir, fileName);
+      if (target) {
+        try {
+          await fs.promises.mkdir(backupDir, { recursive: true });
+          await fs.promises.writeFile(target, outBuf);
+          savedFullPath = target;
+        } catch {
+          // Fall back to userData/CadenceData/scratchpad if backup drive is unavailable
+        }
+      }
+    }
+
+    if (!savedFullPath) {
+      const fallbackTarget = resolveConfinedFilePath(userDir, fileName);
+      if (!fallbackTarget) {
+        return { ok: false, error: 'Scratchpad storage directory validation failed.' };
+      }
+      await fs.promises.mkdir(userDir, { recursive: true });
+      await fs.promises.writeFile(fallbackTarget, outBuf);
+      savedFullPath = fallbackTarget;
+    }
+
+    return {
+      ok: true,
+      relativePath: `scratchpad/${fileName}`,
+      fullPath: savedFullPath,
+      width: finalSize.width,
+      height: finalSize.height,
+      byteLength: outBuf.length,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Failed to save scratchpad image.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:read-scratchpad-image', async (_event, payload) => {
+  try {
+    const { fileName, candidates } = buildScratchpadCandidatePaths(
+      payload?.imagePath,
+      payload?.backupDir
+    );
+    if (!fileName) return { ok: false, exists: false };
+
+    for (const confined of candidates) {
+      if (await pathExistsAsync(confined)) {
+        const buf = await fs.promises.readFile(confined);
+        if (buf.length > MAX_CAPTURE_BUFFER_BYTES) {
+          return { ok: false, exists: false, error: 'Image exceeds safe read limit.' };
+        }
+        const ext = path.extname(fileName).toLowerCase();
+        const mimeType =
+          ext === '.jpg' || ext === '.jpeg'
+            ? 'image/jpeg'
+            : ext === '.webp'
+              ? 'image/webp'
+              : 'image/png';
+        return {
+          ok: true,
+          exists: true,
+          mimeType,
+          dataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
+        };
+      }
+    }
+    return { ok: false, exists: false };
+  } catch (err) {
+    return {
+      ok: false,
+      exists: false,
+      error: err instanceof Error ? err.message : 'Failed to read scratchpad image.',
+    };
+  }
+});
+
+ipcMain.handle('cadence:delete-scratchpad-image', async (_event, payload) => {
+  try {
+    const { fileName, candidates } = buildScratchpadCandidatePaths(
+      payload?.imagePath,
+      payload?.backupDir
+    );
+    if (!fileName) return { ok: true, deleted: false };
+
+    let deleted = false;
+    for (const confined of candidates) {
+      if (await pathExistsAsync(confined)) {
+        try {
+          await fs.promises.unlink(confined);
+          deleted = true;
+        } catch {
+          // Ignore individual unlink failures
+        }
+      }
+    }
+    return { ok: true, deleted };
+  } catch (err) {
+    return {
+      ok: false,
+      deleted: false,
+      error: err instanceof Error ? err.message : 'Failed to delete scratchpad image.',
+    };
+  }
+});
+
 ipcMain.handle('cadence:export-change-sheet-pdf', async (_event, payload) => {
   let pdfWindow = null;
   let tempHtmlPath = null;

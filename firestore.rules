@@ -296,6 +296,27 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidScratchpadNote(data) {
+      return data.keys().hasAll([
+          'userId', 'title', 'content', 'projectId', 'pinned',
+          'imagePath', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'title', 'content', 'projectId', 'pinned',
+          'imagePath', 'createdAt', 'updatedAt'
+        ])
+        && data.userId == request.auth.uid
+        && data.title is string && data.title.size() <= 140
+        && data.content is string && data.content.size() <= 5000
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.pinned is bool
+        && data.imagePath is string && data.imagePath.size() <= 260
+        && !data.imagePath.matches('^data:.*')
+        && (data.imagePath == '' || data.imagePath.matches('^(CadenceData/)?scratchpad/[a-zA-Z0-9._-]+$'))
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. User Settings (strictly owner-only, no list)
@@ -518,6 +539,27 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
+    }
+
+    // 8. Engineering Scratchpad Notes (metadata only; images stay strictly local)
+    match /scratchpadNotes/{noteId} {
+      allow get: if isSignedIn() && isValidId(noteId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(noteId)
+        && isValidScratchpadNote(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(noteId)
+        && existing().userId == request.auth.uid
+        && isValidScratchpadNote(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'content', 'projectId', 'pinned', 'imagePath', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(noteId) && existing().userId == request.auth.uid;
     }
   }
 }

@@ -249,6 +249,18 @@ contextBridge.exposeInMainWorld('cadenceDesktop', {
     return ipcRenderer.invoke('cadence:delete-capture-image', payload || {});
   },
 
+  saveScratchpadImage(payload) {
+    return ipcRenderer.invoke('cadence:save-scratchpad-image', payload || {});
+  },
+
+  readScratchpadImage(payload) {
+    return ipcRenderer.invoke('cadence:read-scratchpad-image', payload || {});
+  },
+
+  deleteScratchpadImage(payload) {
+    return ipcRenderer.invoke('cadence:delete-scratchpad-image', payload || {});
+  },
+
   exportChangeSheetPdf(payload) {
     return ipcRenderer.invoke('cadence:export-change-sheet-pdf', payload || {});
   },

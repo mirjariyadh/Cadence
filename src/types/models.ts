@@ -20,6 +20,9 @@ export type WorkspaceTab =
   | 'meetings'
   | 'finance'
   | 'timezone'
+  | 'chat_refiner'
+  | 'scratchpad'
+  | 'quote_estimator'
   | 'settings';
 
 export const FIELD_LIMITS = {
