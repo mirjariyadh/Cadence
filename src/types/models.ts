@@ -19,6 +19,7 @@ export type WorkspaceTab =
   | 'email'
   | 'meetings'
   | 'finance'
+  | 'timezone'
   | 'settings';
 
 export const FIELD_LIMITS = {

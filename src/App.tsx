@@ -55,6 +55,9 @@ const MeetingMinutesView = lazy(() =>
 const FinanceView = lazy(() =>
   import('./components/FinanceView').then((m) => ({ default: m.FinanceView }))
 );
+const TimeZoneCompareView = lazy(() =>
+  import('./components/TimeZoneCompareView').then((m) => ({ default: m.TimeZoneCompareView }))
+);
 const InboxBrowserHubModal = lazy(() =>
   import('./components/InboxBrowserHubModal').then((m) => ({ default: m.InboxBrowserHubModal }))
 );
@@ -132,6 +135,7 @@ const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string
   email: { group: 'Tools', label: 'Email Reply' },
   meetings: { group: 'Tools', label: 'Meeting Minutes' },
   finance: { group: 'Tools', label: 'Finance' },
+  timezone: { group: 'Tools', label: 'Time Zones' },
   settings: { group: 'System', label: 'Settings & Backup' },
 };
 
@@ -197,6 +201,7 @@ function WorkspaceShell() {
     'email',
     'meetings',
     'finance',
+    'timezone',
     'settings',
   ];
   const VALID_SETTINGS_CATEGORIES: readonly SettingsCategoryId[] = [
@@ -599,7 +604,11 @@ function WorkspaceShell() {
 
   const currentViewMeta = VIEW_BREADCRUMB_MAP[activeTab];
   const isToolViewActive =
-    !hubOpen && (activeTab === 'email' || activeTab === 'meetings' || activeTab === 'finance');
+    !hubOpen &&
+    (activeTab === 'email' ||
+      activeTab === 'meetings' ||
+      activeTab === 'finance' ||
+      activeTab === 'timezone');
   const isFullHeightView = hubOpen || activeTab === 'settings';
   const hasBackupPath = Boolean((settings.jsonBackupPath || '').trim());
 
@@ -1008,7 +1017,7 @@ function WorkspaceShell() {
                           Tools · Workspace Utilities
                         </p>
                         <p className="text-[12.5px] text-slate-500 dark:text-cadence-muted mt-0.5 truncate">
-                          Switch between AI client email drafting, live meeting minutes, and BDT/USD finance tracking.
+                          Switch between AI client email drafting, live meeting minutes, BDT/USD finance tracking, and time zone comparison.
                         </p>
                       </div>
 
@@ -1117,6 +1126,7 @@ function WorkspaceShell() {
                         onOpenInboxHub={(platform) => openInboxHub(platform)}
                       />
                     )}
+                    {activeTab === 'timezone' && <TimeZoneCompareView />}
                   </Suspense>
                 </div>
               )}

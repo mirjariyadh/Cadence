@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock,
   Folder,
   FolderOpen,
   Globe,
@@ -64,6 +65,7 @@ export const TOOL_NAV_ITEMS: ReadonlyArray<{
   { id: 'email', label: 'Email Reply', icon: Mail },
   { id: 'meetings', label: 'Meeting Minutes', icon: Mic },
   { id: 'finance', label: 'Finance', icon: Wallet },
+  { id: 'timezone', label: 'Time Zones', icon: Clock },
 ];
 
 const SIDEBAR_TOOL_OPTIONS: ReadonlyArray<{
@@ -131,7 +133,8 @@ export const Sidebar = memo(function Sidebar({
     activeTab === 'insights' ||
     activeTab === 'email' ||
     activeTab === 'meetings' ||
-    activeTab === 'finance';
+    activeTab === 'finance' ||
+    activeTab === 'timezone';
   const [navSectionTab, setNavSectionTab] = useState<'primary' | 'tools'>(() =>
     isToolTabActive ? 'tools' : 'primary'
   );
