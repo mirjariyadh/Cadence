@@ -21,6 +21,12 @@ import { GlobalClipboardMenu } from './components/GlobalClipboardMenu';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { PRIMARY_NAV_ITEMS, Sidebar } from './components/Sidebar';
 import {
+  WorkspaceTabBar,
+  loadStoredOpenTabs,
+  saveStoredOpenTabs,
+  type OpenTabId,
+} from './components/WorkspaceTabBar';
+import {
   TaskQuadMenu,
   type TaskQuadChangeSheetPayload,
   type TaskQuadManualLogPayload,
@@ -233,6 +239,9 @@ function WorkspaceShell() {
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() =>
     pickEnum(savedNavState?.activeTab, VALID_WORKSPACE_TABS, 'focus')
+  );
+  const [openTabs, setOpenTabs] = useState<OpenTabId[]>(() =>
+    loadStoredOpenTabs(pickEnum(savedNavState?.activeTab, VALID_WORKSPACE_TABS, 'focus'))
   );
   const [selectedProjectId, setSelectedProjectId] = useState<string | 'all'>(() => {
     const saved = pickString(savedNavState?.selectedProjectId, 'all', 128);
@@ -604,6 +613,61 @@ function WorkspaceShell() {
     setActiveTab('email');
   };
 
+  const currentOpenTabId: OpenTabId = hubOpen ? 'inbox_hub' : activeTab;
+
+  useEffect(() => {
+    setOpenTabs((prev) => (prev.includes(currentOpenTabId) ? prev : [...prev, currentOpenTabId]));
+  }, [currentOpenTabId]);
+
+  useEffect(() => {
+    saveStoredOpenTabs(openTabs);
+  }, [openTabs]);
+
+  const handleSelectOpenTab = (tabId: OpenTabId) => {
+    if (tabId === 'inbox_hub') {
+      openInboxHub();
+      return;
+    }
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setActiveTab(tabId);
+  };
+
+  const handleCloseOpenTab = (tabId: OpenTabId) => {
+    const idx = openTabs.indexOf(tabId);
+    if (idx === -1) return;
+
+    const nextTabs = openTabs.filter((t) => t !== tabId);
+    const targetIsClosing = currentOpenTabId === tabId;
+
+    if (nextTabs.length === 0) {
+      setOpenTabs(['focus']);
+      if (hubOpen) closeInboxHub();
+      setActiveTab('focus');
+      return;
+    }
+
+    setOpenTabs(nextTabs);
+    if (targetIsClosing) {
+      const nextActive = nextTabs[Math.max(0, idx - 1)] || nextTabs[0] || 'focus';
+      if (nextActive === 'inbox_hub') {
+        openInboxHub();
+      } else {
+        if (hubOpen) closeInboxHub();
+        setActiveTab(nextActive);
+      }
+    }
+  };
+
+  const handleCloseAllTabs = () => {
+    if (hubOpen) {
+      closeInboxHub();
+    }
+    setOpenTabs(['focus']);
+    setActiveTab('focus');
+  };
+
   const handleSelectWorkspaceTab = (tabId: WorkspaceTab) => {
     if (hubOpen) {
       closeInboxHub();
@@ -961,6 +1025,16 @@ function WorkspaceShell() {
             </button>
           </div>
         </header>
+
+        <WorkspaceTabBar
+          openTabs={openTabs}
+          activeTabId={currentOpenTabId}
+          unreadAlertCount={unreadAlertCount}
+          isMeetingListening={isMeetingListening}
+          onSelectTab={handleSelectOpenTab}
+          onCloseTab={handleCloseOpenTab}
+          onCloseAllTabs={handleCloseAllTabs}
+        />
 
         {/* Main Viewport Canvas (Subtle 28px Architectural Drafting Grid over Ambient Glass Backdrop) */}
         <main
