@@ -126,9 +126,9 @@ export function WorkspaceTabBar({
       data-cadence-chrome="tab-bar"
       role="tablist"
       aria-label="Open workspace views"
-      className="sticky top-[52px] z-20 min-h-[38px] px-3 py-1.5 border-b border-slate-200/85 dark:border-[#293746] bg-slate-50/85 dark:bg-[#151E28]/75 backdrop-blur-md flex items-center gap-2 shrink-0 no-print"
+      className="sticky top-[52px] z-20 min-h-[38px] px-3 py-1.5 border-b border-slate-200/85 dark:border-[#293746] bg-slate-50/85 dark:bg-[#151E28]/75 backdrop-blur-md flex items-start gap-2 shrink-0 no-print"
     >
-      <div className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
+      <div className="flex-1 flex flex-wrap items-center gap-1 min-w-0">
         {openTabs.map((tabId) => {
           const meta = TAB_META[tabId];
           const Icon = meta.icon;
