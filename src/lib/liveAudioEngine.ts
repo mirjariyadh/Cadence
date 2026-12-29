@@ -16,7 +16,7 @@ export interface LiveAudioDiagnostics {
 }
 
 export interface LiveAudioCaptureOptions {
-  sliceDurationMs?: number; // Defaults to 12_000 ms (12 seconds)
+  sliceDurationMs?: number; // Defaults to 30_000 ms (30 seconds)
   includeSystemAudio?: boolean;
   includeMicrophone?: boolean;
   onAudioChunk: (blob: Blob, durationSec: number) => void;
@@ -196,7 +196,7 @@ export async function startLiveAudioCapture(
     throw new Error('Audio capture is not available in this browser environment.');
   }
 
-  const sliceDurationMs = options.sliceDurationMs ?? 12_000;
+  const sliceDurationMs = options.sliceDurationMs ?? 30_000;
   const wantSystem = options.includeSystemAudio !== false;
   const wantMic = options.includeMicrophone !== false;
   const warnings: string[] = [];

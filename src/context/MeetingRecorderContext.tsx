@@ -29,7 +29,7 @@ import { detectActiveMeetingCall, type DetectedMeetingCall } from '../lib/meetin
 import type { Project, SavedMeetingMinutesRecord } from '../types/models';
 import { useWorkspace } from './WorkspaceContext';
 
-export const MEETING_SLICE_SECONDS = 12;
+export const MEETING_SLICE_SECONDS = 30;
 
 function buildEmptyTranscriptMessage(diag: LiveAudioDiagnostics | null): string {
   if (diag) {
@@ -652,7 +652,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
         pendingConfirmRef.current = null;
         missedCallScansRef.current += 1;
 
-        if (missedCallScansRef.current >= 2) {
+        // Keep active meetings running uninterrupted — never auto-stop mid-call on tab/window switches or missed scans.
+        if (!isListeningRef.current && !stoppingRef.current && missedCallScansRef.current >= 5) {
           if (detectedMeetingRef.current !== null) {
             setDetectedMeeting(null);
             detectedMeetingRef.current = null;
@@ -660,23 +661,13 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
           dismissedCallSignatureRef.current = null;
           missingKeyNotifiedSignatureRef.current = null;
         }
-
-        // Auto-stop & summarize cleanly once an auto-started call has been closed for ~12s (3 scans)
-        if (
-          isListeningRef.current &&
-          autoStartedMeetingRef.current &&
-          !stoppingRef.current &&
-          missedCallScansRef.current >= 3
-        ) {
-          void stopAndGenerateMinutes({ autoEnded: true });
-        }
       }
     });
 
     return () => {
       unsub?.();
     };
-  }, [autoMeetingMinutesEnabled, startLiveTranscript, stopAndGenerateMinutes]);
+  }, [autoMeetingMinutesEnabled, startLiveTranscript]);
 
   const clearSession = useCallback(() => {
     setTranscript('');
