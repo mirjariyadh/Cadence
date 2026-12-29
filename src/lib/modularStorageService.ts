@@ -126,6 +126,14 @@ import {
   saveStoredScratchpadNotes,
   type ScratchpadNote,
 } from './scratchpadService';
+import {
+  getStoredAiInstructorHistory,
+  MAX_AI_INSTRUCTOR_HISTORY,
+  notifyAiInstructorUpdated,
+  sanitizeAiInstructorHistoryItem,
+  saveStoredAiInstructorHistory,
+  type AiInstructorHistoryItem,
+} from './aiInstructorService';
 
 const PROCESSED_AGENT_ID_DATES_KEY = 'cadence_processed_agent_id_dates_v1';
 const SIXTY_DAYS_MS = 60 * 24 * 60 * 60 * 1000;
@@ -166,6 +174,7 @@ export interface CoreStateFile {
   scratchpadNotes?: ScratchpadNote[];
   scratchpadDeletedIds?: Record<string, string>;
   quoteDrafts?: SavedQuoteDraft[];
+  aiInstructorHistory?: AiInstructorHistoryItem[];
 }
 
 export interface MonthlyLogFile {
@@ -362,6 +371,7 @@ export function buildCoreStateFile(
     scratchpadNotes: getStoredScratchpadNotes(),
     scratchpadDeletedIds: getScratchpadDeletedIds(),
     quoteDrafts: getStoredQuoteDrafts(),
+    aiInstructorHistory: getStoredAiInstructorHistory(),
   };
 }
 
@@ -928,6 +938,31 @@ export function mergeCoreStateIntoLocal(
     }
   }
 
+  let aiInstructorUpdated = false;
+  if (Array.isArray(remoteRaw.aiInstructorHistory)) {
+    const localItems = getStoredAiInstructorHistory();
+    const itemMap = new Map<string, AiInstructorHistoryItem>();
+    for (const li of localItems) itemMap.set(li.id, li);
+    let instructorChanges = 0;
+    for (const rawItem of remoteRaw.aiInstructorHistory) {
+      const sanitized = sanitizeAiInstructorHistoryItem(rawItem);
+      if (!sanitized) continue;
+      const existing = itemMap.get(sanitized.id);
+      if (!existing || sanitized.createdAt > existing.createdAt) {
+        itemMap.set(sanitized.id, sanitized);
+        instructorChanges += 1;
+      }
+    }
+    if (instructorChanges > 0) {
+      const nextHistory = Array.from(itemMap.values())
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, MAX_AI_INSTRUCTOR_HISTORY);
+      saveStoredAiInstructorHistory(nextHistory, { silent: true });
+      pulledChanges += instructorChanges;
+      aiInstructorUpdated = true;
+    }
+  }
+
   if (emailUpdated) notifyEmailUiRefresh();
   if (financeUpdated) {
     notifyFinanceDataUpdated();
@@ -936,6 +971,7 @@ export function mergeCoreStateIntoLocal(
   if (agentInboxUpdated) notifyAgentInboxUpdated();
   if (insightsUpdated) notifyAiInsightsUpdated();
   if (scratchpadUpdated) notifyScratchpadUpdated();
+  if (aiInstructorUpdated) notifyAiInstructorUpdated();
 
   return {
     mergedStore,

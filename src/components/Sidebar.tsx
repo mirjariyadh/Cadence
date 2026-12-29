@@ -25,6 +25,7 @@ import {
   Settings,
   Sparkles,
   Sun,
+  TerminalSquare,
   Wallet,
   Watch,
   Wrench,
@@ -73,6 +74,7 @@ export const TOOL_NAV_ITEMS: ReadonlyArray<{
   { id: 'chat_refiner', label: 'Chat Refiner', icon: MessageSquareText },
   { id: 'scratchpad', label: 'Scratchpad', icon: NotebookPen },
   { id: 'quote_estimator', label: 'Quote Estimator', icon: Calculator },
+  { id: 'ai_instructor', label: 'AI Instructor', icon: TerminalSquare },
 ];
 
 const SIDEBAR_TOOL_OPTIONS = TOOL_NAV_ITEMS;
@@ -137,7 +139,8 @@ export const Sidebar = memo(function Sidebar({
     activeTab === 'timezone' ||
     activeTab === 'chat_refiner' ||
     activeTab === 'scratchpad' ||
-    activeTab === 'quote_estimator';
+    activeTab === 'quote_estimator' ||
+    activeTab === 'ai_instructor';
   const [navSectionTab, setNavSectionTab] = useState<'primary' | 'tools'>(() =>
     isToolTabActive ? 'tools' : 'primary'
   );

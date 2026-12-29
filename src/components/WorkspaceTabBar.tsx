@@ -12,6 +12,7 @@ import {
   NotebookPen,
   Settings,
   Sparkles,
+  TerminalSquare,
   Timer,
   Wallet,
   Watch,
@@ -38,6 +39,7 @@ export const VALID_OPEN_TAB_IDS: ReadonlyArray<OpenTabId> = [
   'chat_refiner',
   'scratchpad',
   'quote_estimator',
+  'ai_instructor',
   'settings',
 ];
 
@@ -56,6 +58,7 @@ const TAB_META: Record<OpenTabId, { label: string; icon: typeof Watch }> = {
   chat_refiner: { label: 'Chat Refiner', icon: MessageSquareText },
   scratchpad: { label: 'Scratchpad', icon: NotebookPen },
   quote_estimator: { label: 'Quote Estimator', icon: Calculator },
+  ai_instructor: { label: 'AI Instructor', icon: TerminalSquare },
   settings: { label: 'Settings', icon: Settings },
 };
 

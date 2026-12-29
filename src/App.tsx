@@ -75,6 +75,9 @@ const EngineeringScratchpadView = lazy(() =>
 const QuoteEstimatorView = lazy(() =>
   import('./components/QuoteEstimatorView').then((m) => ({ default: m.QuoteEstimatorView }))
 );
+const AiInstructorView = lazy(() =>
+  import('./components/AiInstructorView').then((m) => ({ default: m.AiInstructorView }))
+);
 const InboxBrowserHubModal = lazy(() =>
   import('./components/InboxBrowserHubModal').then((m) => ({ default: m.InboxBrowserHubModal }))
 );
@@ -156,6 +159,7 @@ const VIEW_BREADCRUMB_MAP: Record<WorkspaceTab, { index?: string; group?: string
   chat_refiner: { group: 'Tools', label: 'Chat Refiner' },
   scratchpad: { group: 'Tools', label: 'Scratchpad' },
   quote_estimator: { group: 'Tools', label: 'Quote Estimator' },
+  ai_instructor: { group: 'Tools', label: 'AI Instructor' },
   settings: { group: 'System', label: 'Settings & Backup' },
 };
 
@@ -225,6 +229,7 @@ function WorkspaceShell() {
     'chat_refiner',
     'scratchpad',
     'quote_estimator',
+    'ai_instructor',
     'settings',
   ];
   const VALID_SETTINGS_CATEGORIES: readonly SettingsCategoryId[] = [
@@ -1167,6 +1172,11 @@ function WorkspaceShell() {
                           setSelectedProjectId(projectId);
                           setActiveTab('focus');
                         }}
+                      />
+                    )}
+                    {activeTab === 'ai_instructor' && (
+                      <AiInstructorView
+                        onOpenSettings={() => handleOpenSettings('ai_integrations')}
                       />
                     )}
                   </Suspense>

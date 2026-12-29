@@ -23,6 +23,7 @@ export type WorkspaceTab =
   | 'chat_refiner'
   | 'scratchpad'
   | 'quote_estimator'
+  | 'ai_instructor'
   | 'settings';
 
 export const FIELD_LIMITS = {
