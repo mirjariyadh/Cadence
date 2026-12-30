@@ -1343,6 +1343,7 @@ export function TaskQuadMenu({
         <div
           ref={menuRef}
           role="menu"
+          data-cadence-quad-menu="true"
           aria-label={`Quad menu for ${targetTitle}`}
           style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
@@ -1362,7 +1363,8 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Edit"
-                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col overflow-visible"
+                data-quad-card="true"
+                className="group/quad relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col overflow-visible"
               >
                 <span
                   aria-hidden="true"
@@ -1739,7 +1741,8 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Timer and Structure"
-                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="group/quad relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2029,7 +2032,8 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Capture and QA"
-                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="group/quad relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2157,7 +2161,8 @@ export function TaskQuadMenu({
                  ================================================================ */}
               <section
                 aria-label="Export and Manage"
-                className="group/quad relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="group/quad relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2409,6 +2414,7 @@ export function TaskQuadMenu({
         <div
           ref={menuRef}
           role="menu"
+          data-cadence-quad-menu="true"
           aria-label={`Quad menu for project ${liveProject.name}`}
           style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
@@ -2423,7 +2429,8 @@ export function TaskQuadMenu({
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit project"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2608,7 +2615,8 @@ export function TaskQuadMenu({
               {/* Q2: TIMER & FOCUS */}
               <section
                 aria-label="Project timer and focus"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2718,7 +2726,8 @@ export function TaskQuadMenu({
               {/* Q3: VIEWS & EXPORT */}
               <section
                 aria-label="Project views and export"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2781,7 +2790,8 @@ export function TaskQuadMenu({
               {/* Q4: MANAGE */}
               <section
                 aria-label="Manage project"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2916,6 +2926,7 @@ export function TaskQuadMenu({
         <div
           ref={menuRef}
           role="menu"
+          data-cadence-quad-menu="true"
           aria-label={`Quad menu for client ${liveClient.name}`}
           style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
@@ -2930,7 +2941,8 @@ export function TaskQuadMenu({
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit client"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -2979,7 +2991,8 @@ export function TaskQuadMenu({
               {/* Q2: STRUCTURE */}
               <section
                 aria-label="Client structure"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -3038,7 +3051,8 @@ export function TaskQuadMenu({
               {/* Q3: ARCHIVE */}
               <section
                 aria-label="Archive client"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -3082,7 +3096,8 @@ export function TaskQuadMenu({
               {/* Q4: MANAGE */}
               <section
                 aria-label="Manage client"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -3282,6 +3297,7 @@ export function TaskQuadMenu({
         <div
           ref={menuRef}
           role="menu"
+          data-cadence-quad-menu="true"
           aria-label={`Quad menu for time log ${entryLabel}`}
           style={menuContainerStyle}
           onContextMenu={(e) => e.preventDefault()}
@@ -3296,7 +3312,8 @@ export function TaskQuadMenu({
               {/* Q1: EDIT */}
               <section
                 aria-label="Edit time log"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#42D5F5]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -3378,7 +3395,8 @@ export function TaskQuadMenu({
               {/* Q2: TIMER & CATEGORY */}
               <section
                 aria-label="Timer and category"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#F5B942]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -3473,7 +3491,8 @@ export function TaskQuadMenu({
               {/* Q3: LINKS & CONTEXT */}
               <section
                 aria-label="Linked context"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#34D399]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"
@@ -3540,7 +3559,8 @@ export function TaskQuadMenu({
               {/* Q4: MANAGE */}
               <section
                 aria-label="Manage time log"
-                className="relative w-full min-w-0 rounded-[4px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
+                data-quad-card="true"
+                className="relative w-full min-w-0 rounded-[18px] bg-[#111821]/96 backdrop-blur-md border border-[#293746] hover:border-[#C084FC]/75 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.85)] flex flex-col"
               >
                 <span
                   aria-hidden="true"

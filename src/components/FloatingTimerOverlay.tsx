@@ -527,8 +527,10 @@ export function FloatingTimerOverlay({
       style={stylePosition}
       role="region"
       aria-label="Pop-up recording log overlay"
-      className={`fixed z-50 no-print select-none rounded-xl bg-slate-950/78 dark:bg-slate-900/82 text-white border border-white/15 dark:border-cadence-border shadow-2xl backdrop-blur-xl transition-shadow ${
-        dragging ? 'cursor-grabbing ring-2 ring-blue-500/60' : ''
+      data-cadence-keep-bg="true"
+      data-cadence-keep-radius="true"
+      className={`fixed z-50 no-print select-none rounded-[20px] bg-gradient-to-br from-[#7A2A43]/60 via-[#5A1E32]/64 to-[#3F1322]/68 text-white border-[1.5px] border-white/38 shadow-[0_22px_48px_-14px_rgba(48,12,24,0.48),inset_0_1.5px_0_rgba(255,255,255,0.42)] backdrop-blur-xl backdrop-saturate-175 transition-shadow ${
+        dragging ? 'cursor-grabbing ring-2 ring-white/50' : ''
       }`}
     >
       <div className="flex items-center gap-2.5 px-3 py-2">
@@ -539,7 +541,7 @@ export function FloatingTimerOverlay({
           onPointerMove={handleDragMove}
           onPointerUp={handleDragEnd}
           onPointerCancel={handleDragEnd}
-          className="p-1 -ml-1 text-slate-400 hover:text-slate-200 cursor-grab active:cursor-grabbing touch-none"
+          className="p-1 -ml-1 text-white/60 hover:text-white cursor-grab active:cursor-grabbing touch-none"
           aria-label="Drag timer overlay"
           title="Drag to move"
         >
@@ -559,8 +561,8 @@ export function FloatingTimerOverlay({
               cx="14"
               cy="14"
               r="12"
-              fill="#0F172A"
-              stroke={!activeTimer ? '#475569' : isRecording ? projectColor : '#F59E0B'}
+              fill="rgba(42, 12, 22, 0.72)"
+              stroke={!activeTimer ? 'rgba(255,255,255,0.45)' : isRecording ? '#F6C4D1' : '#F7C873'}
               strokeWidth="1.75"
             />
             <line

@@ -1,14 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRight,
+  ArrowUpRight,
   BookOpen,
+  Briefcase,
+  Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Circle,
+  Clock,
+  DollarSign,
+  FolderPlus,
+  ListPlus,
   Mail,
   Pause,
   Play,
   Plus,
   Square,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import {
   Bar,
@@ -73,29 +85,140 @@ interface OverviewViewProps {
   onDraftCheckIn: (req: Omit<CheckInDraftRequest, 'nonce'>) => void;
   onInspectItem?: (item: InspectableEntity) => void;
   onOpenTaskQuadMenu?: (req: TaskQuadMenuRequest) => void;
+  onOpenAddProject?: () => void;
+  onQuickAddTask?: () => void;
 }
 
-function KpiCornerReticles() {
+function CircularProgressRing({
+  percent,
+  size = 164,
+  strokeWidth = 9,
+}: {
+  percent: number;
+  size?: number;
+  strokeWidth?: number;
+}) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const radius = (size - strokeWidth - 10) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (clamped / 100) * circumference;
+  const angleRad = ((clamped / 100) * 360 - 90) * (Math.PI / 180);
+  const cx = size / 2;
+  const cy = size / 2;
+  const dotX = cx + radius * Math.cos(angleRad);
+  const dotY = cy + radius * Math.sin(angleRad);
+
   return (
-    <>
-      <span
-        className="pointer-events-none absolute top-1.5 left-1.5 w-2 h-2 border-t border-l border-sky-500/40 dark:border-cadence-cyan/45"
-        aria-hidden="true"
-      />
-      <span
-        className="pointer-events-none absolute top-1.5 right-1.5 w-2 h-2 border-t border-r border-sky-500/40 dark:border-cadence-cyan/45"
-        aria-hidden="true"
-      />
-      <span
-        className="pointer-events-none absolute bottom-1.5 left-1.5 w-2 h-2 border-b border-l border-sky-500/40 dark:border-cadence-cyan/45"
-        aria-hidden="true"
-      />
-      <span
-        className="pointer-events-none absolute bottom-1.5 right-1.5 w-2 h-2 border-b border-r border-sky-500/40 dark:border-cadence-cyan/45"
-        aria-hidden="true"
-      />
-    </>
+    <div
+      className="relative inline-flex items-center justify-center shrink-0"
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={`Weekly target completion: ${Math.round(percent)}%`}
+    >
+      <svg width={size} height={size} className="overflow-visible">
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.20)"
+          strokeWidth={strokeWidth}
+        />
+        <circle
+          cx={cx}
+          cy={cy}
+          r={radius}
+          fill="none"
+          stroke="#FFFFFF"
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          transform={`rotate(-90 ${cx} ${cy})`}
+          className="transition-[stroke-dashoffset] duration-700 ease-out"
+        />
+        {clamped > 0 && clamped < 100 && (
+          <circle
+            cx={dotX}
+            cy={dotY}
+            r={5.5}
+            fill="#6E2038"
+            stroke="#FFFFFF"
+            strokeWidth={2.5}
+          />
+        )}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+        <span className="font-mono tabular-nums text-[34px] leading-none font-bold text-white tracking-tight">
+          {Math.round(percent)}%
+        </span>
+        <span className="mt-1.5 text-[11px] font-medium text-white/75">
+          weekly goal
+        </span>
+      </div>
+    </div>
   );
+}
+
+function MiniSparkline({
+  values,
+  stroke = '#8A2C46',
+  fillColor = 'rgba(138, 44, 70, 0.14)',
+  height = 38,
+}: {
+  values: number[];
+  stroke?: string;
+  fillColor?: string;
+  height?: number;
+}) {
+  const safeValues = values.length >= 2 ? values : [0, ...(values.length === 1 ? values : [0])];
+  const width = 120;
+  const padY = 4;
+  const minVal = Math.min(...safeValues, 0);
+  const maxVal = Math.max(...safeValues, 1);
+  const range = Math.max(maxVal - minVal, 1);
+
+  const pts = safeValues.map((v, i) => {
+    const x = (i / (safeValues.length - 1)) * width;
+    const y = height - padY - ((v - minVal) / range) * (height - padY * 2);
+    return { x, y };
+  });
+
+  // Smooth cubic Bezier path
+  let linePath = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const cx = ((prev.x + curr.x) / 2).toFixed(1);
+    linePath += ` C ${cx} ${prev.y.toFixed(1)}, ${cx} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
+  }
+
+  const areaPath = `${linePath} L ${width} ${height} L 0 ${height} Z`;
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      className="w-full h-9 overflow-visible"
+      aria-hidden="true"
+    >
+      <path d={areaPath} fill={fillColor} />
+      <path
+        d={linePath}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function addDaysToDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+  return toDateKey(dt);
 }
 
 export function OverviewView({
@@ -109,6 +232,8 @@ export function OverviewView({
   onDraftCheckIn,
   onInspectItem,
   onOpenTaskQuadMenu,
+  onOpenAddProject,
+  onQuickAddTask,
 }: OverviewViewProps) {
   const { isDark } = useTheme();
   const {
@@ -187,6 +312,27 @@ export function OverviewView({
     savedOverview?.rightQueueTab === 'sessions' ? 'sessions' : 'priority'
   );
   const [seeding, setSeeding] = useState(false);
+  const [selectedScheduleDateKey, setSelectedScheduleDateKey] = useState<string>(todayKey);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const createMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!createMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (createMenuRef.current && !createMenuRef.current.contains(e.target as Node)) {
+        setCreateMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCreateMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [createMenuOpen]);
 
   useEffect(() => {
     try {
@@ -747,19 +893,268 @@ export function OverviewView({
     }
   };
 
+  // --- Bento Dashboard derived metrics (real workspace records) ---
+  const greetingText = useMemo(() => {
+    const hour = new Date().getHours();
+    const salutation =
+      hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    return `${salutation}, Mirja`;
+  }, []);
+
+  const todayFormattedLong = useMemo(() => {
+    return new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    });
+  }, [todayKey]);
+
+  const activeAttentionCount = useMemo(() => {
+    return scopedAllTasks.filter((t) => t.status !== 'done').length;
+  }, [scopedAllTasks]);
+
+  const bentoStats = useMemo(() => {
+    const last7Keys: string[] = [];
+    const prev7Keys = new Set<string>();
+    for (let i = 6; i >= 0; i -= 1) {
+      last7Keys.push(addDaysToDateKey(todayKey, -i));
+    }
+    for (let i = 13; i >= 7; i -= 1) {
+      prev7Keys.add(addDaysToDateKey(todayKey, -i));
+    }
+    const last7Set = new Set(last7Keys);
+
+    // Tasks done last 7 days vs prior 7 days
+    const doneByDay = new Map<string, number>();
+    last7Keys.forEach((k) => doneByDay.set(k, 0));
+    let doneLast7 = 0;
+    let donePrev7 = 0;
+    for (const t of tasks) {
+      if (t.archived || t.status !== 'done') continue;
+      if (scopedProjectIds && !scopedProjectIds.has(t.projectId)) continue;
+      const doneDateRaw = t.completedAt || t.updatedAt;
+      if (!doneDateRaw) continue;
+      const dk = doneDateRaw.slice(0, 10);
+      if (last7Set.has(dk)) {
+        doneLast7 += 1;
+        doneByDay.set(dk, (doneByDay.get(dk) ?? 0) + 1);
+      } else if (prev7Keys.has(dk)) {
+        donePrev7 += 1;
+      }
+    }
+    const doneDelta = doneLast7 - donePrev7;
+    const doneSpark = last7Keys.map((k) => doneByDay.get(k) ?? 0);
+
+    // Active projects sparkline (distinct active projects touched per day over last 7 days)
+    const activeProjSet = new Set<string>();
+    const activeProjByDay = new Map<string, Set<string>>();
+    last7Keys.forEach((k) => activeProjByDay.set(k, new Set<string>()));
+
+    // Revenue last 30 days vs prior 30 days (6 buckets of 5 days for smooth sparkline)
+    const last30Start = addDaysToDateKey(todayKey, -29);
+    const prev30Start = addDaysToDateKey(todayKey, -59);
+    const prev30End = addDaysToDateKey(todayKey, -30);
+    let revLast30 = 0;
+    let revPrev30 = 0;
+    const revBuckets = [0, 0, 0, 0, 0, 0];
+
+    // Hours last 7 days vs prior 7 days
+    const hoursByDay = new Map<string, number>();
+    last7Keys.forEach((k) => hoursByDay.set(k, 0));
+    let secLast7 = 0;
+    let secPrev7 = 0;
+
+    const lifetimeSecondsByProject = new Map<string, number>();
+    for (const e of timeEntries) {
+      if (e.archived) continue;
+      lifetimeSecondsByProject.set(
+        e.projectId,
+        (lifetimeSecondsByProject.get(e.projectId) ?? 0) + e.durationSeconds
+      );
+    }
+
+    const rateForProject = (projectId: string) => {
+      const p = projectMap.get(projectId);
+      if (!p) return settings.defaultHourlyRate || 0;
+      if (p.billingType === 'fixed') {
+        const hrs = (lifetimeSecondsByProject.get(projectId) ?? 0) / 3600;
+        return hrs > 0 ? (p.fixedAmount || 0) / hrs : 0;
+      }
+      if (typeof p.hourlyRate === 'number' && p.hourlyRate > 0) return p.hourlyRate;
+      return settings.defaultHourlyRate || 0;
+    };
+
+    for (const entry of timeEntries) {
+      if (entry.archived) continue;
+      if (scopedProjectIds && !scopedProjectIds.has(entry.projectId)) continue;
+      const dk = entry.dateKey;
+      const proj = projectMap.get(entry.projectId);
+
+      if (last7Set.has(dk)) {
+        secLast7 += entry.durationSeconds;
+        hoursByDay.set(dk, (hoursByDay.get(dk) ?? 0) + entry.durationSeconds / 3600);
+        if (proj && !proj.isSystemMisc && proj.status === 'active' && !proj.completed) {
+          activeProjSet.add(proj.id);
+          activeProjByDay.get(dk)?.add(proj.id);
+        }
+      } else if (prev7Keys.has(dk)) {
+        secPrev7 += entry.durationSeconds;
+      }
+
+      if (entry.billable) {
+        const rate = rateForProject(entry.projectId);
+        const amount = (entry.durationSeconds / 3600) * rate;
+        if (dk >= last30Start && dk <= todayKey) {
+          revLast30 += amount;
+          const idx = Math.max(
+            0,
+            Math.min(5, Math.floor((last7Keys.length + 22 - Math.max(0, Math.round((new Date(todayKey).getTime() - new Date(dk).getTime()) / 86400000))) / 5))
+          );
+          revBuckets[idx] += amount;
+        } else if (dk >= prev30Start && dk <= prev30End) {
+          revPrev30 += amount;
+        }
+      }
+    }
+
+    if (activeTimer && (!scopedProjectIds || scopedProjectIds.has(activeTimer.projectId))) {
+      secLast7 += elapsedSeconds;
+      hoursByDay.set(todayKey, (hoursByDay.get(todayKey) ?? 0) + elapsedSeconds / 3600);
+      if (activeTimer.billable) {
+        const liveAmt = (elapsedSeconds / 3600) * rateForProject(activeTimer.projectId);
+        revLast30 += liveAmt;
+        revBuckets[5] += liveAmt;
+      }
+    }
+
+    const revDeltaPct =
+      revPrev30 > 0
+        ? Math.round(((revLast30 - revPrev30) / revPrev30) * 100)
+        : revLast30 > 0
+          ? 100
+          : 0;
+
+    const hoursDeltaPct =
+      secPrev7 > 0
+        ? Math.round(((secLast7 - secPrev7) / secPrev7) * 100)
+        : secLast7 > 0
+          ? 100
+          : 0;
+
+    const activeProjSpark = last7Keys.map((k) => activeProjByDay.get(k)?.size ?? 0);
+    const hoursSpark = last7Keys.map((k) => Number((hoursByDay.get(k) ?? 0).toFixed(2)));
+
+    return {
+      doneLast7,
+      doneDelta,
+      doneSpark,
+      revLast30,
+      revDeltaPct,
+      revBuckets,
+      activeTouchedCount: activeProjSet.size,
+      activeProjSpark,
+      secLast7,
+      hoursDeltaPct,
+      hoursSpark,
+    };
+  }, [
+    tasks,
+    timeEntries,
+    projectMap,
+    clients,
+    settings.defaultHourlyRate,
+    todayKey,
+    scopedProjectIds,
+    activeTimer,
+    elapsedSeconds,
+  ]);
+
+  // 7-day horizontal date strip centered around the current week starting today-1
+  const scheduleWeekDays = useMemo(() => {
+    const dueCountMap = new Map<string, number>();
+    for (const t of scopedAllTasks) {
+      if (t.status !== 'done' && t.dueDate) {
+        dueCountMap.set(t.dueDate, (dueCountMap.get(t.dueDate) ?? 0) + 1);
+      }
+    }
+    const items = [];
+    for (let offset = -1; offset <= 5; offset += 1) {
+      const dk = addDaysToDateKey(todayKey, offset);
+      const [y, m, d] = dk.split('-').map(Number);
+      const dt = new Date(y, (m || 1) - 1, d || 1);
+      items.push({
+        dateKey: dk,
+        weekdayShort: dt.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 3),
+        dayNum: dt.getDate(),
+        hasDue: (dueCountMap.get(dk) ?? 0) > 0,
+        isToday: dk === todayKey,
+      });
+    }
+    return items;
+  }, [todayKey, scopedAllTasks]);
+
+  const selectedScheduleDateObj = useMemo(() => {
+    const [y, m, d] = selectedScheduleDateKey.split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+  }, [selectedScheduleDateKey]);
+
+  const scheduleAgendaItems = useMemo(() => {
+    const accentPalette = ['#8A2C46', '#C47B2B', '#248F68', '#B84A62'];
+    const matchingDue = scopedAllTasks
+      .filter((t) => t.status !== 'done' && t.dueDate === selectedScheduleDateKey)
+      .sort((a, b) => (a.priority === 'high' ? -1 : b.priority === 'high' ? 1 : 0));
+
+    const fallbackTasks = scopedAllTasks
+      .filter((t) => t.status !== 'done' && t.dueDate !== selectedScheduleDateKey)
+      .sort((a, b) => {
+        const aOverdue = Boolean(a.dueDate && a.dueDate < todayKey);
+        const bOverdue = Boolean(b.dueDate && b.dueDate < todayKey);
+        if (aOverdue !== bOverdue) return aOverdue ? -1 : 1;
+        const rank = { high: 0, medium: 1, low: 2 };
+        if (rank[a.priority] !== rank[b.priority]) return rank[a.priority] - rank[b.priority];
+        return (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31');
+      });
+
+    const combined = [...matchingDue, ...fallbackTasks].slice(0, 4);
+
+    return combined.map((task, idx) => {
+      const proj = projectMap.get(task.projectId);
+      const isOverdue = Boolean(task.dueDate && task.dueDate < todayKey);
+      const isSelectedDay = task.dueDate === selectedScheduleDateKey;
+      const accent = isOverdue ? '#C23B4E' : accentPalette[idx % accentPalette.length];
+      return {
+        task,
+        projectName: proj?.name || 'Project',
+        accent,
+        metaLabel: isOverdue
+          ? `Overdue · ${formatShortDate(task.dueDate!)}`
+          : isSelectedDay
+            ? 'Due today'
+            : task.dueDate
+              ? `Due ${formatShortDate(task.dueDate)}`
+              : task.status === 'in_progress'
+                ? 'In progress'
+                : task.priority === 'high'
+                  ? 'High priority'
+                  : 'Scheduled',
+        isOverdue,
+      };
+    });
+  }, [scopedAllTasks, selectedScheduleDateKey, todayKey, projectMap]);
+
   if (dataLoading) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-10 w-64 bg-slate-200/70 dark:bg-cadence-card rounded-lg" />
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="h-24 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl" />
-          <div className="h-24 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl" />
-          <div className="h-24 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl" />
-          <div className="h-24 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl" />
+      <div className="space-y-5 animate-pulse">
+        <div className="h-12 w-72 bg-white/55 dark:bg-white/10 rounded-full" />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-8 h-56 rounded-[24px] bg-[#8A2C46]/15 dark:bg-[#8A2C46]/25" />
+          <div className="lg:col-span-4 h-56 rounded-[24px] bg-white/55 dark:bg-white/[0.06]" />
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 h-72 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl" />
-          <div className="lg:col-span-5 h-72 bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="h-32 rounded-[22px] bg-white/55 dark:bg-white/[0.06]" />
+          <div className="h-32 rounded-[22px] bg-white/55 dark:bg-white/[0.06]" />
+          <div className="h-32 rounded-[22px] bg-[#8A2C46]/15 dark:bg-[#8A2C46]/25" />
+          <div className="h-32 rounded-[22px] bg-white/55 dark:bg-white/[0.06]" />
         </div>
       </div>
     );
@@ -767,22 +1162,23 @@ export function OverviewView({
 
   if (projects.length === 0 && timeEntries.length === 0) {
     return (
-      <div className="bg-white dark:bg-cadence-card border border-slate-200 dark:border-cadence-border rounded-xl p-10 max-w-xl mx-auto mt-10 text-center">
-        <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-sky-600 dark:text-cadence-cyan mb-2">
-          02 · Operational Summary
+      <div className="cadence-glass-light rounded-[24px] p-10 max-w-xl mx-auto mt-10 text-center">
+        <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8A2C46] dark:text-[#F09AB0] mb-2">
+          02 · Workspace Overview
         </p>
-        <h2 className="text-xl font-semibold text-slate-900 dark:text-cadence-text mb-2">
+        <h2 className="text-xl font-bold text-[#2B1B1E] dark:text-[#FBF6F4] mb-2">
           Your workspace is ready
         </h2>
-        <p className="text-sm text-slate-600 dark:text-cadence-muted leading-relaxed max-w-md mx-auto mb-7">
+        <p className="text-sm text-[#5C454A] dark:text-[#D9C7C2] leading-relaxed max-w-md mx-auto mb-7">
           Create your first project to organize tasks and track hours, or load a sample workspace to
           explore.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
-            onClick={() => onNavigate('focus')}
-            className="h-10 inline-flex items-center gap-2 px-4 text-sm font-medium text-white bg-cadence-action hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap"
+            data-cadence-keep-bg="true"
+            onClick={() => (onOpenAddProject ? onOpenAddProject() : onNavigate('focus'))}
+            className="h-10 inline-flex items-center gap-2 px-5 text-sm font-semibold text-white bg-[#1D1517] hover:bg-[#332528] rounded-full transition-colors whitespace-nowrap shadow-md"
           >
             <Plus className="w-4 h-4" />
             <span>Create First Project</span>
@@ -791,7 +1187,7 @@ export function OverviewView({
             type="button"
             disabled={seeding}
             onClick={() => void handleSeed()}
-            className="h-10 inline-flex items-center gap-2 px-4 text-sm font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-panel hover:bg-slate-50 dark:hover:bg-cadence-border/40 border border-slate-300 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+            className="h-10 inline-flex items-center gap-2 px-5 text-sm font-medium text-[#2B1B1E] dark:text-[#FBF6F4] bg-white/75 dark:bg-white/10 hover:bg-white border border-white/70 dark:border-white/15 rounded-full transition-colors whitespace-nowrap disabled:opacity-50"
           >
             <span>{seeding ? 'Loading...' : 'Load Sample Workspace'}</span>
           </button>
@@ -801,15 +1197,38 @@ export function OverviewView({
   }
 
   const recentSessions = report.weekEntries.slice(0, 6);
+  const heroHeadlineNode = activeTimer ? (
+    activeTimer.isPaused ? (
+      <>
+        Focus <span className="font-serif-accent font-medium">session</span> paused
+      </>
+    ) : (
+      <>
+        Focusing on{' '}
+        <span className="font-serif-accent font-medium">
+          {projectMap.get(activeTimer.projectId)?.name || 'Active Sprint'}
+        </span>
+      </>
+    )
+  ) : weeklyTargetStats.percent >= 100 ? (
+    <>
+      Weekly <span className="font-serif-accent font-medium">target</span> achieved
+    </>
+  ) : weeklyTargetStats.percent >= 60 ? (
+    <>
+      A <span className="font-serif-accent font-medium">strong</span> week of focused delivery
+    </>
+  ) : (
+    <>
+      A <span className="font-serif-accent font-medium">big</span> week ahead for focus
+    </>
+  );
 
   return (
-    <div className="space-y-6">
-      {/* 1. Header: Operational Summary Title & Period Switcher */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200/80 dark:border-cadence-border/80">
+    <div className="space-y-5">
+      {/* 1. Top Header Row: Greeting + Subtitle + Right-aligned Pill Buttons */}
+      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-1">
         <div className="min-w-0">
-          <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-sky-600 dark:text-cadence-cyan mb-1">
-            02 · Operational Summary
-          </p>
           {scopedProject ? (
             <button
               type="button"
@@ -829,49 +1248,39 @@ export function OverviewView({
               className="group inline-flex items-center gap-2.5 min-w-0 text-left"
             >
               <span
-                className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                className="w-3 h-3 rounded-full shrink-0 shadow-xs"
                 style={{ backgroundColor: scopedProject.color }}
                 aria-hidden="true"
               />
-              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text group-hover:text-sky-600 dark:group-hover:text-cadence-cyan transition-colors truncate">
+              <h1 className="text-[30px] sm:text-[36px] leading-[1.08] font-extrabold tracking-tight text-[#2B1B1E] dark:text-[#FBF6F4] group-hover:text-[#8A2C46] dark:group-hover:text-[#F09AB0] transition-colors truncate">
                 {scopedProject.name}
               </h1>
             </button>
           ) : (
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
+            <h1 className="text-[30px] sm:text-[36px] leading-[1.08] font-extrabold tracking-tight text-[#2B1B1E] dark:text-[#FBF6F4]">
               {selectedSidebarClient
                 ? selectedSidebarClient.name
                 : isUnassignedClientScope
                   ? 'Personal / Internal'
-                  : 'Overview'}
+                  : greetingText}
             </h1>
           )}
 
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-mono text-slate-500 dark:text-cadence-muted">
-            {scopedProject && (
-              <>
-                <span className="text-slate-700 dark:text-cadence-text">
-                  {scopedProject.client || 'Personal'}
-                </span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            {!scopedProject && (selectedSidebarClient || isUnassignedClientScope) && (
-              <>
-                <span className="text-slate-700 dark:text-cadence-text">Client Scope</span>
-                <span aria-hidden="true">·</span>
-              </>
-            )}
-            <span>{report.weekLabel}</span>
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13.5px] font-medium text-[#6C5257] dark:text-[#CEB9B4]">
+            <span>{todayFormattedLong}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">
+              {activeAttentionCount} active {activeAttentionCount === 1 ? 'task' : 'tasks'} needing attention
+            </span>
             {scopedDeadlineMeta && (
               <>
                 <span aria-hidden="true">·</span>
                 <span
                   className={`tabular-nums ${
                     scopedDeadlineMeta.tone === 'overdue'
-                      ? 'text-red-600 dark:text-red-400 font-medium'
+                      ? 'text-rose-700 dark:text-rose-400 font-semibold'
                       : scopedDeadlineMeta.tone === 'soon'
-                        ? 'text-amber-600 dark:text-cadence-warning font-medium'
+                        ? 'text-amber-700 dark:text-amber-300 font-semibold'
                         : ''
                   }`}
                 >
@@ -882,24 +1291,15 @@ export function OverviewView({
             {scopedWeeklyCap && (
               <>
                 <span aria-hidden="true">·</span>
-                <span
-                  className={`tabular-nums ${
-                    scopedWeeklyCap.tone === 'red'
-                      ? 'text-red-600 dark:text-red-400 font-medium'
-                      : scopedWeeklyCap.tone === 'amber'
-                        ? 'text-amber-600 dark:text-cadence-warning font-medium'
-                        : ''
-                  }`}
-                >
+                <span className="tabular-nums">
                   Cap {scopedWeeklyCap.loggedHours.toFixed(1)}h / {scopedWeeklyCap.capHours}h
                 </span>
               </>
             )}
-          </div>
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
-
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0 no-print">
           {scopedProject && scopedStaleness?.isStale && (
             <button
               type="button"
@@ -911,7 +1311,7 @@ export function OverviewView({
                   daysSinceActivity: scopedStaleness.daysSinceActivity,
                 })
               }
-              className="h-9 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-amber-700 dark:text-cadence-warning bg-amber-50 dark:bg-cadence-warning/10 hover:bg-amber-100 dark:hover:bg-cadence-warning/20 border border-amber-200 dark:border-cadence-warning/35 rounded-lg transition-colors whitespace-nowrap"
+              className="h-10 px-4 inline-flex items-center gap-1.5 text-[13px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-500/15 hover:bg-amber-100 border border-amber-300/70 dark:border-amber-400/30 rounded-full transition-colors whitespace-nowrap"
             >
               <Mail className="w-3.5 h-3.5 shrink-0" />
               <span>Check-In</span>
@@ -921,24 +1321,555 @@ export function OverviewView({
           <button
             type="button"
             onClick={onOpenWrapUp}
-            className="h-9 px-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-slate-700 dark:text-cadence-text bg-white dark:bg-cadence-card hover:bg-slate-50 dark:hover:bg-cadence-panel border border-slate-200/90 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
+            className="h-10 px-4 inline-flex items-center gap-2 text-[13px] font-semibold text-[#2B1B1E] dark:text-[#FBF6F4] bg-white/65 dark:bg-white/[0.08] hover:bg-white/90 dark:hover:bg-white/[0.14] border border-white/70 dark:border-white/14 rounded-full backdrop-blur-md transition-colors whitespace-nowrap shadow-[0_6px_18px_-10px_rgba(43,27,30,0.2)]"
           >
-            <BookOpen className="w-3.5 h-3.5 text-sky-600 dark:text-cadence-cyan shrink-0" />
+            <BookOpen className="w-3.5 h-3.5 text-[#8A2C46] dark:text-[#F09AB0] shrink-0" />
             <span>Wrap-Up</span>
           </button>
 
           <button
             type="button"
-            onClick={() => onOpenManualEntry(null)}
-            className="h-9 px-3.5 inline-flex items-center gap-1.5 text-[13px] font-semibold text-white bg-cadence-action hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap"
+            onClick={() => onNavigate('timer')}
+            className="h-10 px-4 inline-flex items-center gap-2 text-[13px] font-semibold text-[#2B1B1E] dark:text-[#FBF6F4] bg-white/65 dark:bg-white/[0.08] hover:bg-white/90 dark:hover:bg-white/[0.14] border border-white/70 dark:border-white/14 rounded-full backdrop-blur-md transition-colors whitespace-nowrap shadow-[0_6px_18px_-10px_rgba(43,27,30,0.2)]"
           >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span>Log Hours</span>
+            <Activity className="w-3.5 h-3.5 text-[#8A2C46] dark:text-[#F09AB0] shrink-0" />
+            <span>Activity log</span>
           </button>
+
+          <div ref={createMenuRef} className="relative">
+            <button
+              type="button"
+              data-cadence-keep-bg="true"
+              onClick={() => setCreateMenuOpen((prev) => !prev)}
+              aria-expanded={createMenuOpen}
+              aria-haspopup="menu"
+              className="h-10 px-5 inline-flex items-center gap-2 text-[13px] font-semibold text-white bg-[#1D1517] hover:bg-[#322427] rounded-full transition-colors whitespace-nowrap shadow-[0_10px_24px_-8px_rgba(29,21,23,0.45)]"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>New Task / Project</span>
+              <ChevronDown className="w-3.5 h-3.5 text-white/70 shrink-0" />
+            </button>
+
+            {createMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-52 rounded-[18px] p-1.5 bg-[#FFFAF8]/95 dark:bg-[#2E1C21]/95 border border-white/70 dark:border-white/15 backdrop-blur-xl shadow-[0_20px_48px_-16px_rgba(43,27,30,0.35)] z-30"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    if (onQuickAddTask) onQuickAddTask();
+                    else onNavigate('focus');
+                  }}
+                  className="w-full px-3 py-2 rounded-[12px] flex items-center gap-2.5 text-[13px] font-medium text-[#2B1B1E] dark:text-[#FBF6F4] hover:bg-[#8A2C46]/10 dark:hover:bg-white/10 transition-colors text-left"
+                >
+                  <ListPlus className="w-4 h-4 text-[#8A2C46] dark:text-[#F09AB0]" />
+                  <span>New Task</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    if (onOpenAddProject) onOpenAddProject();
+                    else onNavigate('projects');
+                  }}
+                  className="w-full px-3 py-2 rounded-[12px] flex items-center gap-2.5 text-[13px] font-medium text-[#2B1B1E] dark:text-[#FBF6F4] hover:bg-[#8A2C46]/10 dark:hover:bg-white/10 transition-colors text-left"
+                >
+                  <FolderPlus className="w-4 h-4 text-[#8A2C46] dark:text-[#F09AB0]" />
+                  <span>New Project</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCreateMenuOpen(false);
+                    onOpenManualEntry(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-[12px] flex items-center gap-2.5 text-[13px] font-medium text-[#2B1B1E] dark:text-[#FBF6F4] hover:bg-[#8A2C46]/10 dark:hover:bg-white/10 transition-colors text-left"
+                >
+                  <Clock className="w-4 h-4 text-[#8A2C46] dark:text-[#F09AB0]" />
+                  <span>Log Hours</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* Unified Filter Bar (same style and parameter system as Focus) */}
+      {/* 2. Middle Row: 2-Column Asymmetric Bento Grid (~65% Hero Progress Card / ~35% Date & Schedule Card) */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left: Rich Burgundy Hero Progress Card */}
+        <div
+          data-cadence-keep-bg="true"
+          data-cadence-keep-radius="true"
+          className="lg:col-span-8 cadence-hero-burgundy rounded-[24px] p-6 sm:p-7 text-white relative overflow-hidden flex flex-col justify-between gap-6"
+        >
+          {/* Subtle decorative radial highlight */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-20 -top-24 w-72 h-72 rounded-full bg-white/[0.08] blur-2xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -left-16 -bottom-24 w-64 h-64 rounded-full bg-rose-300/[0.12] blur-3xl"
+          />
+
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="min-w-0 flex-1 space-y-3">
+              {/* Live Sprint / Weekly Focus Status Pill */}
+              <div className="inline-flex items-center gap-2 h-7 px-3 rounded-full bg-white/[0.16] border border-white/[0.18] text-[12px] font-medium text-white backdrop-blur-sm">
+                <span
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full ${
+                    activeTimer && !activeTimer.isPaused
+                      ? 'bg-emerald-300 animate-pulse'
+                      : activeTimer?.isPaused
+                        ? 'bg-amber-300'
+                        : 'bg-rose-200'
+                  }`}
+                />
+                <span>
+                  {activeTimer
+                    ? activeTimer.isPaused
+                      ? `Paused · ${formatTimerClock(elapsedSeconds)}`
+                      : `Live focus · ${formatTimerClock(elapsedSeconds)}`
+                    : `Weekly focus · ${report.weekLabel}`}
+                </span>
+              </div>
+
+              <div>
+                <h2 className="text-[28px] sm:text-[34px] leading-[1.12] font-bold tracking-tight text-white max-w-[16ch]">
+                  {heroHeadlineNode}
+                </h2>
+                <p className="mt-2.5 text-[14px] text-white/80 leading-relaxed max-w-md tabular-nums">
+                  {weeklyTargetStats.loggedHours.toFixed(1)}h logged of {weeklyTargetStats.targetHours}h weekly goal ·{' '}
+                  {bentoStats.doneLast7} {bentoStats.doneLast7 === 1 ? 'task' : 'tasks'} done in the last 7 days.
+                </p>
+              </div>
+
+              {/* 3 Inline Micro-Stats */}
+              <div className="pt-1 flex flex-wrap items-center gap-x-7 gap-y-2 text-[12.5px]">
+                <div>
+                  <span className="font-mono tabular-nums font-bold text-white text-[22px] leading-tight block">
+                    {formatDecimalHours(todayStats.seconds, 1)}
+                  </span>
+                  <span className="text-white/65 text-[11.5px]">
+                    logged today
+                  </span>
+                </div>
+                <div>
+                  <span className="font-mono tabular-nums font-bold text-white text-[22px] leading-tight block">
+                    {report.deepWorkPercent}%
+                  </span>
+                  <span className="text-white/65 text-[11.5px]">
+                    deep work
+                  </span>
+                </div>
+                <div>
+                  <span className="font-mono tabular-nums font-bold text-white text-[22px] leading-tight block">
+                    {report.billablePercent}%
+                  </span>
+                  <span className="text-white/65 text-[11.5px]">
+                    billable rate
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Clean Circular SVG Progress Ring */}
+            <div className="flex sm:justify-end pr-1">
+              <CircularProgressRing percent={weeklyTargetStats.percent} size={168} strokeWidth={9} />
+            </div>
+          </div>
+
+          {/* Two Pill Action Buttons */}
+          <div className="relative z-10 flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              data-cadence-keep-bg="true"
+              onClick={() => onNavigate('projects')}
+              className="h-10 px-5 inline-flex items-center gap-1.5 rounded-full bg-white text-[#2B1B1E] hover:bg-[#FFF5F2] text-[13px] font-semibold transition-all shadow-[0_8px_20px_-8px_rgba(0,0,0,0.35)]"
+            >
+              <span>View tasks</span>
+              <ArrowUpRight className="w-4 h-4 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              data-cadence-keep-bg="true"
+              onClick={() => {
+                if (activeTimer) {
+                  void (activeTimer.isPaused ? resumeTimer() : pauseTimer());
+                } else {
+                  onNavigate('focus');
+                }
+              }}
+              className="h-10 px-5 inline-flex items-center gap-1.5 rounded-full bg-white/[0.16] hover:bg-white/[0.24] border border-white/[0.2] text-white text-[13px] font-semibold transition-colors backdrop-blur-sm"
+            >
+              {activeTimer ? (
+                activeTimer.isPaused ? (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Resume Focus</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Pause Focus</span>
+                  </>
+                )
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" />
+                  <span>Start Focus</span>
+                </>
+              )}
+            </button>
+
+            {activeTimer && (
+              <button
+                type="button"
+                data-cadence-keep-bg="true"
+                onClick={() => void stopAndSaveTimer()}
+                className="h-10 px-4 inline-flex items-center gap-1.5 rounded-full bg-black/25 hover:bg-black/35 border border-white/15 text-white text-[13px] font-medium transition-colors"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop &amp; Save</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Compact Date & Schedule Card (Light Glass) */}
+        <div
+          data-cadence-keep-radius="true"
+          className="lg:col-span-4 cadence-glass-light rounded-[24px] p-5 sm:p-6 flex flex-col justify-between gap-4"
+        >
+          {/* Large Burgundy Numeric Day + Weekday/Month + Calendar Shortcut */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="font-mono tabular-nums text-[46px] leading-none font-bold tracking-tight text-[#8A2C46] dark:text-[#F6C4D1]">
+                {String(selectedScheduleDateObj.getDate()).padStart(2, '0')}
+              </span>
+              <div className="leading-snug">
+                <p className="text-[15px] font-bold text-[#2B1B1E] dark:text-[#FBF6F4]">
+                  {selectedScheduleDateObj.toLocaleDateString('en-US', { weekday: 'long' })}
+                </p>
+                <p className="text-[12.5px] font-medium text-[#7A6166] dark:text-[#BFA9A4] tabular-nums">
+                  {selectedScheduleDateObj.toLocaleDateString('en-US', {
+                    month: 'long',
+                    year: 'numeric',
+                  })}{' '}
+                  · {scheduleAgendaItems.length} {scheduleAgendaItems.length === 1 ? 'task' : 'tasks'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                selectedScheduleDateKey !== todayKey
+                  ? setSelectedScheduleDateKey(todayKey)
+                  : onNavigate('projects')
+              }
+              title={selectedScheduleDateKey !== todayKey ? 'Back to today' : 'Open tasks & deadlines'}
+              aria-label={selectedScheduleDateKey !== todayKey ? 'Back to today' : 'Open tasks and deadlines'}
+              className="w-9 h-9 rounded-full bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/18 border border-white/80 dark:border-white/15 inline-flex items-center justify-center text-[#5C454A] dark:text-[#F2E6E2] shadow-[0_6px_14px_-6px_rgba(88,42,50,0.18)] transition-colors shrink-0"
+            >
+              <Calendar className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* 7-Day Horizontal Date Strip */}
+          <div className="grid grid-cols-7 gap-1" role="tablist" aria-label="Select schedule day">
+            {scheduleWeekDays.map((day) => {
+              const isSelected = day.dateKey === selectedScheduleDateKey;
+              return (
+                <button
+                  key={day.dateKey}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-cadence-keep-bg={isSelected ? 'true' : undefined}
+                  onClick={() => setSelectedScheduleDateKey(day.dateKey)}
+                  className={`relative py-2 rounded-[14px] flex flex-col items-center justify-center gap-1 transition-all ${
+                    isSelected
+                      ? 'bg-gradient-to-b from-[#A03857] to-[#74203A] text-white shadow-[0_10px_20px_-6px_rgba(138,44,70,0.62)]'
+                      : 'text-[#4C383C] dark:text-[#CEB9B4] hover:bg-white/65 dark:hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <span
+                    className={`text-[10.5px] font-medium uppercase ${
+                      isSelected ? 'text-white/80' : 'text-[#8C7076] dark:text-[#A9928E]'
+                    }`}
+                  >
+                    {day.weekdayShort.slice(0, 1)}
+                  </span>
+                  <span className="font-mono tabular-nums text-[13.5px] font-bold">
+                    {day.dayNum}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`w-1 h-1 rounded-full ${
+                      day.hasDue
+                        ? isSelected
+                          ? 'bg-white'
+                          : 'bg-[#8A2C46]'
+                        : 'bg-transparent'
+                    }`}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Upcoming Deadlines / Tasks */}
+          <div className="space-y-2 pt-2 border-t border-[#2B1B1E]/[0.07] dark:border-white/10">
+            {scheduleAgendaItems.length === 0 ? (
+              <p className="py-4 text-center text-[12.5px] text-[#7A6166] dark:text-[#BFA9A4]">
+                No upcoming tasks scheduled.
+              </p>
+            ) : (
+              scheduleAgendaItems.slice(0, 3).map((item, idx) => (
+                <button
+                  key={item.task.id}
+                  type="button"
+                  onClick={() => onInspectItem?.({ kind: 'task', id: item.task.id })}
+                  onContextMenu={(e) => {
+                    if (!onOpenTaskQuadMenu) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onOpenTaskQuadMenu({
+                      kind: 'task',
+                      x: e.clientX,
+                      y: e.clientY,
+                      taskId: item.task.id,
+                    });
+                  }}
+                  className="w-full text-left flex items-center gap-2.5 px-3 py-2.5 rounded-[14px] bg-white/58 dark:bg-white/[0.05] hover:bg-white/85 dark:hover:bg-white/[0.1] border border-white/70 dark:border-white/[0.08] transition-colors"
+                >
+                  <span
+                    className={`text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0 w-[44px] ${
+                      item.isOverdue
+                        ? 'text-rose-700 dark:text-rose-300 font-semibold'
+                        : 'text-[#6C5257] dark:text-[#BFA9A4]'
+                    }`}
+                  >
+                    {item.task.dueDate ? formatShortDate(item.task.dueDate) : 'Soon'}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="w-[3px] h-7 rounded-full shrink-0"
+                    style={{ backgroundColor: item.accent }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12.5px] font-semibold text-[#2B1B1E] dark:text-[#FBF6F4] truncate">
+                      {item.task.title}
+                    </p>
+                    <p className="text-[11px] text-[#7A6166] dark:text-[#BFA9A4] truncate">
+                      {item.projectName}
+                    </p>
+                  </div>
+                  {(idx === 0 || item.isOverdue) && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap shrink-0 ${
+                        item.isOverdue
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : 'bg-[#8A2C46]/10 text-[#8A2C46] dark:bg-white/15 dark:text-white'
+                      }`}
+                    >
+                      {item.isOverdue ? 'Late' : 'Next'}
+                    </span>
+                  )}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Bottom Row: 4 Equal KPI Stat Cards (Icon Bubble + Delta Badge + Large Metric + Bottom Sparkline) */}
+      <section
+        aria-label="Key performance metrics"
+        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
+      >
+        {/* KPI 1: Active projects */}
+        <div
+          data-cadence-keep-radius="true"
+          className="cadence-glass-light rounded-[22px] p-5 flex flex-col justify-between gap-4 min-h-[164px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="w-9 h-9 rounded-full bg-white/85 dark:bg-white/10 border border-white/80 dark:border-white/15 inline-flex items-center justify-center text-[#5C454A] dark:text-[#F2E6E2] shadow-[0_6px_14px_-6px_rgba(88,42,50,0.16)] shrink-0">
+              <Briefcase className="w-4 h-4" />
+            </span>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/14 text-emerald-700 dark:text-emerald-300 tabular-nums">
+              {bentoStats.activeTouchedCount} active
+            </span>
+          </div>
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-mono tabular-nums text-[32px] leading-none font-bold text-[#2B1B1E] dark:text-[#FBF6F4] tracking-tight">
+                {activeRunningProjectsCount}
+              </p>
+              <p className="mt-2.5 text-[13px] font-semibold text-[#2B1B1E] dark:text-[#FBF6F4]">
+                Active projects
+              </p>
+              <p className="text-[11.5px] text-[#7A6166] dark:text-[#BFA9A4] tabular-nums">
+                {openTasks.length} priority open
+              </p>
+            </div>
+            <div className="w-24 shrink-0 pb-0.5">
+              <MiniSparkline
+                values={bentoStats.activeProjSpark}
+                stroke="#4A4244"
+                fillColor="rgba(74, 66, 68, 0.08)"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 2: Tasks done · 7 days */}
+        <div
+          data-cadence-keep-radius="true"
+          className="cadence-glass-light rounded-[22px] p-5 flex flex-col justify-between gap-4 min-h-[164px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="w-9 h-9 rounded-full bg-white/85 dark:bg-white/10 border border-white/80 dark:border-white/15 inline-flex items-center justify-center text-[#5C454A] dark:text-[#F2E6E2] shadow-[0_6px_14px_-6px_rgba(88,42,50,0.16)] shrink-0">
+              <Check className="w-4 h-4" />
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                bentoStats.doneDelta >= 0
+                  ? 'bg-emerald-500/14 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-500/14 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {bentoStats.doneDelta >= 0 ? (
+                <TrendingUp className="w-3 h-3" />
+              ) : (
+                <TrendingDown className="w-3 h-3" />
+              )}
+              {bentoStats.doneDelta >= 0 ? `+${bentoStats.doneDelta}` : bentoStats.doneDelta}
+            </span>
+          </div>
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-mono tabular-nums text-[32px] leading-none font-bold text-[#2B1B1E] dark:text-[#FBF6F4] tracking-tight">
+                {bentoStats.doneLast7}
+              </p>
+              <p className="mt-2.5 text-[13px] font-semibold text-[#2B1B1E] dark:text-[#FBF6F4]">
+                Tasks done · 7 days
+              </p>
+              <p className="text-[11.5px] text-[#7A6166] dark:text-[#BFA9A4] tabular-nums">
+                {scopedProject
+                  ? `${scopedTaskBreakdown.open} remaining`
+                  : `${activeAttentionCount} in queue`}
+              </p>
+            </div>
+            <div className="w-24 shrink-0 pb-0.5">
+              <MiniSparkline
+                values={bentoStats.doneSpark}
+                stroke="#C24B64"
+                fillColor="rgba(194, 75, 100, 0.12)"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 3: Revenue · 30 days (Featured Burgundy Gradient Card) */}
+        <div
+          data-cadence-keep-bg="true"
+          data-cadence-keep-radius="true"
+          className="cadence-kpi-burgundy rounded-[22px] p-5 text-white flex flex-col justify-between gap-4 min-h-[164px] relative overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-2 relative z-10">
+            <span className="w-9 h-9 rounded-full bg-white/[0.16] border border-white/[0.2] inline-flex items-center justify-center text-white shrink-0">
+              <DollarSign className="w-4 h-4" />
+            </span>
+            <span
+              data-cadence-keep-bg="true"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white text-emerald-700 shadow-sm tabular-nums"
+            >
+              <TrendingUp className="w-3 h-3" />
+              {bentoStats.revDeltaPct >= 0
+                ? `+${bentoStats.revDeltaPct}%`
+                : `${bentoStats.revDeltaPct}%`}
+            </span>
+          </div>
+          <div className="flex items-end justify-between gap-3 relative z-10">
+            <div className="min-w-0">
+              <p className="font-mono tabular-nums text-[32px] leading-none font-bold text-white tracking-tight">
+                {formatCurrency(bentoStats.revLast30, 0)}
+              </p>
+              <p className="mt-2.5 text-[13px] font-semibold text-white">
+                Revenue · 30 days
+              </p>
+              <p className="text-[11.5px] text-white/75 tabular-nums">
+                {report.billablePercent}% billable rate
+              </p>
+            </div>
+            <div className="w-24 shrink-0 pb-0.5">
+              <MiniSparkline
+                values={bentoStats.revBuckets}
+                stroke="#FFFFFF"
+                fillColor="rgba(255, 255, 255, 0.16)"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 4: Hours tracked */}
+        <div
+          data-cadence-keep-radius="true"
+          className="cadence-glass-light rounded-[22px] p-5 flex flex-col justify-between gap-4 min-h-[164px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="w-9 h-9 rounded-full bg-white/85 dark:bg-white/10 border border-white/80 dark:border-white/15 inline-flex items-center justify-center text-[#5C454A] dark:text-[#F2E6E2] shadow-[0_6px_14px_-6px_rgba(88,42,50,0.16)] shrink-0">
+              <Clock className="w-4 h-4" />
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
+                bentoStats.hoursDeltaPct >= 0
+                  ? 'bg-emerald-500/14 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-500/14 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {bentoStats.hoursDeltaPct >= 0 ? (
+                <TrendingUp className="w-3 h-3" />
+              ) : (
+                <TrendingDown className="w-3 h-3" />
+              )}
+              {bentoStats.hoursDeltaPct >= 0
+                ? `+${bentoStats.hoursDeltaPct}%`
+                : `${bentoStats.hoursDeltaPct}%`}
+            </span>
+          </div>
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-mono tabular-nums text-[32px] leading-none font-bold text-[#2B1B1E] dark:text-[#FBF6F4] tracking-tight">
+                {formatDecimalHours(bentoStats.secLast7, 1)}
+              </p>
+              <p className="mt-2.5 text-[13px] font-semibold text-[#2B1B1E] dark:text-[#FBF6F4]">
+                Hours tracked
+              </p>
+              <p className="text-[11.5px] text-[#7A6166] dark:text-[#BFA9A4] tabular-nums">
+                {weeklyTargetStats.loggedHours.toFixed(1)}h / {weeklyTargetStats.targetHours}h this week
+              </p>
+            </div>
+            <div className="w-24 shrink-0 pb-0.5">
+              <MiniSparkline
+                values={bentoStats.hoursSpark}
+                stroke="#C24B64"
+                fillColor="rgba(194, 75, 100, 0.12)"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Unified Filter Bar (preserved for deep analytics below) */}
       <UnifiedFilterBar
         storageKey="cadence_filter_tab_overview_v1"
         title="Task Customization"
@@ -953,234 +1884,17 @@ export function OverviewView({
         summary={
           <span
             title={`${formatDecimalHours(report.totalSeconds, 2)} logged across active Overview filter`}
-            className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-[#9BB0C6]"
+            className="text-[11.5px] font-mono tabular-nums text-[#7A6166] dark:text-[#BFA9A4]"
           >
             {report.weekLabel} ·{' '}
-            <span className="text-sky-600 dark:text-[#42D5F5] font-semibold">
+            <span className="text-[#8A2C46] dark:text-[#F09AB0] font-semibold">
               {report.totalSeconds > 0 ? formatHoursMinutes(report.totalSeconds) : '0h'}
             </span>
           </span>
         }
       />
 
-      {/* Active Timer Strip (only shown while tracking) */}
-      {activeTimer && (
-        <section className="bg-white dark:bg-cadence-card border border-sky-300/80 dark:border-cadence-cyan/45 border-l-[3px] border-l-sky-500 dark:border-l-cadence-cyan rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 no-print shadow-[0_0_20px_-8px_rgba(66,213,245,0.3)]">
-          <div className="min-w-0">
-            <p className="text-[12px] font-mono text-slate-500 dark:text-cadence-muted flex items-center gap-1.5">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  activeTimer.isPaused
-                    ? 'bg-amber-500 dark:bg-cadence-warning'
-                    : 'bg-sky-500 dark:bg-cadence-cyan animate-pulse'
-                }`}
-              />
-              <span
-                className={
-                  activeTimer.isPaused
-                    ? 'font-semibold text-amber-600 dark:text-cadence-warning'
-                    : 'font-semibold text-sky-600 dark:text-cadence-cyan'
-                }
-              >
-                {activeTimer.isPaused ? 'PAUSED' : 'TRACKING'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">
-                {projectMap.get(activeTimer.projectId)?.name ?? 'General Work'}
-              </span>
-            </p>
-            <p className="text-sm font-medium text-slate-900 dark:text-cadence-text truncate mt-0.5">
-              {activeTimer.description || 'Working session'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <span className="font-sans tabular-nums text-lg font-bold text-sky-700 dark:text-cadence-cyan pr-1">
-              {formatTimerClock(elapsedSeconds)}
-            </span>
-            <button
-              type="button"
-              onClick={() => void (activeTimer.isPaused ? resumeTimer() : pauseTimer())}
-              className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-cadence-text bg-slate-50 dark:bg-cadence-panel hover:bg-slate-100 dark:hover:bg-cadence-border/50 border border-slate-200 dark:border-cadence-border rounded-lg transition-colors whitespace-nowrap"
-            >
-              {activeTimer.isPaused ? (
-                <Play className="w-3.5 h-3.5" />
-              ) : (
-                <Pause className="w-3.5 h-3.5" />
-              )}
-              <span>{activeTimer.isPaused ? 'Resume' : 'Pause'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void stopAndSaveTimer()}
-              className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
-            >
-              <Square className="w-3 h-3 fill-current" />
-              <span>Stop</span>
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* 2. Top Row: 4 Crisp KPI Telemetry Cards with Corner Reticle Ticks */}
-      <section
-        aria-label="Operational telemetry"
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5"
-      >
-        {/* KPI 1: TODAY HOURS */}
-        <div className="relative rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border p-4 sm:p-5">
-          <KpiCornerReticles />
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
-              Today Hours
-            </p>
-            {todayStats.isLiveInScope && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-sky-600 dark:text-cadence-cyan">
-                <span className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-cadence-cyan animate-pulse" />
-                LIVE
-              </span>
-            )}
-          </div>
-          <p
-            className={`mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight ${
-              todayStats.isLiveInScope
-                ? 'text-sky-600 dark:text-cadence-cyan'
-                : 'text-slate-900 dark:text-cadence-text'
-            }`}
-          >
-            {formatDecimalHours(todayStats.seconds, 2)}
-          </p>
-          <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-            {formatHoursMinutes(todayStats.seconds)} · {todayStats.sessions}{' '}
-            {todayStats.sessions === 1 ? 'session' : 'sessions'}
-          </p>
-        </div>
-
-        {/* KPI 2: WEEKLY TARGET % */}
-        <div className="relative rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border p-4 sm:p-5">
-          <KpiCornerReticles />
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
-              Weekly Target %
-            </p>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
-              {weeklyTargetStats.targetHours}h cap
-            </span>
-          </div>
-          <p
-            className={`mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight ${
-              weeklyTargetStats.tone === 'red'
-                ? 'text-red-600 dark:text-red-400'
-                : weeklyTargetStats.tone === 'amber'
-                  ? 'text-amber-600 dark:text-cadence-warning'
-                  : weeklyTargetStats.tone === 'emerald'
-                    ? 'text-emerald-600 dark:text-cadence-success'
-                    : 'text-slate-900 dark:text-cadence-text'
-            }`}
-          >
-            {weeklyTargetStats.percent}%
-          </p>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-              {weeklyTargetStats.loggedHours.toFixed(1)}h / {weeklyTargetStats.targetHours}h
-            </span>
-            <div className="w-16 h-1.5 rounded-full bg-slate-200/90 dark:bg-cadence-border/80 overflow-hidden shrink-0">
-              <div
-                className={`h-full rounded-full transition-all ${
-                  weeklyTargetStats.tone === 'red'
-                    ? 'bg-red-500'
-                    : weeklyTargetStats.tone === 'amber'
-                      ? 'bg-amber-500 dark:bg-cadence-warning'
-                      : weeklyTargetStats.tone === 'emerald'
-                        ? 'bg-emerald-500 dark:bg-cadence-success'
-                        : 'bg-sky-500 dark:bg-cadence-cyan'
-                }`}
-                style={{ width: `${Math.min(100, Math.max(0, weeklyTargetStats.percent))}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* KPI 3: BILLABLE VALUE */}
-        <div className="relative rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border p-4 sm:p-5">
-          <KpiCornerReticles />
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
-              Billable Value
-            </p>
-            <span className="text-[11px] font-mono tabular-nums text-emerald-600 dark:text-cadence-success">
-              {report.billablePercent}% billable
-            </span>
-          </div>
-          <p className="mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
-            {formatCurrency(report.billableAmount, 0)}
-          </p>
-          <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-            {formatHoursMinutes(report.billableSeconds)} · {report.deepWorkPercent}% deep work
-          </p>
-        </div>
-
-        {/* KPI 4: ACTIVE PROJECTS (All Projects) or OPEN TASKS (Single Project) */}
-        <div className="relative rounded-xl bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border p-4 sm:p-5">
-          <KpiCornerReticles />
-          {scopedProject ? (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
-                  Open Tasks
-                </p>
-                <span
-                  className={`text-[11px] font-mono tabular-nums ${
-                    scopedTaskBreakdown.done > 0
-                      ? 'text-emerald-600 dark:text-cadence-success'
-                      : 'text-slate-400 dark:text-cadence-muted'
-                  }`}
-                >
-                  {scopedTaskBreakdown.done} done
-                </span>
-              </div>
-              <p className="mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
-                {scopedTaskBreakdown.open}
-              </p>
-              <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted truncate">
-                {scopedTaskBreakdown.total === 0 ? (
-                  'No tasks tracked yet'
-                ) : (
-                  <>
-                    {scopedTaskBreakdown.inProgress} active · {scopedTaskBreakdown.review} review
-                    {scopedTaskBreakdown.overdue > 0 && (
-                      <>
-                        {' · '}
-                        <span className="text-red-500 dark:text-[#F87171] font-medium">
-                          {scopedTaskBreakdown.overdue} overdue
-                        </span>
-                      </>
-                    )}
-                  </>
-                )}
-              </p>
-            </>
-          ) : (
-            <>
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[10.5px] font-mono font-semibold uppercase tracking-[0.13em] text-slate-500 dark:text-cadence-muted">
-                  Active Projects
-                </p>
-                <span className="text-[11px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
-                  {report.completedTasks.length} done
-                </span>
-              </div>
-              <p className="mt-2 font-mono tabular-nums text-[26px] leading-none font-semibold tracking-tight text-slate-900 dark:text-cadence-text">
-                {activeRunningProjectsCount}
-              </p>
-              <p className="mt-2 text-[11.5px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-                {openTasks.length} priority {openTasks.length === 1 ? 'task' : 'tasks'} open
-              </p>
-            </>
-          )}
-        </div>
-      </section>
-
-      {/* 2.5. Privacy-Safe Work Concentration Telemetry */}
+      {/* Privacy-Safe Work Concentration Telemetry */}
       <WorkConcentrationCard
         entries={concentrationEntries}
         projects={projects}
@@ -1192,11 +1906,11 @@ export function OverviewView({
         isSingleProjectScope={Boolean(scopedProject)}
       />
 
-      {/* 3. Middle Row: Daily/Weekly Hours Chart (Cyan vs Misc Amber) + Compact Recent Sessions & Priority Queue */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Detailed Analytics Row: Hours Bar Chart (Burgundy vs Warm Amber) + Recent Sessions & Priority Queue */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Column: Hours Bar Chart + Project Allocation Breakdown */}
-        <div className="lg:col-span-7 min-w-0 space-y-6">
-          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl p-5 sm:p-6">
+        <div className="lg:col-span-7 min-w-0 space-y-5">
+          <section className="cadence-glass-light rounded-[24px] p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-[15px] font-semibold text-slate-900 dark:text-cadence-text">
@@ -1242,14 +1956,14 @@ export function OverviewView({
                     <CartesianGrid
                       strokeDasharray="3 3"
                       vertical={false}
-                      stroke={isDark ? '#293746' : '#e2e8f0'}
+                      stroke={isDark ? 'rgba(255,255,255,0.09)' : 'rgba(43,27,30,0.08)'}
                     />
                     <XAxis
                       dataKey="dayLabel"
                       axisLine={false}
                       tickLine={false}
                       tick={{
-                        fill: isDark ? '#93A4B7' : '#64748b',
+                        fill: isDark ? '#BFA9A4' : '#7A6166',
                         fontSize: 11.5,
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                       }}
@@ -1260,7 +1974,7 @@ export function OverviewView({
                       axisLine={false}
                       tickLine={false}
                       tick={{
-                        fill: isDark ? '#93A4B7' : '#64748b',
+                        fill: isDark ? '#BFA9A4' : '#7A6166',
                         fontSize: 11.5,
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                       }}
@@ -1268,18 +1982,18 @@ export function OverviewView({
                     />
                     <Tooltip
                       cursor={{
-                        fill: isDark ? 'rgba(66, 213, 245, 0.08)' : 'rgba(148, 163, 184, 0.12)',
+                        fill: isDark ? 'rgba(240, 154, 176, 0.1)' : 'rgba(138, 44, 70, 0.08)',
                       }}
                       contentStyle={{
-                        backgroundColor: isDark ? '#111821' : '#ffffff',
-                        borderColor: isDark ? '#293746' : '#e2e8f0',
-                        color: isDark ? '#F0F5FA' : '#0f172a',
-                        borderRadius: '8px',
+                        backgroundColor: isDark ? '#2B1B20' : '#FFFAF8',
+                        borderColor: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(138,44,70,0.2)',
+                        color: isDark ? '#FBF6F4' : '#2B1B1E',
+                        borderRadius: '14px',
                         fontSize: '12px',
                         fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                       }}
-                      labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 600 }}
-                      itemStyle={{ color: isDark ? '#F0F5FA' : '#334155' }}
+                      labelStyle={{ color: isDark ? '#FBF6F4' : '#2B1B1E', fontWeight: 600 }}
+                      itemStyle={{ color: isDark ? '#E7D8D4' : '#5C454A' }}
                       formatter={(value, name) => [
                         `${Number(value ?? 0).toFixed(2)}h`,
                         name === 'projectHours' ? 'Active / Billable Projects' : 'Misc Hours',
@@ -1287,22 +2001,22 @@ export function OverviewView({
                     />
                     <ReferenceLine
                       y={dailyGoalHours}
-                      stroke={isDark ? '#334155' : '#cbd5e1'}
+                      stroke={isDark ? 'rgba(255,255,255,0.22)' : 'rgba(138,44,70,0.28)'}
                       strokeWidth={1}
                       strokeDasharray="4 4"
                     />
                     <Bar
                       dataKey="projectHours"
                       stackId="hours"
-                      fill="#42D5F5"
-                      radius={[3, 3, 0, 0]}
+                      fill={isDark ? '#D86C88' : '#8A2C46'}
+                      radius={[6, 6, 0, 0]}
                       isAnimationActive={false}
                     />
                     <Bar
                       dataKey="miscHours"
                       stackId="hours"
-                      fill="#F5B942"
-                      radius={[3, 3, 0, 0]}
+                      fill="#D99B66"
+                      radius={[6, 6, 0, 0]}
                       isAnimationActive={false}
                     />
                   </BarChart>
@@ -1310,14 +2024,14 @@ export function OverviewView({
               </div>
             )}
 
-            <div className="mt-4 pt-3 border-t border-slate-100 dark:border-cadence-border/80 flex flex-wrap items-center justify-between gap-2 text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+            <div className="mt-4 pt-3 border-t border-[#2B1B1E]/[0.08] dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[12px] font-mono tabular-nums text-[#7A6166] dark:text-[#BFA9A4]">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-cadence-cyan shrink-0" aria-hidden="true" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#8A2C46] dark:bg-[#D86C88] shrink-0" aria-hidden="true" />
                   <span>Active / Billable ({formatHoursMinutes(Math.max(0, report.totalSeconds - totalMiscSecondsInPeriod))})</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-cadence-warning shrink-0" aria-hidden="true" />
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#D99B66] shrink-0" aria-hidden="true" />
                   <span>Misc ({formatHoursMinutes(totalMiscSecondsInPeriod)})</span>
                 </span>
               </div>
@@ -1326,7 +2040,7 @@ export function OverviewView({
           </section>
 
           {/* Project Allocation Breakdown (All Projects) or Status Breakdown (Single Project) */}
-          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl overflow-hidden">
+          <section className="cadence-glass-light rounded-[24px] overflow-hidden">
             {scopedProject ? (
               <>
                 <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
@@ -1534,9 +2248,9 @@ export function OverviewView({
         </div>
 
         {/* Right Column: Compact Recent Sessions & Priority Queue Panel + Deadlines */}
-        <div className="lg:col-span-5 min-w-0 space-y-6">
-          <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl">
-            <div className="px-4 sm:px-5 py-3 rounded-t-xl bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-2">
+        <div className="lg:col-span-5 min-w-0 space-y-5">
+          <section className="cadence-glass-light rounded-[24px] overflow-hidden">
+            <div className="px-4 sm:px-5 py-3 bg-white/40 dark:bg-white/[0.04] border-b border-[#2B1B1E]/[0.08] dark:border-white/10 flex items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label="Queue and sessions switcher"
@@ -1796,8 +2510,8 @@ export function OverviewView({
 
           {/* Compact Upcoming Deadlines (shown only when projects have deadlines or high priority) */}
           {priorityProjects.length > 0 && (
-            <section className="bg-white dark:bg-cadence-card border border-slate-200/90 dark:border-cadence-border rounded-xl">
-              <div className="px-5 py-3.5 rounded-t-xl bg-slate-50/70 dark:bg-cadence-panel border-b border-slate-200/80 dark:border-cadence-border flex items-center justify-between gap-3">
+            <section className="cadence-glass-light rounded-[24px] overflow-hidden">
+              <div className="px-5 py-3.5 bg-white/40 dark:bg-white/[0.04] border-b border-[#2B1B1E]/[0.08] dark:border-white/10 flex items-center justify-between gap-3">
                 <h2 className="text-[13.5px] font-semibold text-slate-900 dark:text-cadence-text">
                   Deadlines &amp; Priority
                 </h2>

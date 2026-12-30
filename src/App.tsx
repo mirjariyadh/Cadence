@@ -109,14 +109,18 @@ const ScreenCaptureModal = lazy(() =>
 
 function ViewLoadingFallback() {
   return (
-    <div className="space-y-4 py-6 animate-pulse">
-      <div className="h-7 w-48 rounded-lg bg-slate-200/70 dark:bg-slate-800/70" />
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/50" />
-        <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/50" />
-        <div className="h-24 rounded-xl bg-slate-200/60 dark:bg-slate-800/50" />
+    <div className="space-y-5 py-6 animate-pulse">
+      <div className="h-8 w-52 rounded-full bg-white/60 dark:bg-white/10" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 h-52 rounded-[24px] bg-[#8A2C46]/15 dark:bg-[#8A2C46]/25" />
+        <div className="lg:col-span-4 h-52 rounded-[24px] bg-white/55 dark:bg-white/[0.06]" />
       </div>
-      <div className="h-56 rounded-xl bg-slate-200/50 dark:bg-slate-800/40" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="h-28 rounded-[22px] bg-white/55 dark:bg-white/[0.06]" />
+        <div className="h-28 rounded-[22px] bg-white/55 dark:bg-white/[0.06]" />
+        <div className="h-28 rounded-[22px] bg-[#8A2C46]/15 dark:bg-[#8A2C46]/25" />
+        <div className="h-28 rounded-[22px] bg-white/55 dark:bg-white/[0.06]" />
+      </div>
     </div>
   );
 }
@@ -492,9 +496,9 @@ function WorkspaceShell() {
         ? `Misc › ${autoTrackerStatus.taskTitle}`
         : 'Misc';
       return {
-        dotClass: 'bg-sky-500 dark:bg-cadence-cyan animate-pulse',
+        dotClass: 'bg-[#8A2C46] dark:bg-[#F09AB0] animate-pulse',
         badgeClass:
-          'border-sky-500/35 dark:border-cadence-cyan/40 bg-sky-500/10 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan',
+          'border-[#8A2C46]/30 bg-[#8A2C46]/10 dark:bg-[#8A2C46]/25 text-[#8A2C46] dark:text-[#F6C4D1]',
         label: `Auto: ${miscTarget}`,
         tooltip: autoTrackerStatus.taskTitle
           ? settings.autoCompleteArchiveMiscTasksEnabled !== false
@@ -505,18 +509,18 @@ function WorkspaceShell() {
     }
     if (autoTrackerStatus.mode === 'manual') {
       return {
-        dotClass: 'bg-blue-500 dark:bg-cadence-cyan',
+        dotClass: 'bg-[#8A2C46] dark:bg-[#F09AB0]',
         badgeClass:
-          'border-blue-500/35 dark:border-cadence-cyan/40 bg-blue-500/10 dark:bg-cadence-cyan/10 text-blue-700 dark:text-cadence-cyan',
+          'border-[#8A2C46]/30 bg-[#8A2C46]/10 dark:bg-[#8A2C46]/25 text-[#8A2C46] dark:text-[#F6C4D1]',
         label: 'Manual Timer',
         tooltip:
           'Manual Focus Watch timer is paused. Resume or stop it for auto-display tracking.',
       };
     }
     return {
-      dotClass: 'bg-sky-500 dark:bg-cadence-cyan',
+      dotClass: 'bg-[#8A2C46] dark:bg-[#F09AB0]',
       badgeClass:
-        'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-600 dark:text-cadence-text',
+        'border-white/60 dark:border-white/12 bg-white/65 dark:bg-white/[0.06] text-[#5C454A] dark:text-[#E7D8D4]',
       label: 'Auto-Track: Ready',
       tooltip:
         'Scanning visible display windows every 4 seconds (foreground priority, 30s switch buffer, 1m idle guard).',
@@ -707,12 +711,21 @@ function WorkspaceShell() {
 
   return (
     <div
-      className={`cadence-glass-app ${
+      className={`cadence-glass-app relative ${
         isFullHeightView
-          ? 'h-[calc(100vh-var(--cadence-bottom-offset,32px))] overflow-hidden'
-          : 'min-h-screen pb-[var(--cadence-bottom-offset,32px)] overflow-x-clip'
-      } flex bg-transparent text-slate-900 dark:bg-transparent dark:text-cadence-text transition-colors`}
+          ? 'h-[calc(100vh-var(--cadence-bottom-offset,48px))] overflow-hidden'
+          : 'min-h-screen pb-[var(--cadence-bottom-offset,48px)] overflow-x-clip'
+      } flex bg-transparent text-[#2B1B1E] dark:bg-transparent dark:text-[#FAF2EF] transition-colors`}
     >
+      {/* Fixed ambient color orbs directly behind sidebar and workspace cards */}
+      <div className="cadence-ambient-backdrop no-print" aria-hidden="true">
+        <div className="cadence-ambient-orb cadence-orb-burgundy" />
+        <div className="cadence-ambient-orb cadence-orb-rose" />
+        <div className="cadence-ambient-orb cadence-orb-cream" />
+        <div className="cadence-ambient-orb cadence-orb-plum" />
+      </div>
+
+      <div className="relative z-10 flex flex-1 min-w-0 min-h-0 bg-transparent">
       <Sidebar
         activeTab={activeTab}
         hubOpen={hubOpen}
@@ -733,18 +746,24 @@ function WorkspaceShell() {
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        {/* Streamlined Top Telemetry Bar */}
+      <div
+        data-cadence-keep-radius="true"
+        className={`flex-1 flex flex-col min-w-0 cadence-main-glass-shell rounded-[28px] mx-2.5 my-2.5 lg:ml-2 lg:mr-3.5 lg:my-3.5 ${
+          isFullHeightView ? 'min-h-0 overflow-hidden' : 'min-h-[calc(100vh-var(--cadence-bottom-offset,48px)-28px)]'
+        }`}
+      >
+        {/* Streamlined Integrated Top Bar inside the Glass Workspace Shell */}
         <header
           data-cadence-chrome="header"
-          className="sticky top-0 z-30 min-h-[52px] px-3 sm:px-5 lg:px-6 border-b border-slate-200/80 dark:border-cadence-border bg-white/65 dark:bg-cadence-panel backdrop-blur-xl flex items-center justify-between gap-3 shrink-0 no-print"
+          data-cadence-keep-radius="true"
+          className="sticky top-0 z-30 min-h-[46px] px-4 sm:px-7 border-b border-[#2B1B1E]/[0.07] dark:border-white/[0.08] bg-[#FFFAF8]/20 dark:bg-[#2A181E]/22 backdrop-blur-md rounded-t-[28px] flex items-center justify-between gap-3 shrink-0 no-print"
         >
           {/* Left Context: Mobile Menu + Current View / Project Breadcrumb + Client Local Time */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 -ml-1 text-slate-600 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md shrink-0"
+              className="lg:hidden p-1.5 -ml-1 text-[#5C454A] dark:text-[#E7D8D4] hover:text-[#2B1B1E] dark:hover:text-white rounded-full shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
@@ -752,14 +771,17 @@ function WorkspaceShell() {
 
             <div className="flex items-center gap-2 min-w-0 text-[13px]">
               {/* View Breadcrumb */}
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-900 dark:text-cadence-text whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#2B1B1E] dark:text-[#FBF6F4] whitespace-nowrap shrink-0">
                 {hubOpen ? (
                   <>
-                    <span className="text-slate-400 dark:text-cadence-muted">Tools</span>
-                    <span className="text-slate-300 dark:text-cadence-border" aria-hidden="true">
+                    <span className="text-[#7A6166] dark:text-[#BFA9A4] font-medium">Tools</span>
+                    <span className="text-[#2B1B1E]/25 dark:text-white/25" aria-hidden="true">
                       /
                     </span>
-                    <span className="inline-flex items-center gap-1.5 h-6 px-2 rounded border border-sky-200/80 dark:border-cadence-cyan/35 bg-sky-50/70 dark:bg-cadence-card text-[12px] font-medium text-sky-700 dark:text-cadence-cyan">
+                    <span
+                      data-cadence-keep-bg="true"
+                      className="inline-flex items-center gap-1.5 h-6.5 px-2.5 rounded-full border border-[#8A2C46]/25 bg-[#8A2C46]/10 dark:bg-[#8A2C46]/30 text-[12px] font-medium text-[#8A2C46] dark:text-[#F6C4D1]"
+                    >
                       <Globe className="w-3.5 h-3.5 shrink-0" />
                       <span>Inbox Hub</span>
                     </span>
@@ -767,22 +789,25 @@ function WorkspaceShell() {
                 ) : (
                   <>
                     {currentViewMeta.index && (
-                      <span className="font-mono tabular-nums text-[11.5px] font-semibold text-sky-600 dark:text-cadence-cyan">
+                      <span className="font-mono tabular-nums text-[11px] font-semibold text-[#8A2C46] dark:text-[#F09AB0]">
                         {currentViewMeta.index}
                       </span>
                     )}
                     {currentViewMeta.group && (
                       <>
-                        <span className="text-slate-400 dark:text-cadence-muted">
+                        <span className="text-[#7A6166] dark:text-[#BFA9A4] font-medium">
                           {currentViewMeta.group}
                         </span>
-                        <span className="text-slate-300 dark:text-cadence-border" aria-hidden="true">
+                        <span className="text-[#2B1B1E]/25 dark:text-white/25" aria-hidden="true">
                           /
                         </span>
                       </>
                     )}
                     {currentViewMeta.group === 'Tools' ? (
-                      <span className="inline-flex items-center h-6 px-2 rounded border border-sky-200/80 dark:border-cadence-cyan/35 bg-sky-50/70 dark:bg-cadence-card text-[12px] font-medium text-sky-700 dark:text-cadence-cyan">
+                      <span
+                        data-cadence-keep-bg="true"
+                        className="inline-flex items-center h-6.5 px-2.5 rounded-full border border-[#8A2C46]/25 bg-[#8A2C46]/10 dark:bg-[#8A2C46]/30 text-[12px] font-medium text-[#8A2C46] dark:text-[#F6C4D1]"
+                      >
                         {currentViewMeta.label}
                       </span>
                     ) : (
@@ -794,8 +819,8 @@ function WorkspaceShell() {
 
               {/* Project / Client Scope Context */}
               {!hubOpen && (
-                <div className="hidden md:flex items-center gap-2 min-w-0 text-slate-500 dark:text-cadence-muted">
-                  <span className="text-slate-300 dark:text-cadence-border" aria-hidden="true">
+                <div className="hidden md:flex items-center gap-2 min-w-0 text-[#7A6166] dark:text-[#BFA9A4]">
+                  <span className="text-[#2B1B1E]/25 dark:text-white/25" aria-hidden="true">
                     /
                   </span>
                   {selectedProject ? (
@@ -803,14 +828,14 @@ function WorkspaceShell() {
                       type="button"
                       onClick={() => setInspectedItem({ kind: 'project', id: selectedProject.id })}
                       title="Inspect project details"
-                      className="inline-flex items-center gap-1.5 min-w-0 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+                      className="inline-flex items-center gap-1.5 min-w-0 hover:text-[#2B1B1E] dark:hover:text-white transition-colors"
                     >
                       <span
                         className="w-2 h-2 rounded-full shrink-0"
                         style={{ backgroundColor: selectedProject.color }}
                         aria-hidden="true"
                       />
-                      <span className="truncate max-w-[220px] xl:max-w-[280px] font-medium text-slate-700 dark:text-cadence-text">
+                      <span className="truncate max-w-[220px] xl:max-w-[280px] font-medium text-[#422D32] dark:text-[#F2E7E3]">
                         {headerClient
                           ? `${headerClient.name} · ${selectedProject.name}`
                           : selectedProject.name}
@@ -821,12 +846,12 @@ function WorkspaceShell() {
                       type="button"
                       onClick={() => setInspectedItem({ kind: 'client', id: headerClient.id })}
                       title="Inspect client details"
-                      className="truncate max-w-[180px] font-medium text-slate-700 dark:text-cadence-text hover:text-sky-600 dark:hover:text-cadence-cyan transition-colors"
+                      className="truncate max-w-[180px] font-medium text-[#422D32] dark:text-[#F2E7E3] hover:text-[#8A2C46] dark:hover:text-[#F09AB0] transition-colors"
                     >
                       {headerClient.name}
                     </button>
                   ) : (
-                    <span className="truncate text-slate-500 dark:text-cadence-muted">
+                    <span className="truncate text-[#7A6166] dark:text-[#BFA9A4]">
                       All Projects
                     </span>
                   )}
@@ -834,13 +859,13 @@ function WorkspaceShell() {
                   {headerClientLocalTime && (
                     <span
                       title={headerClientLocalTime.statusLabel}
-                      className="inline-flex items-center gap-1.5 pl-2 border-l border-slate-200/80 dark:border-cadence-border font-mono tabular-nums text-[12px] text-slate-600 dark:text-cadence-muted whitespace-nowrap shrink-0"
+                      className="inline-flex items-center gap-1.5 pl-2 border-l border-[#2B1B1E]/15 dark:border-white/15 font-mono tabular-nums text-[11.5px] text-[#5C454A] dark:text-[#D9C7C2] whitespace-nowrap shrink-0"
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                           headerClientLocalTime.isBusinessHours
-                            ? 'bg-emerald-500 dark:bg-cadence-success'
-                            : 'bg-amber-400 dark:bg-cadence-warning'
+                            ? 'bg-emerald-500'
+                            : 'bg-amber-500'
                         }`}
                         aria-hidden="true"
                       />
@@ -860,19 +885,20 @@ function WorkspaceShell() {
                 type="button"
                 onClick={() => handleSelectWorkspaceTab('focus')}
                 title="Jump back to Focus Watch"
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-sky-500/40 dark:border-cadence-cyan/45 bg-sky-500/10 dark:bg-cadence-cyan/10 font-sans tabular-nums text-[12.5px] font-bold text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/15 dark:hover:bg-cadence-cyan/20 shrink-0 transition-colors"
+                data-cadence-keep-bg="true"
+                className="inline-flex items-center gap-1.5 h-7.5 px-3 rounded-full border border-[#8A2C46]/35 bg-[#8A2C46] text-white font-sans tabular-nums text-[12px] font-bold hover:bg-[#74243A] shrink-0 transition-colors shadow-[0_4px_12px_-4px_rgba(138,44,70,0.5)]"
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     activeTimer.isPaused
-                      ? 'bg-amber-500 dark:bg-cadence-warning'
-                      : 'bg-sky-500 dark:bg-cadence-cyan animate-pulse'
+                      ? 'bg-amber-300'
+                      : 'bg-white animate-pulse'
                   }`}
                   aria-hidden="true"
                 />
                 <span>{formatTimerClock(elapsedSeconds)}</span>
                 {activeTimer.autoPausedIdle && (
-                  <span className="text-[11px] font-sans font-medium text-amber-600 dark:text-cadence-warning">
+                  <span className="text-[11px] font-sans font-medium text-amber-200">
                     · Idle
                   </span>
                 )}
@@ -891,10 +917,10 @@ function WorkspaceShell() {
                       } live transcription active — click to open Meeting Minutes`
                     : 'Generating Meeting Minutes...'
                 }
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 font-mono tabular-nums text-[12px] font-medium text-red-700 dark:text-red-300 hover:bg-red-500/20 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 h-7.5 px-3 rounded-full border border-rose-500/40 bg-rose-500/12 font-mono tabular-nums text-[11.5px] font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 transition-colors whitespace-nowrap shrink-0"
               >
                 <span
-                  className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                  className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0"
                   aria-hidden="true"
                 />
                 {isMeetingListening ? (
@@ -916,12 +942,14 @@ function WorkspaceShell() {
             )}
 
             {/* Auto-Track Instrumentation Pill + Live Countdown + Toggle */}
-            <div className="inline-flex items-center rounded-md overflow-hidden shrink-0">
+            <div className="inline-flex items-center rounded-full overflow-hidden shrink-0">
               <button
                 type="button"
                 onClick={() => handleSelectWorkspaceTab('focus')}
                 title={autoStatusMeta.tooltip}
-                className={`hidden sm:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-l-md border border-r-0 text-[12px] font-medium font-mono tabular-nums max-w-[175px] md:max-w-[215px] xl:max-w-[260px] transition-colors ${autoStatusMeta.badgeClass}`}
+                data-cadence-keep-radius="true"
+                data-cadence-keep-bg="true"
+                className={`hidden sm:inline-flex items-center gap-1.5 h-7.5 px-3 rounded-l-full border border-r-0 text-[11.5px] font-medium font-mono tabular-nums max-w-[175px] md:max-w-[215px] xl:max-w-[260px] transition-colors ${autoStatusMeta.badgeClass}`}
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${autoStatusMeta.dotClass}`}
@@ -934,15 +962,17 @@ function WorkspaceShell() {
                 type="button"
                 onClick={() => void toggleAutoDisplayTracking()}
                 aria-pressed={autoDisplayEnabled}
+                data-cadence-keep-radius="true"
+                data-cadence-keep-bg={autoDisplayEnabled ? 'true' : undefined}
                 title={
                   autoDisplayEnabled
                     ? 'Auto-Display Tracking is ON (30s switch buffer, 1m idle guard). Click to turn OFF.'
                     : 'Auto-Display Tracking is OFF. Click to turn ON automatic screen window tracking.'
                 }
-                className={`inline-flex items-center justify-center gap-1 h-7 px-2 rounded-md sm:rounded-l-none sm:rounded-r-md border text-[11.5px] font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 h-7.5 px-2.5 rounded-full sm:rounded-l-none sm:rounded-r-full border text-[11.5px] font-mono font-medium transition-colors whitespace-nowrap shrink-0 ${
                   autoDisplayEnabled
-                    ? 'border-sky-500/40 dark:border-cadence-cyan/40 bg-sky-500/10 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/20'
-                    : 'border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    ? 'border-[#8A2C46]/30 bg-[#8A2C46]/12 dark:bg-[#8A2C46]/30 text-[#8A2C46] dark:text-[#F6C4D1] hover:bg-[#8A2C46]/20'
+                    : 'border-white/60 dark:border-white/12 bg-white/65 dark:bg-white/[0.06] text-[#7A6166] dark:text-[#BFA9A4] hover:text-[#2B1B1E] dark:hover:text-white'
                 }`}
               >
                 {autoDisplayEnabled ? (
@@ -976,10 +1006,10 @@ function WorkspaceShell() {
                     } — Click to configure Power Profile`
                   : 'PC Power telemetry (live wattage sensors active in Cadence Desktop) — Click to configure Power Profile'
               }
-              className="hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card font-mono tabular-nums text-[12px] text-slate-700 dark:text-cadence-text hover:border-amber-400/60 dark:hover:border-cadence-warning/60 transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-7.5 px-3 rounded-full border border-white/65 dark:border-white/12 bg-white/65 dark:bg-white/[0.07] font-mono tabular-nums text-[11.5px] text-[#2B1B1E] dark:text-[#FBF6F4] hover:border-amber-500/45 transition-colors whitespace-nowrap shrink-0"
             >
               <Zap
-                className="w-3 h-3 text-amber-500 dark:text-cadence-warning shrink-0"
+                className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0"
                 aria-hidden="true"
               />
               <span>
@@ -994,18 +1024,18 @@ function WorkspaceShell() {
               onClick={() => void handleQuickSync()}
               title={syncTooltip}
               aria-label="Sync workspace backup"
-              className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-slate-200 dark:border-cadence-border bg-slate-50 dark:bg-cadence-card text-[12px] font-medium text-slate-700 dark:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-border/50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 h-7.5 px-3 rounded-full border border-white/65 dark:border-white/12 bg-white/65 dark:bg-white/[0.07] text-[11.5px] font-medium text-[#2B1B1E] dark:text-[#FBF6F4] hover:bg-white dark:hover:bg-white/[0.12] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
             >
               {syncingJson ? (
-                <RefreshCw className="w-3 h-3 animate-spin text-sky-600 dark:text-cadence-cyan shrink-0" />
+                <RefreshCw className="w-3 h-3 animate-spin text-[#8A2C46] dark:text-[#F09AB0] shrink-0" />
               ) : (
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     syncFeedback?.type === 'err'
-                      ? 'bg-red-500'
+                      ? 'bg-rose-500'
                       : hasBackupPath || syncFeedback?.type === 'ok'
-                        ? 'bg-emerald-500 dark:bg-cadence-success'
-                        : 'bg-slate-400 dark:bg-cadence-muted'
+                        ? 'bg-emerald-500'
+                        : 'bg-[#BFA9A4]'
                   }`}
                   aria-hidden="true"
                 />
@@ -1013,9 +1043,9 @@ function WorkspaceShell() {
               <span
                 className={`max-w-[110px] truncate ${
                   syncFeedback?.type === 'err'
-                    ? 'text-red-600 dark:text-red-400'
+                    ? 'text-rose-600 dark:text-rose-400'
                     : syncFeedback?.type === 'ok'
-                      ? 'text-emerald-600 dark:text-cadence-success'
+                      ? 'text-emerald-700 dark:text-emerald-400'
                       : ''
                 }`}
               >
@@ -1041,11 +1071,11 @@ function WorkspaceShell() {
           onCloseAllTabs={handleCloseAllTabs}
         />
 
-        {/* Main Viewport Canvas (Subtle 28px Architectural Drafting Grid over Ambient Glass Backdrop) */}
+        {/* Main Viewport Canvas */}
         <main
-          className={`flex-1 min-w-0 cadence-drafting-grid bg-transparent dark:bg-transparent ${
-            isFullHeightView ? 'min-h-0 flex flex-col' : ''
-          }`}
+          className={`flex-1 min-w-0 bg-transparent dark:bg-transparent ${
+            activeTab === 'overview' && !hubOpen ? '' : 'cadence-drafting-grid'
+          } ${isFullHeightView ? 'min-h-0 flex flex-col' : ''}`}
         >
           {hubOpen ? (
             <Suspense fallback={<div className="p-6"><ViewLoadingFallback /></div>}>
@@ -1083,7 +1113,7 @@ function WorkspaceShell() {
               )}
 
               {activeTab !== 'focus' && activeTab !== 'settings' && (
-                <div className="max-w-[1180px] w-full mx-auto px-3 sm:px-8 lg:px-10 py-5 lg:py-8 pb-24">
+                <div className="max-w-[1360px] w-full mx-auto px-4 sm:px-7 py-4 sm:py-5 pb-20">
                   <Suspense fallback={<ViewLoadingFallback />}>
                     {activeTab === 'overview' && (
                       <OverviewView
@@ -1100,6 +1130,16 @@ function WorkspaceShell() {
                         onDraftCheckIn={handleDraftCheckIn}
                         onInspectItem={setInspectedItem}
                         onOpenTaskQuadMenu={setQuadMenuRequest}
+                        onOpenAddProject={() =>
+                          setCreateModal({
+                            kind: 'project',
+                            clientId:
+                              selectedClientId && selectedClientId !== '__unassigned__'
+                                ? selectedClientId
+                                : null,
+                          })
+                        }
+                        onQuickAddTask={handleQuickAddTask}
                       />
                     )}
                     {activeTab === 'timer' && (
@@ -1185,6 +1225,7 @@ function WorkspaceShell() {
             </>
           )}
         </main>
+      </div>
       </div>
 
       {/* Pop-up recording log overlay (hidden by default; toggled from bottom bar or desktop PiP) */}

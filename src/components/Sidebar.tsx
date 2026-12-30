@@ -458,13 +458,15 @@ export const Sidebar = memo(function Sidebar({
 
   const renderSidebarContent = (isCollapsed: boolean) => (
     <div
-      className={`flex flex-col h-full bg-white/65 dark:bg-cadence-panel backdrop-blur-xl border-r border-slate-200/80 dark:border-cadence-border select-none transition-[width] duration-150 ${
-        isCollapsed ? 'w-[68px]' : 'w-[260px]'
+      data-cadence-keep-bg="true"
+      data-cadence-keep-radius="true"
+      className={`flex flex-col h-full cadence-sidebar-glass rounded-[24px] text-white/90 select-none transition-[width] duration-150 overflow-hidden ${
+        isCollapsed ? 'w-[72px]' : 'w-[260px]'
       }`}
     >
-      {/* Top Brand Bar (aligned with 52px Top Telemetry Bar) */}
+      {/* Top Brand Bar */}
       <div
-        className={`h-[52px] flex items-center border-b border-slate-200/80 dark:border-cadence-border shrink-0 ${
+        className={`h-[68px] flex items-center border-b border-white/[0.12] shrink-0 ${
           isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
         }`}
       >
@@ -475,17 +477,29 @@ export const Sidebar = memo(function Sidebar({
               onSelectProject('all');
               setActiveClientId(null);
               setViewingArchived(false);
-              handleSelectNavTab('focus');
+              handleSelectNavTab('overview');
             }}
-            className="inline-flex items-center gap-2 text-[15px] font-semibold tracking-tight text-slate-900 dark:text-cadence-text whitespace-nowrap"
+            className="inline-flex items-center gap-3 text-left whitespace-nowrap group"
           >
             <span
-              className="w-5 h-5 rounded-[5px] border border-sky-500/50 dark:border-cadence-cyan/50 bg-sky-500/10 dark:bg-cadence-cyan/10 inline-flex items-center justify-center shrink-0"
+              data-cadence-keep-bg="true"
+              className="w-10 h-10 rounded-[13px] bg-white text-[#8A2C46] shadow-[0_8px_18px_-6px_rgba(32,12,18,0.42)] inline-flex items-center justify-center shrink-0 transition-transform group-hover:scale-[1.03]"
               aria-hidden="true"
             >
-              <span className="w-2 h-2 rounded-[2px] bg-sky-600 dark:bg-cadence-cyan" />
+              <svg viewBox="0 0 24 24" className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M7 17L12 7" />
+                <path d="M12.5 17L17.5 7" />
+                <circle cx="6.5" cy="8.5" r="1.5" fill="currentColor" stroke="none" />
+              </svg>
             </span>
-            <span>Cadence</span>
+            <span className="flex flex-col leading-tight">
+              <span className="text-[15.5px] font-display font-bold tracking-tight text-white">
+                Cadence
+              </span>
+              <span className="text-[11px] font-medium text-white/60">
+                Studio workspace
+              </span>
+            </span>
           </button>
         )}
 
@@ -495,7 +509,7 @@ export const Sidebar = memo(function Sidebar({
           onClick={toggleDesktopCollapsed}
           title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-md text-slate-400 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text hover:bg-slate-100 dark:hover:bg-cadence-card transition-colors shrink-0"
+          className="hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-full text-white/65 hover:text-white hover:bg-white/[0.12] transition-colors shrink-0"
         >
           {isCollapsed ? (
             <PanelLeftOpen className="w-4 h-4" />
@@ -508,7 +522,7 @@ export const Sidebar = memo(function Sidebar({
         <button
           type="button"
           onClick={onCloseMobile}
-          className="lg:hidden p-1.5 -mr-1 text-slate-400 hover:text-slate-900 dark:hover:text-cadence-text rounded-md transition-colors"
+          className="lg:hidden p-1.5 -mr-1 text-white/70 hover:text-white rounded-full transition-colors"
           aria-label="Close navigation menu"
         >
           <X className="w-4 h-4" />
@@ -517,23 +531,25 @@ export const Sidebar = memo(function Sidebar({
 
       {/* Scrollable Navigation + Client Quick-Filter Shortcuts */}
       <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
-        {/* PRIMARY & TOOLS — Left / Right Tab Switcher */}
+        {/* PRIMARY & TOOLS — Segmented Pill Switcher */}
         <nav aria-label="Workspace navigation">
           {!isCollapsed ? (
             <div
               role="tablist"
               aria-label="Primary and Tools navigation"
-              className="grid grid-cols-2 gap-1 p-1 mb-2 rounded-lg bg-slate-100/80 dark:bg-cadence-bg/75 border border-slate-200/80 dark:border-cadence-border/80"
+              data-cadence-keep-bg="true"
+              className="grid grid-cols-2 gap-1 p-1 mb-3 rounded-full bg-black/20 border border-white/[0.12]"
             >
               <button
                 type="button"
                 role="tab"
+                data-cadence-keep-bg="true"
                 aria-selected={navSectionTab === 'primary'}
                 onClick={() => setNavSectionTab('primary')}
-                className={`h-7 px-2 rounded-md text-[11px] font-mono font-semibold tracking-[0.1em] uppercase transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                className={`h-8 px-2 rounded-full text-[11.5px] font-semibold tracking-wide transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                   navSectionTab === 'primary'
-                    ? 'bg-white/95 dark:bg-cadence-card text-slate-950 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
-                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.35)]'
+                    : 'text-white/70 hover:text-white'
                 }`}
               >
                 <span>Primary</span>
@@ -541,18 +557,23 @@ export const Sidebar = memo(function Sidebar({
               <button
                 type="button"
                 role="tab"
+                data-cadence-keep-bg="true"
                 aria-selected={navSectionTab === 'tools'}
                 onClick={() => setNavSectionTab('tools')}
-                className={`h-7 px-2 rounded-md text-[11px] font-mono font-semibold tracking-[0.1em] uppercase transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                className={`h-8 px-2 rounded-full text-[11.5px] font-semibold tracking-wide transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${
                   navSectionTab === 'tools'
-                    ? 'bg-white/95 dark:bg-cadence-card text-slate-950 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
-                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.35)]'
+                    : 'text-white/70 hover:text-white'
                 }`}
               >
                 <span>Tools</span>
                 {unreadAlertCount > 0 && !hubOpen && (
                   <span
-                    className="px-1 py-0.2 rounded-full text-[9.5px] font-mono font-semibold tabular-nums bg-cadence-action text-white leading-tight shrink-0"
+                    className={`px-1.5 py-0.2 rounded-full text-[9.5px] font-mono font-semibold tabular-nums leading-tight shrink-0 ${
+                      navSectionTab === 'tools'
+                        ? 'bg-[#8A2C46] text-white'
+                        : 'bg-[#F09AB0] text-[#2B1B1E]'
+                    }`}
                     title={`${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} in Inbox Hub`}
                   >
                     {unreadAlertCount}
@@ -560,7 +581,7 @@ export const Sidebar = memo(function Sidebar({
                 )}
                 {isMeetingListening && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse shrink-0"
+                    className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0"
                     title="Live Meeting Minutes recording active"
                     aria-hidden="true"
                   />
@@ -571,19 +592,21 @@ export const Sidebar = memo(function Sidebar({
             <div
               role="tablist"
               aria-label="Primary and Tools navigation"
-              className="grid grid-cols-2 gap-0.5 p-0.5 mb-2 rounded-lg bg-slate-100/80 dark:bg-cadence-bg/75 border border-slate-200/80 dark:border-cadence-border/80"
+              data-cadence-keep-bg="true"
+              className="grid grid-cols-2 gap-0.5 p-0.5 mb-3 rounded-full bg-black/20 border border-white/[0.12]"
             >
               <button
                 type="button"
                 role="tab"
+                data-cadence-keep-bg="true"
                 aria-selected={navSectionTab === 'primary'}
                 onClick={() => setNavSectionTab('primary')}
                 title="Primary"
                 aria-label="Primary"
-                className={`h-7 rounded-md flex items-center justify-center transition-colors ${
+                className={`h-7 rounded-full flex items-center justify-center transition-all ${
                   navSectionTab === 'primary'
-                    ? 'bg-white/95 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
-                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    ? 'bg-white text-[#2B1B1E] shadow-sm'
+                    : 'text-white/70 hover:text-white'
                 }`}
               >
                 <Watch className="w-3.5 h-3.5 shrink-0" />
@@ -591,6 +614,7 @@ export const Sidebar = memo(function Sidebar({
               <button
                 type="button"
                 role="tab"
+                data-cadence-keep-bg="true"
                 aria-selected={navSectionTab === 'tools'}
                 onClick={() => setNavSectionTab('tools')}
                 title={
@@ -599,21 +623,21 @@ export const Sidebar = memo(function Sidebar({
                     : 'Tools'
                 }
                 aria-label="Tools"
-                className={`relative h-7 rounded-md flex items-center justify-center transition-colors ${
+                className={`relative h-7 rounded-full flex items-center justify-center transition-all ${
                   navSectionTab === 'tools'
-                    ? 'bg-white/95 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan shadow-xs border border-slate-200/90 dark:border-cadence-border'
-                    : 'border border-transparent text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text'
+                    ? 'bg-white text-[#2B1B1E] shadow-sm'
+                    : 'text-white/70 hover:text-white'
                 }`}
               >
                 <Wrench className="w-3.5 h-3.5 shrink-0" />
                 {isMeetingListening ? (
                   <span
-                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
+                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse"
                     aria-hidden="true"
                   />
                 ) : unreadAlertCount > 0 && !hubOpen ? (
                   <span
-                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-cadence-cyan animate-pulse"
+                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[#F09AB0] animate-pulse"
                     aria-hidden="true"
                   />
                 ) : null}
@@ -622,7 +646,7 @@ export const Sidebar = memo(function Sidebar({
           )}
 
           {navSectionTab === 'primary' ? (
-            <ul role="tabpanel" aria-label="Primary navigation" className="space-y-0.5">
+            <ul role="tabpanel" aria-label="Primary navigation" className="space-y-1">
               {PRIMARY_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = !hubOpen && activeTab === item.id;
@@ -630,37 +654,27 @@ export const Sidebar = memo(function Sidebar({
                   <li key={item.id}>
                     <button
                       type="button"
+                      data-cadence-keep-bg={isActive ? 'true' : undefined}
                       onClick={() => handleSelectNavTab(item.id)}
                       aria-current={isActive ? 'page' : undefined}
                       title={isCollapsed ? `${item.index} ${item.label}` : undefined}
-                      className={`w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
-                        isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+                      className={`w-full h-10 flex items-center rounded-[14px] transition-all whitespace-nowrap ${
+                        isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3.5'
                       } ${
                         isActive
-                          ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                          : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                          ? 'bg-white text-[#2B1B1E] shadow-[0_10px_22px_-8px_rgba(24,8,12,0.45)]'
+                          : 'text-white/82 hover:bg-white/[0.13] hover:text-white'
                       }`}
                     >
-                      {!isCollapsed && (
-                        <span
-                          className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
-                            isActive
-                              ? 'text-sky-600 dark:text-cadence-cyan'
-                              : 'text-slate-400 dark:text-cadence-muted/65'
-                          }`}
-                        >
-                          {item.index}
-                        </span>
-                      )}
                       <Icon
                         className={`w-4 h-4 shrink-0 ${
-                          isActive
-                            ? 'text-sky-600 dark:text-cadence-cyan'
-                            : 'text-slate-400 dark:text-cadence-muted'
+                          isActive ? 'text-[#2B1B1E]' : 'text-white/75'
                         }`}
                       />
                       {!isCollapsed && (
-                        <span className="text-[13.5px] font-medium truncate">{item.label}</span>
+                        <span className={`text-[13.5px] truncate ${isActive ? 'font-bold' : 'font-medium'}`}>
+                          {item.label}
+                        </span>
                       )}
                     </button>
                   </li>
@@ -668,10 +682,11 @@ export const Sidebar = memo(function Sidebar({
               })}
             </ul>
           ) : (
-            <ul role="tabpanel" aria-label="Tools navigation" className="space-y-0.5">
+            <ul role="tabpanel" aria-label="Tools navigation" className="space-y-1">
               <li>
                 <button
                   type="button"
+                  data-cadence-keep-bg={hubOpen ? 'true' : undefined}
                   onClick={() => {
                     onOpenInboxHub();
                     onCloseMobile();
@@ -686,14 +701,14 @@ export const Sidebar = memo(function Sidebar({
                         ? `${unreadAlertCount} new message${unreadAlertCount === 1 ? '' : 's'} — click to open Inbox Hub`
                         : 'Open Inbox Browser Hub (Gmail, Zoho Mail, Fiverr, Upwork)'
                   }
-                  className={`relative w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
-                    isCollapsed ? 'justify-center px-0' : 'justify-between gap-2 px-2.5'
+                  className={`relative w-full h-9.5 flex items-center rounded-[14px] transition-all whitespace-nowrap ${
+                    isCollapsed ? 'justify-center px-0' : 'justify-between gap-2 px-3.5'
                   } ${
                     hubOpen
-                      ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                      ? 'bg-white text-[#2B1B1E] shadow-[0_10px_22px_-8px_rgba(24,8,12,0.45)]'
                       : unreadAlertCount > 0
-                        ? 'border-sky-300/70 dark:border-cadence-cyan/45 bg-sky-500/8 dark:bg-cadence-cyan/10 text-sky-700 dark:text-cadence-cyan hover:bg-sky-500/15'
-                        : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                        ? 'bg-white/[0.14] text-white border border-white/18 hover:bg-white/[0.22]'
+                        : 'text-white/82 hover:bg-white/[0.13] hover:text-white'
                   }`}
                 >
                   <span
@@ -701,43 +716,28 @@ export const Sidebar = memo(function Sidebar({
                       isCollapsed ? 'justify-center' : 'gap-2.5'
                     }`}
                   >
-                    {!isCollapsed && (
-                      <span
-                        className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
-                          hubOpen || unreadAlertCount > 0
-                            ? 'text-sky-600 dark:text-cadence-cyan'
-                            : 'text-slate-400 dark:text-cadence-muted/65'
-                        }`}
-                      >
-                        01
-                      </span>
-                    )}
                     <Globe
                       className={`w-4 h-4 shrink-0 ${
-                        hubOpen || unreadAlertCount > 0
-                          ? 'text-sky-600 dark:text-cadence-cyan'
-                          : 'text-slate-400 dark:text-cadence-muted'
+                        hubOpen ? 'text-[#2B1B1E]' : unreadAlertCount > 0 ? 'text-white' : 'text-white/75'
                       }`}
                     />
                     {!isCollapsed && (
-                      <span className="text-[13.5px] font-medium truncate">Inbox Hub</span>
+                      <span className={`text-[13px] truncate ${hubOpen ? 'font-bold' : 'font-medium'}`}>
+                        Inbox Hub
+                      </span>
                     )}
                   </span>
                   {unreadAlertCount > 0 && (
                     isCollapsed ? (
                       <span
-                        className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-cadence-cyan animate-pulse"
+                        className="absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full bg-[#E54D66] animate-pulse"
                         aria-hidden="true"
                       />
                     ) : (
                       <span className="inline-flex items-center gap-1 shrink-0">
-                        {!hubOpen && (
-                          <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cadence-cyan opacity-85" />
-                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cadence-cyan" />
-                          </span>
-                        )}
-                        <span className="px-1.5 py-0.2 rounded-full text-[10.5px] font-mono font-semibold tabular-nums bg-cadence-action text-white">
+                        <span
+                          className="min-w-[20px] h-5 px-1.5 rounded-full text-[10.5px] font-mono font-bold tabular-nums bg-[#E54D66] text-white inline-flex items-center justify-center shadow-[0_4px_10px_-2px_rgba(229,77,102,0.65)]"
+                        >
                           {unreadAlertCount}
                         </span>
                       </span>
@@ -753,15 +753,16 @@ export const Sidebar = memo(function Sidebar({
                   <li key={tool.id}>
                     <button
                       type="button"
+                      data-cadence-keep-bg={isActive ? 'true' : undefined}
                       onClick={() => handleSelectNavTab(tool.id)}
                       aria-current={isActive ? 'page' : undefined}
                       title={isCollapsed ? `${indexLabel} ${tool.label}` : undefined}
-                      className={`relative w-full h-9 flex items-center rounded-lg border transition-colors whitespace-nowrap ${
-                        isCollapsed ? 'justify-center px-0' : 'justify-between gap-2 px-2.5'
+                      className={`relative w-full h-9 flex items-center rounded-[14px] transition-all whitespace-nowrap ${
+                        isCollapsed ? 'justify-center px-0' : 'justify-between gap-2 px-3.5'
                       } ${
                         isActive
-                          ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                          : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                          ? 'bg-white text-[#2B1B1E] shadow-[0_10px_22px_-8px_rgba(24,8,12,0.45)]'
+                          : 'text-white/82 hover:bg-white/[0.13] hover:text-white'
                       }`}
                     >
                       <span
@@ -769,33 +770,22 @@ export const Sidebar = memo(function Sidebar({
                           isCollapsed ? 'justify-center' : 'gap-2.5'
                         }`}
                       >
-                        {!isCollapsed && (
-                          <span
-                            className={`text-[11px] font-mono tabular-nums font-medium shrink-0 ${
-                              isActive
-                                ? 'text-sky-600 dark:text-cadence-cyan'
-                                : 'text-slate-400 dark:text-cadence-muted/65'
-                            }`}
-                          >
-                            {indexLabel}
-                          </span>
-                        )}
                         <ToolIcon
                           className={`w-4 h-4 shrink-0 ${
-                            isActive
-                              ? 'text-sky-600 dark:text-cadence-cyan'
-                              : 'text-slate-400 dark:text-cadence-muted'
+                            isActive ? 'text-[#8A2C46]' : 'text-white/65'
                           }`}
                         />
                         {!isCollapsed && (
-                          <span className="text-[13.5px] font-medium truncate">{tool.label}</span>
+                          <span className={`text-[13px] truncate ${isActive ? 'font-semibold' : 'font-medium'}`}>
+                            {tool.label}
+                          </span>
                         )}
                       </span>
                       {tool.id === 'meetings' && isMeetingListening && (
                         <span
                           className={`${
                             isCollapsed ? 'absolute top-1.5 right-2' : 'shrink-0'
-                          } w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse`}
+                          } w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse`}
                           title="Live Meeting Minutes recording active"
                           aria-hidden="true"
                         />
@@ -809,20 +799,20 @@ export const Sidebar = memo(function Sidebar({
         </nav>
 
         {/* Divider before Projects & Clients */}
-        <div className="mx-1 border-t border-slate-200/80 dark:border-cadence-border/75" />
+        <div className="mx-2 border-t border-white/[0.12]" />
 
         {/* PROJECTS & CLIENTS */}
         <section aria-label="Projects and clients navigation">
           {!isCollapsed && (
-            <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-[10.5px] font-mono font-semibold tracking-[0.12em] uppercase text-slate-400 dark:text-cadence-muted/80 truncate">
+            <div className="px-2.5 mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium tracking-wide text-white/55 truncate">
                 Projects &amp; Clients
               </span>
               {!viewingArchived && activeClientGroup === null && (
                 <button
                   type="button"
                   onClick={() => onOpenAddClient?.()}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white/80 hover:text-white bg-white/[0.08] hover:bg-white/[0.16] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Add</span>
@@ -836,7 +826,7 @@ export const Sidebar = memo(function Sidebar({
                       activeClientGroup.id === '__unassigned__' ? null : activeClientGroup.id
                     )
                   }
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11.5px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-cyan hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium text-white/80 hover:text-white bg-white/[0.08] hover:bg-white/[0.16] transition-colors whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Project</span>
@@ -849,6 +839,7 @@ export const Sidebar = memo(function Sidebar({
             <div className="space-y-1 flex flex-col items-center">
               <button
                 type="button"
+                data-cadence-keep-bg={selectedProjectId === 'all' && !activeClientId && !viewingArchived ? 'true' : undefined}
                 onClick={() => {
                   if (activeClientGroup) {
                     setLastReturnedClientId(activeClientGroup.id);
@@ -863,10 +854,10 @@ export const Sidebar = memo(function Sidebar({
                     : `All Clients (${clientGroups.length})`
                 }
                 aria-label={activeClientGroup ? activeClientGroup.name : 'All Clients'}
-                className={`w-full h-9 flex items-center justify-center rounded-lg border transition-colors ${
+                className={`w-full h-9 flex items-center justify-center rounded-full transition-colors ${
                   selectedProjectId === 'all' && !activeClientId && !viewingArchived
-                    ? 'bg-sky-50/90 dark:bg-cadence-card text-sky-600 dark:text-cadence-cyan border-sky-200/90 dark:border-cadence-border'
-                    : 'border-transparent text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60'
+                    ? 'bg-white text-[#8A2C46] shadow-sm'
+                    : 'text-white/70 hover:bg-white/[0.12] hover:text-white'
                 }`}
               >
                 <Layers className="w-4 h-4" />
@@ -876,16 +867,16 @@ export const Sidebar = memo(function Sidebar({
                 onClick={toggleDesktopCollapsed}
                 title="Expand sidebar to browse clients and projects"
                 aria-label="Expand sidebar for client filters"
-                className="w-full h-9 flex items-center justify-center rounded-lg text-slate-400 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+                className="w-full h-9 flex items-center justify-center rounded-full text-white/65 hover:bg-white/[0.12] hover:text-white transition-colors"
               >
                 <Folder className="w-4 h-4" />
               </button>
             </div>
           ) : (
             <div className="space-y-2">
-              {/* All Clients tab (default selected) — transforms into Selected Client Name when a client is clicked */}
               {!viewingArchived && activeClientGroup !== null ? (
                 <div
+                  data-cadence-keep-bg="true"
                   onContextMenu={(e) => {
                     if (!onOpenTaskQuadMenu || activeClientGroup.id === '__unassigned__') return;
                     e.preventDefault();
@@ -897,10 +888,10 @@ export const Sidebar = memo(function Sidebar({
                       clientId: activeClientGroup.id,
                     });
                   }}
-                  className={`group w-full h-9 flex items-center gap-0.5 rounded-lg border transition-colors ${
+                  className={`group w-full h-9 flex items-center gap-0.5 rounded-full transition-colors ${
                     selectedProjectId === 'all'
-                      ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                      : 'bg-sky-50/50 dark:bg-cadence-card/70 text-slate-900 dark:text-cadence-text border-sky-200/60 dark:border-cadence-border/80'
+                      ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.3)]'
+                      : 'bg-white/[0.14] text-white'
                   }`}
                 >
                   <button
@@ -913,13 +904,13 @@ export const Sidebar = memo(function Sidebar({
                     }}
                     title="Back to All Clients"
                     aria-label={`${activeClientGroup.name} — Back to All Clients`}
-                    className="flex-1 min-w-0 h-full flex items-center justify-between gap-2 px-2.5 text-[13.5px] font-medium whitespace-nowrap text-left"
+                    className="flex-1 min-w-0 h-full flex items-center justify-between gap-2 px-3.5 text-[13px] font-medium whitespace-nowrap text-left"
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-cadence-cyan" />
+                      <ArrowLeft className={`w-3.5 h-3.5 shrink-0 ${selectedProjectId === 'all' ? 'text-[#8A2C46]' : 'text-white/80'}`} />
                       <span className="truncate">{activeClientGroup.name}</span>
                     </span>
-                    <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                    <span className={`text-[11px] font-mono tabular-nums shrink-0 ${selectedProjectId === 'all' ? 'text-[#6B5357]' : 'text-white/70'}`}>
                       {activeClientGroup.projects.length}
                     </span>
                   </button>
@@ -932,7 +923,11 @@ export const Sidebar = memo(function Sidebar({
                       }}
                       aria-label={`Inspect client ${activeClientGroup.name}`}
                       title={`Inspect ${activeClientGroup.name} details`}
-                      className="mr-1.5 w-6 h-6 inline-flex items-center justify-center rounded text-slate-400 dark:text-cadence-muted hover:text-sky-600 dark:hover:text-cadence-cyan hover:bg-slate-200/60 dark:hover:bg-cadence-panel transition-colors shrink-0"
+                      className={`mr-1.5 w-6 h-6 inline-flex items-center justify-center rounded-full transition-colors shrink-0 ${
+                        selectedProjectId === 'all'
+                          ? 'text-[#6B5357] hover:text-[#8A2C46] hover:bg-[#8A2C46]/10'
+                          : 'text-white/70 hover:text-white hover:bg-white/[0.15]'
+                      }`}
                     >
                       <Info className="w-3.5 h-3.5" />
                     </button>
@@ -941,6 +936,7 @@ export const Sidebar = memo(function Sidebar({
               ) : (
                 <button
                   type="button"
+                  data-cadence-keep-bg={selectedProjectId === 'all' && !activeClientId && !viewingArchived ? 'true' : undefined}
                   onClick={() => {
                     if (selectedProjectId !== 'all') {
                       const owningGroup = clientGroups.find(
@@ -962,23 +958,29 @@ export const Sidebar = memo(function Sidebar({
                       ? 'true'
                       : undefined
                   }
-                  className={`w-full h-9 flex items-center justify-between gap-2 px-2.5 rounded-lg border text-[13.5px] font-medium transition-colors whitespace-nowrap ${
+                  className={`w-full h-9 flex items-center justify-between gap-2 px-3.5 rounded-full text-[13px] font-medium transition-all whitespace-nowrap ${
                     selectedProjectId === 'all' && !activeClientId && !viewingArchived
-                      ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                      : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                      ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.3)]'
+                      : 'text-white/78 hover:bg-white/[0.11] hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Layers
                       className={`w-4 h-4 shrink-0 ${
                         selectedProjectId === 'all' && !activeClientId && !viewingArchived
-                          ? 'text-sky-600 dark:text-cadence-cyan'
-                          : 'text-slate-400 dark:text-cadence-muted'
+                          ? 'text-[#8A2C46]'
+                          : 'text-white/65'
                       }`}
                     />
                     <span className="truncate">All Clients</span>
                   </span>
-                  <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                  <span
+                    className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                      selectedProjectId === 'all' && !activeClientId && !viewingArchived
+                        ? 'text-[#6B5357]'
+                        : 'text-white/55'
+                    }`}
+                  >
                     {clientGroups.length}
                   </span>
                 </button>
@@ -990,7 +992,7 @@ export const Sidebar = memo(function Sidebar({
                 <button
                   type="button"
                   onClick={() => setViewingArchived(false)}
-                  className="w-full flex items-center gap-1.5 px-2 py-1 text-[13px] font-medium text-slate-500 dark:text-cadence-muted hover:text-slate-900 dark:hover:text-cadence-text rounded-md hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 transition-colors"
+                  className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[13px] font-medium text-white/80 hover:text-white rounded-full hover:bg-white/[0.12] transition-colors"
                 >
                   <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                   <span>Back to Clients</span>
@@ -999,11 +1001,11 @@ export const Sidebar = memo(function Sidebar({
                 {archivedClients.length > 0 && (
                   <div>
                     <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-slate-800 dark:text-cadence-text truncate">
-                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-white/90 truncate">
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-300" />
                         <span className="truncate">Archived Clients</span>
                       </span>
-                      <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
+                      <span className="text-[11.5px] font-mono tabular-nums text-white/60">
                         {archivedClients.length}
                       </span>
                     </div>
@@ -1027,10 +1029,10 @@ export const Sidebar = memo(function Sidebar({
                             type="button"
                             onClick={() => onInspectItem?.({ kind: 'client', id: client.id })}
                             title="Click to inspect · Right-click for options"
-                            className="w-full h-9 px-2.5 flex items-center justify-between gap-2 rounded-lg text-left text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text transition-colors"
+                            className="w-full h-9 px-3 flex items-center justify-between gap-2 rounded-full text-left text-white/75 hover:bg-white/[0.12] hover:text-white transition-colors"
                           >
-                            <span className="text-[13.5px] font-medium truncate">{client.name}</span>
-                            <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span className="text-[13px] font-medium truncate">{client.name}</span>
+                            <Info className="w-3.5 h-3.5 text-white/50 shrink-0" />
                           </button>
                         </li>
                       ))}
@@ -1041,11 +1043,11 @@ export const Sidebar = memo(function Sidebar({
                 {archivedProjects.length > 0 && (
                   <div>
                     <div className="px-2 mb-1.5 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-slate-800 dark:text-cadence-text truncate">
-                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-white/90 truncate">
+                        <FolderOpen className="w-3.5 h-3.5 shrink-0 text-amber-300" />
                         <span className="truncate">Archived Projects</span>
                       </span>
-                      <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted">
+                      <span className="text-[11.5px] font-mono tabular-nums text-white/60">
                         {archivedProjects.length}
                       </span>
                     </div>
@@ -1071,11 +1073,12 @@ export const Sidebar = memo(function Sidebar({
                             }}
                           >
                             <div
+                              data-cadence-keep-bg={isSelected ? 'true' : undefined}
                               title="Click to inspect · Right-click for options"
-                              className={`group flex items-center gap-0.5 rounded-md transition-colors ${
+                              className={`group flex items-center gap-0.5 rounded-[16px] transition-colors ${
                                 isSelected
-                                  ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-900 dark:text-cadence-text'
-                                  : 'text-slate-500 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                                  ? 'bg-white text-[#2B1B1E] shadow-sm'
+                                  : 'text-white/75 hover:bg-white/[0.12] hover:text-white'
                               }`}
                             >
                               <button
@@ -1085,17 +1088,19 @@ export const Sidebar = memo(function Sidebar({
                                   onInspectItem?.({ kind: 'project', id: project.id });
                                   onCloseMobile();
                                 }}
-                                className="flex-1 min-w-0 py-1.5 flex items-center justify-between gap-2 pl-2 pr-2 text-left"
+                                className="flex-1 min-w-0 py-1.5 flex items-center justify-between gap-2 pl-2.5 pr-2.5 text-left"
                               >
                                 <span className="flex items-center gap-2 min-w-0">
                                   {project.completed ? (
                                     <CheckCircle2
-                                      className="w-3.5 h-3.5 text-emerald-500 dark:text-cadence-success shrink-0"
+                                      className={`w-3.5 h-3.5 shrink-0 ${
+                                        isSelected ? 'text-emerald-600' : 'text-emerald-300'
+                                      }`}
                                       aria-label="Completed"
                                     />
                                   ) : (
                                     <span
-                                      className="w-2 h-2 rounded-full shrink-0 opacity-50"
+                                      className="w-2 h-2 rounded-full shrink-0 opacity-70"
                                       style={{ backgroundColor: project.color }}
                                       aria-hidden="true"
                                     />
@@ -1104,13 +1109,21 @@ export const Sidebar = memo(function Sidebar({
                                     <span className="block text-[13px] font-medium truncate">
                                       {project.name}
                                     </span>
-                                    <span className="block text-[11.5px] text-slate-400 dark:text-cadence-muted truncate">
+                                    <span
+                                      className={`block text-[11px] truncate ${
+                                        isSelected ? 'text-[#6B5357]' : 'text-white/55'
+                                      }`}
+                                    >
                                       {project.client || 'Personal'} ·{' '}
                                       {project.completed ? 'Completed' : 'Incomplete'}
                                     </span>
                                   </span>
                                 </span>
-                                <span className="text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                                <span
+                                  className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                                    isSelected ? 'text-[#6B5357]' : 'text-white/55'
+                                  }`}
+                                >
                                   {formatDecimalHours(totalSecs, 1)}
                                 </span>
                               </button>
@@ -1233,12 +1246,13 @@ export const Sidebar = memo(function Sidebar({
                             />
                           )}
                           <div
-                            className={`group flex items-center gap-0.5 rounded-lg border transition-colors ${
+                            data-cadence-keep-bg={hasSelectedProject ? 'true' : undefined}
+                            className={`group flex items-center gap-0.5 rounded-full transition-colors ${
                               hasSelectedProject
-                                ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
+                                ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.28)]'
                                 : isLastReturnedClient
-                                  ? 'bg-slate-200/45 dark:bg-cadence-card/45 text-slate-700/90 dark:text-cadence-text/75 border-slate-200/70 dark:border-cadence-border/40 hover:bg-slate-200/65 dark:hover:bg-cadence-card/70 hover:text-slate-900 dark:hover:text-cadence-text'
-                                  : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                                  ? 'bg-white/[0.10] text-white hover:bg-white/[0.16]'
+                                  : 'text-white/78 hover:bg-white/[0.11] hover:text-white'
                             }`}
                           >
                             <div
@@ -1327,20 +1341,20 @@ export const Sidebar = memo(function Sidebar({
                 )}
 
                 {(archivedProjects.length > 0 || archivedClients.length > 0) && (
-                  <div className="mt-3 pt-2.5 border-t border-slate-200/70 dark:border-cadence-border/70">
+                  <div className="mt-3 pt-2.5 border-t border-white/[0.12]">
                     <button
                       type="button"
                       onClick={() => {
                         setViewingArchived(true);
                         setActiveClientId(null);
                       }}
-                      className="group w-full h-8 flex items-center justify-between gap-2 px-2 rounded-md border border-slate-200/70 dark:border-cadence-border/80 bg-slate-50/80 dark:bg-cadence-card/50 text-slate-600 dark:text-cadence-muted hover:bg-slate-100 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors text-left"
+                      className="group w-full h-8 flex items-center justify-between gap-2 px-3 rounded-full bg-white/[0.08] text-white/80 hover:bg-white/[0.16] hover:text-white transition-colors text-left"
                     >
                       <span className="flex items-center gap-2 min-w-0">
-                        <Folder className="w-3.5 h-3.5 shrink-0 text-amber-500 dark:text-cadence-warning" />
+                        <Folder className="w-3.5 h-3.5 shrink-0 text-[#F0B467]" />
                         <span className="text-[12.5px] font-medium truncate">Archived</span>
                       </span>
-                      <span className="flex items-center gap-1 text-[11.5px] font-mono tabular-nums text-slate-400 dark:text-cadence-muted shrink-0">
+                      <span className="flex items-center gap-1 text-[11px] font-mono tabular-nums text-white/60 shrink-0">
                         <span>{archivedProjects.length + archivedClients.length}</span>
                         <ChevronRight className="w-3 h-3 opacity-80 group-hover:translate-x-0.5 transition-all" />
                       </span>
@@ -1465,10 +1479,11 @@ export const Sidebar = memo(function Sidebar({
                                 />
                               )}
                               <div
-                                className={`group flex items-center gap-0.5 rounded-md border transition-colors ${
+                                data-cadence-keep-bg={isSelected ? 'true' : undefined}
+                                className={`group flex items-center gap-0.5 rounded-full transition-colors ${
                                   isSelected
-                                    ? 'bg-sky-50/90 dark:bg-cadence-card text-slate-950 dark:text-cadence-text border-sky-200/90 dark:border-cadence-border'
-                                    : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card/60 hover:text-slate-900 dark:hover:text-cadence-text'
+                                    ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.28)]'
+                                    : 'text-white/78 hover:bg-white/[0.11] hover:text-white'
                                 }`}
                               >
                                 <div
@@ -1693,11 +1708,12 @@ export const Sidebar = memo(function Sidebar({
       </div>
 
       {/* Bottom-Pinned System Controls: Settings & Backup + Light/Dark Toggle */}
-      <div className="p-2.5 border-t border-slate-200/80 dark:border-cadence-border space-y-1 shrink-0">
+      <div className="p-3 border-t border-white/[0.12] space-y-1 shrink-0">
         {!isCollapsed && <PWAInstallButton onActionComplete={onCloseMobile} />}
 
         <button
           type="button"
+          data-cadence-keep-bg={!hubOpen && activeTab === 'settings' ? 'true' : undefined}
           onClick={() => {
             onOpenSettings();
             onCloseMobile();
@@ -1705,13 +1721,13 @@ export const Sidebar = memo(function Sidebar({
           title={isCollapsed ? 'Settings & Backup' : undefined}
           aria-label="Settings and Backup"
           aria-current={!hubOpen && activeTab === 'settings' ? 'page' : undefined}
-          className={`w-full h-8 flex items-center rounded-md text-[13px] font-medium transition-colors whitespace-nowrap border ${
+          className={`w-full h-9 flex items-center rounded-full text-[13px] font-medium transition-all whitespace-nowrap ${
             !hubOpen && activeTab === 'settings'
-              ? 'bg-sky-50/90 dark:bg-cadence-card text-sky-700 dark:text-cadence-cyan border-sky-200/90 dark:border-cadence-cyan/40'
-              : 'border-transparent text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text'
-          } ${isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
+              ? 'bg-white text-[#2B1B1E] shadow-[0_6px_16px_-6px_rgba(0,0,0,0.3)]'
+              : 'text-white/78 hover:bg-white/[0.11] hover:text-white'
+          } ${isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3.5'}`}
         >
-          <Settings className="w-4 h-4 shrink-0" />
+          <Settings className={`w-4 h-4 shrink-0 ${!hubOpen && activeTab === 'settings' ? 'text-[#8A2C46]' : 'text-white/65'}`} />
           {!isCollapsed && <span>Settings &amp; Backup</span>}
         </button>
 
@@ -1720,16 +1736,16 @@ export const Sidebar = memo(function Sidebar({
           onClick={toggleTheme}
           title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className={`w-full h-8 flex items-center rounded-md text-[13px] font-medium text-slate-600 dark:text-cadence-muted hover:bg-slate-100/80 dark:hover:bg-cadence-card hover:text-slate-900 dark:hover:text-cadence-text transition-colors whitespace-nowrap ${
-            isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'
+          className={`w-full h-9 flex items-center rounded-full text-[13px] font-medium text-white/78 hover:bg-white/[0.11] hover:text-white transition-colors whitespace-nowrap ${
+            isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3.5'
           }`}
         >
           {isDark ? (
-            <Sun className="w-4 h-4 shrink-0 text-cadence-warning" />
+            <Sun className="w-4 h-4 shrink-0 text-[#F0B467]" />
           ) : (
-            <Moon className="w-4 h-4 shrink-0 text-slate-500" />
+            <Moon className="w-4 h-4 shrink-0 text-white/75" />
           )}
-          {!isCollapsed && <span>{isDark ? 'Light Mode' : 'Dark Mode'}</span>}
+          {!isCollapsed && <span>{isDark ? 'Warm Light' : 'Deep Espresso'}</span>}
         </button>
       </div>
     </div>
@@ -1737,17 +1753,18 @@ export const Sidebar = memo(function Sidebar({
 
   return (
     <>
+      {/* Detached Floating Sidebar with 14px breathing room from screen edges */}
       <aside
         data-cadence-sidebar="left"
-        className="hidden lg:block shrink-0 h-[calc(100vh-var(--cadence-bottom-offset,32px))] sticky top-0 no-print"
+        className="hidden lg:block shrink-0 h-[calc(100vh-var(--cadence-bottom-offset,48px))] sticky top-0 p-3.5 pr-1.5 no-print"
       >
         {renderSidebarContent(desktopCollapsed)}
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+        <div className="fixed inset-0 z-50 lg:hidden flex p-3 no-print">
           <div
-            className="fixed inset-0 bg-slate-900/40 dark:bg-black/75 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-[#2B1B1E]/45 backdrop-blur-sm"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

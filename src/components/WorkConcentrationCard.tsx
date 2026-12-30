@@ -79,25 +79,25 @@ export const WorkConcentrationCard = memo(function WorkConcentrationCard({
   return (
     <section
       aria-label="Work Concentration Telemetry"
-      className="rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] overflow-hidden"
+      className="cadence-glass-light rounded-[24px] overflow-hidden"
     >
       {/* Header & Scope Controls */}
-      <div className="px-4 sm:px-5 py-3 bg-slate-50/75 dark:bg-[#111821] border-b border-slate-200/80 dark:border-[#293746] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-3.5 bg-white/40 dark:bg-white/[0.04] border-b border-[#2B1B1E]/[0.08] dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <div className="inline-flex items-center gap-2 min-w-0">
-            <Activity className="w-4 h-4 text-sky-600 dark:text-[#42D5F5] shrink-0" />
-            <h2 className="text-[14px] font-semibold tracking-tight text-slate-900 dark:text-[#F0F5FA]">
+            <Activity className="w-4 h-4 text-[#8A2C46] dark:text-[#F09AB0] shrink-0" />
+            <h2 className="text-[14px] font-bold tracking-tight text-[#2B1B1E] dark:text-[#FBF6F4]">
               Work Concentration
             </h2>
           </div>
 
-          <span className="text-[11px] font-mono text-slate-500 dark:text-[#93A4B7] truncate">
+          <span className="text-[11px] font-mono text-[#7A6166] dark:text-[#BFA9A4] truncate">
             {scopeLabel} · {periodLabel}
           </span>
 
           {hasLiveSample && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] border border-sky-300/70 dark:border-[#42D5F5]/45 bg-sky-50 dark:bg-[#42D5F5]/12 text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-sky-700 dark:text-[#42D5F5]">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-500 dark:bg-[#42D5F5] animate-pulse" />
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[#8A2C46]/30 bg-[#8A2C46]/10 text-[10px] font-mono font-semibold uppercase tracking-[0.08em] text-[#8A2C46] dark:text-[#F6C4D1]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#8A2C46] dark:bg-[#F09AB0] animate-pulse" />
               LIVE
             </span>
           )}
@@ -105,7 +105,7 @@ export const WorkConcentrationCard = memo(function WorkConcentrationCard({
           {telemetryMode === 'window' && (
             <span
               title="Running in browser preview: tracking in-window mouse and keyboard counts only (zero characters logged). Global OS hooks activate automatically in the desktop app."
-              className="inline-flex items-center px-1.5 py-0.5 rounded-[4px] border border-amber-300/80 dark:border-[#F5B942]/40 bg-amber-50/90 dark:bg-[#F5B942]/12 text-[10px] font-mono font-semibold uppercase tracking-[0.09em] text-amber-700 dark:text-[#F5B942]"
+              className="inline-flex items-center px-2 py-0.5 rounded-full border border-amber-400/50 bg-amber-500/12 text-[10px] font-mono font-semibold uppercase tracking-[0.09em] text-amber-800 dark:text-amber-300"
             >
               WINDOW ONLY
             </span>
@@ -116,7 +116,7 @@ export const WorkConcentrationCard = memo(function WorkConcentrationCard({
         <div
           role="group"
           aria-label="Work concentration grouping"
-          className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100/95 dark:bg-[#0B0F14] border border-slate-200/90 dark:border-[#293746] shrink-0"
+          className="inline-flex items-center p-0.5 rounded-full bg-[#2B1B1E]/[0.06] dark:bg-black/25 border border-[#2B1B1E]/[0.08] dark:border-white/10 shrink-0"
         >
           {GROUP_TOGGLE_OPTIONS.map((opt) => {
             const active = groupBy === opt.value;
@@ -125,14 +125,15 @@ export const WorkConcentrationCard = memo(function WorkConcentrationCard({
                 key={opt.value}
                 type="button"
                 aria-pressed={active}
+                data-cadence-keep-bg={active ? 'true' : undefined}
                 onClick={() => {
                   setGroupBy(opt.value);
                   setShowAllRows(false);
                 }}
-                className={`h-6.5 px-2.5 rounded-[3px] text-[11.5px] font-mono font-medium transition-colors whitespace-nowrap border ${
+                className={`h-6.5 px-3 rounded-full text-[11.5px] font-medium transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-white dark:bg-[#151E28] text-sky-700 dark:text-[#42D5F5] border-slate-300/90 dark:border-[#42D5F5]/45 shadow-2xs'
-                    : 'border-transparent text-slate-600 dark:text-[#93A4B7] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                    ? 'bg-white text-[#2B1B1E] shadow-xs font-semibold'
+                    : 'text-[#6C5257] dark:text-[#CEB9B4] hover:text-[#2B1B1E] dark:hover:text-white'
                 }`}
               >
                 {opt.label}

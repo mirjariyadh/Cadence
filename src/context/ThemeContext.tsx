@@ -18,12 +18,18 @@ interface ThemeContextValue {
 }
 
 export const THEME_STORAGE_KEY = 'cadence_theme';
+export const THEME_V2_MIGRATION_KEY = 'cadence_theme_v2_warm_light';
 export const THEME_UPDATED_EVENT = 'cadence:theme-updated';
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function getStoredThemePreference(): ThemePreference {
   try {
+    if (!window.localStorage.getItem(THEME_V2_MIGRATION_KEY)) {
+      window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
+      window.localStorage.setItem(THEME_V2_MIGRATION_KEY, '1');
+      return 'light';
+    }
     const val = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (val === 'light' || val === 'dark' || val === 'system') {
       return val;
@@ -31,7 +37,7 @@ export function getStoredThemePreference(): ThemePreference {
   } catch {
     // Ignore storage read errors in restricted contexts
   }
-  return 'system';
+  return 'light';
 }
 
 export function saveStoredThemePreference(

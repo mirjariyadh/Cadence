@@ -82,37 +82,39 @@ export const DotMatrixClock = memo(function DotMatrixClock({
   const fullReadout = `${safeHours}:${safeMinutes}:${safeSeconds}`;
 
   const primaryTextClass = isRunning
-    ? 'text-[#42D5F5]'
+    ? 'text-white'
     : isPaused
-      ? 'text-[#F5B942]'
-      : 'text-[#CBD5E1]';
+      ? 'text-[#FFE9C2]'
+      : 'text-[#FAF2EF]';
 
   const secondsTextClass = isRunning
-    ? 'text-[#67E8F9]'
+    ? 'text-[#FFD6E0]'
     : isPaused
-      ? 'text-[#F5B942]'
-      : 'text-[#94A3B8]';
+      ? 'text-[#FBD38D]'
+      : 'text-[#EBDCD7]';
 
   const colonTextClass = colonLit
     ? isRunning
-      ? 'text-[#42D5F5]'
+      ? 'text-white/90'
       : isPaused
-        ? 'text-[#F5B942]'
-        : 'text-[#64748B]'
-    : 'text-[#1E293B]';
+        ? 'text-[#F7C873]'
+        : 'text-white/65'
+    : 'text-white/20';
+
+  const dialSurfaceClass = isRunning
+    ? 'border-white/40 bg-gradient-to-br from-[#9E3A57]/60 via-[#7B233F]/64 to-[#521629]/68 shadow-[0_18px_36px_-14px_rgba(78,18,36,0.44),inset_0_1.5px_0_rgba(255,255,255,0.48),inset_0_-2px_0_rgba(44,8,20,0.28)]'
+    : isPaused
+      ? 'border-amber-200/40 bg-gradient-to-br from-[#8F5934]/60 via-[#6E4023]/64 to-[#4D2A17]/68 shadow-[0_16px_32px_-14px_rgba(77,42,23,0.40),inset_0_1.5px_0_rgba(255,244,218,0.42),inset_0_-2px_0_rgba(46,22,10,0.26)]'
+      : 'border-white/38 bg-gradient-to-br from-[#755054]/44 via-[#5A3A3F]/48 to-[#43292D]/54 shadow-[0_14px_30px_-14px_rgba(52,26,32,0.28),inset_0_1.5px_0_rgba(255,255,255,0.44),inset_0_-2px_0_rgba(32,14,18,0.22)]';
 
   if (variant === 'inline') {
     return (
       <div
         role="timer"
         aria-label={`Timer readout ${fullReadout}`}
-        className={`inline-flex items-center rounded-[4px] border bg-[#080C10] px-3.5 py-1.5 select-none ${
-          isRunning
-            ? 'border-[#293746] shadow-[inset_0_2px_10px_rgba(0,0,0,0.78),0_0_16px_-10px_rgba(66,213,245,0.45)]'
-            : isPaused
-              ? 'border-[#293746] shadow-[inset_0_2px_10px_rgba(0,0,0,0.78),0_0_14px_-10px_rgba(245,185,66,0.35)]'
-              : 'border-slate-300/80 dark:border-[#293746] shadow-[inset_0_2px_10px_rgba(0,0,0,0.7)]'
-        }`}
+        data-cadence-keep-bg="true"
+        data-cadence-keep-radius="true"
+        className={`inline-flex items-center rounded-[16px] border backdrop-blur-xl px-4 py-2 select-none ${dialSurfaceClass}`}
       >
         <div className="inline-flex items-baseline font-sans font-bold tabular-nums tracking-tight leading-none text-[32px] sm:text-[36px]">
           <span className={primaryTextClass}>{safeHours}</span>
@@ -127,21 +129,23 @@ export const DotMatrixClock = memo(function DotMatrixClock({
 
   return (
     <div
-      className={`relative rounded-[4px] border overflow-hidden transition-colors px-3 pt-2.5 ${
-        showCrewBackdrop ? 'pb-12' : 'pb-2.5'
-      } bg-[#080C10] select-none ${
-        isRunning
-          ? 'border-[#293746] shadow-[inset_0_2px_16px_rgba(0,0,0,0.84),0_0_20px_-10px_rgba(66,213,245,0.45)]'
-          : isPaused
-            ? 'border-[#293746] shadow-[inset_0_2px_16px_rgba(0,0,0,0.84),0_0_16px_-10px_rgba(245,185,66,0.34)]'
-            : 'border-slate-300/80 dark:border-[#1E293B] shadow-[inset_0_2px_14px_rgba(0,0,0,0.75)]'
-      }`}
+      data-cadence-keep-bg="true"
+      data-cadence-keep-radius="true"
+      className={`relative rounded-[18px] border backdrop-blur-xl overflow-hidden transition-colors px-3.5 pt-3 ${
+        showCrewBackdrop ? 'pb-12' : 'pb-3.5'
+      } select-none ${dialSurfaceClass}`}
     >
+      {/* Subtle glossy glass highlight */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-10 -left-8 w-44 h-28 rounded-full bg-white/[0.14] blur-2xl"
+      />
+
       {/* Animated Mini-Engineering Crew Scene inside Stopwatch Background */}
       <EngineeringCrewStrip visible={showCrewBackdrop} />
 
       {/* Top 30-Segment Micro-Bar Progress Gauge */}
-      <div className="relative z-10 mb-2.5 pb-2 border-b border-[#16202C]/90" aria-hidden="true">
+      <div className="relative z-10 mb-3 pb-2 border-b border-white/[0.14]" aria-hidden="true">
         <div className="flex items-end justify-between gap-[2px]">
           {PROGRESS_BARS.map((idx) => {
             const isLit = idx < litProgressCount;
@@ -150,24 +154,24 @@ export const DotMatrixClock = memo(function DotMatrixClock({
             return (
               <span
                 key={idx}
-                className={`flex-1 max-w-[5px] rounded-[1px] transition-colors duration-150 ${
+                className={`flex-1 max-w-[5px] rounded-full transition-colors duration-150 ${
                   isMajor ? 'h-[8px]' : 'h-[5px]'
                 } ${
                   isLead
                     ? isRunning
-                      ? 'bg-[#E0FAFF] shadow-[0_0_6px_rgba(66,213,245,0.95)]'
+                      ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]'
                       : isPaused
-                        ? 'bg-[#FEF3C7] shadow-[0_0_5px_rgba(245,185,66,0.85)]'
-                        : 'bg-[#CBD5E1]'
+                        ? 'bg-[#FEF3C7] shadow-[0_0_6px_rgba(251,211,141,0.85)]'
+                        : 'bg-white/90'
                     : isLit
                       ? isRunning
-                        ? 'bg-[#42D5F5] shadow-[0_0_4px_rgba(66,213,245,0.5)]'
+                        ? 'bg-white/85'
                         : isPaused
-                          ? 'bg-[#F5B942] shadow-[0_0_4px_rgba(245,185,66,0.45)]'
-                          : 'bg-[#94A3B8]'
+                          ? 'bg-[#F7C873]'
+                          : 'bg-white/65'
                       : isMajor
-                        ? 'bg-[#1D2A3A]'
-                        : 'bg-[#131C27]'
+                        ? 'bg-white/24'
+                        : 'bg-white/12'
                 }`}
               />
             );
@@ -181,11 +185,11 @@ export const DotMatrixClock = memo(function DotMatrixClock({
         aria-label={`Timer readout ${fullReadout}`}
         className="relative z-10 w-full flex flex-col items-center py-0.5"
       >
-        <div className="inline-flex items-baseline justify-center font-sans font-bold tabular-nums leading-none tracking-tight text-[42px] sm:text-[46px] drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
+        <div className="inline-flex items-baseline justify-center font-sans font-bold tabular-nums leading-none tracking-tight text-[42px] sm:text-[46px] drop-shadow-[0_2px_10px_rgba(32,10,18,0.45)]">
           <div className="flex flex-col items-center">
             <span className={primaryTextClass}>{safeHours}</span>
             <span
-              className="mt-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.16em] text-[#94A3B8]"
+              className="mt-1.5 font-sans text-[10px] font-semibold uppercase tracking-[0.16em] text-white/65"
               aria-hidden="true"
             >
               HRS
@@ -200,7 +204,7 @@ export const DotMatrixClock = memo(function DotMatrixClock({
           <div className="flex flex-col items-center">
             <span className={primaryTextClass}>{safeMinutes}</span>
             <span
-              className="mt-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.16em] text-[#94A3B8]"
+              className="mt-1.5 font-sans text-[10px] font-semibold uppercase tracking-[0.16em] text-white/65"
               aria-hidden="true"
             >
               MIN
@@ -215,7 +219,7 @@ export const DotMatrixClock = memo(function DotMatrixClock({
           <div className="flex flex-col items-center">
             <span className={secondsTextClass}>{safeSeconds}</span>
             <span
-              className="mt-1.5 font-sans text-[10px] font-bold uppercase tracking-[0.16em] text-[#94A3B8]"
+              className="mt-1.5 font-sans text-[10px] font-semibold uppercase tracking-[0.16em] text-white/65"
               aria-hidden="true"
             >
               SEC

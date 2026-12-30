@@ -3031,10 +3031,10 @@ export function FocusWorkspaceView({
 
   const reticleToneClass =
     timerState === 'running'
-      ? 'border-sky-500/80 dark:border-[#42D5F5]/85'
+      ? 'border-[#8A2C46]/55 dark:border-[#F09AB0]/60'
       : timerState === 'paused'
-        ? 'border-amber-500/80 dark:border-[#F5B942]/80'
-        : 'border-sky-500/40 dark:border-[#42D5F5]/40';
+        ? 'border-amber-600/55 dark:border-[#F7C873]/60'
+        : 'border-white/55 dark:border-white/20';
 
   const [clockHrs = '00', clockMin = '00', clockSec = '00'] = displayedClock.split(':');
 
@@ -3060,17 +3060,18 @@ export function FocusWorkspaceView({
   const rightPanel = (
     <aside
       data-cadence-sidebar="right"
-      className="w-full xl:w-[344px] 2xl:w-[364px] shrink-0 border-t xl:border-t-0 xl:border-l border-slate-200/90 dark:border-cadence-border bg-white/95 dark:bg-cadence-panel flex flex-col xl:sticky xl:top-[52px] xl:h-[calc(100vh-84px)] xl:overflow-hidden"
+      className="w-full xl:w-[348px] 2xl:w-[368px] shrink-0 border-t xl:border-t-0 xl:border-l border-white/40 dark:border-white/14 bg-white/[0.06] dark:bg-[#2A141C]/14 backdrop-blur-lg flex flex-col xl:sticky xl:top-[46px] xl:h-[calc(100vh-110px)] xl:overflow-hidden"
     >
-      {/* Precision BIM/CAD Telemetry Instrument Housing */}
-      <div className="p-4 sm:p-5 border-b border-slate-200/80 dark:border-cadence-border shrink-0">
+      {/* Clear Thick Glass Stopwatch Housing */}
+      <div className="p-4 sm:p-5 border-b border-white/35 dark:border-white/10 shrink-0">
         <div
-          className={`relative rounded-[4px] border p-4 backdrop-blur-md transition-colors ${
+          data-cadence-keep-radius="true"
+          className={`relative rounded-[22px] p-4 transition-colors cadence-glass-light ${
             timerState === 'running'
-              ? 'bg-sky-50/45 dark:bg-[#0D141D]/62 border-sky-400/70 dark:border-[#42D5F5]/55 shadow-[0_0_24px_-10px_rgba(66,213,245,0.35)]'
+              ? 'ring-1 ring-[#8A2C46]/35 dark:ring-[#F09AB0]/35 shadow-[0_18px_38px_-14px_rgba(138,44,70,0.28)]'
               : timerState === 'paused'
-                ? 'bg-amber-50/45 dark:bg-[#13141A]/64 border-amber-400/70 dark:border-[#F5B942]/50 shadow-[0_0_20px_-12px_rgba(245,185,66,0.3)]'
-                : 'bg-slate-50/65 dark:bg-[#0E151E]/60 border-slate-200/90 dark:border-cadence-border'
+                ? 'ring-1 ring-amber-500/40 dark:ring-amber-300/35 shadow-[0_16px_32px_-14px_rgba(143,89,52,0.26)]'
+                : ''
           }`}
         >
           {/* Crisp L-Shaped CAD Corner Reticles (#42D5F5 at 40% opacity when ready) */}
@@ -3096,27 +3097,27 @@ export function FocusWorkspaceView({
             <div className="inline-flex items-center gap-2 min-w-0">
               {timerState === 'running' ? (
                 <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cadence-cyan opacity-80" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-sky-500 dark:bg-cadence-cyan shadow-[0_0_8px_rgba(66,213,245,0.9)]" />
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#8A2C46] dark:bg-[#F09AB0] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#8A2C46] dark:bg-[#F09AB0]" />
                 </span>
               ) : timerState === 'paused' ? (
                 <span
-                  className="w-2 h-2 rounded-full bg-amber-500 dark:bg-cadence-warning shrink-0"
+                  className="w-2 h-2 rounded-full bg-amber-600 dark:bg-amber-400 shrink-0"
                   aria-hidden="true"
                 />
               ) : (
                 <span
-                  className="w-2 h-2 rounded-[1px] bg-slate-300 dark:bg-cadence-border shrink-0"
+                  className="w-2 h-2 rounded-full bg-[#8A2C46]/35 dark:bg-white/30 shrink-0"
                   aria-hidden="true"
                 />
               )}
               <span
-                className={`font-mono text-[10.5px] font-semibold tracking-[0.16em] uppercase whitespace-nowrap ${
+                className={`font-mono text-[10.5px] font-semibold tracking-[0.14em] uppercase whitespace-nowrap ${
                   timerState === 'running'
-                    ? 'text-sky-600 dark:text-cadence-cyan'
+                    ? 'text-[#8A2C46] dark:text-[#F6C4D1]'
                     : timerState === 'paused'
-                      ? 'text-amber-600 dark:text-cadence-warning'
-                      : 'text-slate-500 dark:text-cadence-muted'
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-[#6B5357] dark:text-[#CEB9B4]'
                 }`}
               >
                 {timerState === 'running'
@@ -3140,10 +3141,10 @@ export function FocusWorkspaceView({
                 }
                 aria-pressed={settings.autoPauseIdleEnabled}
                 aria-label={`Auto-Pause 1m: ${settings.autoPauseIdleEnabled ? 'ON' : 'OFF'}`}
-                className={`h-6 px-1.5 inline-flex items-center gap-1 rounded-[4px] text-[10.5px] font-mono tabular-nums font-medium border transition-colors whitespace-nowrap ${
+                className={`h-6.5 px-2 inline-flex items-center gap-1 rounded-full text-[10.5px] font-mono tabular-nums font-medium border transition-colors whitespace-nowrap ${
                   settings.autoPauseIdleEnabled
-                    ? 'text-sky-700 dark:text-cadence-cyan bg-sky-500/10 dark:bg-cadence-cyan/10 border-sky-300/70 dark:border-cadence-cyan/35'
-                    : 'text-slate-400 dark:text-cadence-muted bg-transparent border-transparent hover:text-slate-700 dark:hover:text-cadence-text hover:bg-slate-200/60 dark:hover:bg-cadence-card'
+                    ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/10 dark:bg-[#8A2C46]/30 border-[#8A2C46]/25 dark:border-[#F09AB0]/30'
+                    : 'text-[#6B5357] dark:text-[#CEB9B4] bg-transparent border-transparent hover:text-[#2B1B1E] dark:hover:text-white hover:bg-white/45 dark:hover:bg-white/10'
                 }`}
               >
                 <Timer className="w-3 h-3 shrink-0" />
@@ -3155,10 +3156,10 @@ export function FocusWorkspaceView({
                 onClick={onOpenPopoutOverlay}
                 title={isPopoutOpen ? 'Mini timer open' : 'Float mini timer'}
                 aria-label="Float mini timer"
-                className={`p-1 rounded-[4px] transition-colors ${
+                className={`p-1.5 rounded-full transition-colors ${
                   isPopoutOpen
-                    ? 'text-sky-600 dark:text-cadence-cyan bg-sky-500/10 dark:bg-cadence-cyan/10'
-                    : 'text-slate-400 dark:text-cadence-muted hover:text-slate-700 dark:hover:text-cadence-text hover:bg-slate-200/60 dark:hover:bg-cadence-card'
+                    ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/12 dark:bg-[#8A2C46]/30'
+                    : 'text-[#6B5357] dark:text-[#CEB9B4] hover:text-[#2B1B1E] dark:hover:text-white hover:bg-white/45 dark:hover:bg-white/10'
                 }`}
               >
                 <PictureInPicture2 className="w-3.5 h-3.5" />
@@ -3166,22 +3167,23 @@ export function FocusWorkspaceView({
             </div>
           </div>
 
-          {/* Segmented Mode Toggle: Stopwatch / 25m Focus (Sharp 4px Geometry) */}
+          {/* Segmented Mode Toggle: Stopwatch / 25m Focus */}
           <div className="mt-3">
             <div
-              className="grid grid-cols-2 p-0.5 rounded-[4px] bg-slate-200/75 dark:bg-[#090E14] border border-slate-300/70 dark:border-cadence-border"
+              className="grid grid-cols-2 p-1 rounded-full bg-white/35 dark:bg-black/25 border border-white/55 dark:border-white/15"
               role="tablist"
               aria-label="Timer mode"
             >
               <button
                 type="button"
                 role="tab"
+                data-cadence-keep-bg={currentMode === 'stopwatch' ? 'true' : undefined}
                 aria-selected={currentMode === 'stopwatch'}
                 onClick={() => void handleModeSelect('stopwatch')}
-                className={`h-7 px-2.5 text-[11.5px] font-mono font-medium rounded-[3px] transition-colors whitespace-nowrap ${
+                className={`h-7.5 px-2.5 text-[11.5px] font-semibold rounded-full transition-all whitespace-nowrap ${
                   currentMode === 'stopwatch'
-                    ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-border/90 shadow-2xs'
-                    : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text border border-transparent'
+                    ? 'bg-white text-[#2B1B1E] shadow-[0_6px_14px_-6px_rgba(43,27,30,0.28)]'
+                    : 'text-[#6B5357] dark:text-[#D7C3BF] hover:text-[#2B1B1E] dark:hover:text-white'
                 }`}
               >
                 Stopwatch
@@ -3189,12 +3191,13 @@ export function FocusWorkspaceView({
               <button
                 type="button"
                 role="tab"
+                data-cadence-keep-bg={currentMode === 'focus_25' ? 'true' : undefined}
                 aria-selected={currentMode === 'focus_25'}
                 onClick={() => void handleModeSelect('focus_25')}
-                className={`h-7 px-2.5 text-[11.5px] font-mono font-medium rounded-[3px] transition-colors whitespace-nowrap ${
+                className={`h-7.5 px-2.5 text-[11.5px] font-semibold rounded-full transition-all whitespace-nowrap ${
                   currentMode === 'focus_25'
-                    ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan border border-slate-200/80 dark:border-cadence-border/90 shadow-2xs'
-                    : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text border border-transparent'
+                    ? 'bg-white text-[#2B1B1E] shadow-[0_6px_14px_-6px_rgba(43,27,30,0.28)]'
+                    : 'text-[#6B5357] dark:text-[#D7C3BF] hover:text-[#2B1B1E] dark:hover:text-white'
                 }`}
               >
                 25m Focus
@@ -3214,15 +3217,15 @@ export function FocusWorkspaceView({
               focusTotalSeconds={FOCUS_25_SECONDS}
             />
 
-            {/* Structured Technical Target Telemetry Strip */}
-            <div className="mt-2.5 px-2.5 py-1.5 rounded-[4px] bg-slate-100/80 dark:bg-[#090E14] border border-slate-200/80 dark:border-[#1E293B] flex flex-col gap-0.5">
+            {/* Structured Target Strip */}
+            <div className="mt-2.5 px-3 py-2 rounded-[14px] bg-white/40 dark:bg-white/[0.06] border border-white/55 dark:border-white/12 flex flex-col gap-0.5">
               <div className="flex items-center justify-center gap-1.5 min-w-0 font-mono text-[11px] leading-snug">
-                <span className="text-slate-400 dark:text-[#64748B] tracking-[0.1em] uppercase shrink-0">
-                  TARGET //
+                <span className="text-[#8A2C46]/70 dark:text-[#F09AB0]/80 tracking-[0.08em] uppercase shrink-0">
+                  Target ·
                 </span>
                 <span
                   title={targetProjectLabel}
-                  className="text-slate-700 dark:text-[#CBD5E1] font-medium tracking-[0.06em] uppercase truncate"
+                  className="text-[#2B1B1E] dark:text-[#FAF2EF] font-semibold tracking-[0.04em] uppercase truncate"
                 >
                   {targetProjectLabel}
                 </span>
@@ -3230,7 +3233,7 @@ export function FocusWorkspaceView({
               {activeSessionSubtitle && (
                 <p
                   title={activeSessionSubtitle}
-                  className="text-center text-[11px] text-slate-500 dark:text-cadence-muted truncate"
+                  className="text-center text-[11px] text-[#6B5357] dark:text-[#CEB9B4] truncate"
                 >
                   {activeSessionSubtitle}
                 </p>
@@ -3238,20 +3241,19 @@ export function FocusWorkspaceView({
             </div>
           </div>
 
-          {/* Precision Instrumentation Command Action Button (40px, 4px radius) */}
+          {/* Primary Focus Command Action Button */}
           <button
             type="button"
+            data-cadence-keep-bg={!isPrimaryWatchLocked ? 'true' : undefined}
             disabled={isPrimaryWatchLocked}
             title={isPrimaryWatchLocked ? primaryWatchLockReason || 'Tracking locked' : undefined}
             onClick={() => void handlePrimaryTimerButton()}
-            className={`w-full h-10 inline-flex items-center justify-center gap-2 rounded-[4px] border font-mono text-[12px] font-semibold uppercase tracking-[0.14em] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-sky-500 dark:focus-visible:ring-[#42D5F5] dark:focus-visible:ring-offset-[#0E151E] ${
+            className={`w-full h-11 inline-flex items-center justify-center gap-2 rounded-full border font-sans text-[13px] font-semibold tracking-[0.02em] transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-[#8A2C46] ${
               isPrimaryWatchLocked
-                ? 'bg-slate-100/80 dark:bg-cadence-panel/60 text-slate-400 dark:text-cadence-muted border-slate-200 dark:border-cadence-border cursor-not-allowed opacity-75'
-                : timerState === 'running'
-                  ? 'cadence-running-cmd bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 border-sky-600 dark:bg-[rgba(66,213,245,0.14)] dark:hover:bg-[rgba(66,213,245,0.22)] dark:border-[#42D5F5] dark:text-[#42D5F5]'
-                  : timerState === 'paused'
-                    ? 'bg-amber-500/12 hover:bg-amber-500/20 text-amber-700 border-amber-500 dark:bg-[rgba(245,185,66,0.14)] dark:hover:bg-[rgba(245,185,66,0.24)] dark:border-[#F5B942] dark:text-[#F5B942]'
-                    : 'bg-sky-500/12 hover:bg-sky-500/20 text-sky-700 border-sky-600 dark:bg-[rgba(66,213,245,0.14)] dark:hover:bg-[rgba(66,213,245,0.24)] dark:border-[#42D5F5] dark:text-[#42D5F5]'
+                ? 'bg-white/40 dark:bg-white/10 text-[#6B5357] dark:text-[#CBB6B2] border-white/50 dark:border-white/15 cursor-not-allowed opacity-75'
+                : timerState === 'paused'
+                  ? 'bg-gradient-to-r from-[#A4683A] to-[#7A4622] hover:brightness-105 text-white border-amber-200/40 shadow-[0_12px_24px_-10px_rgba(122,70,34,0.55),inset_0_1px_0_rgba(255,255,255,0.28)]'
+                  : 'bg-gradient-to-r from-[#A03857] to-[#6E1F36] hover:brightness-105 text-white border-white/30 shadow-[0_12px_26px_-10px_rgba(110,31,54,0.58),inset_0_1px_0_rgba(255,255,255,0.3)]'
             }`}
           >
             {isPrimaryWatchLocked ? (
@@ -3319,34 +3321,34 @@ export function FocusWorkspaceView({
 
           {/* Live Input Activity Counters (visible while a session is active) */}
           {activeTimer && (
-            <div className="mt-3.5 pt-3 border-t border-slate-200/80 dark:border-cadence-border/80 grid grid-cols-3 gap-2">
+            <div className="mt-3.5 pt-3 border-t border-white/40 dark:border-white/12 grid grid-cols-3 gap-2">
               <div
-                className="rounded-[4px] bg-white dark:bg-[#080C10] border border-slate-200/80 dark:border-[#1E293B] px-2 py-1.5 text-center"
+                className="rounded-[14px] bg-white/42 dark:bg-white/[0.06] border border-white/60 dark:border-white/12 px-2 py-1.5 text-center"
                 title={`Cursor travel: ${formatCursorDistance(liveActivity.mouseDistancePx)}`}
               >
-                <div className="inline-flex items-center justify-center gap-1 text-[9.5px] font-mono font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-[#64748B]">
+                <div className="inline-flex items-center justify-center gap-1 text-[9.5px] font-mono font-medium uppercase tracking-[0.12em] text-[#6B5357] dark:text-[#CEB9B4]">
                   <MousePointer2 className="w-2.5 h-2.5" />
                   <span>Moves</span>
                 </div>
-                <p className="mt-0.5 font-mono tabular-nums text-[12.5px] font-semibold text-slate-800 dark:text-cadence-text">
+                <p className="mt-0.5 font-mono tabular-nums text-[12.5px] font-semibold text-[#2B1B1E] dark:text-[#FAF2EF]">
                   {formatCompactCount(liveActivity.mouseMoves)}
                 </p>
               </div>
-              <div className="rounded-[4px] bg-white dark:bg-[#080C10] border border-slate-200/80 dark:border-[#1E293B] px-2 py-1.5 text-center">
-                <div className="inline-flex items-center justify-center gap-1 text-[9.5px] font-mono font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-[#64748B]">
+              <div className="rounded-[14px] bg-white/42 dark:bg-white/[0.06] border border-white/60 dark:border-white/12 px-2 py-1.5 text-center">
+                <div className="inline-flex items-center justify-center gap-1 text-[9.5px] font-mono font-medium uppercase tracking-[0.12em] text-[#6B5357] dark:text-[#CEB9B4]">
                   <MousePointerClick className="w-2.5 h-2.5" />
                   <span>Clicks</span>
                 </div>
-                <p className="mt-0.5 font-mono tabular-nums text-[12.5px] font-semibold text-slate-800 dark:text-cadence-text">
+                <p className="mt-0.5 font-mono tabular-nums text-[12.5px] font-semibold text-[#2B1B1E] dark:text-[#FAF2EF]">
                   {formatCompactCount(liveActivity.mouseClicks)}
                 </p>
               </div>
-              <div className="rounded-[4px] bg-white dark:bg-[#080C10] border border-slate-200/80 dark:border-[#1E293B] px-2 py-1.5 text-center">
-                <div className="inline-flex items-center justify-center gap-1 text-[9.5px] font-mono font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-[#64748B]">
+              <div className="rounded-[14px] bg-white/42 dark:bg-white/[0.06] border border-white/60 dark:border-white/12 px-2 py-1.5 text-center">
+                <div className="inline-flex items-center justify-center gap-1 text-[9.5px] font-mono font-medium uppercase tracking-[0.12em] text-[#6B5357] dark:text-[#CEB9B4]">
                   <Keyboard className="w-2.5 h-2.5" />
                   <span>Keys</span>
                 </div>
-                <p className="mt-0.5 font-mono tabular-nums text-[12.5px] font-semibold text-slate-800 dark:text-cadence-text">
+                <p className="mt-0.5 font-mono tabular-nums text-[12.5px] font-semibold text-[#2B1B1E] dark:text-[#FAF2EF]">
                   {formatCompactCount(liveActivity.keyPresses)}
                 </p>
               </div>
@@ -3355,28 +3357,30 @@ export function FocusWorkspaceView({
         </div>
       </div>
 
-      {/* Compact Session Log List (Today / Recent) with 4px Custom Dark Hairline Scrollbar */}
+      {/* Compact Session Log List (Today / Recent) */}
       <div className="flex-1 px-4 sm:px-5 py-4 flex flex-col min-h-0">
         <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
-          <div className="inline-flex items-center p-0.5 rounded-[4px] bg-slate-100 dark:bg-[#090E14] border border-slate-200/80 dark:border-cadence-border">
+          <div className="inline-flex items-center p-0.5 rounded-full bg-white/35 dark:bg-black/25 border border-white/55 dark:border-white/15">
             <button
               type="button"
+              data-cadence-keep-bg={activityTab === 'today' ? 'true' : undefined}
               onClick={() => setActivityTab('today')}
-              className={`px-2 py-0.5 text-[11px] font-medium rounded-[3px] transition-colors whitespace-nowrap font-mono tabular-nums ${
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all whitespace-nowrap font-mono tabular-nums ${
                 activityTab === 'today'
-                  ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-2xs'
-                  : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
+                  ? 'bg-white text-[#2B1B1E] shadow-sm'
+                  : 'text-[#6B5357] dark:text-[#CEB9B4] hover:text-[#2B1B1E] dark:hover:text-white'
               }`}
             >
               Today{todayTotalSeconds > 0 ? ` · ${formatHoursMinutes(todayTotalSeconds)}` : ''}
             </button>
             <button
               type="button"
+              data-cadence-keep-bg={activityTab === 'recent' ? 'true' : undefined}
               onClick={() => setActivityTab('recent')}
-              className={`px-2 py-0.5 text-[11px] font-medium rounded-[3px] transition-colors whitespace-nowrap font-mono tabular-nums ${
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-full transition-all whitespace-nowrap font-mono tabular-nums ${
                 activityTab === 'recent'
-                  ? 'bg-white dark:bg-cadence-card text-slate-900 dark:text-cadence-cyan shadow-2xs'
-                  : 'text-slate-500 dark:text-cadence-muted hover:text-slate-800 dark:hover:text-cadence-text'
+                  ? 'bg-white text-[#2B1B1E] shadow-sm'
+                  : 'text-[#6B5357] dark:text-[#CEB9B4] hover:text-[#2B1B1E] dark:hover:text-white'
               }`}
             >
               Recent{recentEntries.length > 0 ? ` (${recentEntries.length})` : ''}

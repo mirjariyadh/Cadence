@@ -348,14 +348,15 @@ export function BottomTelemetryBar({
     : 'Auto-Track OFF — Click to enable automatic window tracking';
 
   const iconBtnBase =
-    'relative h-6 w-7 inline-flex items-center justify-center rounded-[3px] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 dark:focus-visible:ring-[#42D5F5]';
+    'relative h-7 w-7 inline-flex items-center justify-center rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A2C46]/40';
 
   return (
     <footer
       data-cadence-chrome="footer"
+      data-cadence-keep-radius="true"
       role="contentinfo"
       aria-label="Workspace telemetry and command bar"
-      className="fixed bottom-0 left-0 right-0 z-40 h-8 px-2 sm:px-3 bg-white/65 dark:bg-[#0B121D]/70 border-t border-slate-200/80 dark:border-cadence-border text-slate-600 dark:text-[#93A4B7] flex items-center justify-between gap-2 select-none backdrop-blur-xl no-print"
+      className="fixed bottom-2 left-3 right-3 z-40 h-9 px-2.5 sm:px-3.5 rounded-full bg-[#FFFAF8]/54 dark:bg-[#2A181E]/50 border border-white/65 dark:border-[#FFE6E1]/18 text-[#5C454A] dark:text-[#D9C7C2] flex items-center justify-between gap-2 select-none backdrop-blur-xl backdrop-saturate-150 shadow-[0_12px_32px_rgba(90,45,55,0.12),inset_0_1px_0_rgba(255,255,255,0.8)] dark:shadow-[0_14px_36px_rgba(10,4,8,0.48),inset_0_1px_0_rgba(255,255,255,0.12)] no-print"
     >
       {/* 1. Left Zone — Quick Action Icon Strip */}
       <div className="flex items-center gap-0.5 shrink-0">
@@ -366,18 +367,18 @@ export function BottomTelemetryBar({
           aria-label="Region Capture (Before / After)"
           className={`${iconBtnBase} ${
             captureTarget
-              ? 'text-slate-600 dark:text-[#93A4B7] hover:text-sky-700 dark:hover:text-[#42D5F5] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
-              : 'text-slate-400 dark:text-[#93A4B7]/50 hover:text-slate-600 dark:hover:text-[#93A4B7] hover:bg-slate-200/60 dark:hover:bg-[#151E28]'
+              ? 'text-[#5C454A] dark:text-[#D9C7C2] hover:text-[#8A2C46] dark:hover:text-[#F6C4D1] hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.09]'
+              : 'text-[#9E8489] dark:text-[#8F767B] hover:text-[#5C454A] dark:hover:text-[#D9C7C2] hover:bg-[#2B1B1E]/[0.05] dark:hover:bg-white/[0.06]'
           }`}
         >
           <Camera className="w-3.5 h-3.5" />
           {captureTarget && (
             <span
               aria-hidden="true"
-              className={`absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${
+              className={`absolute bottom-1 right-1 w-1.5 h-1.5 rounded-full ${
                 captureTarget.slot === 'before'
-                  ? 'bg-amber-500 dark:bg-[#F5B942]'
-                  : 'bg-emerald-500 dark:bg-[#34D399]'
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500'
               }`}
             />
           )}
@@ -388,7 +389,7 @@ export function BottomTelemetryBar({
           onClick={onQuickAddTask}
           title="Quick Add Task — Focus quick To-Do input"
           aria-label="Quick Add Task"
-          className={`${iconBtnBase} text-slate-600 dark:text-[#93A4B7] hover:text-sky-700 dark:hover:text-[#42D5F5] hover:bg-slate-200/75 dark:hover:bg-[#151E28]`}
+          className={`${iconBtnBase} text-[#5C454A] dark:text-[#D9C7C2] hover:text-[#8A2C46] dark:hover:text-[#F6C4D1] hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.09]`}
         >
           <ListPlus className="w-3.5 h-3.5" />
         </button>
@@ -398,7 +399,7 @@ export function BottomTelemetryBar({
           onClick={onOpenManualEntry}
           title="Manual Time Log — Add or record a time entry"
           aria-label="Manual Time Log"
-          className={`${iconBtnBase} text-slate-600 dark:text-[#93A4B7] hover:text-sky-700 dark:hover:text-[#42D5F5] hover:bg-slate-200/75 dark:hover:bg-[#151E28]`}
+          className={`${iconBtnBase} text-[#5C454A] dark:text-[#D9C7C2] hover:text-[#8A2C46] dark:hover:text-[#F6C4D1] hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.09]`}
         >
           <Clock className="w-3.5 h-3.5" />
         </button>
@@ -407,6 +408,7 @@ export function BottomTelemetryBar({
           type="button"
           onClick={() => (hubOpen ? closeInboxHub() : openInboxHub())}
           aria-pressed={hubOpen}
+          data-cadence-keep-bg={hubOpen ? 'true' : undefined}
           title={
             hubOpen
               ? 'Close Inbox Browser Hub'
@@ -417,17 +419,18 @@ export function BottomTelemetryBar({
           aria-label="Inbox Hub"
           className={`${iconBtnBase} ${
             hubOpen
-              ? 'bg-sky-500/15 dark:bg-[#42D5F5]/15 text-sky-700 dark:text-[#42D5F5]'
+              ? 'bg-[#8A2C46] text-white shadow-xs'
               : unreadAlertCount > 0
-                ? 'text-sky-700 dark:text-[#42D5F5] hover:bg-sky-500/15 dark:hover:bg-[#42D5F5]/15'
-                : 'text-slate-600 dark:text-[#93A4B7] hover:text-sky-700 dark:hover:text-[#42D5F5] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+                ? 'text-[#8A2C46] dark:text-[#F09AB0] hover:bg-[#8A2C46]/10'
+                : 'text-[#5C454A] dark:text-[#D9C7C2] hover:text-[#8A2C46] dark:hover:text-[#F6C4D1] hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.09]'
           }`}
         >
           <Globe className="w-3.5 h-3.5" />
           {unreadAlertCount > 0 && (
             <span
               aria-hidden="true"
-              className="absolute -top-0.5 -right-0.5 min-w-[13px] h-[13px] px-0.5 rounded-full bg-sky-600 dark:bg-[#42D5F5] text-white dark:text-[#070A10] font-mono tabular-nums text-[8.5px] font-bold leading-none inline-flex items-center justify-center"
+              data-cadence-keep-bg="true"
+              className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#8A2C46] text-white font-mono tabular-nums text-[8.5px] font-bold leading-none inline-flex items-center justify-center shadow-xs"
             >
               {unreadAlertCount > 9 ? '9+' : unreadAlertCount}
             </span>
@@ -436,19 +439,20 @@ export function BottomTelemetryBar({
 
         <span
           aria-hidden="true"
-          className="mx-0.5 h-3.5 w-px bg-slate-300/90 dark:bg-[#293746]"
+          className="mx-1 h-4 w-px bg-[#2B1B1E]/12 dark:bg-white/14"
         />
 
         <button
           type="button"
           onClick={() => void toggleAutoDisplayTracking()}
           aria-pressed={autoDisplayEnabled}
+          data-cadence-keep-bg={autoDisplayEnabled ? 'true' : undefined}
           title={autoTrackTooltip}
           aria-label={`Auto-Track ${autoDisplayEnabled ? 'ON' : 'OFF'}`}
-          className={`h-6 px-1.5 inline-flex items-center gap-1 rounded-[3px] font-mono text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 dark:focus-visible:ring-[#42D5F5] ${
+          className={`h-6.5 px-2.5 inline-flex items-center gap-1 rounded-full font-mono text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8A2C46]/40 ${
             autoDisplayEnabled
-              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'
-              : 'text-slate-500 dark:text-[#93A4B7]/75 hover:text-slate-800 dark:hover:text-[#F0F5FA] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+              ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/12 dark:bg-[#8A2C46]/35 hover:bg-[#8A2C46]/20'
+              : 'text-[#7A6166] dark:text-[#BFA9A4] hover:text-[#2B1B1E] dark:hover:text-white hover:bg-[#2B1B1E]/[0.06] dark:hover:bg-white/[0.08]'
           }`}
         >
           {autoDisplayEnabled ? (
@@ -462,14 +466,14 @@ export function BottomTelemetryBar({
         </button>
       </div>
 
-      {/* 2. Center Zone — Live Monospace Telemetry Strip */}
+      {/* 2. Center Zone — Live Tabular Telemetry Strip */}
       <div className="flex-1 min-w-0 flex items-center justify-center gap-2 sm:gap-2.5 font-mono tabular-nums text-[11px] leading-none overflow-hidden">
         {/* Active Task/Project or IDLE */}
         <button
           type="button"
           onClick={onJumpToFocus}
           title={activeLabelTitle}
-          className="inline-flex items-center gap-1.5 min-w-0 max-w-[140px] sm:max-w-[210px] md:max-w-[260px] px-1.5 h-6 rounded-[3px] hover:bg-slate-200/70 dark:hover:bg-[#151E28] transition-colors truncate"
+          className="inline-flex items-center gap-1.5 min-w-0 max-w-[140px] sm:max-w-[210px] md:max-w-[260px] px-2 h-6.5 rounded-full hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.08] transition-colors truncate"
         >
           {activeTimer ? (
             <>
@@ -477,18 +481,18 @@ export function BottomTelemetryBar({
                 aria-hidden="true"
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   activeTimer.isPaused
-                    ? 'bg-amber-500 dark:bg-[#F5B942]'
-                    : 'bg-sky-500 dark:bg-[#42D5F5] animate-pulse'
+                    ? 'bg-amber-500'
+                    : 'bg-[#8A2C46] dark:bg-[#F09AB0] animate-pulse'
                 }`}
               />
-              <span className="hidden sm:inline text-slate-400 dark:text-[#64748B] shrink-0">
+              <span className="hidden sm:inline text-[#7A6166] dark:text-[#BFA9A4] shrink-0">
                 {activeTimer.isPaused ? 'PAUSED:' : 'ACTIVE:'}
               </span>
               <span
                 className={`truncate font-semibold ${
                   activeTimer.isPaused
-                    ? 'text-amber-600 dark:text-[#F5B942]'
-                    : 'text-sky-700 dark:text-[#42D5F5]'
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-[#8A2C46] dark:text-[#F6C4D1]'
                 }`}
               >
                 {activeProject?.name || activeTask?.title || activeTimer.description || 'Session'}
@@ -498,18 +502,18 @@ export function BottomTelemetryBar({
             <>
               <span
                 aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-[1px] bg-slate-400/70 dark:bg-[#293746] shrink-0"
+                className="w-1.5 h-1.5 rounded-full bg-[#BFA9A4] dark:bg-white/30 shrink-0"
               />
-              <span className="text-slate-500 dark:text-[#64748B] tracking-[0.08em]">IDLE</span>
+              <span className="text-[#7A6166] dark:text-[#BFA9A4] tracking-[0.08em]">IDLE</span>
             </>
           )}
         </button>
 
         <span
           aria-hidden="true"
-          className="text-slate-300 dark:text-[#293746] shrink-0"
+          className="text-[#2B1B1E]/18 dark:text-white/18 shrink-0"
         >
-          |
+          ·
         </span>
 
         {/* TODAY: HH:MM / Target */}
@@ -517,20 +521,20 @@ export function BottomTelemetryBar({
           title={`Logged today: ${formatHoursColonMinutes(todaySeconds)} of ${dailyTargetHours}h daily target`}
           className="inline-flex items-center gap-1 whitespace-nowrap shrink-0"
         >
-          <span className="text-slate-400 dark:text-[#64748B]">TODAY:</span>
-          <span className="text-slate-800 dark:text-[#F0F5FA] font-medium">
+          <span className="text-[#7A6166] dark:text-[#BFA9A4]">TODAY</span>
+          <span className="text-[#2B1B1E] dark:text-[#FBF6F4] font-semibold">
             {formatHoursColonMinutes(todaySeconds)}
           </span>
-          <span className="hidden sm:inline text-slate-400 dark:text-[#64748B]">
+          <span className="hidden sm:inline text-[#7A6166] dark:text-[#BFA9A4]">
             / {dailyTargetHours}h
           </span>
         </span>
 
         <span
           aria-hidden="true"
-          className="hidden md:inline text-slate-300 dark:text-[#293746] shrink-0"
+          className="hidden md:inline text-[#2B1B1E]/18 dark:text-white/18 shrink-0"
         >
-          |
+          ·
         </span>
 
         {/* ALL WEEK: XX.Xh */}
@@ -538,17 +542,17 @@ export function BottomTelemetryBar({
           title={`Workspace weekly total (all projects): ${formatDecimalHours(weekSeconds, 1)} of ${settings.weeklyTargetHours}h weekly target`}
           className="hidden md:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
         >
-          <span className="text-slate-400 dark:text-[#64748B]">ALL WEEK:</span>
-          <span className="text-slate-800 dark:text-[#F0F5FA] font-medium">
+          <span className="text-[#7A6166] dark:text-[#BFA9A4]">WEEK</span>
+          <span className="text-[#2B1B1E] dark:text-[#FBF6F4] font-semibold">
             {formatDecimalHours(weekSeconds, 1)}
           </span>
         </span>
 
         <span
           aria-hidden="true"
-          className="hidden lg:inline text-slate-300 dark:text-[#293746] shrink-0"
+          className="hidden lg:inline text-[#2B1B1E]/18 dark:text-white/18 shrink-0"
         >
-          |
+          ·
         </span>
 
         {/* PWR: XXXW */}
@@ -556,14 +560,14 @@ export function BottomTelemetryBar({
           type="button"
           onClick={onOpenPowerSettings}
           title={powerTooltip}
-          className="hidden lg:inline-flex items-center gap-1 px-1.5 h-6 rounded-[3px] hover:bg-slate-200/70 dark:hover:bg-[#151E28] transition-colors whitespace-nowrap shrink-0"
+          className="hidden lg:inline-flex items-center gap-1 px-2 h-6.5 rounded-full hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.08] transition-colors whitespace-nowrap shrink-0"
         >
           <Zap
-            className="w-3 h-3 text-amber-500 dark:text-[#F5B942] shrink-0"
+            className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0"
             aria-hidden="true"
           />
-          <span className="text-slate-400 dark:text-[#64748B]">PWR:</span>
-          <span className="text-slate-800 dark:text-[#F0F5FA] font-medium">
+          <span className="text-[#7A6166] dark:text-[#BFA9A4]">PWR</span>
+          <span className="text-[#2B1B1E] dark:text-[#FBF6F4] font-semibold">
             {livePowerTelemetry ? `${Math.round(livePowerTelemetry.watts)}W` : '---W'}
           </span>
         </button>
@@ -580,23 +584,24 @@ export function BottomTelemetryBar({
           aria-label={`Sync status: ${
             syncState === 'saving' ? 'Saving' : syncState === 'offline' ? 'Offline' : 'Synced'
           }`}
-          className={`h-6 px-2 inline-flex items-center gap-1.5 rounded-[3px] border font-mono text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 ${
+          data-cadence-keep-bg="true"
+          className={`h-6.5 px-2.5 inline-flex items-center gap-1.5 rounded-full border font-mono text-[10.5px] font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-75 ${
             syncState === 'saving'
-              ? 'border-sky-400/50 dark:border-[#42D5F5]/45 bg-sky-500/10 dark:bg-[#42D5F5]/10 text-sky-700 dark:text-[#42D5F5]'
+              ? 'border-[#8A2C46]/35 bg-[#8A2C46]/12 text-[#8A2C46] dark:text-[#F6C4D1]'
               : syncState === 'offline'
-                ? 'border-amber-400/50 dark:border-[#F5B942]/45 bg-amber-500/10 dark:bg-[#F5B942]/10 text-amber-700 dark:text-[#F5B942]'
-                : 'border-slate-300/80 dark:border-[#293746] bg-white/70 dark:bg-[#111821] text-slate-700 dark:text-[#CBD5E1] hover:border-slate-400 dark:hover:border-[#42D5F5]/45'
+                ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
+                : 'border-white/70 dark:border-white/14 bg-white/70 dark:bg-white/[0.08] text-[#2B1B1E] dark:text-[#FBF6F4] hover:bg-white dark:hover:bg-white/[0.14]'
           }`}
         >
           {syncState === 'saving' ? (
-            <RefreshCw className="w-2.5 h-2.5 animate-spin text-sky-600 dark:text-[#42D5F5] shrink-0" />
+            <RefreshCw className="w-2.5 h-2.5 animate-spin text-[#8A2C46] dark:text-[#F09AB0] shrink-0" />
           ) : (
             <span
               aria-hidden="true"
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 syncState === 'offline'
-                  ? 'bg-amber-500 dark:bg-[#F5B942]'
-                  : 'bg-emerald-500 dark:bg-[#34D399]'
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500'
               }`}
             />
           )}
@@ -630,18 +635,18 @@ export function BottomTelemetryBar({
           }
           className={`${iconBtnBase} ${
             showFloatingTimer
-              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'
-              : 'text-slate-500 dark:text-[#93A4B7]/75 hover:text-slate-800 dark:hover:text-[#F0F5FA] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+              ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/12 dark:bg-[#8A2C46]/35'
+              : 'text-[#7A6166] dark:text-[#BFA9A4] hover:text-[#2B1B1E] dark:hover:text-white hover:bg-[#2B1B1E]/[0.06] dark:hover:bg-white/[0.08]'
           }`}
         >
           <PictureInPicture2 className="w-3.5 h-3.5" />
           {activeTimer && (
             <span
               aria-hidden="true"
-              className={`absolute bottom-0.5 right-0.5 w-1.5 h-1.5 rounded-full ${
+              className={`absolute bottom-1 right-1 w-1.5 h-1.5 rounded-full ${
                 activeTimer.isPaused
-                  ? 'bg-amber-500 dark:bg-[#F5B942]'
-                  : 'bg-red-500 animate-pulse'
+                  ? 'bg-amber-500'
+                  : 'bg-rose-500 animate-pulse'
               }`}
             />
           )}
@@ -660,8 +665,8 @@ export function BottomTelemetryBar({
           aria-label={`Drafting Grid ${gridEnabled ? 'ON' : 'OFF'}`}
           className={`${iconBtnBase} ${
             gridEnabled
-              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'
-              : 'text-slate-500 dark:text-[#93A4B7]/75 hover:text-slate-800 dark:hover:text-[#F0F5FA] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+              ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/12 dark:bg-[#8A2C46]/35'
+              : 'text-[#7A6166] dark:text-[#BFA9A4] hover:text-[#2B1B1E] dark:hover:text-white hover:bg-[#2B1B1E]/[0.06] dark:hover:bg-white/[0.08]'
           }`}
         >
           <Grid3x3 className="w-3.5 h-3.5" />
@@ -680,8 +685,8 @@ export function BottomTelemetryBar({
           aria-label={`Stopwatch Engineering Crew ${crewStripEnabled ? 'SHOWN' : 'HIDDEN'}`}
           className={`${iconBtnBase} ${
             crewStripEnabled
-              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12 hover:bg-sky-500/20 dark:hover:bg-[#42D5F5]/20'
-              : 'text-slate-500 dark:text-[#93A4B7]/75 hover:text-slate-800 dark:hover:text-[#F0F5FA] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+              ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/12 dark:bg-[#8A2C46]/35'
+              : 'text-[#7A6166] dark:text-[#BFA9A4] hover:text-[#2B1B1E] dark:hover:text-white hover:bg-[#2B1B1E]/[0.06] dark:hover:bg-white/[0.08]'
           }`}
         >
           <HardHat className="w-3.5 h-3.5" />
@@ -696,8 +701,8 @@ export function BottomTelemetryBar({
           aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
           className={`${iconBtnBase} ${
             isFullscreen
-              ? 'text-sky-700 dark:text-[#42D5F5] bg-sky-500/10 dark:bg-[#42D5F5]/12'
-              : 'text-slate-600 dark:text-[#93A4B7] hover:text-sky-700 dark:hover:text-[#42D5F5] hover:bg-slate-200/75 dark:hover:bg-[#151E28]'
+              ? 'text-[#8A2C46] dark:text-[#F6C4D1] bg-[#8A2C46]/12 dark:bg-[#8A2C46]/35'
+              : 'text-[#5C454A] dark:text-[#D9C7C2] hover:text-[#8A2C46] dark:hover:text-[#F6C4D1] hover:bg-[#8A2C46]/[0.08] dark:hover:bg-white/[0.09]'
           }`}
         >
           {isFullscreen ? (

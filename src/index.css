@@ -2,61 +2,75 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Liberation Sans", sans-serif;
-  --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Liberation Sans", sans-serif;
-  --font-mono: "Consolas", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: "Plus Jakarta Sans", "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif-accent: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "DM Sans", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Cadence · Engineering Workspace v2 Glassmorphism Design Tokens */
-  --color-cadence-bg: #080D14;
-  --color-cadence-panel: rgba(16, 24, 35, 0.62);
-  --color-cadence-card: rgba(23, 34, 48, 0.56);
-  --color-cadence-border: rgba(158, 190, 224, 0.2);
-  --color-cadence-cyan: #42D5F5;
-  --color-cadence-action: #3B82F6;
-  --color-cadence-success: #34D399;
-  --color-cadence-warning: #F5B942;
-  --color-cadence-text: #FFFFFF;
-  --color-cadence-muted: #B4BDC8;
+  /* Cadence · Warm Glassmorphic Bento Design Tokens */
+  --color-cadence-bg: #1B1215;
+  --color-cadence-panel: rgba(94, 64, 66, 0.78);
+  --color-cadence-card: rgba(255, 248, 246, 0.68);
+  --color-cadence-border: rgba(255, 255, 255, 0.58);
+  --color-cadence-cyan: #8A2C46;
+  --color-cadence-action: #8A2C46;
+  --color-cadence-success: #248F68;
+  --color-cadence-warning: #C47B2B;
+  --color-cadence-text: #2B1B1E;
+  --color-cadence-muted: #6E5659;
+
+  --cadence-burgundy: #8A2C46;
+  --cadence-burgundy-deep: #541729;
+  --cadence-burgundy-rose: #9E3A57;
+  --cadence-burgundy-plum: #641D32;
+  --cadence-espresso: #1D1517;
+  --cadence-ink: #2B1B1E;
+  --cadence-ink-muted: #6B5357;
+  --cadence-sidebar-glass: rgba(94, 64, 66, 0.78);
+  --cadence-card-glass: rgba(255, 248, 246, 0.68);
+  --cadence-card-border: rgba(255, 255, 255, 0.58);
 }
 
 @layer base {
   :root {
     color-scheme: light;
+    --cadence-bottom-offset: 48px;
   }
 
   .dark {
     color-scheme: dark;
+    --color-cadence-bg: #1B1215;
+    --color-cadence-panel: rgba(54, 34, 39, 0.80);
+    --color-cadence-card: rgba(66, 43, 49, 0.62);
+    --color-cadence-border: rgba(255, 232, 224, 0.14);
+    --color-cadence-cyan: #E58BA3;
+    --color-cadence-action: #9E3854;
+    --color-cadence-success: #34D399;
+    --color-cadence-warning: #F0B467;
+    --color-cadence-text: #FAF2EF;
+    --color-cadence-muted: #CBB6B2;
   }
 
   body {
     font-family: var(--font-sans);
     font-size: 13.5px;
-    line-height: 1.45;
-    background-color: #e6eef7;
-    background-image:
-      radial-gradient(ellipse 68% 58% at 12% 8%, rgba(56, 189, 248, 0.22) 0%, transparent 62%),
-      radial-gradient(ellipse 60% 54% at 88% 16%, rgba(99, 102, 241, 0.15) 0%, transparent 60%),
-      radial-gradient(ellipse 62% 56% at 72% 90%, rgba(14, 165, 233, 0.16) 0%, transparent 62%),
-      radial-gradient(ellipse 52% 48% at 18% 85%, rgba(52, 211, 153, 0.12) 0%, transparent 60%),
-      linear-gradient(155deg, #eef4fb 0%, #e4edf7 50%, #eaeff8 100%);
+    line-height: 1.48;
+    background-color: #D9C3B9;
+    background-image: linear-gradient(135deg, #EADBD3 0%, #D5B9AE 46%, #BC9B90 100%);
     background-attachment: fixed;
-    color: #0f172a;
-    -webkit-font-smoothing: auto;
-    -moz-osx-font-smoothing: auto;
+    color: #2B1B1E;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     letter-spacing: 0;
+    min-height: 100vh;
   }
 
   .dark body {
-    background-color: var(--color-cadence-bg);
-    background-image:
-      radial-gradient(ellipse 64% 52% at 14% 8%, rgba(66, 213, 245, 0.15) 0%, transparent 62%),
-      radial-gradient(ellipse 58% 50% at 88% 18%, rgba(59, 130, 246, 0.14) 0%, transparent 60%),
-      radial-gradient(ellipse 60% 54% at 78% 88%, rgba(14, 165, 233, 0.11) 0%, transparent 62%),
-      radial-gradient(ellipse 48% 44% at 16% 84%, rgba(52, 211, 153, 0.08) 0%, transparent 60%),
-      linear-gradient(160deg, #070b11 0%, #0b121c 52%, #080e17 100%);
+    background-color: #1A1014;
+    background-image: linear-gradient(155deg, #25151A 0%, #1C1014 52%, #140B0E 100%);
     background-attachment: fixed;
-    color: var(--color-cadence-text);
+    color: #FAF2EF;
     letter-spacing: 0;
   }
 
@@ -72,13 +86,13 @@
 
   /* Keep native OS <select> option popups crisp & legible */
   select option {
-    background-color: #ffffff;
-    color: #0f172a;
+    background-color: #FFF8F6;
+    color: #2B1B1E;
   }
 
   .dark select option {
-    background-color: #2b323b;
-    color: #ffffff;
+    background-color: #2E1D22;
+    color: #FAF2EF;
   }
 
   /* ============================================================================
@@ -138,23 +152,23 @@
 }
 
 /* ============================================================================
-   Revit-Clear Dark Mode Typography & Contrast Overrides
-   Unlayered so Tailwind v4 @layer utilities muted slate colors sharpen cleanly.
+   Warm Glass Typography & Contrast Overrides
+   Unlayered so Tailwind v4 @layer utilities muted colors align seamlessly.
    ============================================================================ */
 .dark :is(.text-slate-300, .dark\:text-slate-300):not(:hover) {
-  color: #e6ebf0;
+  color: #F2E6E2;
 }
 
 .dark :is(.text-slate-400, .dark\:text-slate-400):not(:hover) {
-  color: #c2cad4;
+  color: #D7C3BF;
 }
 
 .dark :is(.text-slate-500, .dark\:text-slate-500):not(:hover) {
-  color: #a9b3bf;
+  color: #C3ADA8;
 }
 
 .dark :is(.text-\[\#9BB0C6\], .dark\:text-\[\#9BB0C6\]):not(:hover) {
-  color: #ccd4de;
+  color: #D8C4C0;
 }
 
 .dark :is(
@@ -165,22 +179,22 @@
   .text-\[\#7A8FA6\],
   .dark\:text-\[\#7A8FA6\]
 ):not(:hover) {
-  color: #aab4c0;
+  color: #BFA8A4;
 }
 
 .dark :is(.text-\[\#F0F5FA\], .dark\:text-\[\#F0F5FA\]):not(:hover) {
-  color: #ffffff;
+  color: #FAF2EF;
 }
 
 .dark input,
 .dark textarea,
 .dark select {
-  color: #ffffff;
+  color: #FAF2EF;
 }
 
 .dark input::placeholder,
 .dark textarea::placeholder {
-  color: #9ea9b7;
+  color: #B8A09C;
 }
 
 /* Override Tailwind cursor-* utilities so custom cursor pack stays consistent everywhere */
@@ -233,8 +247,234 @@
 }
 
 /* ============================================================================
-   Universal Semi-Transparent Frosted Glass System (Light & Dark Modes)
+   Fixed Ambient Color Orbs Layer (creates real depth for backdrop-filter blur)
    ============================================================================ */
+.cadence-ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.cadence-ambient-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  -webkit-filter: blur(72px);
+  will-change: transform;
+}
+
+/* Warm Light Mode Orbs — vivid sunlit mocha top, luminous peach center, dusty rose-burgundy bottom for clear glass refraction */
+.cadence-orb-burgundy {
+  width: 62vw;
+  height: 54vw;
+  max-width: 920px;
+  max-height: 700px;
+  top: -20%;
+  left: 6%;
+  background: radial-gradient(circle, rgba(138, 66, 62, 0.56) 0%, rgba(168, 98, 90, 0.28) 46%, transparent 74%);
+}
+
+.cadence-orb-rose {
+  width: 60vw;
+  height: 60vw;
+  max-width: 860px;
+  max-height: 860px;
+  top: 2%;
+  right: -12%;
+  background: radial-gradient(circle, rgba(250, 224, 210, 0.92) 0%, rgba(228, 168, 152, 0.52) 48%, transparent 76%);
+}
+
+.cadence-orb-cream {
+  width: 58vw;
+  height: 58vw;
+  max-width: 800px;
+  max-height: 800px;
+  bottom: -16%;
+  left: 12%;
+  background: radial-gradient(circle, rgba(255, 246, 238, 0.94) 0%, rgba(236, 192, 176, 0.52) 52%, transparent 76%);
+}
+
+.cadence-orb-plum {
+  width: 56vw;
+  height: 56vw;
+  max-width: 780px;
+  max-height: 780px;
+  bottom: -16%;
+  right: -8%;
+  background: radial-gradient(circle, rgba(138, 44, 70, 0.44) 0%, rgba(182, 98, 102, 0.26) 50%, transparent 74%);
+}
+
+/* Warm Dark Mode Orbs — stronger luminous glow so dark frosted glass shows real blur */
+.dark .cadence-orb-burgundy {
+  background: radial-gradient(circle, rgba(184, 52, 88, 0.56) 0%, rgba(138, 44, 70, 0.24) 50%, transparent 74%);
+}
+
+.dark .cadence-orb-rose {
+  background: radial-gradient(circle, rgba(226, 126, 134, 0.38) 0%, rgba(168, 72, 96, 0.20) 52%, transparent 74%);
+}
+
+.dark .cadence-orb-cream {
+  background: radial-gradient(circle, rgba(255, 210, 196, 0.22) 0%, rgba(190, 112, 118, 0.10) 52%, transparent 74%);
+}
+
+.dark .cadence-orb-plum {
+  background: radial-gradient(circle, rgba(145, 38, 72, 0.54) 0%, rgba(92, 26, 48, 0.26) 50%, transparent 74%);
+}
+
+/* ============================================================================
+   Universal Warm Glassmorphic Surface System (Light & Dark Modes)
+   Harmonizes all existing views (Tools, Inbox Hub, AI Instructor, Settings, etc.)
+   with the Warm Blush/Taupe & Burgundy Glassmorphic Bento aesthetic.
+   ============================================================================ */
+.font-serif-accent {
+  font-family: var(--font-serif-accent);
+  font-style: italic;
+  font-weight: 500;
+}
+
+/* Detached Clear Thick Glass Shell Wrapping the Entire Right Workspace */
+.cadence-main-glass-shell {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 250, 246, 0.16) 0%,
+    rgba(218, 184, 174, 0.08) 42%,
+    rgba(255, 246, 240, 0.14) 72%,
+    rgba(176, 130, 124, 0.14) 100%
+  );
+  border: 1.5px solid rgba(255, 255, 255, 0.54);
+  border-radius: 28px;
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    0 28px 64px -16px rgba(68, 32, 38, 0.22),
+    0 4px 14px rgba(68, 32, 38, 0.07),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.80),
+    inset 1.5px 0 0 rgba(255, 255, 255, 0.42),
+    inset 0 -2px 0 rgba(112, 56, 66, 0.14);
+}
+
+.dark .cadence-main-glass-shell {
+  background: linear-gradient(
+    145deg,
+    rgba(64, 34, 44, 0.18) 0%,
+    rgba(28, 14, 20, 0.12) 52%,
+    rgba(48, 22, 32, 0.18) 100%
+  );
+  border: 1.5px solid rgba(255, 232, 226, 0.22);
+  border-radius: 28px;
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    0 28px 72px -16px rgba(6, 2, 4, 0.58),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.26),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.32);
+}
+
+.cadence-hero-burgundy {
+  background:
+    radial-gradient(circle at 16% 10%, rgba(236, 142, 166, 0.36) 0%, transparent 48%),
+    linear-gradient(132deg, rgba(160, 56, 86, 0.62) 0%, rgba(118, 30, 56, 0.66) 54%, rgba(76, 16, 36, 0.72) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1.5px solid rgba(255, 236, 240, 0.38);
+  box-shadow:
+    0 24px 48px -16px rgba(76, 16, 34, 0.42),
+    0 6px 16px -6px rgba(76, 16, 34, 0.22),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -2px 0 rgba(48, 8, 22, 0.28),
+    inset 1px 0 0 rgba(255, 255, 255, 0.22);
+}
+
+.cadence-kpi-burgundy {
+  background:
+    radial-gradient(circle at 20% 14%, rgba(238, 144, 168, 0.34) 0%, transparent 52%),
+    linear-gradient(138deg, rgba(152, 54, 82, 0.60) 0%, rgba(92, 22, 44, 0.68) 100%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1.5px solid rgba(255, 236, 240, 0.38);
+  box-shadow:
+    0 20px 42px -14px rgba(78, 18, 36, 0.38),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -2px 0 rgba(48, 8, 22, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.20);
+}
+
+.cadence-glass-light {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 252, 250, 0.32) 0%,
+    rgba(255, 244, 240, 0.16) 52%,
+    rgba(246, 226, 220, 0.24) 100%
+  );
+  border: 1.5px solid rgba(255, 255, 255, 0.68);
+  border-radius: 22px;
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  backdrop-filter: blur(20px) saturate(175%);
+  box-shadow:
+    0 16px 36px -10px rgba(82, 38, 46, 0.12),
+    0 3px 10px rgba(82, 38, 46, 0.05),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.92),
+    inset 1px 0 0 rgba(255, 255, 255, 0.52),
+    inset 0 -1.5px 0 rgba(124, 62, 72, 0.12);
+}
+
+.dark .cadence-glass-light {
+  background: linear-gradient(
+    145deg,
+    rgba(72, 38, 50, 0.24) 0%,
+    rgba(36, 18, 26, 0.15) 56%,
+    rgba(52, 26, 36, 0.22) 100%
+  );
+  border: 1.5px solid rgba(255, 234, 228, 0.24);
+  border-radius: 22px;
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  backdrop-filter: blur(20px) saturate(170%);
+  box-shadow:
+    0 18px 40px -10px rgba(8, 2, 5, 0.44),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.28),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.28);
+}
+
+.cadence-sidebar-glass {
+  background: linear-gradient(
+    165deg,
+    rgba(116, 78, 80, 0.40) 0%,
+    rgba(90, 58, 62, 0.44) 52%,
+    rgba(68, 40, 44, 0.50) 100%
+  );
+  border: 1.5px solid rgba(255, 255, 255, 0.40);
+  border-radius: 24px;
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+  box-shadow:
+    0 26px 56px -12px rgba(42, 18, 24, 0.24),
+    0 4px 14px rgba(42, 18, 24, 0.08),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.48),
+    inset 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1.5px 0 rgba(40, 14, 20, 0.20);
+}
+
+.dark .cadence-sidebar-glass {
+  background: linear-gradient(
+    165deg,
+    rgba(78, 36, 48, 0.34) 0%,
+    rgba(46, 18, 26, 0.42) 100%
+  );
+  border: 1.5px solid rgba(255, 234, 228, 0.28);
+  border-radius: 24px;
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
+  box-shadow:
+    0 26px 58px rgba(8, 2, 5, 0.50),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.28),
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.30);
+}
+
 .cadence-glass-app :where(
   .bg-white,
   .bg-white\/95,
@@ -256,53 +496,92 @@
   .bg-slate-100\/80,
   .bg-slate-100\/70,
   .bg-\[\#F6F8FB\]
-):not(.cadence-flap-card):not(.cadence-flap-half):not([role="tooltip"]):not(option):not(textarea):not(input):not(select) {
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
-  backdrop-filter: blur(14px) saturate(145%);
+):not(.cadence-flap-card):not(.cadence-flap-half):not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option):not(textarea):not(input):not(select) {
+  -webkit-backdrop-filter: blur(20px) saturate(172%);
+  backdrop-filter: blur(20px) saturate(172%);
 }
 
-:root:not(.dark) .cadence-glass-app .bg-white:not([role="tooltip"]):not(option) {
-  background-color: rgba(255, 255, 255, 0.58);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 4px 18px -10px rgba(15, 23, 42, 0.12);
+:root:not(.dark) .cadence-glass-app .bg-white:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option) {
+  background-color: rgba(255, 250, 248, 0.26);
+  box-shadow:
+    0 14px 32px -10px rgba(82, 38, 46, 0.10),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.88),
+    inset 0 -1px 0 rgba(124, 62, 72, 0.10);
 }
 
-:root:not(.dark) .cadence-glass-app .bg-white\/95:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-white\/90:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-white\/80:not([role="tooltip"]):not(option) {
-  background-color: rgba(255, 255, 255, 0.64);
+:root:not(.dark) .cadence-glass-app .bg-white\/95:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-white\/90:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-white\/80:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option) {
+  background-color: rgba(255, 250, 248, 0.30);
+  box-shadow:
+    0 12px 26px -10px rgba(82, 38, 46, 0.09),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.90),
+    inset 0 -1px 0 rgba(124, 62, 72, 0.08);
+}
+
+:root:not(.dark) .cadence-glass-app .bg-white\/70:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option) {
+  background-color: rgba(255, 250, 248, 0.22);
+}
+
+:root:not(.dark) .cadence-glass-app .bg-\[\#F6F8FB\]:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option) {
+  background-color: rgba(248, 236, 232, 0.24);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
 
-:root:not(.dark) .cadence-glass-app .bg-white\/70:not([role="tooltip"]):not(option) {
-  background-color: rgba(255, 255, 255, 0.48);
+:root:not(.dark) .cadence-glass-app .bg-slate-50:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/95:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/85:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/80:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/70:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/60:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/50:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-50\/40:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option) {
+  background-color: rgba(255, 248, 245, 0.20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.74);
 }
 
-:root:not(.dark) .cadence-glass-app .bg-\[\#F6F8FB\]:not([role="tooltip"]):not(option) {
-  background-color: rgba(232, 241, 250, 0.52);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+:root:not(.dark) .cadence-glass-app .bg-slate-100:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-100\/95:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-100\/90:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-100\/80:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option),
+:root:not(.dark) .cadence-glass-app .bg-slate-100\/70:not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option) {
+  background-color: rgba(240, 226, 220, 0.24);
 }
 
-:root:not(.dark) .cadence-glass-app .bg-slate-50:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/95:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/85:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/80:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/70:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/60:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/50:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-50\/40:not([role="tooltip"]):not(option) {
-  background-color: rgba(240, 246, 253, 0.48);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+/* Harmonize secondary light-mode ink & accent classes to warm espresso/burgundy */
+:root:not(.dark) .cadence-glass-app :where(.text-slate-900, .text-slate-950) {
+  color: #2B1B1E;
 }
 
-:root:not(.dark) .cadence-glass-app .bg-slate-100:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-100\/95:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-100\/90:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-100\/80:not([role="tooltip"]):not(option),
-:root:not(.dark) .cadence-glass-app .bg-slate-100\/70:not([role="tooltip"]):not(option) {
-  background-color: rgba(226, 236, 248, 0.46);
+:root:not(.dark) .cadence-glass-app :where(.text-slate-600, .text-slate-500) {
+  color: #6B5357;
 }
 
-/* Dark mode frosted glass blur + specular sheen */
+:root:not(.dark) .cadence-glass-app :where(.text-slate-700, .text-slate-800) {
+  color: #463135;
+}
+
+:root:not(.dark) .cadence-glass-app :where(.text-sky-600, .text-sky-700) {
+  color: #8A2C46;
+}
+
+:root:not(.dark) .cadence-glass-app :where(.bg-sky-50, .bg-sky-50\/70, .bg-sky-50\/80, .bg-sky-50\/90, .bg-sky-500\/10) {
+  background-color: rgba(138, 44, 70, 0.1);
+}
+
+:root:not(.dark) .cadence-glass-app :where(.border-sky-200, .border-sky-200\/80, .border-sky-200\/90, .border-sky-300, .border-sky-300\/80, .border-sky-300\/90, .border-sky-400\/50, .border-sky-400\/60, .border-sky-400\/70) {
+  border-color: rgba(138, 44, 70, 0.34);
+}
+
+:root:not(.dark) .cadence-glass-app :where(.border-slate-200, .border-slate-200\/90, .border-slate-200\/85, .border-slate-200\/80, .border-slate-200\/70) {
+  border-color: rgba(255, 255, 255, 0.58);
+}
+
+:root:not(.dark) .cadence-glass-app :where(.border-slate-300, .border-slate-300\/80) {
+  border-color: rgba(138, 44, 70, 0.18);
+}
+
+/* Dark mode warm espresso-burgundy frosted glass blur + specular sheen */
 .dark .cadence-glass-app :where(
   .dark\:bg-cadence-card,
   .dark\:bg-cadence-card\/60,
@@ -331,9 +610,11 @@
   .dark\:bg-slate-800\/40,
   .dark\:bg-\[\#1D2937\],
   .dark\:bg-\[\#111821\],
+  .dark\:bg-\[\#151E28\],
   .dark\:bg-\[\#11141C\],
   .dark\:bg-\[\#0D1017\],
   .dark\:bg-\[\#0B0D12\],
+  .dark\:bg-\[\#0B0F14\],
   .dark\:bg-\[\#0D1018\],
   .dark\:bg-\[\#151924\],
   .dark\:bg-\[\#141926\],
@@ -352,10 +633,10 @@
   .dark\:bg-\[\#090E14\],
   .dark\:bg-\[\#080C10\],
   .dark\:bg-\[\#070A10\]
-):not(.cadence-flap-card):not(.cadence-flap-half):not([role="tooltip"]):not(option):not(main):not(textarea):not(input):not(select) {
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
-  backdrop-filter: blur(14px) saturate(145%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 22px -12px rgba(0, 0, 0, 0.55);
+):not(.cadence-flap-card):not(.cadence-flap-half):not([data-cadence-keep-bg="true"]):not([role="tooltip"]):not(option):not(main):not(textarea):not(input):not(select) {
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 12px 30px -16px rgba(10, 4, 8, 0.48);
 }
 
 .dark .cadence-glass-app :where(
@@ -367,6 +648,7 @@
   .dark\:bg-slate-950\/70,
   .dark\:bg-slate-950\/60,
   .dark\:bg-\[\#0B0D12\],
+  .dark\:bg-\[\#0B0F14\],
   .dark\:bg-\[\#0D1017\],
   .dark\:bg-\[\#0D1018\],
   .dark\:bg-\[\#0D1016\],
@@ -374,8 +656,8 @@
   .dark\:bg-\[\#090E14\],
   .dark\:bg-\[\#080C10\],
   .dark\:bg-\[\#070A10\]
-):not(main):not([role="tooltip"]):not(option) {
-  background-color: rgba(11, 17, 26, 0.54);
+):not([data-cadence-keep-bg="true"]):not(main):not([role="tooltip"]):not(option) {
+  background-color: rgba(28, 15, 20, 0.24);
 }
 
 .dark .cadence-glass-app :where(
@@ -388,14 +670,15 @@
   .dark\:bg-\[\#0F121A\],
   .dark\:bg-\[\#0F1219\],
   .dark\:bg-\[\#111520\]
-):not(main):not([role="tooltip"]):not(option) {
-  background-color: rgba(16, 24, 35, 0.62);
+):not([data-cadence-keep-bg="true"]):not(main):not([role="tooltip"]):not(option) {
+  background-color: rgba(42, 24, 30, 0.26);
 }
 
 .dark .cadence-glass-app :where(
   .dark\:bg-slate-800,
   .dark\:bg-slate-800\/70,
   .dark\:bg-slate-800\/60,
+  .dark\:bg-\[\#151E28\],
   .dark\:bg-\[\#151924\],
   .dark\:bg-\[\#141926\],
   .dark\:bg-\[\#131722\],
@@ -403,28 +686,96 @@
   .dark\:bg-\[\#161B28\],
   .dark\:bg-\[\#171C2B\],
   .dark\:bg-\[\#171C2A\]
-):not(main):not([role="tooltip"]):not(option) {
-  background-color: rgba(24, 35, 50, 0.58);
+):not([data-cadence-keep-bg="true"]):not(main):not([role="tooltip"]):not(option) {
+  background-color: rgba(54, 30, 38, 0.48);
+}
+
+/* Harmonize dark-mode hardcoded cyan/slate border tokens across secondary tools */
+.dark .cadence-glass-app :where(
+  .dark\:border-\[\#293746\],
+  .dark\:border-\[\#293746\]\/80,
+  .dark\:border-\[\#293746\]\/70,
+  .dark\:border-slate-700,
+  .dark\:border-slate-800
+) {
+  border-color: rgba(255, 230, 225, 0.16);
+}
+
+.dark .cadence-glass-app :where(
+  .dark\:text-\[\#42D5F5\],
+  .dark\:text-sky-400
+) {
+  color: #F09AB0;
+}
+
+.dark .cadence-glass-app :where(
+  .dark\:border-\[\#42D5F5\]\/40,
+  .dark\:border-\[\#42D5F5\]\/45,
+  .dark\:border-\[\#42D5F5\]\/50,
+  .dark\:border-\[\#42D5F5\]\/55,
+  .dark\:border-\[\#42D5F5\]\/60
+) {
+  border-color: rgba(240, 154, 176, 0.36);
+}
+
+.dark .cadence-glass-app :where(
+  .dark\:bg-\[\#42D5F5\]\/10,
+  .dark\:bg-\[\#42D5F5\]\/12,
+  .dark\:bg-\[\#42D5F5\]\/15
+) {
+  background-color: rgba(145, 56, 79, 0.28);
+}
+
+/* Global soft rounded corners replacing sharp 4px chamfers in secondary views */
+.cadence-glass-app :where(section, article, .rounded-xl):not(.cadence-flap-card):not([data-cadence-keep-radius="true"]) {
+  border-radius: 20px;
+}
+
+.cadence-glass-app :where(.rounded-\[4px\], .rounded-\[5px\], .rounded-\[6px\]):is(div, section, article, aside, form):not(.cadence-flap-card):not(.cadence-flap-half):not([data-cadence-keep-radius="true"]) {
+  border-radius: 16px;
+}
+
+.cadence-glass-app :where(.rounded-\[3px\], .rounded-\[4px\], .rounded-\[5px\], .rounded-\[6px\]):is(button, a, kbd):not([data-cadence-keep-radius="true"]) {
+  border-radius: 9999px;
 }
 
 /* Higher-density frosted glass for modals, dropdown menus, and toast notifications */
 :root:not(.dark) .cadence-glass-app :where([role="dialog"] > div, [role="menu"], [role="status"]) {
-  background-color: rgba(255, 255, 255, 0.8);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 18px 40px -14px rgba(15, 23, 42, 0.22);
+  background-color: rgba(255, 250, 248, 0.86);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  backdrop-filter: blur(22px) saturate(155%);
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 22px 48px -18px rgba(43, 27, 30, 0.28);
 }
 
 .dark .cadence-glass-app :where([role="dialog"] > div, [role="menu"], [role="status"]) {
-  background-color: rgba(16, 25, 37, 0.82);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 18px 44px -14px rgba(0, 0, 0, 0.72);
+  background-color: rgba(48, 29, 34, 0.88);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  backdrop-filter: blur(22px) saturate(155%);
+  border-color: rgba(255, 232, 224, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 22px 52px -18px rgba(0, 0, 0, 0.72);
 }
 
-/* Crisp glass borders in light mode */
-:root:not(.dark) .cadence-glass-app :where(.border-slate-200, .border-slate-200\/90, .border-slate-200\/85, .border-slate-200\/80) {
-  border-color: rgba(148, 163, 184, 0.34);
+/* Translucent deep espresso-burgundy Quad Menu override */
+[data-cadence-quad-menu="true"] [data-quad-card="true"] {
+  background-color: rgba(54, 32, 37, 0.86) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 20px 44px -16px rgba(32, 16, 20, 0.62) !important;
+  overflow: hidden;
+}
+
+[data-cadence-quad-menu="true"] header {
+  background-color: rgba(138, 44, 70, 0.28) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+[data-cadence-quad-menu="true"] button {
+  border-radius: 9999px !important;
 }
 
 /* Stacking-context safety so hover tooltips and open priority/action menus always float above sibling glass rows */
@@ -443,24 +794,24 @@
   z-index: 45;
 }
 
-/* Subtle architectural drafting grid applied ONLY to the main workspace canvas */
+/* Ultra-subtle warm rose-espresso drafting grid (only visible when user enables Drafting Grid) */
 .cadence-drafting-grid {
   background-image:
-    linear-gradient(to right, rgba(15, 23, 42, var(--cadence-grid-opacity-light, 0.036)) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 23, 42, var(--cadence-grid-opacity-light, 0.036)) 1px, transparent 1px);
+    linear-gradient(to right, rgba(88, 27, 44, calc(var(--cadence-grid-opacity-light, 0.036) * 0.65)) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(88, 27, 44, calc(var(--cadence-grid-opacity-light, 0.036) * 0.65)) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
 .dark .cadence-drafting-grid {
   background-image:
-    linear-gradient(to right, rgba(66, 213, 245, var(--cadence-grid-opacity-dark, 0.035)) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(66, 213, 245, var(--cadence-grid-opacity-dark, 0.035)) 1px, transparent 1px);
+    linear-gradient(to right, rgba(240, 154, 176, calc(var(--cadence-grid-opacity-dark, 0.035) * 0.8)) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(240, 154, 176, calc(var(--cadence-grid-opacity-dark, 0.035) * 0.8)) 1px, transparent 1px);
   background-size: 28px 28px;
 }
 
 /* Machine-local compact UI density adjustment */
 html[data-density="compact"] body {
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.44;
 }
 
@@ -478,13 +829,13 @@ html[data-density="compact"] main {
   font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
 }
 
-/* Precision BIM/CAD telemetry running command button pulse */
+/* Running command button warm burgundy pulse */
 @keyframes cadence-cyan-border-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgba(66, 213, 245, 0.32), inset 0 0 12px rgba(66, 213, 245, 0.08);
+    box-shadow: 0 0 0 0 rgba(138, 44, 70, 0.28), inset 0 0 12px rgba(138, 44, 70, 0.08);
   }
   50% {
-    box-shadow: 0 0 0 2px rgba(66, 213, 245, 0.16), 0 0 16px -2px rgba(66, 213, 245, 0.42), inset 0 0 14px rgba(66, 213, 245, 0.14);
+    box-shadow: 0 0 0 2px rgba(138, 44, 70, 0.16), 0 0 18px -2px rgba(138, 44, 70, 0.36), inset 0 0 14px rgba(138, 44, 70, 0.12);
   }
 }
 
@@ -1114,19 +1465,19 @@ html[data-density="compact"] main {
   }
 }
 
-/* Seamless 4px hairline custom scrollbar for Focus Recent Logs */
+/* Seamless thin custom scrollbar in warm taupe / burgundy */
 .cadence-thin-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-color: rgba(138, 44, 70, 0.28) transparent;
 }
 
 .dark .cadence-thin-scroll {
-  scrollbar-color: #293746 transparent;
+  scrollbar-color: rgba(240, 154, 176, 0.28) transparent;
 }
 
 .cadence-thin-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 5px;
+  height: 5px;
 }
 
 .cadence-thin-scroll::-webkit-scrollbar-track {
@@ -1134,20 +1485,20 @@ html[data-density="compact"] main {
 }
 
 .cadence-thin-scroll::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1;
-  border-radius: 2px;
+  background-color: rgba(138, 44, 70, 0.28);
+  border-radius: 9999px;
 }
 
 .cadence-thin-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: #0284c7;
+  background-color: #8A2C46;
 }
 
 .dark .cadence-thin-scroll::-webkit-scrollbar-thumb {
-  background-color: #293746;
+  background-color: rgba(240, 154, 176, 0.28);
 }
 
 .dark .cadence-thin-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: #42D5F5;
+  background-color: #E58BA3;
 }
 
 @media print {
