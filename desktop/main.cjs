@@ -204,111 +204,150 @@ function buildNativeTrayImage(rgba, size) {
   return nativeImage.createFromBuffer(pngBuf);
 }
 
-function createIdleTrayImage() {
+function roundedRectSignedDist(px, py, cx, cy, halfW, halfH, radius) {
+  const dx = Math.abs(px - cx) - halfW + radius;
+  const dy = Math.abs(py - cy) - halfH + radius;
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - radius;
+}
+
+function drawCadenceBrandTrayBuffer(statusDot) {
   const size = 32;
   const rgba = Buffer.alloc(size * size * 4);
-  const cx = 15.5;
-  const cy = 15.5;
+  // Subtle 2x2 supersampling per pixel for crisp diagonal slashes & squircle edges
+  const samples = [
+    [-0.25, -0.25],
+    [0.25, -0.25],
+    [-0.25, 0.25],
+    [0.25, 0.25],
+  ];
+  const scale = 32 / 512;
+  const markScale = 17.1 * scale;
+  const markTx = 52.5 * scale;
+  const markTy = 52.0 * scale;
+
+  const s1x1 = markTx + 7 * markScale;
+  const s1y1 = markTy + 17 * markScale;
+  const s1x2 = markTx + 12 * markScale;
+  const s1y2 = markTy + 7 * markScale;
+  const s2x1 = markTx + 12.5 * markScale;
+  const s2y1 = markTy + 17 * markScale;
+  const s2x2 = markTx + 17.5 * markScale;
+  const s2y2 = markTy + 7 * markScale;
+  const strokeHalf = (2.5 * markScale) / 2;
+
+  const dotCx = markTx + 6.5 * markScale;
+  const dotCy = markTy + 8.5 * markScale;
+  const dotR = 1.5 * markScale;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x - cx, y - cy);
-      // Dark navy circular watch dial (high contrast on both dark & light taskbars)
-      if (d < 15.2) {
-        blendPixel(rgba, size, x, y, 15, 23, 42, Math.min(1, Math.max(0, 15.2 - d)));
+      let rAcc = 0;
+      let gAcc = 0;
+      let bAcc = 0;
+      let aAcc = 0;
+
+      for (let i = 0; i < samples.length; i++) {
+        const px = x + 0.5 + samples[i][0];
+        const py = y + 0.5 + samples[i][1];
+
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let a = 0;
+
+        // Crisp white rounded-square squircle base
+        const sdBox = roundedRectSignedDist(px, py, 16, 16, 15.0, 15.0, 9.75);
+        if (sdBox <= 0) {
+          r = 255;
+          g = 255;
+          b = 255;
+          a = 1;
+          // Hairline warm border so white squircle remains defined on light taskbars
+          if (sdBox >= -0.8) {
+            r = Math.round(r * 0.86 + 43 * 0.14);
+            g = Math.round(g * 0.86 + 27 * 0.14);
+            b = Math.round(b * 0.86 + 30 * 0.14);
+          }
+          // Burgundy (#8A2C46) Cadence mark: dot + two slanted slashes
+          const dSlash1 = distToSegment(px, py, s1x1, s1y1, s1x2, s1y2);
+          const dSlash2 = distToSegment(px, py, s2x1, s2y1, s2x2, s2y2);
+          const dDot = Math.hypot(px - dotCx, py - dotCy);
+          if (dSlash1 <= strokeHalf || dSlash2 <= strokeHalf || dDot <= dotR) {
+            r = 138;
+            g = 44;
+            b = 70;
+          }
+        }
+
+        // Optional status dot badge (bottom-right) for recording / paused states
+        if (statusDot) {
+          const dBadge = Math.hypot(px - 26.2, py - 26.2);
+          if (dBadge <= statusDot.haloRadius && a < 1) {
+            const norm = Math.max(0, 1 - dBadge / statusDot.haloRadius);
+            const ha = norm * norm * statusDot.haloAlpha;
+            if (ha > a) {
+              r = statusDot.r;
+              g = statusDot.g;
+              b = statusDot.b;
+              a = ha;
+            }
+          }
+          if (dBadge <= 5.6) {
+            // Crisp white separator ring around the status dot
+            r = 255;
+            g = 255;
+            b = 255;
+            a = 1;
+          }
+          if (dBadge <= 4.3) {
+            r = statusDot.r;
+            g = statusDot.g;
+            b = statusDot.b;
+            a = 1;
+          }
+        }
+
+        rAcc += r * a;
+        gAcc += g * a;
+        bAcc += b * a;
+        aAcc += a;
       }
-      // Crisp cobalt watch bezel ring
-      const ringDist = Math.abs(d - 12.2);
-      if (ringDist < 2.2) {
-        blendPixel(rgba, size, x, y, 59, 130, 246, Math.min(1, Math.max(0, 1.9 - ringDist)));
-      }
-      // Minute hand (12 o'clock)
-      const dMin = distToSegment(x, y, cx, cy, cx, cy - 7.8);
-      if (dMin < 1.8) {
-        blendPixel(rgba, size, x, y, 248, 250, 252, Math.min(1, Math.max(0, 1.5 - dMin)));
-      }
-      // Hour hand (2 o'clock)
-      const dHr = distToSegment(x, y, cx, cy, cx + 5.8, cy - 2.6);
-      if (dHr < 1.6) {
-        blendPixel(rgba, size, x, y, 226, 232, 240, Math.min(1, Math.max(0, 1.3 - dHr)));
-      }
-      // Center pivot dot
-      if (d < 2.4) {
-        blendPixel(rgba, size, x, y, 248, 250, 252, Math.min(1, Math.max(0, 2.2 - d)));
+
+      if (aAcc > 0) {
+        const inv = 1 / aAcc;
+        const idx = (y * size + x) * 4;
+        rgba[idx] = Math.round(rAcc * inv);
+        rgba[idx + 1] = Math.round(gAcc * inv);
+        rgba[idx + 2] = Math.round(bAcc * inv);
+        rgba[idx + 3] = Math.round((aAcc / samples.length) * 255);
       }
     }
   }
   return buildNativeTrayImage(rgba, size);
+}
+
+function createIdleTrayImage() {
+  return drawCadenceBrandTrayBuffer(null);
 }
 
 function createRecordingTrayImage(glowStrength) {
-  const size = 32;
-  const rgba = Buffer.alloc(size * size * 4);
-  const cx = 15.5;
-  const cy = 15.5;
-  const outerGlowRadius = 15.8;
-  const coreRadius = 8.4 + glowStrength * 1.1;
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x - cx, y - cy);
-
-      // Soft pulsing green radial glow halo
-      if (d < outerGlowRadius) {
-        const norm = Math.max(0, 1 - d / outerGlowRadius);
-        const haloAlpha = Math.pow(norm, 1.45) * (0.58 + glowStrength * 0.36);
-        blendPixel(rgba, size, x, y, 34, 197, 94, haloAlpha);
-      }
-
-      // Outer luminous ring that brightens on peak pulse
-      const ringDist = Math.abs(d - (11.8 + glowStrength * 0.6));
-      if (ringDist < 2.0) {
-        const ringAlpha = Math.min(1, Math.max(0, 1.7 - ringDist)) * (0.45 + glowStrength * 0.45);
-        blendPixel(rgba, size, x, y, 74, 222, 128, ringAlpha);
-      }
-
-      // Vivid green active beacon core
-      if (d < coreRadius + 1.0) {
-        const coreAlpha = Math.min(1, Math.max(0, coreRadius + 0.6 - d));
-        blendPixel(rgba, size, x, y, 22, 196, 88, coreAlpha);
-      }
-
-      // Bright inner glowing center highlight
-      const hlDist = Math.hypot(x - (cx - 2.0), y - (cy - 2.0));
-      if (hlDist < 5.2 && d < coreRadius) {
-        const hlAlpha = Math.pow(Math.max(0, 1 - hlDist / 5.2), 1.7) * (0.45 + glowStrength * 0.25);
-        blendPixel(rgba, size, x, y, 209, 250, 229, hlAlpha);
-      }
-    }
-  }
-  return buildNativeTrayImage(rgba, size);
+  return drawCadenceBrandTrayBuffer({
+    r: 34,
+    g: 197,
+    b: 94,
+    haloRadius: 6.4 + glowStrength * 1.4,
+    haloAlpha: 0.45 + glowStrength * 0.45,
+  });
 }
 
 function createPausedTrayImage() {
-  const size = 32;
-  const rgba = Buffer.alloc(size * size * 4);
-  const cx = 15.5;
-  const cy = 15.5;
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const d = Math.hypot(x - cx, y - cy);
-      if (d < 15.2) {
-        blendPixel(rgba, size, x, y, 15, 23, 42, Math.min(1, Math.max(0, 15.2 - d)));
-      }
-      const ringDist = Math.abs(d - 12.2);
-      if (ringDist < 2.2) {
-        blendPixel(rgba, size, x, y, 245, 158, 11, Math.min(1, Math.max(0, 1.9 - ringDist)));
-      }
-      // Crisp amber pause bars
-      const inLeftBar = x >= 11 && x <= 14 && y >= 10 && y <= 21;
-      const inRightBar = x >= 17 && x <= 20 && y >= 10 && y <= 21;
-      if (inLeftBar || inRightBar) {
-        blendPixel(rgba, size, x, y, 251, 191, 36, 1);
-      }
-    }
-  }
-  return buildNativeTrayImage(rgba, size);
+  return drawCadenceBrandTrayBuffer({
+    r: 245,
+    g: 158,
+    b: 11,
+    haloRadius: 5.6,
+    haloAlpha: 0,
+  });
 }
 
 function ensureTrayIcons() {

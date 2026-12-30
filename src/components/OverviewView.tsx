@@ -1965,7 +1965,7 @@ export function OverviewView({
                       tick={{
                         fill: isDark ? '#BFA9A4' : '#7A6166',
                         fontSize: 11.5,
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif',
                       }}
                     />
                     <YAxis
@@ -1976,7 +1976,7 @@ export function OverviewView({
                       tick={{
                         fill: isDark ? '#BFA9A4' : '#7A6166',
                         fontSize: 11.5,
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif',
                       }}
                       tickFormatter={(v: number) => `${v}h`}
                     />
@@ -1990,9 +1990,9 @@ export function OverviewView({
                         color: isDark ? '#FBF6F4' : '#2B1B1E',
                         borderRadius: '14px',
                         fontSize: '12px',
-                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif',
                       }}
-                      labelStyle={{ color: isDark ? '#FBF6F4' : '#2B1B1E', fontWeight: 600 }}
+                      labelStyle={{ color: isDark ? '#FBF6F4' : '#2B1B1E', fontWeight: 500 }}
                       itemStyle={{ color: isDark ? '#E7D8D4' : '#5C454A' }}
                       formatter={(value, name) => [
                         `${Number(value ?? 0).toFixed(2)}h`,

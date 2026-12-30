@@ -1902,9 +1902,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       : `● ${clock} · ${label} — Cadence`;
 
     if (iconLink) {
-      const svg = store.activeTimer.isPaused
-        ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#0F172A" stroke="#F59E0B" stroke-width="5"/><rect x="22" y="20" width="7" height="24" rx="2" fill="#FBBF24"/><rect x="35" y="20" width="7" height="24" rx="2" fill="#FBBF24"/></svg>`
-        : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><radialGradient id="g" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#4ADE80" stop-opacity="1"/><stop offset="55%" stop-color="#22C55E" stop-opacity="0.95"/><stop offset="100%" stop-color="#22C55E" stop-opacity="0"/></radialGradient></defs><circle cx="32" cy="32" r="31" fill="url(#g)"/><circle cx="32" cy="32" r="18" fill="#16C458"/><circle cx="26" cy="26" r="5" fill="#DCFCE7" fill-opacity="0.75"/></svg>`;
+      const badgeDot = store.activeTimer.isPaused
+        ? `<circle cx="436" cy="436" r="76" fill="#F59E0B" stroke="#FFFFFF" stroke-width="24"/>`
+        : `<circle cx="436" cy="436" r="76" fill="#22C55E" stroke="#FFFFFF" stroke-width="24"/>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect x="16" y="16" width="480" height="480" rx="156" fill="#FFFFFF" stroke="#2B1B1E" stroke-opacity="0.12" stroke-width="8"/><g transform="translate(52.5 52) scale(17.1)"><circle cx="6.5" cy="8.5" r="1.5" fill="#8A2C46"/><path d="M7 17L12 7" fill="none" stroke="#8A2C46" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.5 17L17.5 7" fill="none" stroke="#8A2C46" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></g>${badgeDot}</svg>`;
       iconLink.type = 'image/svg+xml';
       iconLink.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
     }

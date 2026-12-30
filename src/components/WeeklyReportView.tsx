@@ -1333,12 +1333,12 @@ export function WeeklyReportView({
                           dataKey="dayLabel"
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11.5, fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif' }}
                         />
                         <YAxis
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11.5, fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif' }}
                           tickFormatter={(v: number) => `${v}h`}
                         />
                         <Tooltip
@@ -1349,8 +1349,9 @@ export function WeeklyReportView({
                             color: isDark ? '#F0F5FA' : '#0f172a',
                             borderRadius: '8px',
                             fontSize: '12px',
+                            fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif',
                           }}
-                          labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 600 }}
+                          labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 500 }}
                           itemStyle={{ color: isDark ? '#93A4B7' : '#334155' }}
                           formatter={(value, name) => [
                             `${Number(value ?? 0).toFixed(2)}h`,
@@ -1385,12 +1386,12 @@ export function WeeklyReportView({
                           dataKey="dayLabel"
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11.5, fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif' }}
                         />
                         <YAxis
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                          tick={{ fill: isDark ? '#93A4B7' : '#64748b', fontSize: 11.5, fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif' }}
                           tickFormatter={(v: number) => `${v}h`}
                         />
                         <Tooltip
@@ -1401,8 +1402,9 @@ export function WeeklyReportView({
                             color: isDark ? '#F0F5FA' : '#0f172a',
                             borderRadius: '8px',
                             fontSize: '12px',
+                            fontFamily: 'Inter, "Segoe UI", system-ui, sans-serif',
                           }}
-                          labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 600 }}
+                          labelStyle={{ color: isDark ? '#F0F5FA' : '#0f172a', fontWeight: 500 }}
                           itemStyle={{ color: isDark ? '#93A4B7' : '#334155' }}
                           formatter={(value, name) => [
                             `${Number(value ?? 0).toFixed(2)}h`,

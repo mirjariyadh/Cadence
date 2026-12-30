@@ -111,27 +111,23 @@
     <div id="capsule" class="capsule" title="Drag to move · Cadence">
       <div class="left">
         <div class="dial-wrap">
-          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-            <circle
-              id="ring"
-              cx="12"
-              cy="12"
-              r="10.2"
-              fill="#0F172A"
-              stroke="#2563EB"
-              stroke-width="1.6"
+          <svg width="24" height="24" viewBox="0 0 512 512" aria-hidden="true">
+            <rect
+              x="16"
+              y="16"
+              width="480"
+              height="480"
+              rx="156"
+              fill="#FFFFFF"
+              stroke="#2B1B1E"
+              stroke-opacity="0.1"
+              stroke-width="8"
             />
-            <line
-              id="hand"
-              x1="12"
-              y1="12"
-              x2="12"
-              y2="4.5"
-              stroke="#EF4444"
-              stroke-width="1.6"
-              stroke-linecap="round"
-            />
-            <circle cx="12" cy="12" r="1.6" fill="#F8FAFC" />
+            <g transform="translate(52.5 52) scale(17.1)">
+              <circle cx="6.5" cy="8.5" r="1.5" fill="#8A2C46" />
+              <path d="M7 17L12 7" fill="none" stroke="#8A2C46" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M12.5 17L17.5 7" fill="none" stroke="#8A2C46" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+            </g>
           </svg>
           <span id="dot" class="dot"></span>
         </div>
@@ -162,8 +158,6 @@
     <script>
       const capsuleEl = document.getElementById('capsule');
       const clockEl = document.getElementById('clock');
-      const ringEl = document.getElementById('ring');
-      const handEl = document.getElementById('hand');
       const dotEl = document.getElementById('dot');
       const toggleBtn = document.getElementById('btn-toggle');
       const stopBtn = document.getElementById('btn-stop');
@@ -183,22 +177,16 @@
         currentState = state || { active: false, isPaused: false };
         const secs = Number(currentState.elapsedSeconds || 0);
         const paused = Boolean(currentState.isPaused);
-        const color = currentState.projectColor || '#2563EB';
         const projectName = currentState.projectName || 'Cadence';
         const taskTitle = currentState.taskTitle || '';
 
         clockEl.textContent = formatClock(secs);
         capsuleEl.title = taskTitle ? `${projectName} · ${taskTitle}` : projectName;
-        ringEl.setAttribute('stroke', paused ? '#F59E0B' : color);
-
-        const angle = (secs % 60) * 6;
-        handEl.setAttribute('transform', `rotate(${angle} 12 12)`);
-        handEl.setAttribute('stroke', paused ? '#F59E0B' : '#EF4444');
         dotEl.style.backgroundColor = !currentState.active
           ? '#64748B'
           : paused
           ? '#F59E0B'
-          : '#EF4444';
+          : '#22C55E';
 
         toggleBtn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
         toggleBtn.title = paused ? 'Resume' : 'Pause';

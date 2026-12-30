@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-display: "Plus Jakarta Sans", "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-serif-accent: "Fraunces", Georgia, "Times New Roman", serif;
-  --font-sans: "DM Sans", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Hind Siliguri", "Noto Sans Bengali", sans-serif;
+  --font-serif-accent: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Hind Siliguri", "Noto Sans Bengali", sans-serif;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Hind Siliguri", "Noto Sans Bengali", sans-serif;
   --font-mono: "JetBrains Mono", "Consolas", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Cadence · Warm Glassmorphic Bento Design Tokens */
@@ -54,7 +54,8 @@
   body {
     font-family: var(--font-sans);
     font-size: 13.5px;
-    line-height: 1.48;
+    font-weight: 400;
+    line-height: 1.5;
     background-color: #D9C3B9;
     background-image: linear-gradient(135deg, #EADBD3 0%, #D5B9AE 46%, #BC9B90 100%);
     background-attachment: fixed;
@@ -62,7 +63,8 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    letter-spacing: 0;
+    font-optical-sizing: auto;
+    letter-spacing: 0.008em;
     min-height: 100vh;
   }
 
@@ -71,13 +73,15 @@
     background-image: linear-gradient(155deg, #25151A 0%, #1C1014 52%, #140B0E 100%);
     background-attachment: fixed;
     color: #FAF2EF;
-    letter-spacing: 0;
+    font-weight: 400;
+    letter-spacing: 0.008em;
   }
 
   h1, h2, h3, h4 {
-    font-family: var(--font-display);
+    font-family: var(--font-sans);
+    font-weight: 500;
     text-wrap: balance;
-    letter-spacing: -0.01em;
+    letter-spacing: 0.002em;
   }
 
   textarea {
@@ -247,6 +251,52 @@
 }
 
 /* ============================================================================
+   Unified Reference Typography System
+   Matches clean, slender regular-weight neutral sans-serif across all views.
+   Unlayered so Tailwind v4 @layer utilities inherit uniform style everywhere.
+   ============================================================================ */
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  :where(.font-display, .font-sans, .font-serif-accent, .font-mono):not(code):not(pre):not(kbd):not(samp) {
+  font-family: var(--font-sans);
+}
+
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  :where(.font-medium, .font-semibold) {
+  font-weight: 400;
+}
+
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  :where(.font-bold, .font-extrabold, strong, b) {
+  font-weight: 500;
+}
+
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  :where(nav button, nav a, nav span, h3, h4) {
+  font-weight: 400;
+}
+
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  :where(.tracking-tight, .tracking-tighter) {
+  letter-spacing: 0.004em;
+}
+
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  :where(.tracking-wide, .tracking-wider, .tracking-widest, [class*="tracking-["]) {
+  letter-spacing: 0.01em;
+}
+
+:is(.cadence-glass-app, [role="dialog"], [role="menu"], [role="status"], [data-cadence-quad-menu="true"])
+  .uppercase {
+  text-transform: none;
+  letter-spacing: 0.01em;
+}
+
+/* Keep crisp monospace strictly for actual code/pre/kbd snippets */
+:is(code, pre, kbd, samp) {
+  font-family: var(--font-mono);
+}
+
+/* ============================================================================
    Fixed Ambient Color Orbs Layer (creates real depth for backdrop-filter blur)
    ============================================================================ */
 .cadence-ambient-backdrop {
@@ -329,9 +379,9 @@
    with the Warm Blush/Taupe & Burgundy Glassmorphic Bento aesthetic.
    ============================================================================ */
 .font-serif-accent {
-  font-family: var(--font-serif-accent);
-  font-style: italic;
-  font-weight: 500;
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-weight: 400;
 }
 
 /* Detached Clear Thick Glass Shell Wrapping the Entire Right Workspace */
@@ -820,13 +870,17 @@ html[data-density="compact"] main {
 }
 
 .bilingual-insights-copy {
-  font-family: "DM Sans", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
-  font-size: 14.5px;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
+  font-size: 14px;
+  font-weight: 400;
   line-height: 1.6;
+  letter-spacing: 0.008em;
 }
 
 .bilingual-insights-heading {
-  font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, "Hind Siliguri", "Noto Sans Bengali", "Nirmala UI", "Vrinda", sans-serif;
+  font-weight: 500;
+  letter-spacing: 0.004em;
 }
 
 /* Running command button warm burgundy pulse */
@@ -907,11 +961,11 @@ html[data-density="compact"] main {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   user-select: none;
 }
 

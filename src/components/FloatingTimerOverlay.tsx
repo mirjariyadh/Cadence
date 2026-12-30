@@ -169,12 +169,9 @@ export function FloatingTimerOverlay({
       elapsedSeconds: secs,
       projectName: pName,
       taskTitle: tTitle,
-      projectColor: pColor,
     } = latestRef.current;
 
     const clockEl = pipWin.document.getElementById('pip-clock');
-    const ringEl = pipWin.document.getElementById('pip-ring');
-    const handEl = pipWin.document.getElementById('pip-hand');
     const dotEl = pipWin.document.getElementById('pip-dot');
     const toggleBtn = pipWin.document.getElementById('pip-toggle');
     const barEl = pipWin.document.getElementById('pip-bar');
@@ -183,20 +180,12 @@ export function FloatingTimerOverlay({
     if (barEl) {
       barEl.title = `${pName} · ${tTitle}`;
     }
-    if (ringEl) {
-      ringEl.setAttribute('stroke', timer?.isPaused ? '#F59E0B' : pColor);
-    }
-    if (handEl) {
-      const angle = (secs % 60) * 6;
-      handEl.setAttribute('transform', `rotate(${angle} 12 12)`);
-      handEl.setAttribute('stroke', timer?.isPaused ? '#F59E0B' : '#EF4444');
-    }
     if (dotEl) {
       dotEl.style.backgroundColor = !timer
         ? '#64748B'
         : timer.isPaused
         ? '#F59E0B'
-        : '#EF4444';
+        : '#22C55E';
     }
     if (toggleBtn) {
       const isPaused = Boolean(timer?.isPaused);
@@ -390,11 +379,11 @@ export function FloatingTimerOverlay({
             background: #EF4444;
           }
           .clock {
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
             font-size: 15px;
-            font-weight: 700;
+            font-weight: 500;
             font-variant-numeric: tabular-nums;
-            letter-spacing: -0.02em;
+            letter-spacing: 0.005em;
             white-space: nowrap;
             color: #F8FAFC;
           }
@@ -428,10 +417,13 @@ export function FloatingTimerOverlay({
         bar.innerHTML = `
           <div class="left">
             <div class="dial-wrap">
-              <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-                <circle id="pip-ring" cx="12" cy="12" r="10.2" fill="#0F172A" stroke="#2563EB" stroke-width="1.6" />
-                <line id="pip-hand" x1="12" y1="12" x2="12" y2="4.5" stroke="#EF4444" stroke-width="1.6" stroke-linecap="round" />
-                <circle cx="12" cy="12" r="1.6" fill="#F8FAFC" />
+              <svg width="24" height="24" viewBox="0 0 512 512" aria-hidden="true">
+                <rect x="16" y="16" width="480" height="480" rx="156" fill="#FFFFFF" stroke="#2B1B1E" stroke-opacity="0.1" stroke-width="8" />
+                <g transform="translate(52.5 52) scale(17.1)">
+                  <circle cx="6.5" cy="8.5" r="1.5" fill="#8A2C46" />
+                  <path d="M7 17L12 7" fill="none" stroke="#8A2C46" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M12.5 17L17.5 7" fill="none" stroke="#8A2C46" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                </g>
               </svg>
               <span id="pip-dot" class="dot"></span>
             </div>
@@ -516,7 +508,6 @@ export function FloatingTimerOverlay({
 
   if (!visible) return null;
 
-  const secondAngle = activeTimer ? (elapsedSeconds % 60) * 6 : 0;
   const stylePosition: React.CSSProperties = position
     ? { left: `${position.x}px`, top: `${position.y}px` }
     : { right: '16px', bottom: '44px' };
@@ -556,26 +547,23 @@ export function FloatingTimerOverlay({
           title="Open Focus Watch"
           aria-label="Open Focus Watch"
         >
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-            <circle
-              cx="14"
-              cy="14"
-              r="12"
-              fill="rgba(42, 12, 22, 0.72)"
-              stroke={!activeTimer ? 'rgba(255,255,255,0.45)' : isRecording ? '#F6C4D1' : '#F7C873'}
-              strokeWidth="1.75"
+          <svg width="28" height="28" viewBox="0 0 512 512" aria-hidden="true">
+            <rect
+              x="16"
+              y="16"
+              width="480"
+              height="480"
+              rx="156"
+              fill="#FFFFFF"
+              stroke="#2B1B1E"
+              strokeOpacity="0.1"
+              strokeWidth="8"
             />
-            <line
-              x1="14"
-              y1="14"
-              x2="14"
-              y2="5.5"
-              stroke={!activeTimer ? '#64748B' : isRecording ? '#EF4444' : '#F59E0B'}
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              transform={`rotate(${secondAngle} 14 14)`}
-            />
-            <circle cx="14" cy="14" r="1.8" fill="#F8FAFC" />
+            <g transform="translate(52.5 52) scale(17.1)">
+              <circle cx="6.5" cy="8.5" r="1.5" fill="#8A2C46" />
+              <path d="M7 17L12 7" fill="none" stroke="#8A2C46" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M12.5 17L17.5 7" fill="none" stroke="#8A2C46" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
           </svg>
           {isRecording && (
             <span

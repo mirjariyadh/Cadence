@@ -299,8 +299,8 @@ export function WatchFace({
               textAnchor="middle"
               fill={numeralColor}
               fontSize="10"
-              fontFamily="JetBrains Mono, ui-monospace, monospace"
-              fontWeight={500}
+              fontFamily='Inter, "Segoe UI", system-ui, sans-serif'
+              fontWeight={400}
             >
               {item.label}
             </text>
@@ -313,11 +313,11 @@ export function WatchFace({
             textAnchor="middle"
             fill={isRecording ? '#EF4444' : numeralColor}
             fontSize="9.5"
-            letterSpacing="0.16em"
-            fontFamily="Plus Jakarta Sans, sans-serif"
-            fontWeight={600}
+            letterSpacing="0.06em"
+            fontFamily='Inter, "Segoe UI", system-ui, sans-serif'
+            fontWeight={400}
           >
-            {isRecording ? 'REC' : isPaused ? 'PAUSED' : 'CADENCE'}
+            {isRecording ? 'Rec' : isPaused ? 'Paused' : 'Cadence'}
           </text>
 
           {/* Subtle lower-dial elapsed / clock pill-free readout */}
@@ -327,8 +327,8 @@ export function WatchFace({
             textAnchor="middle"
             fill={isDark ? '#94A3B8' : '#64748B'}
             fontSize="10.5"
-            fontFamily="JetBrains Mono, ui-monospace, monospace"
-            fontWeight={500}
+            fontFamily='Inter, "Segoe UI", system-ui, sans-serif'
+            fontWeight={400}
           >
             {activeTimer
               ? targetPlannedSeconds > 0
