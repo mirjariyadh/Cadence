@@ -12,16 +12,27 @@ import {
   Copy,
   Crop,
   Eraser,
+  Minus,
+  MousePointer2,
   Pencil,
   Redo2,
   Square,
+  Trash2,
   Type,
   Undo2,
   X,
 } from 'lucide-react';
 import { copyImageToClipboard } from '../lib/clipboardImage';
 
-export type MarkupTool = 'arrow' | 'rect' | 'circle' | 'pen' | 'text' | 'crop';
+export type MarkupTool =
+  | 'select'
+  | 'arrow'
+  | 'line'
+  | 'rect'
+  | 'circle'
+  | 'pen'
+  | 'text'
+  | 'crop';
 
 interface Point {
   x: number;
@@ -35,10 +46,23 @@ interface MarkupBase {
 
 type MarkupItem =
   | (MarkupBase & { type: 'arrow'; start: Point; end: Point })
+  | (MarkupBase & { type: 'line'; start: Point; end: Point })
   | (MarkupBase & { type: 'rect'; start: Point; end: Point })
   | (MarkupBase & { type: 'circle'; start: Point; end: Point })
   | (MarkupBase & { type: 'pen'; points: Point[] })
   | (MarkupBase & { type: 'text'; pos: Point; text: string });
+
+type HandleKind = 'start' | 'end' | 'nw' | 'ne' | 'sw' | 'se';
+
+interface DragState {
+  mode: 'move' | 'resize';
+  index: number;
+  handle?: HandleKind;
+  originPt: Point;
+  originItem: MarkupItem;
+  currentItem: MarkupItem;
+  moved: boolean;
+}
 
 interface HistorySnapshot {
   imageDataUrl: string;
@@ -79,13 +103,250 @@ const TOOL_BUTTONS: ReadonlyArray<{
   label: string;
   icon: typeof ArrowUpRight;
 }> = [
+  { id: 'select', label: 'Select', icon: MousePointer2 },
   { id: 'arrow', label: 'Arrow', icon: ArrowUpRight },
+  { id: 'line', label: 'Line', icon: Minus },
   { id: 'rect', label: 'Box', icon: Square },
   { id: 'circle', label: 'Circle', icon: Circle },
   { id: 'pen', label: 'Pen', icon: Pencil },
   { id: 'text', label: 'Text', icon: Type },
   { id: 'crop', label: 'Crop', icon: Crop },
 ];
+
+function snapPointToAngle(start: Point, end: Point): Point {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return end;
+  const angle = Math.atan2(dy, dx);
+  const snapped = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+  return {
+    x: start.x + Math.cos(snapped) * len,
+    y: start.y + Math.sin(snapped) * len,
+  };
+}
+
+function distToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 0.0001) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function getTextMetrics(
+  ctx: CanvasRenderingContext2D,
+  item: MarkupBase & { type: 'text'; pos: Point; text: string },
+  scale: number
+) {
+  const fontSize = Math.max(14, Math.round((13 + item.strokeWidth * 2.2) * scale));
+  ctx.save();
+  ctx.font = `600 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+  const lines = item.text.split(/\r?\n/);
+  const padX = Math.round(fontSize * 0.42);
+  const padY = Math.round(fontSize * 0.28);
+  const lineH = Math.round(fontSize * 1.24);
+  const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 10);
+  ctx.restore();
+  return {
+    fontSize,
+    lines,
+    padX,
+    padY,
+    lineH,
+    boxW: maxLineW + padX * 2,
+    boxH: lines.length * lineH + padY * 2 - Math.round(fontSize * 0.14),
+  };
+}
+
+function getMarkupBounds(
+  ctx: CanvasRenderingContext2D,
+  item: MarkupItem,
+  scale: number
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  if (item.type === 'text') {
+    const m = getTextMetrics(ctx, item, scale);
+    return {
+      minX: item.pos.x,
+      minY: item.pos.y,
+      maxX: item.pos.x + m.boxW,
+      maxY: item.pos.y + m.boxH,
+    };
+  }
+  if (item.type === 'pen') {
+    if (item.points.length === 0) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    let minX = item.points[0].x;
+    let maxX = item.points[0].x;
+    let minY = item.points[0].y;
+    let maxY = item.points[0].y;
+    for (const pt of item.points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    return { minX, minY, maxX, maxY };
+  }
+  return {
+    minX: Math.min(item.start.x, item.end.x),
+    minY: Math.min(item.start.y, item.end.y),
+    maxX: Math.max(item.start.x, item.end.x),
+    maxY: Math.max(item.start.y, item.end.y),
+  };
+}
+
+function getItemHandles(item: MarkupItem): Array<{ kind: HandleKind; pt: Point }> {
+  if (item.type === 'arrow' || item.type === 'line') {
+    return [
+      { kind: 'start', pt: item.start },
+      { kind: 'end', pt: item.end },
+    ];
+  }
+  if (item.type === 'rect' || item.type === 'circle') {
+    const minX = Math.min(item.start.x, item.end.x);
+    const maxX = Math.max(item.start.x, item.end.x);
+    const minY = Math.min(item.start.y, item.end.y);
+    const maxY = Math.max(item.start.y, item.end.y);
+    return [
+      { kind: 'nw', pt: { x: minX, y: minY } },
+      { kind: 'ne', pt: { x: maxX, y: minY } },
+      { kind: 'sw', pt: { x: minX, y: maxY } },
+      { kind: 'se', pt: { x: maxX, y: maxY } },
+    ];
+  }
+  return [];
+}
+
+function hitTestHandle(pt: Point, item: MarkupItem, scale: number): HandleKind | null {
+  const hitR = Math.max(12, 11 * scale);
+  for (const h of getItemHandles(item)) {
+    if (Math.hypot(pt.x - h.pt.x, pt.y - h.pt.y) <= hitR) {
+      return h.kind;
+    }
+  }
+  return null;
+}
+
+function hitTestMarkup(
+  ctx: CanvasRenderingContext2D,
+  pt: Point,
+  item: MarkupItem,
+  scale: number
+): boolean {
+  const tol = Math.max(10, item.strokeWidth * scale + 7);
+  if (item.type === 'arrow' || item.type === 'line') {
+    return distToSegment(pt, item.start, item.end) <= tol;
+  }
+  if (item.type === 'rect') {
+    const minX = Math.min(item.start.x, item.end.x);
+    const maxX = Math.max(item.start.x, item.end.x);
+    const minY = Math.min(item.start.y, item.end.y);
+    const maxY = Math.max(item.start.y, item.end.y);
+    const onEdge =
+      distToSegment(pt, { x: minX, y: minY }, { x: maxX, y: minY }) <= tol ||
+      distToSegment(pt, { x: maxX, y: minY }, { x: maxX, y: maxY }) <= tol ||
+      distToSegment(pt, { x: maxX, y: maxY }, { x: minX, y: maxY }) <= tol ||
+      distToSegment(pt, { x: minX, y: maxY }, { x: minX, y: minY }) <= tol;
+    if (onEdge) return true;
+    // Allow clicking inside small boxes easily
+    const small = maxX - minX < tol * 4 || maxY - minY < tol * 4;
+    return small && pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY;
+  }
+  if (item.type === 'circle') {
+    const cx = (item.start.x + item.end.x) / 2;
+    const cy = (item.start.y + item.end.y) / 2;
+    const rx = Math.max(2, Math.abs(item.end.x - item.start.x) / 2);
+    const ry = Math.max(2, Math.abs(item.end.y - item.start.y) / 2);
+    const norm = Math.hypot((pt.x - cx) / rx, (pt.y - cy) / ry);
+    const avgR = (rx + ry) / 2;
+    if (Math.abs(norm - 1) * avgR <= tol) return true;
+    return avgR < tol * 2.5 && norm <= 1;
+  }
+  if (item.type === 'pen') {
+    if (item.points.length === 1) {
+      return Math.hypot(pt.x - item.points[0].x, pt.y - item.points[0].y) <= tol;
+    }
+    for (let i = 1; i < item.points.length; i += 1) {
+      if (distToSegment(pt, item.points[i - 1], item.points[i]) <= tol) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (item.type === 'text') {
+    const b = getMarkupBounds(ctx, item, scale);
+    return (
+      pt.x >= b.minX - 6 &&
+      pt.x <= b.maxX + 6 &&
+      pt.y >= b.minY - 6 &&
+      pt.y <= b.maxY + 6
+    );
+  }
+  return false;
+}
+
+function translateMarkup(item: MarkupItem, dx: number, dy: number): MarkupItem {
+  if (item.type === 'text') {
+    return { ...item, pos: { x: item.pos.x + dx, y: item.pos.y + dy } };
+  }
+  if (item.type === 'pen') {
+    return { ...item, points: item.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
+  }
+  return {
+    ...item,
+    start: { x: item.start.x + dx, y: item.start.y + dy },
+    end: { x: item.end.x + dx, y: item.end.y + dy },
+  };
+}
+
+function resizeMarkup(
+  item: MarkupItem,
+  handle: HandleKind,
+  pt: Point,
+  shiftKey: boolean
+): MarkupItem {
+  if (item.type === 'arrow' || item.type === 'line') {
+    if (handle === 'start') {
+      const nextStart = shiftKey ? snapPointToAngle(item.end, pt) : pt;
+      return { ...item, start: nextStart };
+    }
+    if (handle === 'end') {
+      const nextEnd = shiftKey ? snapPointToAngle(item.start, pt) : pt;
+      return { ...item, end: nextEnd };
+    }
+    return item;
+  }
+  if (item.type === 'rect' || item.type === 'circle') {
+    const minX = Math.min(item.start.x, item.end.x);
+    const maxX = Math.max(item.start.x, item.end.x);
+    const minY = Math.min(item.start.y, item.end.y);
+    const maxY = Math.max(item.start.y, item.end.y);
+    let left = minX;
+    let right = maxX;
+    let top = minY;
+    let bottom = maxY;
+    if (handle === 'nw') {
+      left = pt.x;
+      top = pt.y;
+    } else if (handle === 'ne') {
+      right = pt.x;
+      top = pt.y;
+    } else if (handle === 'sw') {
+      left = pt.x;
+      bottom = pt.y;
+    } else if (handle === 'se') {
+      right = pt.x;
+      bottom = pt.y;
+    }
+    return {
+      ...item,
+      start: { x: left, y: top },
+      end: { x: right, y: bottom },
+    };
+  }
+  return item;
+}
 
 function drawArrow(
   ctx: CanvasRenderingContext2D,
@@ -148,6 +409,11 @@ function drawMarkupItem(ctx: CanvasRenderingContext2D, item: MarkupItem, scale: 
 
   if (item.type === 'arrow') {
     drawArrow(ctx, item.start, item.end, item.color, w);
+  } else if (item.type === 'line') {
+    ctx.beginPath();
+    ctx.moveTo(item.start.x, item.start.y);
+    ctx.lineTo(item.end.x, item.end.y);
+    ctx.stroke();
   } else if (item.type === 'rect') {
     const x = Math.min(item.start.x, item.end.x);
     const y = Math.min(item.start.y, item.end.y);
@@ -179,33 +445,52 @@ function drawMarkupItem(ctx: CanvasRenderingContext2D, item: MarkupItem, scale: 
       ctx.stroke();
     }
   } else if (item.type === 'text' && item.text.trim()) {
-    const fontSize = Math.max(14, Math.round((13 + item.strokeWidth * 2.2) * scale));
-    ctx.font = `600 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    const m = getTextMetrics(ctx, item, scale);
+    ctx.font = `600 ${m.fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
     ctx.textBaseline = 'top';
-    const lines = item.text.split(/\r?\n/);
-    const padX = Math.round(fontSize * 0.42);
-    const padY = Math.round(fontSize * 0.28);
-    const lineH = Math.round(fontSize * 1.24);
-    const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 10);
-    const boxW = maxLineW + padX * 2;
-    const boxH = lines.length * lineH + padY * 2 - Math.round(fontSize * 0.14);
-
     ctx.shadowBlur = 0;
     ctx.fillStyle = 'rgba(11, 15, 20, 0.86)';
     ctx.strokeStyle = item.color;
     ctx.lineWidth = Math.max(1.5, scale * 1.5);
     const r = Math.max(3, Math.round(4 * scale));
     ctx.beginPath();
-    ctx.roundRect(item.pos.x, item.pos.y, boxW, boxH, r);
+    ctx.roundRect(item.pos.x, item.pos.y, m.boxW, m.boxH, r);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = item.color;
-    lines.forEach((line, idx) => {
-      ctx.fillText(line, item.pos.x + padX, item.pos.y + padY + idx * lineH);
+    m.lines.forEach((line, idx) => {
+      ctx.fillText(line, item.pos.x + m.padX, item.pos.y + m.padY + idx * m.lineH);
     });
   }
 
+  ctx.restore();
+}
+
+function drawSelectionOverlay(ctx: CanvasRenderingContext2D, item: MarkupItem, scale: number) {
+  const b = getMarkupBounds(ctx, item, scale);
+  const pad = Math.max(6, Math.round(7 * scale));
+
+  ctx.save();
+  ctx.strokeStyle = '#42D5F5';
+  ctx.lineWidth = Math.max(1.5, scale * 1.5);
+  ctx.setLineDash([Math.max(5, scale * 5), Math.max(4, scale * 3.5)]);
+  ctx.strokeRect(
+    b.minX - pad,
+    b.minY - pad,
+    Math.max(8, b.maxX - b.minX + pad * 2),
+    Math.max(8, b.maxY - b.minY + pad * 2)
+  );
+  ctx.setLineDash([]);
+
+  const handleSize = Math.max(9, Math.round(9 * scale));
+  for (const h of getItemHandles(item)) {
+    ctx.fillStyle = '#0B0F14';
+    ctx.strokeStyle = '#42D5F5';
+    ctx.lineWidth = Math.max(1.8, scale * 1.8);
+    ctx.fillRect(h.pt.x - handleSize / 2, h.pt.y - handleSize / 2, handleSize, handleSize);
+    ctx.strokeRect(h.pt.x - handleSize / 2, h.pt.y - handleSize / 2, handleSize, handleSize);
+  }
   ctx.restore();
 }
 
@@ -225,6 +510,8 @@ export function ScreenshotMarkupModal({
   ]);
   const [historyIndex, setHistoryIndex] = useState(0);
 
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
   const [draftMarkup, setDraftMarkup] = useState<MarkupItem | null>(null);
   const [cropRect, setCropRect] = useState<{ start: Point; end: Point } | null>(null);
   const [copiedImage, setCopiedImage] = useState(false);
@@ -233,6 +520,7 @@ export function ScreenshotMarkupModal({
     displayX: number;
     displayY: number;
     value: string;
+    editingIndex: number | null;
   } | null>(null);
 
   const [imgElement, setImgElement] = useState<HTMLImageElement | null>(null);
@@ -249,6 +537,8 @@ export function ScreenshotMarkupModal({
   const canUndo = historyIndex > 0;
   const canRedo = historyIndex < history.length - 1;
   const strokeScale = Math.max(0.8, Math.min(3.5, Math.max(imgDims.width, imgDims.height) / 1400));
+  const selectedItem =
+    selectedIndex !== null ? currentSnapshot.markups[selectedIndex] || null : null;
 
   useEffect(() => {
     let active = true;
@@ -282,8 +572,26 @@ export function ScreenshotMarkupModal({
     if (!pendingText) return;
     const value = pendingText.value.trim();
     const pos = pendingText.canvasPos;
+    const editingIdx = pendingText.editingIndex;
     setPendingText(null);
+
+    if (editingIdx !== null) {
+      const nextMarkups = [...currentSnapshot.markups];
+      if (!value) {
+        nextMarkups.splice(editingIdx, 1);
+        setSelectedIndex(null);
+      } else {
+        const existing = nextMarkups[editingIdx];
+        if (existing && existing.type === 'text') {
+          nextMarkups[editingIdx] = { ...existing, text: value, color, strokeWidth };
+        }
+      }
+      pushSnapshot({ imageDataUrl: currentSnapshot.imageDataUrl, markups: nextMarkups });
+      return;
+    }
+
     if (!value) return;
+    const nextIdx = currentSnapshot.markups.length;
     pushSnapshot({
       imageDataUrl: currentSnapshot.imageDataUrl,
       markups: [
@@ -291,7 +599,8 @@ export function ScreenshotMarkupModal({
         { type: 'text', pos, text: value, color, strokeWidth },
       ],
     });
-  }, [pendingText, pushSnapshot, currentSnapshot, color, strokeWidth]);
+    if (tool === 'select') setSelectedIndex(nextIdx);
+  }, [pendingText, pushSnapshot, currentSnapshot, color, strokeWidth, tool]);
 
   // Focus text input when placed
   useEffect(() => {
@@ -300,7 +609,7 @@ export function ScreenshotMarkupModal({
     }
   }, [pendingText]);
 
-  // Re-render canvas whenever image, markups, draft, or crop changes
+  // Re-render canvas whenever image, markups, drag, selection, draft, or crop changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !imgElement) return;
@@ -312,11 +621,26 @@ export function ScreenshotMarkupModal({
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(imgElement, 0, 0, canvas.width, canvas.height);
 
-    for (const item of currentSnapshot.markups) {
+    currentSnapshot.markups.forEach((rawItem, idx) => {
+      const item = dragState && dragState.index === idx ? dragState.currentItem : rawItem;
+      // Hide text being actively edited inline
+      if (pendingText && pendingText.editingIndex === idx) return;
       drawMarkupItem(ctx, item, strokeScale);
-    }
+    });
+
     if (draftMarkup) {
       drawMarkupItem(ctx, draftMarkup, strokeScale);
+    }
+
+    // Preview-only selection overlay (never exported or cropped)
+    if (tool === 'select' && selectedIndex !== null && !(pendingText?.editingIndex === selectedIndex)) {
+      const activeItem =
+        dragState && dragState.index === selectedIndex
+          ? dragState.currentItem
+          : currentSnapshot.markups[selectedIndex];
+      if (activeItem) {
+        drawSelectionOverlay(ctx, activeItem, strokeScale);
+      }
     }
 
     if (cropRect) {
@@ -338,12 +662,25 @@ export function ScreenshotMarkupModal({
       ctx.strokeRect(x, y, w, h);
       ctx.restore();
     }
-  }, [imgElement, imgDims, currentSnapshot.markups, draftMarkup, cropRect, strokeScale]);
+  }, [
+    imgElement,
+    imgDims,
+    currentSnapshot.markups,
+    draftMarkup,
+    dragState,
+    selectedIndex,
+    tool,
+    pendingText,
+    cropRect,
+    strokeScale,
+  ]);
 
   const handleUndo = useCallback(() => {
     if (!canUndo) return;
     setCropRect(null);
     setPendingText(null);
+    setSelectedIndex(null);
+    setDragState(null);
     setHistoryIndex((prev) => prev - 1);
   }, [canUndo]);
 
@@ -351,14 +688,46 @@ export function ScreenshotMarkupModal({
     if (!canRedo) return;
     setCropRect(null);
     setPendingText(null);
+    setSelectedIndex(null);
+    setDragState(null);
     setHistoryIndex((prev) => prev + 1);
   }, [canRedo]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedIndex === null) return;
+    const nextMarkups = currentSnapshot.markups.filter((_, i) => i !== selectedIndex);
+    setSelectedIndex(null);
+    setDragState(null);
+    pushSnapshot({ imageDataUrl: currentSnapshot.imageDataUrl, markups: nextMarkups });
+  }, [selectedIndex, currentSnapshot, pushSnapshot]);
 
   const handleClearMarkups = () => {
     if (currentSnapshot.markups.length === 0) return;
     setCropRect(null);
     setPendingText(null);
+    setSelectedIndex(null);
+    setDragState(null);
     pushSnapshot({ imageDataUrl: currentSnapshot.imageDataUrl, markups: [] });
+  };
+
+  const handleColorPick = (hex: string) => {
+    setColor(hex);
+    if (tool === 'select' && selectedIndex !== null && currentSnapshot.markups[selectedIndex]) {
+      const nextMarkups = currentSnapshot.markups.map((m, idx) =>
+        idx === selectedIndex ? { ...m, color: hex } : m
+      );
+      pushSnapshot({ imageDataUrl: currentSnapshot.imageDataUrl, markups: nextMarkups });
+    }
+  };
+
+  const handleStrokePick = (val: number) => {
+    setStrokeWidth(val);
+    if (tool === 'select' && selectedIndex !== null && currentSnapshot.markups[selectedIndex]) {
+      const nextMarkups = currentSnapshot.markups.map((m, idx) =>
+        idx === selectedIndex ? { ...m, strokeWidth: val } : m
+      );
+      pushSnapshot({ imageDataUrl: currentSnapshot.imageDataUrl, markups: nextMarkups });
+    }
   };
 
   // Keyboard shortcuts
@@ -375,9 +744,18 @@ export function ScreenshotMarkupModal({
         e.preventDefault();
         if (cropRect) {
           setCropRect(null);
+        } else if (selectedIndex !== null) {
+          setSelectedIndex(null);
         } else {
           onCancel();
         }
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        tool === 'select' &&
+        selectedIndex !== null
+      ) {
+        e.preventDefault();
+        handleDeleteSelected();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
@@ -391,7 +769,7 @@ export function ScreenshotMarkupModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingText, cropRect, onCancel, handleUndo, handleRedo]);
+  }, [pendingText, cropRect, selectedIndex, tool, onCancel, handleUndo, handleRedo, handleDeleteSelected]);
 
   const getCanvasPoint = (e: ReactMouseEvent<HTMLCanvasElement>): Point | null => {
     const canvas = canvasRef.current;
@@ -412,13 +790,62 @@ export function ScreenshotMarkupModal({
     }
 
     const pt = getCanvasPoint(e);
-    if (!pt) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!pt || !ctx) return;
+
+    if (tool === 'select') {
+      // Check resize handles on currently selected markup first
+      if (selectedIndex !== null && currentSnapshot.markups[selectedIndex]) {
+        const currentSel = currentSnapshot.markups[selectedIndex];
+        const handle = hitTestHandle(pt, currentSel, strokeScale);
+        if (handle) {
+          setDragState({
+            mode: 'resize',
+            index: selectedIndex,
+            handle,
+            originPt: pt,
+            originItem: currentSel,
+            currentItem: currentSel,
+            moved: false,
+          });
+          return;
+        }
+      }
+
+      // Hit-test markups top-to-bottom
+      let hitIdx: number | null = null;
+      for (let i = currentSnapshot.markups.length - 1; i >= 0; i -= 1) {
+        if (hitTestMarkup(ctx, pt, currentSnapshot.markups[i], strokeScale)) {
+          hitIdx = i;
+          break;
+        }
+      }
+
+      if (hitIdx !== null) {
+        const hitItem = currentSnapshot.markups[hitIdx];
+        setSelectedIndex(hitIdx);
+        setColor(hitItem.color);
+        setStrokeWidth(hitItem.strokeWidth);
+        setDragState({
+          mode: 'move',
+          index: hitIdx,
+          originPt: pt,
+          originItem: hitItem,
+          currentItem: hitItem,
+          moved: false,
+        });
+      } else {
+        setSelectedIndex(null);
+      }
+      return;
+    }
 
     if (tool === 'text') {
       const rect = e.currentTarget.getBoundingClientRect();
       const displayX = Math.max(8, Math.min(rect.width - 170, e.clientX - rect.left));
       const displayY = Math.max(8, Math.min(rect.height - 38, e.clientY - rect.top));
-      setPendingText({ canvasPos: pt, displayX, displayY, value: '' });
+      setPendingText({ canvasPos: pt, displayX, displayY, value: '', editingIndex: null });
       return;
     }
 
@@ -429,6 +856,8 @@ export function ScreenshotMarkupModal({
       setDraftMarkup({ type: 'pen', points: [pt], color, strokeWidth });
     } else if (tool === 'arrow') {
       setDraftMarkup({ type: 'arrow', start: pt, end: pt, color, strokeWidth });
+    } else if (tool === 'line') {
+      setDraftMarkup({ type: 'line', start: pt, end: pt, color, strokeWidth });
     } else if (tool === 'rect') {
       setDraftMarkup({ type: 'rect', start: pt, end: pt, color, strokeWidth });
     } else if (tool === 'circle') {
@@ -436,10 +865,65 @@ export function ScreenshotMarkupModal({
     }
   };
 
+  const handleDoubleClick = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (tool !== 'select' || !imgElement) return;
+    const pt = getCanvasPoint(e);
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!pt || !ctx) return;
+
+    for (let i = currentSnapshot.markups.length - 1; i >= 0; i -= 1) {
+      const item = currentSnapshot.markups[i];
+      if (item.type === 'text' && hitTestMarkup(ctx, pt, item, strokeScale)) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const displayX = Math.max(
+          8,
+          Math.min(rect.width - 180, (item.pos.x / imgDims.width) * rect.width)
+        );
+        const displayY = Math.max(
+          8,
+          Math.min(rect.height - 38, (item.pos.y / imgDims.height) * rect.height)
+        );
+        setSelectedIndex(i);
+        setColor(item.color);
+        setStrokeWidth(item.strokeWidth);
+        setPendingText({
+          canvasPos: item.pos,
+          displayX,
+          displayY,
+          value: item.text,
+          editingIndex: i,
+        });
+        break;
+      }
+    }
+  };
+
   const handleMouseMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawingRef.current) return;
     const pt = getCanvasPoint(e);
     if (!pt) return;
+
+    if (dragState) {
+      if (dragState.mode === 'move') {
+        const dx = pt.x - dragState.originPt.x;
+        const dy = pt.y - dragState.originPt.y;
+        const moved = dragState.moved || Math.hypot(dx, dy) >= 2;
+        setDragState({
+          ...dragState,
+          currentItem: translateMarkup(dragState.originItem, dx, dy),
+          moved,
+        });
+      } else if (dragState.mode === 'resize' && dragState.handle) {
+        setDragState({
+          ...dragState,
+          currentItem: resizeMarkup(dragState.originItem, dragState.handle, pt, e.shiftKey),
+          moved: true,
+        });
+      }
+      return;
+    }
+
+    if (!isDrawingRef.current) return;
 
     if (tool === 'crop') {
       setCropRect((prev) => (prev ? { ...prev, end: pt } : null));
@@ -452,11 +936,26 @@ export function ScreenshotMarkupModal({
         return { ...prev, points: [...prev.points, pt] };
       }
       if (prev.type === 'text') return prev;
+      if ((prev.type === 'line' || prev.type === 'arrow') && e.shiftKey) {
+        return { ...prev, end: snapPointToAngle(prev.start, pt) };
+      }
       return { ...prev, end: pt };
     });
   };
 
   const handleMouseUp = () => {
+    if (dragState) {
+      const finished = dragState;
+      setDragState(null);
+      if (finished.moved) {
+        const nextMarkups = currentSnapshot.markups.map((m, idx) =>
+          idx === finished.index ? finished.currentItem : m
+        );
+        pushSnapshot({ imageDataUrl: currentSnapshot.imageDataUrl, markups: nextMarkups });
+      }
+      return;
+    }
+
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
 
@@ -498,7 +997,6 @@ export function ScreenshotMarkupModal({
     const w = Math.max(16, Math.round(Math.abs(cropRect.end.x - cropRect.start.x)));
     const h = Math.max(16, Math.round(Math.abs(cropRect.end.y - cropRect.start.y)));
 
-    // Flatten existing markups into the cropped frame so crop never shifts annotations
     const flatCanvas = document.createElement('canvas');
     flatCanvas.width = imgDims.width;
     flatCanvas.height = imgDims.height;
@@ -517,24 +1015,36 @@ export function ScreenshotMarkupModal({
     octx.drawImage(flatCanvas, x, y, w, h, 0, 0, w, h);
 
     setCropRect(null);
+    setSelectedIndex(null);
     pushSnapshot({ imageDataUrl: outCanvas.toDataURL('image/png'), markups: [] });
   };
 
   const exportComposited = (): ScreenshotMarkupSaveResult | null => {
     if (!imgElement) return null;
-    const finalMarkups =
-      pendingText && pendingText.value.trim()
-        ? [
-            ...currentSnapshot.markups,
-            {
-              type: 'text' as const,
-              pos: pendingText.canvasPos,
-              text: pendingText.value.trim(),
-              color,
-              strokeWidth,
-            },
-          ]
-        : currentSnapshot.markups;
+    const baseMarkups = [...currentSnapshot.markups];
+    if (pendingText && pendingText.value.trim()) {
+      if (pendingText.editingIndex !== null && baseMarkups[pendingText.editingIndex]?.type === 'text') {
+        const existing = baseMarkups[pendingText.editingIndex] as MarkupBase & {
+          type: 'text';
+          pos: Point;
+          text: string;
+        };
+        baseMarkups[pendingText.editingIndex] = {
+          ...existing,
+          text: pendingText.value.trim(),
+          color,
+          strokeWidth,
+        };
+      } else {
+        baseMarkups.push({
+          type: 'text',
+          pos: pendingText.canvasPos,
+          text: pendingText.value.trim(),
+          color,
+          strokeWidth,
+        });
+      }
+    }
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = imgDims.width;
@@ -542,7 +1052,7 @@ export function ScreenshotMarkupModal({
     const ctx = outCanvas.getContext('2d');
     if (!ctx) return null;
     ctx.drawImage(imgElement, 0, 0, imgDims.width, imgDims.height);
-    for (const item of finalMarkups) {
+    for (const item of baseMarkups) {
       drawMarkupItem(ctx, item, strokeScale);
     }
 
@@ -610,6 +1120,8 @@ export function ScreenshotMarkupModal({
                     onClick={() => {
                       if (pendingText) commitPendingText();
                       if (t.id !== 'crop') setCropRect(null);
+                      if (t.id !== 'select') setSelectedIndex(null);
+                      setDragState(null);
                       setTool(t.id);
                     }}
                     title={t.label}
@@ -636,7 +1148,7 @@ export function ScreenshotMarkupModal({
                     type="button"
                     aria-label={swatch.label}
                     title={swatch.label}
-                    onClick={() => setColor(swatch.hex)}
+                    onClick={() => handleColorPick(swatch.hex)}
                     className={`w-4.5 h-4.5 rounded-full transition-transform ${
                       active ? 'scale-110 ring-2 ring-[#F0F5FA] ring-offset-1 ring-offset-[#0B0F14]' : 'opacity-80 hover:opacity-100'
                     }`}
@@ -654,7 +1166,7 @@ export function ScreenshotMarkupModal({
                   <button
                     key={opt.label}
                     type="button"
-                    onClick={() => setStrokeWidth(opt.value)}
+                    onClick={() => handleStrokePick(opt.value)}
                     className={`h-7 w-7 rounded-[3px] font-mono text-[10.5px] font-medium transition-colors ${
                       active
                         ? 'bg-[#42D5F5]/18 text-[#42D5F5]'
@@ -667,8 +1179,19 @@ export function ScreenshotMarkupModal({
               })}
             </div>
 
-            {/* Undo / Redo / Clear */}
+            {/* Delete Selected / Undo / Redo / Clear */}
             <div className="inline-flex items-center gap-1">
+              {selectedItem && (
+                <button
+                  type="button"
+                  onClick={handleDeleteSelected}
+                  title="Delete selected markup (Delete)"
+                  aria-label="Delete selected markup"
+                  className="inline-flex items-center justify-center w-8 h-8 rounded-[4px] border border-rose-500/45 bg-rose-500/12 text-rose-300 hover:bg-rose-500/22 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleUndo}
@@ -693,7 +1216,7 @@ export function ScreenshotMarkupModal({
                 type="button"
                 onClick={handleClearMarkups}
                 disabled={currentSnapshot.markups.length === 0}
-                title="Clear markups"
+                title="Clear all markups"
                 aria-label="Clear markups"
                 className="inline-flex items-center justify-center w-8 h-8 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[#9BB0C6] hover:text-rose-400 disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
               >
@@ -702,7 +1225,7 @@ export function ScreenshotMarkupModal({
             </div>
           </div>
 
-          {/* Right: Apply Crop + Cancel + Save */}
+          {/* Right: Apply Crop + Copy Image + Cancel + Save */}
           <div className="flex items-center gap-1.5">
             {hasValidCrop && (
               <>
@@ -761,11 +1284,18 @@ export function ScreenshotMarkupModal({
             <canvas
               ref={canvasRef}
               onMouseDown={handleMouseDown}
+              onDoubleClick={handleDoubleClick}
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseUp}
               className={`block max-w-full max-h-[calc(100vh-170px)] w-auto h-auto rounded-[2px] border border-[#293746] shadow-lg ${
-                tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
+                tool === 'text'
+                  ? 'cursor-text'
+                  : tool === 'select'
+                    ? dragState
+                      ? 'cursor-grabbing'
+                      : 'cursor-default'
+                    : 'cursor-crosshair'
               }`}
             />
 
@@ -803,11 +1333,17 @@ export function ScreenshotMarkupModal({
         {/* Footer Info Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-t border-[#293746] bg-[#151E28] font-mono tabular-nums text-[10.5px] text-[#9BB0C6]">
           <span>
-            {tool === 'crop'
-              ? 'Drag across image to select crop region, then click Apply Crop'
-              : tool === 'text'
-                ? 'Click anywhere on screenshot to place a label'
-                : `Active tool: ${TOOL_BUTTONS.find((t) => t.id === tool)?.label || tool} · Ctrl+Z undo · Esc cancel`}
+            {tool === 'select'
+              ? selectedItem
+                ? 'Drag to move · Drag handles to resize · Double-click text to edit · Delete to remove'
+                : 'Click any markup to select, move, resize, recolor, or delete'
+              : tool === 'line' || tool === 'arrow'
+                ? `Drag to draw ${tool} · Hold Shift to snap 0°/45°/90° · Ctrl+Z undo`
+                : tool === 'crop'
+                  ? 'Drag across image to select crop region, then click Apply Crop'
+                  : tool === 'text'
+                    ? 'Click anywhere on screenshot to place a label'
+                    : `Active tool: ${TOOL_BUTTONS.find((t) => t.id === tool)?.label || tool} · Ctrl+Z undo · Esc cancel`}
           </span>
           <span>
             {imgDims.width} × {imgDims.height}px · {currentSnapshot.markups.length} markup

@@ -242,6 +242,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
   const [needsApiKey, setNeedsApiKey] = useState<boolean>(() => !getStoredGeminiApiKey());
   const [toast, setToast] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showChatPasteBar, setShowChatPasteBar] = useState<boolean>(false);
   const [monospaceOutput, setMonospaceOutput] = useState<boolean>(true);
   const [attachedImages, setAttachedImages] = useState<AiInstructorImageAttachment[]>([]);
   const [isDraggingImage, setIsDraggingImage] = useState(false);
@@ -569,6 +570,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
   const handleCopyPrompt = async () => {
     if (!activeOutputPrompt.trim()) return;
     if (await copyText(activeOutputPrompt)) {
+      setShowChatPasteBar(false);
       showToast(outputLang === 'bn' ? 'Copied (বাংলা)' : 'Copied', 'main');
     }
   };
@@ -591,6 +593,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
       primary.data
     );
     if (res.mode === 'both') {
+      setShowChatPasteBar(true);
       showToast(
         attachedImages.length > 1
           ? 'Prompt + Screenshot #1 copied'
@@ -598,6 +601,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
         'both'
       );
     } else if (res.mode === 'text-only') {
+      setShowChatPasteBar(false);
       showToast('Prompt copied (click Copy on image)', 'both');
     } else {
       setErrorMsg('Could not copy prompt and screenshot to clipboard.');
@@ -1186,6 +1190,32 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               </button>
             </div>
           </div>
+
+          {showChatPasteBar && activeOutputPrompt.trim() && attachedImages.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-sky-300/80 dark:border-[#42D5F5]/40 bg-sky-50/70 dark:bg-[#151E28] px-3 py-2 text-[11.5px] text-slate-700 dark:text-[#9BB0C6]">
+              <span className="leading-snug">
+                Docs/Word/Email paste both together. Apps like <strong className="font-semibold text-slate-900 dark:text-[#F0F5FA]">Claude / ChatGPT</strong> only accept the image on one <kbd className="rounded-[3px] border border-slate-300 dark:border-[#293746] bg-white dark:bg-[#0B0F14] px-1 py-0.5 font-mono text-[10px]">Ctrl+V</kbd> — after pasting the image, copy the text next:
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPrompt()}
+                  className="inline-flex items-center gap-1 h-6 px-2 rounded-[4px] border border-sky-400/70 dark:border-[#42D5F5]/55 bg-white dark:bg-[#42D5F5]/15 text-[11px] font-medium text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100/70 dark:hover:bg-[#42D5F5]/25 transition-colors whitespace-nowrap"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Copy Prompt Next</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowChatPasteBar(false)}
+                  aria-label="Dismiss paste hint"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-[4px] text-slate-500 dark:text-[#9BB0C6] hover:bg-slate-200/70 dark:hover:bg-[#293746]/60 hover:text-slate-800 dark:hover:text-[#F0F5FA] transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex-1 min-h-[320px] rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50/80 dark:bg-[#0B0F14] p-3.5 overflow-auto">
             {activeOutputPrompt ? (

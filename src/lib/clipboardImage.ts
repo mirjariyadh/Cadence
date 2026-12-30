@@ -59,6 +59,30 @@ export async function copyImageToClipboard(mimeType: string, base64: string): Pr
   }
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Failed to read image blob as data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to encode image as data URL.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function copyPromptAndImageToClipboard(
   text: string,
   mimeType: string,
@@ -71,18 +95,42 @@ export async function copyPromptAndImageToClipboard(
   }
 
   if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+    let pngBlob: Blob | null = null;
+    const textBlob = new Blob([cleanedText], { type: 'text/plain' });
+
     try {
-      const pngBlob = await base64ImageToPngBlob(mimeType, base64);
-      const textBlob = new Blob([cleanedText], { type: 'text/plain' });
+      pngBlob = await base64ImageToPngBlob(mimeType, base64);
+      const pngDataUrl = await blobToDataUrl(pngBlob);
+      const htmlContent = `<div><div style="white-space:pre-wrap;">${escapeHtml(cleanedText).replace(/\r?\n/g, '<br />')}</div><div style="margin-top:10px;"><img src="${pngDataUrl}" alt="Screenshot" style="max-width:100%;height:auto;display:block;" /></div></div>`;
+      const htmlBlob = new Blob([htmlContent], { type: 'text/html' });
+
+      // Rich-text editors (Word, Docs, Notion, Gmail, Outlook) read text/html
+      // and paste BOTH prompt text and image together. Plain chat apps prioritize
+      // image/png when both formats exist in a single clipboard item.
       await navigator.clipboard.write([
         new ClipboardItem({
+          'text/html': htmlBlob,
           'text/plain': textBlob,
           'image/png': pngBlob,
         }),
       ]);
       return { ok: true, mode: 'both' };
     } catch {
-      // Some hosts/browsers reject multi-MIME ClipboardItem; fall back to text copy.
+      // Fallback if the host rejects text/html paired with image/png.
+    }
+
+    if (pngBlob) {
+      try {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/plain': textBlob,
+            'image/png': pngBlob,
+          }),
+        ]);
+        return { ok: true, mode: 'both' };
+      } catch {
+        // Fall through to text-only copy below.
+      }
     }
   }
 
