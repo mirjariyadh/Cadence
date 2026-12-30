@@ -28,6 +28,7 @@ import {
   removeAiInstructorHistoryItem,
   sanitizeBimContext,
   type AiInstructorHistoryItem,
+  type AiInstructorOutputLang,
   type AiInstructorTag,
   type AiInstructorTarget,
   type BimContextConfig,
@@ -41,6 +42,7 @@ const VALID_TARGET_IDS: readonly AiInstructorTarget[] = [
   'antigravity_coding',
   'general_ai',
 ];
+const VALID_OUTPUT_LANGS: readonly AiInstructorOutputLang[] = ['en', 'bn'];
 const VALID_TAG_IDS = new Set<string>(AI_INSTRUCTOR_TAGS.map((t) => t.id));
 
 interface AiInstructorViewProps {
@@ -85,6 +87,12 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
   const [outputPrompt, setOutputPrompt] = useState<string>(() =>
     pickString(savedState?.outputPrompt, '', 8000)
   );
+  const [outputPromptBn, setOutputPromptBn] = useState<string>(() =>
+    pickString(savedState?.outputPromptBn, '', 8000)
+  );
+  const [outputLang, setOutputLang] = useState<AiInstructorOutputLang>(() =>
+    pickEnum(savedState?.outputLang, VALID_OUTPUT_LANGS, 'en')
+  );
   const [outputTarget, setOutputTarget] = useState<AiInstructorTarget>(() =>
     pickEnum(savedState?.outputTarget, VALID_TARGET_IDS, 'claude_mcp_bim')
   );
@@ -118,6 +126,8 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
       bimContext,
       inputText,
       outputPrompt,
+      outputPromptBn,
+      outputLang,
       outputTarget,
       outputTags,
       outputBimContext,
@@ -128,6 +138,8 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     bimContext,
     inputText,
     outputPrompt,
+    outputPromptBn,
+    outputLang,
     outputTarget,
     outputTags,
     outputBimContext,
@@ -170,13 +182,14 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     setIsGenerating(true);
 
     try {
-      const prompt = await generateInstructorPrompt({
+      const { promptEn, promptBn } = await generateInstructorPrompt({
         target,
         tags: selectedTags,
         bimContext,
         input: inputText,
       });
-      setOutputPrompt(prompt);
+      setOutputPrompt(promptEn);
+      setOutputPromptBn(promptBn);
       setOutputTarget(target);
       setOutputTags(selectedTags);
       setOutputBimContext(bimContext);
@@ -186,7 +199,8 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
         tags: selectedTags,
         bimContext,
         input: inputText,
-        prompt,
+        prompt: promptEn,
+        promptBn,
       });
       setHistory(updated);
     } catch (err) {
@@ -214,24 +228,27 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     }
   };
 
+  const activeOutputPrompt = outputLang === 'bn' ? outputPromptBn : outputPrompt;
+
   const handleCopyPrompt = async () => {
-    if (!outputPrompt.trim()) return;
-    if (await copyText(outputPrompt)) {
-      showToast('Copied', 'main');
+    if (!activeOutputPrompt.trim()) return;
+    if (await copyText(activeOutputPrompt)) {
+      showToast(outputLang === 'bn' ? 'Copied (বাংলা)' : 'Copied', 'main');
     }
   };
 
   const handleCopyAndSave = async () => {
-    if (!outputPrompt.trim()) return;
+    if (!activeOutputPrompt.trim() || !outputPrompt.trim()) return;
     const updated = addAiInstructorHistoryItem({
       target: outputTarget,
       tags: outputTags,
       bimContext: outputBimContext,
       input: inputText,
       prompt: outputPrompt,
+      promptBn: outputPromptBn,
     });
     setHistory(updated);
-    const ok = await copyText(outputPrompt);
+    const ok = await copyText(activeOutputPrompt);
     showToast(ok ? 'Copied & Saved' : 'Saved to History', 'save');
   };
 
@@ -244,6 +261,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     }
     setInputText(item.input);
     setOutputPrompt(item.prompt);
+    setOutputPromptBn(item.promptBn || '');
     setOutputTarget(item.target);
     setOutputTags(item.tags);
     setErrorMsg(null);
@@ -252,6 +270,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
   const handleClearInput = () => {
     setInputText('');
     setOutputPrompt('');
+    setOutputPromptBn('');
     setErrorMsg(null);
   };
 
@@ -270,7 +289,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
             AI Instructor
           </h1>
           <p className="text-[13px] text-slate-500 dark:text-[#9BB0C6] mt-0.5">
-            Translate Banglish or Bangla BIM/Revit instructions into direct, execution-ready English prompts with your active units and software context.
+            Translate Banglish or Bangla BIM/Revit instructions into direct, execution-ready English and Bangla prompts with your active units and software context.
           </p>
         </div>
 
@@ -534,7 +553,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
           </div>
         </section>
 
-        {/* Right: Copy-Ready English Prompt Output */}
+        {/* Right: Copy-Ready Bilingual Prompt Output */}
         <section className="lg:col-span-6 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] p-4 sm:p-5 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -548,7 +567,37 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Language Toggle: English | বাংলা */}
+              <div
+                role="tablist"
+                aria-label="Prompt output language"
+                className="inline-flex items-center p-0.5 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#0B0F14]"
+              >
+                {([
+                  { id: 'en', label: 'English' },
+                  { id: 'bn', label: 'বাংলা' },
+                ] as const).map((lang) => {
+                  const active = outputLang === lang.id;
+                  return (
+                    <button
+                      key={lang.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setOutputLang(lang.id)}
+                      className={`h-6 px-2.5 rounded-[3px] text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-sky-50 dark:bg-[#42D5F5]/18 text-sky-700 dark:text-[#42D5F5]'
+                          : 'text-slate-500 dark:text-[#9BB0C6] hover:text-slate-900 dark:hover:text-[#F0F5FA]'
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <button
                 type="button"
                 onClick={() => setMonospaceOutput((prev) => !prev)}
@@ -559,7 +608,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               </button>
               <button
                 type="button"
-                disabled={!outputPrompt.trim()}
+                disabled={!activeOutputPrompt.trim()}
                 onClick={() => void handleCopyPrompt()}
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-[11.5px] font-medium text-slate-700 dark:text-[#F0F5FA] hover:border-sky-400 dark:hover:border-[#42D5F5]/60 hover:text-sky-700 dark:hover:text-[#42D5F5] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
@@ -572,7 +621,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               </button>
               <button
                 type="button"
-                disabled={!outputPrompt.trim()}
+                disabled={!activeOutputPrompt.trim()}
                 onClick={() => void handleCopyAndSave()}
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] border border-emerald-400/60 dark:border-[#34D399]/45 bg-emerald-50/70 dark:bg-[#34D399]/10 text-[11.5px] font-medium text-emerald-700 dark:text-[#34D399] hover:bg-emerald-100/70 dark:hover:bg-[#34D399]/20 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
@@ -587,19 +636,34 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
           </div>
 
           <div className="flex-1 min-h-[320px] rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50/80 dark:bg-[#0B0F14] p-3.5 overflow-auto">
-            {outputPrompt ? (
+            {activeOutputPrompt ? (
               <pre
                 className={`whitespace-pre-wrap break-words text-[13px] leading-relaxed text-slate-900 dark:text-[#F0F5FA] m-0 ${
-                  monospaceOutput ? 'font-mono text-[12.5px]' : 'font-sans'
+                  monospaceOutput && outputLang === 'en' ? 'font-mono text-[12.5px]' : 'font-sans'
                 }`}
               >
-                {outputPrompt}
+                {activeOutputPrompt}
               </pre>
+            ) : outputLang === 'bn' && outputPrompt ? (
+              <div className="h-full min-h-[290px] flex flex-col items-center justify-center text-center gap-2 text-slate-500 dark:text-[#9BB0C6]">
+                <AlertTriangle className="w-5 h-5 text-amber-500 dark:text-[#F5B942]" />
+                <p className="text-[12.5px] max-w-[340px]">
+                  Bangla version not saved for this older prompt — regenerate to create both English and বাংলা outputs.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setOutputLang('en')}
+                  className="h-7 px-3 rounded-[4px] border border-sky-300/80 dark:border-[#42D5F5]/45 bg-sky-50 dark:bg-[#42D5F5]/12 text-[11.5px] font-medium text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100/70 dark:hover:bg-[#42D5F5]/20 transition-colors"
+                >
+                  View English Prompt
+                </button>
+              </div>
             ) : (
               <div className="h-full min-h-[290px] flex flex-col items-center justify-center text-center gap-2 text-slate-400 dark:text-[#6E8298]">
                 <TerminalSquare className="w-6 h-6 opacity-60" />
                 <p className="text-[12.5px] max-w-[320px]">
-                  Your direct, fluff-free English BIM/CAD prompt will appear here with{' '}
+                  Your direct, fluff-free{' '}
+                  {outputLang === 'bn' ? 'Bangla (বাংলা)' : 'English'} BIM/CAD prompt will appear here with{' '}
                   <strong className="font-mono font-medium text-slate-600 dark:text-[#9BB0C6]">
                     {activeBimLabels.softwareLabel}
                   </strong>{' '}
@@ -664,6 +728,11 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
                         <span className="px-1.5 py-0.5 rounded-[3px] border border-slate-200 dark:border-[#293746] bg-white dark:bg-[#0B0F14] font-mono text-[9.5px] text-sky-700 dark:text-[#42D5F5] shrink-0">
                           {getTargetShortLabel(item.target)}
                         </span>
+                        {item.promptBn && (
+                          <span className="px-1 py-0.5 rounded-[3px] border border-emerald-300/70 dark:border-[#34D399]/35 bg-emerald-50/70 dark:bg-[#34D399]/10 font-mono text-[9px] text-emerald-700 dark:text-[#34D399] shrink-0">
+                            EN·বাং
+                          </span>
+                        )}
                         {itemCtx && (
                           <span className="font-mono text-[9.5px] text-slate-500 dark:text-[#9BB0C6] truncate">
                             {itemCtx.softwareLabel} · {itemCtx.unitsLabel}
@@ -675,7 +744,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
                       </span>
                     </div>
                     <p className="text-[12px] font-medium text-slate-800 dark:text-[#F0F5FA] line-clamp-2">
-                      {item.prompt}
+                      {outputLang === 'bn' && item.promptBn ? item.promptBn : item.prompt}
                     </p>
                     {item.input && (
                       <p className="text-[11px] text-slate-500 dark:text-[#9BB0C6] truncate">
@@ -688,7 +757,9 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
                     <button
                       type="button"
                       onClick={async () => {
-                        if (await copyText(item.prompt)) {
+                        const textToCopy =
+                          outputLang === 'bn' && item.promptBn ? item.promptBn : item.prompt;
+                        if (await copyText(textToCopy)) {
                           showToast('Copied', item.id);
                         }
                       }}

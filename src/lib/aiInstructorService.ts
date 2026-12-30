@@ -10,6 +10,8 @@ export type AiInstructorTag =
   | 'cad_2d_sheets'
   | 'revit_api_pyrevit';
 
+export type AiInstructorOutputLang = 'en' | 'bn';
+
 export type BimUnits = 'imperial' | 'metric';
 export type BimSoftware = 'revit' | 'autocad' | 'navisworks';
 export type BimSoftwareVersion = '2024' | '2025' | '2026' | '2027';
@@ -127,6 +129,7 @@ export interface AiInstructorHistoryItem {
   bimContext?: BimContextConfig;
   input: string;
   prompt: string;
+  promptBn?: string;
   createdAt: string;
 }
 
@@ -215,6 +218,10 @@ export function sanitizeAiInstructorHistoryItem(raw: unknown): AiInstructorHisto
     : [];
 
   const bimContext = item.bimContext ? sanitizeBimContext(item.bimContext) : undefined;
+  const promptBn =
+    typeof item.promptBn === 'string' && item.promptBn.trim()
+      ? item.promptBn.trim().slice(0, 8000)
+      : undefined;
 
   return {
     id,
@@ -223,6 +230,7 @@ export function sanitizeAiInstructorHistoryItem(raw: unknown): AiInstructorHisto
     ...(bimContext ? { bimContext } : {}),
     input,
     prompt,
+    ...(promptBn ? { promptBn } : {}),
     createdAt,
   };
 }
@@ -266,12 +274,16 @@ export function addAiInstructorHistoryItem(entry: {
   bimContext: BimContextConfig;
   input: string;
   prompt: string;
+  promptBn?: string;
 }): AiInstructorHistoryItem[] {
   const trimmedPrompt = entry.prompt.trim();
+  const trimmedPromptBn = entry.promptBn?.trim() || '';
   const existing = getStoredAiInstructorHistory();
   const duplicateIdx = existing.findIndex(
     (item) => item.prompt.trim() === trimmedPrompt && item.target === entry.target
   );
+  const existingPromptBn = duplicateIdx >= 0 ? existing[duplicateIdx].promptBn : undefined;
+  const finalPromptBn = (trimmedPromptBn || existingPromptBn || '').slice(0, 8000);
   const newItem: AiInstructorHistoryItem = {
     id:
       duplicateIdx >= 0
@@ -282,6 +294,7 @@ export function addAiInstructorHistoryItem(entry: {
     bimContext: sanitizeBimContext(entry.bimContext),
     input: entry.input.trim().slice(0, 4000),
     prompt: trimmedPrompt.slice(0, 8000),
+    ...(finalPromptBn ? { promptBn: finalPromptBn } : {}),
     createdAt: new Date().toISOString(),
   };
   const rest = existing.filter((item) => item.id !== newItem.id);
@@ -342,24 +355,69 @@ export function ensureInstructorGuardrails(
   return additions.length > 0 ? `${cleaned}\n\n${additions.join('\n')}` : cleaned;
 }
 
+export function ensureInstructorGuardrailsBn(
+  rawPromptBn: string,
+  target: AiInstructorTarget,
+  bimContext: BimContextConfig
+): string {
+  const cleaned = rawPromptBn.trim();
+  if (!cleaned) return '';
+
+  const { unitsLabel, softwareLabel } = getBimContextLabels(bimContext);
+  const additions: string[] = [];
+
+  const hasUnits =
+    bimContext.units === 'imperial'
+      ? /\b(imperial|ft|feet|inch|in\b)|ফুট|ইঞ্চি/i.test(cleaned)
+      : /\b(metric|mm\b|millimet|meter|m\b)|মিমি|মিটার/i.test(cleaned);
+  const hasSoftware = new RegExp(softwareLabel.split(' ')[0], 'i').test(cleaned);
+
+  if (!hasUnits || !hasSoftware) {
+    additions.push(`Context: ${softwareLabel} | Units: ${unitsLabel}.`);
+  }
+
+  if (target === 'claude_mcp_bim') {
+    const hasIntegrity = /অখণ্ডতা|মডেল.*অক্ষুণ্ণ|অপরিবর্তিত|preserve|integrity/i.test(cleaned);
+    const hasFlag = /অস্পষ্ট|উল্লেখ করুন|চিহ্নিত|flag|unclear/i.test(cleaned);
+    const hasSilent = /কোড.*না|সংক্ষিপ্ত নিশ্চিতকরণ|সাইলেন্ট|silent|MCP/i.test(cleaned);
+    if (!hasIntegrity || !hasFlag || !hasSilent) {
+      additions.push(
+        `Execution & Guardrails: MCP tools ব্যবহার করে silently execute করুন—কোনো raw code বা লম্বা explanation দেবেন না। প্রথমে project units (${unitsLabel}) ও active Level/View verify করুন, existing model integrity preserve করুন, Levels ও alignments সঠিকভাবে check করুন, কোনো unclear detail guess না করে flag করুন এবং শেষে শুধু brief confirmation দিন।`
+      );
+    }
+  }
+
+  return additions.length > 0 ? `${cleaned}\n\n${additions.join('\n')}` : cleaned;
+}
+
 const INSTRUCTOR_RESPONSE_SCHEMA: Record<string, unknown> = {
   type: 'OBJECT',
   properties: {
-    prompt: {
+    promptEn: {
       type: 'STRING',
       description:
         'Concise, direct, unambiguous, execution-ready English BIM/CAD engineering prompt with zero greetings, fluff, or explanations.',
     },
+    promptBn: {
+      type: 'STRING',
+      description:
+        'Concise, direct, execution-ready mixed Bangla + English BIM/CAD prompt: natural Bengali sentence structure while keeping ALL engineering, modeling, BIM/CAD, software, element, parameter, constraint, file, and unit terms in exact English (e.g., Wall, Grid, Level, Base Constraint, Top Constraint, Family, Reference Plane, MEP, Clash, Sheet, View Scale, Linked PDF, Point Cloud, MCP, Transaction, Imperial (ft/in)) so AI tools interpret every technical term accurately.',
+    },
   },
-  required: ['prompt'],
+  required: ['promptEn', 'promptBn'],
 };
+
+export interface GeneratedInstructorPrompts {
+  promptEn: string;
+  promptBn: string;
+}
 
 export async function generateInstructorPrompt(params: {
   target: AiInstructorTarget;
   tags: AiInstructorTag[];
   bimContext: BimContextConfig;
   input: string;
-}): Promise<string> {
+}): Promise<GeneratedInstructorPrompts> {
   const rawInput = params.input.trim();
   if (!rawInput) {
     throw new Error('Enter your Banglish, Bangla, or rough instruction first.');
@@ -372,11 +430,13 @@ export async function generateInstructorPrompt(params: {
 
   const systemInstruction = [
     'You are a precision prompt compiler for a senior BIM / CAD / Revit modeler.',
-    'Translate the user input (which may be written in Banglish, Bengali script, English, or a mix) into a concise, direct, unambiguous, execution-ready English BIM/CAD prompt.',
+    'Translate the user input (which may be written in Banglish, Bengali script, English, or a mix) into TWO equivalent concise, direct, unambiguous, execution-ready BIM/CAD prompts:',
+    '1. "promptEn": Natural, crisp engineering English.',
+    '2. "promptBn": Natural, crisp mixed Bangla + English (Bengali script for connecting words/actions, exact English for ALL engineering and modeling terms). NEVER transliterate or translate technical BIM/CAD terms into pure Bengali—keep terms like Wall, Grid, Level, Base/Top Constraint, Floor Plan, Linked PDF, Point Cloud, Family, Type/Instance Parameter, Reference Plane, MEP, Clash Detection, Duct, Pipe, Sheet, View Scale, Dimension, Tag, Annotation, Alignment, Transaction, FilteredElementCollector, MCP, Software name/version, and Unit labels in English so an AI can execute them unambiguously. Example style: "Linked PDF দেখে Floor Plan এর সব Wall ও Grid model করুন। প্রতিটি Wall এর Base Constraint ও Top Constraint সঠিক Level এ align করুন এবং কোনো unclear detail থাকলে guess না করে flag করুন।"',
     'STRICT OUTPUT RULES:',
-    '- Return ONLY valid JSON with a single key: "prompt".',
-    '- Zero greetings, zero meta commentary, zero filler, zero "Sure, here is your prompt:" prefixes.',
-    '- Explicitly incorporate the selected BIM Context specs into the prompt:',
+    '- Return ONLY valid JSON with two keys: "promptEn" and "promptBn".',
+    '- Zero greetings, zero meta commentary, zero filler, zero intro prefixes in either language.',
+    '- Explicitly incorporate the selected BIM Context specs into BOTH prompts:',
     `  * Software: ${softwareLabel}`,
     `  * Units: ${unitsLabel}`,
     '- Preserve every technical term, file reference, element type, dimension, level, count, and constraint mentioned by the user. Never invent specs or numbers.',
@@ -396,12 +456,12 @@ export async function generateInstructorPrompt(params: {
     systemInstruction,
     input: userPayload,
     responseSchema: INSTRUCTOR_RESPONSE_SCHEMA,
-    maxOutputTokens: 1024,
+    maxOutputTokens: 2048,
   });
 
-  let parsed: { prompt?: string } | null = null;
+  let parsed: { promptEn?: string; promptBn?: string; prompt?: string } | null = null;
   try {
-    parsed = JSON.parse(rawJson) as { prompt?: string };
+    parsed = JSON.parse(rawJson) as { promptEn?: string; promptBn?: string; prompt?: string };
   } catch {
     throw new GeminiEmailError(
       'AI returned an unexpected format. Please click Generate Prompt again.',
@@ -409,10 +469,22 @@ export async function generateInstructorPrompt(params: {
     );
   }
 
-  const translated = typeof parsed?.prompt === 'string' ? parsed.prompt.trim() : '';
-  if (!translated) {
+  const translatedEn =
+    typeof parsed?.promptEn === 'string' && parsed.promptEn.trim()
+      ? parsed.promptEn.trim()
+      : typeof parsed?.prompt === 'string'
+        ? parsed.prompt.trim()
+        : '';
+  const translatedBn = typeof parsed?.promptBn === 'string' ? parsed.promptBn.trim() : '';
+
+  if (!translatedEn) {
     throw new GeminiEmailError('AI returned an empty prompt. Please try again.', 'API_ERROR');
   }
 
-  return ensureInstructorGuardrails(translated, params.target, params.bimContext);
+  return {
+    promptEn: ensureInstructorGuardrails(translatedEn, params.target, params.bimContext),
+    promptBn: translatedBn
+      ? ensureInstructorGuardrailsBn(translatedBn, params.target, params.bimContext)
+      : '',
+  };
 }
