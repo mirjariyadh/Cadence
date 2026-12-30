@@ -1,25 +1,31 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import {
   AlertTriangle,
   BookmarkCheck,
+  Camera,
   Check,
   Copy,
   History,
+  ImagePlus,
   Loader2,
+  Pencil,
   RotateCcw,
   Sparkles,
   TerminalSquare,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AI_INSTRUCTOR_HISTORY_KEY,
   AI_INSTRUCTOR_TAGS,
   AI_INSTRUCTOR_TARGETS,
   AI_INSTRUCTOR_UPDATED_EVENT,
+  ALLOWED_AI_INSTRUCTOR_IMAGE_TYPES,
   BIM_SOFTWARE_OPTIONS,
   BIM_SOFTWARE_VERSION_OPTIONS,
   BIM_UNITS_OPTIONS,
   DEFAULT_BIM_CONTEXT,
+  MAX_AI_INSTRUCTOR_IMAGES,
   addAiInstructorHistoryItem,
   clearAiInstructorHistory,
   generateInstructorPrompt,
@@ -28,13 +34,27 @@ import {
   removeAiInstructorHistoryItem,
   sanitizeBimContext,
   type AiInstructorHistoryItem,
+  type AiInstructorImageAttachment,
   type AiInstructorOutputLang,
   type AiInstructorTag,
   type AiInstructorTarget,
   type BimContextConfig,
 } from '../lib/aiInstructorService';
+import {
+  captureBrowserScreenFrame,
+  isDesktopRegionSnipSupported,
+  startDesktopRegionSnip,
+} from '../lib/captureService';
+import {
+  copyImageToClipboard,
+  copyPromptAndImageToClipboard,
+} from '../lib/clipboardImage';
 import { GeminiEmailError, getStoredGeminiApiKey } from '../lib/geminiEmailService';
 import { pickEnum, pickString, readTabState, writeTabState } from '../lib/tabStateStorage';
+import {
+  ScreenshotMarkupModal,
+  type ScreenshotMarkupSaveResult,
+} from './ScreenshotMarkupModal';
 
 const TAB_STATE_KEY = 'cadence_ai_instructor_tab_state_v1';
 const VALID_TARGET_IDS: readonly AiInstructorTarget[] = [
@@ -44,6 +64,111 @@ const VALID_TARGET_IDS: readonly AiInstructorTarget[] = [
 ];
 const VALID_OUTPUT_LANGS: readonly AiInstructorOutputLang[] = ['en', 'bn'];
 const VALID_TAG_IDS = new Set<string>(AI_INSTRUCTOR_TAGS.map((t) => t.id));
+const MAX_IMAGE_RAW_BYTES = 12 * 1024 * 1024; // 12 MB hard limit per file
+const COMPRESS_ABOVE_BYTES = 4 * 1024 * 1024; // Keep screenshots under 4 MB pixel-sharp
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function readFileAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not read image data.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function compressLargeImageToJpeg(
+  dataUrl: string,
+  maxDimension = 2200,
+  quality = 0.88
+): Promise<{ mimeType: 'image/jpeg'; data: string; sizeBytes: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxDimension || height > maxDimension) {
+        const scale = Math.min(maxDimension / width, maxDimension / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      const outUrl = canvas.toDataURL('image/jpeg', quality);
+      const commaIdx = outUrl.indexOf(',');
+      if (commaIdx < 0) {
+        resolve(null);
+        return;
+      }
+      const base64 = outUrl.slice(commaIdx + 1);
+      resolve({
+        mimeType: 'image/jpeg',
+        data: base64,
+        sizeBytes: Math.round((base64.length * 3) / 4),
+      });
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+async function fileToImageAttachment(file: File): Promise<AiInstructorImageAttachment> {
+  const mime = (file.type || '').toLowerCase();
+  if (!ALLOWED_AI_INSTRUCTOR_IMAGE_TYPES.has(mime)) {
+    throw new Error('Only PNG, JPG, JPEG, or WebP images are supported.');
+  }
+  if (file.size > MAX_IMAGE_RAW_BYTES) {
+    throw new Error(`"${file.name}" exceeds the 12 MB limit.`);
+  }
+
+  const dataUrl = await readFileAsDataUrl(file);
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) {
+    throw new Error('Could not decode attached image.');
+  }
+
+  if (file.size > COMPRESS_ABOVE_BYTES) {
+    const compressed = await compressLargeImageToJpeg(dataUrl);
+    if (compressed) {
+      return {
+        id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: file.name || 'screenshot.jpg',
+        mimeType: compressed.mimeType,
+        data: compressed.data,
+        sizeBytes: compressed.sizeBytes,
+      };
+    }
+  }
+
+  const rawBase64 = dataUrl.slice(commaIdx + 1);
+  return {
+    id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name:
+      file.name && file.name.trim()
+        ? file.name.trim()
+        : `screenshot.${mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png'}`,
+    mimeType: mime as 'image/png' | 'image/jpeg' | 'image/webp',
+    data: rawBase64,
+    sizeBytes: file.size || Math.round((rawBase64.length * 3) / 4),
+  };
+}
 
 interface AiInstructorViewProps {
   onOpenSettings: () => void;
@@ -118,6 +243,15 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
   const [toast, setToast] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [monospaceOutput, setMonospaceOutput] = useState<boolean>(true);
+  const [attachedImages, setAttachedImages] = useState<AiInstructorImageAttachment[]>([]);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [isCapturingScreen, setIsCapturingScreen] = useState(false);
+  const [markupSession, setMarkupSession] = useState<{
+    dataUrl: string;
+    editingId: string | null;
+    title: string;
+  } | null>(null);
+  const dragDepthRef = useRef(0);
 
   useEffect(() => {
     writeTabState(TAB_STATE_KEY, {
@@ -161,13 +295,211 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     };
   }, []);
 
-  const showToast = (message: string, key?: string) => {
+  const showToast = useCallback((message: string, key?: string) => {
     setToast(message);
     if (key) setCopiedId(key);
     window.setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev));
       if (key) setCopiedId((prev) => (prev === key ? null : prev));
     }, 1800);
+  }, []);
+
+  const addImageFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return;
+      const imageFiles = files.filter((f) =>
+        ALLOWED_AI_INSTRUCTOR_IMAGE_TYPES.has((f.type || '').toLowerCase())
+      );
+      if (imageFiles.length === 0) {
+        setErrorMsg('Only PNG, JPG, JPEG, or WebP images can be attached.');
+        return;
+      }
+
+      const remainingSlots = MAX_AI_INSTRUCTOR_IMAGES - attachedImages.length;
+      if (remainingSlots <= 0) {
+        setErrorMsg(`You can attach up to ${MAX_AI_INSTRUCTOR_IMAGES} images per prompt.`);
+        return;
+      }
+
+      const toProcess = imageFiles.slice(0, remainingSlots);
+      const added: AiInstructorImageAttachment[] = [];
+      let lastIssue: string | null = null;
+
+      for (const file of toProcess) {
+        try {
+          added.push(await fileToImageAttachment(file));
+        } catch (err) {
+          lastIssue = err instanceof Error ? err.message : 'Could not attach image.';
+        }
+      }
+
+      if (added.length > 0) {
+        setAttachedImages((prev) => [...prev, ...added].slice(0, MAX_AI_INSTRUCTOR_IMAGES));
+        setErrorMsg(
+          imageFiles.length > remainingSlots
+            ? `Added ${added.length} image(s). Maximum is ${MAX_AI_INSTRUCTOR_IMAGES} per prompt.`
+            : lastIssue
+        );
+        if (imageFiles.length <= remainingSlots && !lastIssue) {
+          showToast(
+            added.length === 1 ? 'Image attached' : `${added.length} images attached`
+          );
+        }
+      } else if (lastIssue) {
+        setErrorMsg(lastIssue);
+      }
+    },
+    [attachedImages.length, showToast]
+  );
+
+  const removeAttachedImage = (id: string) => {
+    setAttachedImages((prev) => prev.filter((img) => img.id !== id));
+    setMarkupSession((prev) => (prev?.editingId === id ? null : prev));
+  };
+
+  const handleCaptureScreenshot = async () => {
+    if (isCapturingScreen) return;
+    if (attachedImages.length >= MAX_AI_INSTRUCTOR_IMAGES) {
+      setErrorMsg(`You can keep up to ${MAX_AI_INSTRUCTOR_IMAGES} screenshots per prompt.`);
+      return;
+    }
+
+    setErrorMsg(null);
+    setIsCapturingScreen(true);
+
+    try {
+      let dataUrl: string | undefined;
+      if (isDesktopRegionSnipSupported()) {
+        const res = await startDesktopRegionSnip();
+        if (res.canceled) return;
+        if (!res.ok || !res.dataUrl) {
+          setErrorMsg(
+            res.error ||
+              'Screenshot capture failed. You can also press Win+Shift+S and paste with Ctrl+V.'
+          );
+          return;
+        }
+        dataUrl = res.dataUrl;
+      } else {
+        const res = await captureBrowserScreenFrame();
+        if (!res.ok || !res.dataUrl) {
+          const msg = res.error || '';
+          if (!/cancel|denied|abort|dismiss/i.test(msg)) {
+            setErrorMsg(
+              msg || 'Screen capture is unavailable here. Press Win+Shift+S and paste with Ctrl+V.'
+            );
+          }
+          return;
+        }
+        dataUrl = res.dataUrl;
+      }
+
+      setMarkupSession({
+        dataUrl,
+        editingId: null,
+        title: 'Screenshot Markup',
+      });
+    } finally {
+      setIsCapturingScreen(false);
+    }
+  };
+
+  const handleSaveMarkup = (result: ScreenshotMarkupSaveResult) => {
+    const editingId = markupSession?.editingId || null;
+    setMarkupSession(null);
+
+    if (editingId) {
+      setAttachedImages((prev) =>
+        prev.map((img) =>
+          img.id === editingId
+            ? {
+                ...img,
+                mimeType: result.mimeType,
+                data: result.data,
+                sizeBytes: result.sizeBytes,
+              }
+            : img
+        )
+      );
+      showToast('Markup updated');
+      return;
+    }
+
+    const newItem: AiInstructorImageAttachment = {
+      id: `shot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: result.name || `screenshot-${attachedImages.length + 1}.png`,
+      mimeType: result.mimeType,
+      data: result.data,
+      sizeBytes: result.sizeBytes,
+    };
+    setAttachedImages((prev) => [...prev, newItem].slice(0, MAX_AI_INSTRUCTOR_IMAGES));
+    showToast('Screenshot ready');
+  };
+
+  const handlePaste = (e: ClipboardEvent<HTMLElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    const pastedImages: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) pastedImages.push(file);
+      }
+    }
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      if (attachedImages.length >= MAX_AI_INSTRUCTOR_IMAGES) {
+        setErrorMsg(`You can keep up to ${MAX_AI_INSTRUCTOR_IMAGES} screenshots per prompt.`);
+        return;
+      }
+      if (pastedImages.length === 1) {
+        void fileToImageAttachment(pastedImages[0])
+          .then((att) => {
+            setErrorMsg(null);
+            setMarkupSession({
+              dataUrl: `data:${att.mimeType};base64,${att.data}`,
+              editingId: null,
+              title: 'Markup Pasted Screenshot',
+            });
+          })
+          .catch((err) => {
+            setErrorMsg(err instanceof Error ? err.message : 'Could not read pasted screenshot.');
+          });
+        return;
+      }
+      void addImageFiles(pastedImages);
+    }
+  };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingImage(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingImage(false);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingImage(false);
+    void addImageFiles(Array.from(e.dataTransfer.files));
   };
 
   const toggleTag = (tagId: AiInstructorTag) => {
@@ -177,9 +509,11 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
   };
 
   const handleGenerate = async () => {
-    if (!inputText.trim() || isGenerating) return;
+    if ((!inputText.trim() && attachedImages.length === 0) || isGenerating) return;
     setErrorMsg(null);
     setIsGenerating(true);
+
+    const imageCount = attachedImages.length;
 
     try {
       const { promptEn, promptBn } = await generateInstructorPrompt({
@@ -187,6 +521,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
         tags: selectedTags,
         bimContext,
         input: inputText,
+        images: attachedImages,
       });
       setOutputPrompt(promptEn);
       setOutputPromptBn(promptBn);
@@ -201,6 +536,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
         input: inputText,
         prompt: promptEn,
         promptBn,
+        ...(imageCount > 0 ? { imageCount } : {}),
       });
       setHistory(updated);
     } catch (err) {
@@ -237,6 +573,37 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     }
   };
 
+  const handleCopyScreenshot = async (img: AiInstructorImageAttachment, index: number) => {
+    const ok = await copyImageToClipboard(img.mimeType, img.data);
+    if (ok) {
+      showToast(`Screenshot #${index + 1} copied`, `img_${img.id}`);
+    } else {
+      setErrorMsg('Could not copy screenshot to clipboard in this browser.');
+    }
+  };
+
+  const handleCopyPromptWithScreenshot = async () => {
+    if (!activeOutputPrompt.trim() || attachedImages.length === 0) return;
+    const primary = attachedImages[0];
+    const res = await copyPromptAndImageToClipboard(
+      activeOutputPrompt,
+      primary.mimeType,
+      primary.data
+    );
+    if (res.mode === 'both') {
+      showToast(
+        attachedImages.length > 1
+          ? 'Prompt + Screenshot #1 copied'
+          : 'Prompt + Screenshot copied',
+        'both'
+      );
+    } else if (res.mode === 'text-only') {
+      showToast('Prompt copied (click Copy on image)', 'both');
+    } else {
+      setErrorMsg('Could not copy prompt and screenshot to clipboard.');
+    }
+  };
+
   const handleCopyAndSave = async () => {
     if (!activeOutputPrompt.trim() || !outputPrompt.trim()) return;
     const updated = addAiInstructorHistoryItem({
@@ -246,6 +613,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
       input: inputText,
       prompt: outputPrompt,
       promptBn: outputPromptBn,
+      ...(attachedImages.length > 0 ? { imageCount: attachedImages.length } : {}),
     });
     setHistory(updated);
     const ok = await copyText(activeOutputPrompt);
@@ -271,6 +639,8 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     setInputText('');
     setOutputPrompt('');
     setOutputPromptBn('');
+    setAttachedImages([]);
+    setMarkupSession(null);
     setErrorMsg(null);
   };
 
@@ -327,7 +697,10 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
       {/* Main Two-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left: Target Selector + BIM Discipline Chips + BIM Context + Banglish Input */}
-        <section className="lg:col-span-6 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] p-4 sm:p-5 space-y-4">
+        <section
+          onPaste={handlePaste}
+          className="lg:col-span-6 rounded-[4px] bg-white dark:bg-[#111821] border border-slate-200/90 dark:border-[#293746] p-4 sm:p-5 space-y-4"
+        >
           {/* Target AI Pills */}
           <div className="space-y-2">
             <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6]">
@@ -481,35 +854,170 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
             </div>
           </div>
 
-          {/* Input Textarea */}
+          {/* Input Textarea + Image Attachments */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="ai-instructor-input"
                 className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-slate-500 dark:text-[#9BB0C6]"
               >
                 Banglish / Bangla Instruction
               </label>
-              <span className="font-mono tabular-nums text-[10.5px] text-slate-400 dark:text-[#6E8298]">
-                {inputText.length}/4000
-              </span>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCaptureScreenshot()}
+                  disabled={isCapturingScreen || attachedImages.length >= MAX_AI_INSTRUCTOR_IMAGES}
+                  className="inline-flex items-center gap-1.5 h-6 px-2.5 rounded-[4px] border border-sky-400/50 dark:border-[#42D5F5]/45 bg-sky-50/70 dark:bg-[#42D5F5]/10 text-[11px] font-medium text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100/80 dark:hover:bg-[#42D5F5]/18 transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                  title="Capture screen & annotate with arrows, boxes, text, or crop"
+                >
+                  {isCapturingScreen ? (
+                    <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                  ) : (
+                    <Camera className="w-3 h-3 shrink-0" />
+                  )}
+                  <span>{isCapturingScreen ? 'Capturing...' : 'Screenshot'}</span>
+                  {attachedImages.length > 0 && (
+                    <span className="font-mono tabular-nums text-[10px]">
+                      {attachedImages.length}/{MAX_AI_INSTRUCTOR_IMAGES}
+                    </span>
+                  )}
+                </button>
+                <span className="font-mono tabular-nums text-[10.5px] text-slate-400 dark:text-[#6E8298]">
+                  {inputText.length}/4000
+                </span>
+              </div>
             </div>
 
-            <textarea
-              id="ai-instructor-input"
-              rows={7}
-              maxLength={4000}
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleGenerate();
-                }
-              }}
-              placeholder='e.g. "ei revit model er floor plan e link kora pdf file dekhe sokol wall o grid model kore dao"'
-              className="w-full rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50/70 dark:bg-[#0B0F14] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-900 dark:text-[#F0F5FA] placeholder:text-slate-400 dark:placeholder:text-[#6E8298] focus:outline-none focus:border-sky-500 dark:focus:border-[#42D5F5] resize-y"
-            />
+            <div
+              onDragEnter={handleDragEnter}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className="relative"
+            >
+              <textarea
+                id="ai-instructor-input"
+                rows={7}
+                maxLength={4000}
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleGenerate();
+                  }
+                }}
+                placeholder='e.g. "ei revit model er floor plan e link kora pdf file dekhe sokol wall o grid model kore dao"'
+                className={`w-full rounded-[4px] border bg-slate-50/70 dark:bg-[#0B0F14] px-3.5 py-2.5 text-[13px] leading-relaxed text-slate-900 dark:text-[#F0F5FA] placeholder:text-slate-400 dark:placeholder:text-[#6E8298] focus:outline-none resize-y transition-colors ${
+                  isDraggingImage
+                    ? 'border-dashed border-sky-500 dark:border-[#42D5F5]'
+                    : 'border-slate-200/90 dark:border-[#293746] focus:border-sky-500 dark:focus:border-[#42D5F5]'
+                }`}
+              />
+
+              {isDraggingImage && (
+                <div className="pointer-events-none absolute inset-0 rounded-[4px] border-2 border-dashed border-sky-500 dark:border-[#42D5F5] bg-sky-50/90 dark:bg-[#0B0F14]/88 flex flex-col items-center justify-center gap-1.5 text-sky-700 dark:text-[#42D5F5]">
+                  <ImagePlus className="w-6 h-6" />
+                  <span className="font-mono text-[11.5px] font-medium">
+                    Drop screenshot(s) here ({attachedImages.length}/{MAX_AI_INSTRUCTOR_IMAGES})
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Subtle Screenshot / Markup Hint */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono text-slate-400 dark:text-[#6E8298]">
+              <span>Click Screenshot or press Ctrl+V to capture &amp; markup (max {MAX_AI_INSTRUCTOR_IMAGES})</span>
+              {attachedImages.length > 0 && (
+                <div className="inline-flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyScreenshot(attachedImages[0], 0)}
+                    className="inline-flex items-center gap-1 text-sky-600 dark:text-[#42D5F5] hover:underline transition-colors"
+                  >
+                    <Copy className="w-2.5 h-2.5" />
+                    <span>Copy Image{attachedImages.length > 1 ? ' #1' : ''}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachedImages([]);
+                      setMarkupSession(null);
+                    }}
+                    className="text-slate-500 dark:text-[#9BB0C6] hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
+                  >
+                    Remove all
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Horizontal Screenshot Thumbnails (Click any to Markup / Crop) */}
+            {attachedImages.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                {attachedImages.map((img, idx) => (
+                  <div
+                    key={img.id}
+                    className="group relative w-[96px] h-[72px] rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-100 dark:bg-[#151E28] overflow-hidden shrink-0 hover:border-sky-400 dark:hover:border-[#42D5F5]/70 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMarkupSession({
+                          dataUrl: `data:${img.mimeType};base64,${img.data}`,
+                          editingId: img.id,
+                          title: `Markup Screenshot #${idx + 1}`,
+                        })
+                      }
+                      className="block w-full h-full cursor-pointer focus:outline-none"
+                      title={`Click to markup / crop (${formatFileSize(img.sizeBytes)})`}
+                    >
+                      <img
+                        src={`data:${img.mimeType};base64,${img.data}`}
+                        alt={img.name}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute inset-0 bg-[#0B0F14]/0 group-hover:bg-[#0B0F14]/45 transition-colors flex items-center justify-center">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[3px] bg-[#0B0F14]/88 border border-[#42D5F5]/60 text-[9.5px] font-mono text-[#42D5F5] opacity-0 group-hover:opacity-100 transition-opacity">
+                          <Pencil className="w-2.5 h-2.5" />
+                          Markup
+                        </span>
+                      </span>
+                    </button>
+                    <span className="pointer-events-none absolute bottom-1 left-1 px-1 py-0.5 rounded-[2px] bg-[#0B0F14]/80 font-mono tabular-nums text-[9px] text-[#F0F5FA]">
+                      #{idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleCopyScreenshot(img, idx);
+                      }}
+                      title={`Copy Screenshot #${idx + 1} to clipboard`}
+                      aria-label={`Copy Screenshot #${idx + 1}`}
+                      className="absolute bottom-1 right-1 inline-flex items-center gap-0.5 h-5 px-1.5 rounded-[3px] bg-[#0B0F14]/90 border border-[#293746] text-[9px] font-mono text-[#F0F5FA] hover:border-[#42D5F5] hover:text-[#42D5F5] transition-colors"
+                    >
+                      {copiedId === `img_${img.id}` ? (
+                        <Check className="w-2.5 h-2.5 text-[#34D399]" />
+                      ) : (
+                        <Copy className="w-2.5 h-2.5" />
+                      )}
+                      <span>Copy</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeAttachedImage(img.id)}
+                      aria-label={`Remove ${img.name}`}
+                      className="absolute top-1 right-1 w-4.5 h-4.5 rounded-[3px] bg-[#0B0F14]/85 border border-[#293746] text-[#F0F5FA] hover:bg-rose-600 hover:border-rose-500 flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {errorMsg && (
@@ -524,7 +1032,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               <button
                 type="button"
                 onClick={() => void handleGenerate()}
-                disabled={isGenerating || !inputText.trim()}
+                disabled={isGenerating || (!inputText.trim() && attachedImages.length === 0)}
                 className="inline-flex items-center gap-2 h-9 px-4 rounded-[4px] bg-sky-600 hover:bg-sky-700 dark:bg-[#42D5F5] dark:hover:bg-[#5DE0FA] text-white dark:text-[#0B0F14] font-semibold text-[12.5px] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {isGenerating ? (
@@ -535,7 +1043,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
                 <span>{isGenerating ? 'Translating...' : 'Generate Prompt'}</span>
               </button>
 
-              {(inputText || outputPrompt) && (
+              {(inputText || outputPrompt || attachedImages.length > 0) && (
                 <button
                   type="button"
                   onClick={handleClearInput}
@@ -618,6 +1126,50 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
                   <Copy className="w-3.5 h-3.5" />
                 )}
                 <span>Copy Prompt</span>
+              </button>
+              <button
+                type="button"
+                disabled={!activeOutputPrompt.trim() || attachedImages.length === 0}
+                onClick={() => void handleCopyPromptWithScreenshot()}
+                title={
+                  attachedImages.length === 0
+                    ? 'Take or paste a screenshot first to copy prompt + image together'
+                    : attachedImages.length > 1
+                      ? 'Copy active prompt + Screenshot #1 together (or click Copy on any thumbnail)'
+                      : 'Copy active prompt + screenshot together to clipboard'
+                }
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] border border-sky-400/60 dark:border-[#42D5F5]/50 bg-sky-50/80 dark:bg-[#42D5F5]/12 text-[11.5px] font-medium text-sky-700 dark:text-[#42D5F5] hover:bg-sky-100/80 dark:hover:bg-[#42D5F5]/20 transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {copiedId === 'both' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-[#34D399]" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  Copy + Image{attachedImages.length > 1 ? ' #1' : ''}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={attachedImages.length === 0}
+                onClick={() => {
+                  if (attachedImages[0]) {
+                    void handleCopyScreenshot(attachedImages[0], 0);
+                  }
+                }}
+                title={
+                  attachedImages.length === 0
+                    ? 'Take or paste a screenshot first'
+                    : `Copy Screenshot #1 to clipboard as PNG`
+                }
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] text-[11.5px] font-medium text-slate-700 dark:text-[#F0F5FA] hover:border-sky-400 dark:hover:border-[#42D5F5]/60 hover:text-sky-700 dark:hover:text-[#42D5F5] transition-colors disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {attachedImages[0] && copiedId === `img_${attachedImages[0].id}` ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-[#34D399]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>Copy Image</span>
               </button>
               <button
                 type="button"
@@ -733,6 +1285,15 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
                             EN·বাং
                           </span>
                         )}
+                        {item.imageCount && item.imageCount > 0 && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded-[3px] border border-sky-300/70 dark:border-[#42D5F5]/35 bg-sky-50/70 dark:bg-[#42D5F5]/10 font-mono tabular-nums text-[9px] text-sky-700 dark:text-[#42D5F5] shrink-0"
+                            title={`${item.imageCount} screenshot${item.imageCount > 1 ? 's' : ''} included when generated (not stored)`}
+                          >
+                            <Camera className="w-2.5 h-2.5" />
+                            {item.imageCount}
+                          </span>
+                        )}
                         {itemCtx && (
                           <span className="font-mono text-[9.5px] text-slate-500 dark:text-[#9BB0C6] truncate">
                             {itemCtx.softwareLabel} · {itemCtx.unitsLabel}
@@ -787,6 +1348,17 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
           </div>
         )}
       </section>
+
+      {/* Interactive Screenshot Markup Editor Modal */}
+      {markupSession && (
+        <ScreenshotMarkupModal
+          initialDataUrl={markupSession.dataUrl}
+          title={markupSession.title}
+          isEditingExisting={Boolean(markupSession.editingId)}
+          onSave={handleSaveMarkup}
+          onCancel={() => setMarkupSession(null)}
+        />
+      )}
     </div>
   );
 }

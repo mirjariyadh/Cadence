@@ -1,4 +1,8 @@
-import { callGeminiStructuredJson, GeminiEmailError } from './geminiEmailService';
+import {
+  callGeminiStructuredJson,
+  GeminiEmailError,
+  type GeminiInlineImage,
+} from './geminiEmailService';
 
 export type AiInstructorTarget = 'claude_mcp_bim' | 'antigravity_coding' | 'general_ai';
 
@@ -122,6 +126,22 @@ export const AI_INSTRUCTOR_TAGS: readonly AiInstructorTagMeta[] = [
   },
 ];
 
+export interface AiInstructorImageAttachment {
+  id: string;
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  /** Raw base64 payload without data: prefix (sent only at generation time, never stored in history). */
+  data: string;
+  sizeBytes: number;
+}
+
+export const MAX_AI_INSTRUCTOR_IMAGES = 4;
+export const ALLOWED_AI_INSTRUCTOR_IMAGE_TYPES = new Set<string>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+
 export interface AiInstructorHistoryItem {
   id: string;
   target: AiInstructorTarget;
@@ -130,6 +150,8 @@ export interface AiInstructorHistoryItem {
   input: string;
   prompt: string;
   promptBn?: string;
+  /** Lightweight metadata only — raw image base64 is never persisted in history or Firestore. */
+  imageCount?: number;
   createdAt: string;
 }
 
@@ -222,6 +244,12 @@ export function sanitizeAiInstructorHistoryItem(raw: unknown): AiInstructorHisto
     typeof item.promptBn === 'string' && item.promptBn.trim()
       ? item.promptBn.trim().slice(0, 8000)
       : undefined;
+  const imageCount =
+    typeof item.imageCount === 'number' &&
+    Number.isFinite(item.imageCount) &&
+    item.imageCount > 0
+      ? Math.min(MAX_AI_INSTRUCTOR_IMAGES, Math.floor(item.imageCount))
+      : undefined;
 
   return {
     id,
@@ -231,6 +259,7 @@ export function sanitizeAiInstructorHistoryItem(raw: unknown): AiInstructorHisto
     input,
     prompt,
     ...(promptBn ? { promptBn } : {}),
+    ...(imageCount ? { imageCount } : {}),
     createdAt,
   };
 }
@@ -275,6 +304,7 @@ export function addAiInstructorHistoryItem(entry: {
   input: string;
   prompt: string;
   promptBn?: string;
+  imageCount?: number;
 }): AiInstructorHistoryItem[] {
   const trimmedPrompt = entry.prompt.trim();
   const trimmedPromptBn = entry.promptBn?.trim() || '';
@@ -284,6 +314,11 @@ export function addAiInstructorHistoryItem(entry: {
   );
   const existingPromptBn = duplicateIdx >= 0 ? existing[duplicateIdx].promptBn : undefined;
   const finalPromptBn = (trimmedPromptBn || existingPromptBn || '').slice(0, 8000);
+  const existingImageCount = duplicateIdx >= 0 ? existing[duplicateIdx].imageCount : undefined;
+  const normalizedImageCount =
+    typeof entry.imageCount === 'number' && entry.imageCount > 0
+      ? Math.min(MAX_AI_INSTRUCTOR_IMAGES, Math.floor(entry.imageCount))
+      : existingImageCount;
   const newItem: AiInstructorHistoryItem = {
     id:
       duplicateIdx >= 0
@@ -295,6 +330,7 @@ export function addAiInstructorHistoryItem(entry: {
     input: entry.input.trim().slice(0, 4000),
     prompt: trimmedPrompt.slice(0, 8000),
     ...(finalPromptBn ? { promptBn: finalPromptBn } : {}),
+    ...(normalizedImageCount ? { imageCount: normalizedImageCount } : {}),
     createdAt: new Date().toISOString(),
   };
   const rest = existing.filter((item) => item.id !== newItem.id);
@@ -417,16 +453,23 @@ export async function generateInstructorPrompt(params: {
   tags: AiInstructorTag[];
   bimContext: BimContextConfig;
   input: string;
+  images?: AiInstructorImageAttachment[];
 }): Promise<GeneratedInstructorPrompts> {
   const rawInput = params.input.trim();
-  if (!rawInput) {
-    throw new Error('Enter your Banglish, Bangla, or rough instruction first.');
+  const inlineImages: GeminiInlineImage[] = (params.images || [])
+    .slice(0, MAX_AI_INSTRUCTOR_IMAGES)
+    .filter((img) => img && img.data && ALLOWED_AI_INSTRUCTOR_IMAGE_TYPES.has(img.mimeType))
+    .map((img) => ({ mimeType: img.mimeType, data: img.data }));
+
+  if (!rawInput && inlineImages.length === 0) {
+    throw new Error('Enter your Banglish/Bangla instruction or attach a screenshot first.');
   }
 
   const targetMeta =
     AI_INSTRUCTOR_TARGETS.find((t) => t.id === params.target) || AI_INSTRUCTOR_TARGETS[0];
   const activeTags = AI_INSTRUCTOR_TAGS.filter((tag) => params.tags.includes(tag.id));
   const { unitsLabel, softwareLabel } = getBimContextLabels(params.bimContext);
+  const hasImages = inlineImages.length > 0;
 
   const systemInstruction = [
     'You are a precision prompt compiler for a senior BIM / CAD / Revit modeler.',
@@ -440,6 +483,13 @@ export async function generateInstructorPrompt(params: {
     `  * Software: ${softwareLabel}`,
     `  * Units: ${unitsLabel}`,
     '- Preserve every technical term, file reference, element type, dimension, level, count, and constraint mentioned by the user. Never invent specs or numbers.',
+    ...(hasImages
+      ? [
+          'ATTACHED IMAGE INSPECTION (CRITICAL):',
+          `- Carefully inspect all ${inlineImages.length} attached screenshot(s)/drawing(s) for concrete visual details: element IDs, room/door/window/equipment tags, grid lines, level names, dimensions/elevations, pipe/duct sizes and routing, redline/cloud markups, error dialogs, property palette values, and visible clashes or misalignments.`,
+          '- Incorporate those exact readable values and spatial references directly into BOTH "promptEn" and "promptBn". Do NOT fabricate unreadable text—explicitly note/flag anything blurry or unclear.',
+        ]
+      : []),
     '- Format cleanly with short imperative lines or concise bullet constraints when multiple requirements exist.',
     `Target AI profile: ${targetMeta.label}. ${targetMeta.guidance}`,
     ...(activeTags.length > 0
@@ -449,12 +499,16 @@ export async function generateInstructorPrompt(params: {
 
   const userPayload = [
     `BIM Context: Software=${softwareLabel}, Units=${unitsLabel}`,
-    `Raw Banglish / Bangla instruction:\n${rawInput}`,
+    ...(hasImages ? [`Attached images: ${inlineImages.length} screenshot(s)/drawing(s) included.`] : []),
+    rawInput
+      ? `Raw Banglish / Bangla instruction:\n${rawInput}`
+      : 'No text typed — inspect the attached screenshot(s)/markup(s) and compile an execution-ready BIM/CAD prompt describing the required action(s).',
   ].join('\n\n');
 
   const rawJson = await callGeminiStructuredJson({
     systemInstruction,
     input: userPayload,
+    ...(hasImages ? { images: inlineImages } : {}),
     responseSchema: INSTRUCTOR_RESPONSE_SCHEMA,
     maxOutputTokens: 2048,
   });

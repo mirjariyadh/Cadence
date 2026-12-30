@@ -1114,9 +1114,15 @@ function extractInteractionText(data: GeminiInteractionResponse | null): string 
   return '';
 }
 
+export interface GeminiInlineImage {
+  mimeType: string;
+  data: string;
+}
+
 async function callGeminiInteraction(params: {
   systemInstruction: string;
   input: string;
+  images?: GeminiInlineImage[];
   model?: string;
   responseFormat?: {
     type: 'text';
@@ -1135,10 +1141,25 @@ async function callGeminiInteraction(params: {
   const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
+  const validImages = (params.images || []).filter(
+    (img) => img && typeof img.data === 'string' && img.data.length > 0 && img.mimeType
+  );
+  const interactionInput =
+    validImages.length > 0
+      ? [
+          ...validImages.map((img) => ({
+            type: 'image',
+            mime_type: img.mimeType,
+            data: img.data,
+          })),
+          { type: 'text', text: params.input },
+        ]
+      : params.input;
+
   const requestBody: Record<string, unknown> = {
     model: activeModel,
     system_instruction: params.systemInstruction,
-    input: params.input,
+    input: interactionInput,
     store: false,
   };
   if (params.responseFormat) {
@@ -1879,6 +1900,7 @@ function extractGenerateContentText(data: GeminiGenerateContentResponse | null):
 export async function callGeminiStructuredJson(params: {
   systemInstruction: string;
   input: string;
+  images?: GeminiInlineImage[];
   responseSchema: Record<string, unknown>;
   model?: string;
   maxOutputTokens?: number;
@@ -1894,6 +1916,19 @@ export async function callGeminiStructuredJson(params: {
   const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
 
+  const validImages = (params.images || []).filter(
+    (img) => img && typeof img.data === 'string' && img.data.length > 0 && img.mimeType
+  );
+  const contentParts: Array<Record<string, unknown>> = [
+    ...validImages.map((img) => ({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.data,
+      },
+    })),
+    { text: params.input },
+  ];
+
   const requestBody = {
     systemInstruction: {
       parts: [{ text: params.systemInstruction }],
@@ -1901,7 +1936,7 @@ export async function callGeminiStructuredJson(params: {
     contents: [
       {
         role: 'user',
-        parts: [{ text: params.input }],
+        parts: contentParts,
       },
     ],
     generationConfig: {
@@ -1979,6 +2014,7 @@ export async function callGeminiStructuredJson(params: {
       return callGeminiInteraction({
         systemInstruction: params.systemInstruction,
         input: params.input,
+        images: validImages,
         model: activeModel,
       });
     }
