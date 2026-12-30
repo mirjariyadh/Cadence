@@ -67,6 +67,19 @@ const VALID_TAG_IDS = new Set<string>(AI_INSTRUCTOR_TAGS.map((t) => t.id));
 const MAX_IMAGE_RAW_BYTES = 12 * 1024 * 1024; // 12 MB hard limit per file
 const COMPRESS_ABOVE_BYTES = 4 * 1024 * 1024; // Keep screenshots under 4 MB pixel-sharp
 
+const QUICK_INSERT_PILLS: ReadonlyArray<{ label: string; snippet: string }> = [
+  { label: 'ID From', snippet: 'ID From: ' },
+  { label: 'ID To', snippet: 'ID To: ' },
+  { label: 'Element ID', snippet: 'Element ID: ' },
+  { label: 'Level', snippet: 'Level: ' },
+  { label: 'View', snippet: 'View: ' },
+  { label: 'Grid', snippet: 'Grid: ' },
+  { label: 'Family / Type', snippet: 'Family/Type: ' },
+  { label: 'Offset / Elev', snippet: 'Offset/Elev: ' },
+  { label: 'Workset', snippet: 'Workset: ' },
+  { label: 'Clash ID', snippet: 'Clash ID: ' },
+];
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
@@ -253,6 +266,42 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
     title: string;
   } | null>(null);
   const dragDepthRef = useRef(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const handleInsertQuickPill = (snippet: string) => {
+    const el = textareaRef.current;
+    const maxLen = 4000;
+
+    if (!el) {
+      setInputText((prev) => {
+        const sep = prev.length === 0 || /\s$/.test(prev) ? '' : ' ';
+        const next = `${prev}${sep}${snippet}`;
+        return next.length <= maxLen ? next : prev;
+      });
+      return;
+    }
+
+    const start = el.selectionStart ?? inputText.length;
+    const end = el.selectionEnd ?? inputText.length;
+    const before = inputText.slice(0, start);
+    const after = inputText.slice(end);
+
+    const needsLeadingSpace =
+      before.length > 0 && !/\s$/.test(before) && !before.endsWith('(');
+    const insertText = `${needsLeadingSpace ? ' ' : ''}${snippet}`;
+    const candidate = `${before}${insertText}${after}`;
+    if (candidate.length > maxLen) return;
+
+    const nextCursor = before.length + insertText.length;
+    setInputText(candidate);
+    requestAnimationFrame(() => {
+      const targetEl = textareaRef.current;
+      if (targetEl) {
+        targetEl.focus();
+        targetEl.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
 
   useEffect(() => {
     writeTabState(TAB_STATE_KEY, {
@@ -894,6 +943,28 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               </div>
             </div>
 
+            {/* Quick-Insert BIM Reference Pills */}
+            <div
+              role="group"
+              aria-label="Quick insert BIM reference labels"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-slate-400 dark:text-[#6E8298] pr-0.5 select-none">
+                Insert:
+              </span>
+              {QUICK_INSERT_PILLS.map((pill) => (
+                <button
+                  key={pill.label}
+                  type="button"
+                  onClick={() => handleInsertQuickPill(pill.snippet)}
+                  title={`Insert "${pill.snippet}" at cursor`}
+                  className="inline-flex items-center h-6 px-2 rounded-[4px] border border-slate-200/90 dark:border-[#293746] bg-slate-50 dark:bg-[#151E28] font-mono text-[10.5px] text-slate-600 dark:text-[#9BB0C6] hover:border-sky-400 dark:hover:border-[#42D5F5]/60 hover:bg-sky-50/70 dark:hover:bg-[#42D5F5]/10 hover:text-sky-700 dark:hover:text-[#42D5F5] active:scale-[0.98] transition-colors whitespace-nowrap"
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
             <div
               onDragEnter={handleDragEnter}
               onDragOver={handleDragOver}
@@ -902,6 +973,7 @@ export function AiInstructorView({ onOpenSettings }: AiInstructorViewProps) {
               className="relative"
             >
               <textarea
+                ref={textareaRef}
                 id="ai-instructor-input"
                 rows={7}
                 maxLength={4000}
