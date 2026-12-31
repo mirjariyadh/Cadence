@@ -620,12 +620,19 @@ export function ScreenshotMarkupModal({
     if (tool === 'select') setSelectedIndex(nextIdx);
   }, [pendingText, pushSnapshot, currentSnapshot, color, strokeWidth, tool]);
 
-  // Focus text input when placed
+  // Focus text input only when a new or edited text box opens (not on every keystroke)
   useEffect(() => {
-    if (pendingText && textInputRef.current) {
-      textInputRef.current.focus();
-    }
-  }, [pendingText]);
+    if (!pendingText) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = textInputRef.current;
+      if (!el) return;
+      el.focus();
+      if (pendingText.editingIndex !== null) {
+        el.select();
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pendingText?.canvasPos.x, pendingText?.canvasPos.y, pendingText?.editingIndex]);
 
   // Re-render canvas whenever image, markups, drag, selection, draft, or crop changes
   useEffect(() => {
@@ -761,6 +768,7 @@ export function ScreenshotMarkupModal({
       if (pendingText) {
         if (e.key === 'Escape') {
           e.preventDefault();
+          e.stopPropagation();
           setPendingText(null);
         }
         return;
@@ -768,6 +776,7 @@ export function ScreenshotMarkupModal({
       if (e.key === 'Escape') {
         if (saving) return;
         e.preventDefault();
+        e.stopPropagation();
         if (cropRect) {
           setCropRect(null);
         } else if (selectedIndex !== null) {
@@ -796,8 +805,8 @@ export function ScreenshotMarkupModal({
         handleRedo();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [pendingText, saving, cropRect, selectedIndex, tool, onCancel, handleUndo, handleRedo, handleDeleteSelected]);
 
   const getCanvasPoint = (e: ReactMouseEvent<HTMLCanvasElement>): Point | null => {
@@ -871,9 +880,10 @@ export function ScreenshotMarkupModal({
     }
 
     if (tool === 'text') {
+      e.preventDefault();
       const rect = e.currentTarget.getBoundingClientRect();
-      const displayX = Math.max(8, Math.min(rect.width - 170, e.clientX - rect.left));
-      const displayY = Math.max(8, Math.min(rect.height - 38, e.clientY - rect.top));
+      const displayX = Math.max(8, Math.min(rect.width - 248, e.clientX - rect.left));
+      const displayY = Math.max(8, Math.min(rect.height - 108, e.clientY - rect.top));
       setPendingText({ canvasPos: pt, displayX, displayY, value: '', editingIndex: null });
       return;
     }
@@ -907,11 +917,11 @@ export function ScreenshotMarkupModal({
         const rect = e.currentTarget.getBoundingClientRect();
         const displayX = Math.max(
           8,
-          Math.min(rect.width - 180, (item.pos.x / imgDims.width) * rect.width)
+          Math.min(rect.width - 248, (item.pos.x / imgDims.width) * rect.width)
         );
         const displayY = Math.max(
           8,
-          Math.min(rect.height - 38, (item.pos.y / imgDims.height) * rect.height)
+          Math.min(rect.height - 108, (item.pos.y / imgDims.height) * rect.height)
         );
         setSelectedIndex(i);
         setColor(item.color);
@@ -1333,7 +1343,14 @@ export function ScreenshotMarkupModal({
         )}
 
         {/* Interactive Canvas Stage */}
-        <div className="flex-1 min-h-0 flex items-center justify-center bg-[#0B0F14] p-3 sm:p-4 overflow-auto">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && pendingText) {
+              commitPendingText();
+            }
+          }}
+          className="flex-1 min-h-0 flex items-center justify-center bg-[#0B0F14] p-3 sm:p-4 overflow-auto"
+        >
           <div className="relative inline-block max-w-full max-h-full leading-none select-none">
             <canvas
               ref={canvasRef}
@@ -1358,12 +1375,13 @@ export function ScreenshotMarkupModal({
             {pendingText && (
               <div
                 onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
                 style={{
                   left: `${pendingText.displayX}px`,
                   top: `${pendingText.displayY}px`,
                   borderColor: color,
                 }}
-                className="absolute z-10 flex flex-col gap-1 p-1.5 rounded-[4px] border bg-[#0B0F14]/95 shadow-xl"
+                className="absolute z-20 flex flex-col gap-1 p-1.5 rounded-[4px] border bg-[#0B0F14]/95 shadow-xl select-text"
               >
                 <textarea
                   ref={textInputRef}
@@ -1373,18 +1391,19 @@ export function ScreenshotMarkupModal({
                     setPendingText((prev) => (prev ? { ...prev, value: e.target.value } : null))
                   }
                   onKeyDown={(e) => {
+                    e.stopPropagation();
                     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                       e.preventDefault();
                       commitPendingText();
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
+                      e.nativeEvent.stopImmediatePropagation();
                       setPendingText(null);
                     }
                   }}
-                  onBlur={commitPendingText}
                   placeholder="Type note... (Enter = new line)"
                   style={{ color }}
-                  className="min-w-[210px] min-h-[46px] max-h-48 px-1.5 py-1 bg-transparent text-[13px] leading-[1.35] font-semibold placeholder:text-[#6E8298] resize focus:outline-none"
+                  className="min-w-[210px] min-h-[46px] max-h-48 px-1.5 py-1 bg-transparent text-[13px] leading-[1.35] font-semibold placeholder:text-[#6E8298] select-text resize focus:outline-none"
                 />
                 <div className="flex items-center justify-between gap-2 px-1">
                   <span className="text-[10px] font-mono text-[#6E8298]">
