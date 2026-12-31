@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  MEETING_SLICE_SECONDS,
   useMeetingAudioLevel,
   useMeetingElapsedSeconds,
   useMeetingRecorder,
@@ -66,30 +65,21 @@ function MeetingLiveClock() {
 
 function MeetingSliceProgress({ inFlightChunks }: { inFlightChunks: number }) {
   const elapsedSeconds = useMeetingElapsedSeconds();
-  const sliceProgressPct =
-    ((elapsedSeconds % MEETING_SLICE_SECONDS) / MEETING_SLICE_SECONDS) * 100;
-  const secondsUntilNextSlice =
-    MEETING_SLICE_SECONDS - (elapsedSeconds % MEETING_SLICE_SECONDS);
+  // Approximate compressed speech audio size at 20 kbps (~2.5 KB/sec)
+  const approxKb = Math.round(elapsedSeconds * 2.5);
+  const sizeLabel =
+    approxKb >= 1024 ? `~${(approxKb / 1024).toFixed(1)} MB` : `~${approxKb} KB`;
   return (
-    <div className="space-y-1">
-      <div className="h-1 w-full bg-slate-100 dark:bg-cadence-bg rounded-full overflow-hidden">
-        <div
-          className="h-full bg-sky-500 dark:bg-cadence-cyan transition-[width] duration-500"
-          style={{ width: `${sliceProgressPct}%` }}
-        />
-      </div>
-      <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
-        <span>
-          Next {MEETING_SLICE_SECONDS}s transcript update in {secondsUntilNextSlice}s · Audio discarded immediately
-          after transcription
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-50/80 dark:bg-cadence-bg border border-slate-200/70 dark:border-cadence-border text-[12px] font-mono tabular-nums text-slate-500 dark:text-cadence-muted">
+      <span>
+        Recording locally in memory ({sizeLabel}) · 0 API calls until meeting finishes
+      </span>
+      {inFlightChunks > 0 && (
+        <span className="inline-flex items-center gap-1 text-sky-600 dark:text-cadence-cyan">
+          <Loader2 className="w-3 h-3 animate-spin" />
+          Processing meeting...
         </span>
-        {inFlightChunks > 0 && (
-          <span className="inline-flex items-center gap-1 text-sky-600 dark:text-cadence-cyan">
-            <Loader2 className="w-3 h-3 animate-spin" />
-            Transcribing...
-          </span>
-        )}
-      </div>
+      )}
     </div>
   );
 }
@@ -397,7 +387,7 @@ export function MeetingMinutesView({
                 ) : (
                   <>
                     <Mic className="w-4 h-4 shrink-0" />
-                    <span>Start Live Transcript</span>
+                    <span>Record Meeting</span>
                   </>
                 )}
               </button>
@@ -459,7 +449,7 @@ export function MeetingMinutesView({
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               <span>
                 {inFlightChunks > 0
-                  ? 'Finishing final transcript slice...'
+                  ? 'Transcribing & summarizing meeting (1 request)...'
                   : 'Summarizing meeting minutes...'}
               </span>
             </div>
@@ -551,8 +541,8 @@ export function MeetingMinutesView({
             onChange={(e) => setTranscriptText(e.target.value)}
             placeholder={
               isListening
-                ? `Listening... Spoken dialogue with Speaker 1 / Speaker 2 labels will appear here every ${MEETING_SLICE_SECONDS} seconds.`
-                : 'Starts automatically when a Microsoft Teams, Zoom, or Google Meet call begins — or click "Start Live Transcript" / paste a transcript here.'
+                ? 'Recording locally in memory — no API calls are made during the meeting. Click "Stop & Generate Minutes" when finished to transcribe and summarize in one single request.'
+                : 'Starts automatically when a Microsoft Teams, Zoom, or Google Meet call begins — or click "Record Meeting" / paste a transcript here.'
             }
             className="w-full px-4 py-3 text-sm leading-[1.55] bg-slate-50/70 dark:bg-cadence-bg text-slate-900 dark:text-cadence-text placeholder:text-slate-400 dark:placeholder:text-cadence-muted/70 border border-slate-300 dark:border-cadence-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-cadence-cyan/25 focus:border-cadence-cyan transition-colors"
           />

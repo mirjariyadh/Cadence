@@ -475,6 +475,14 @@ export async function generateMeetingMinutes(
     };
   }
 
+  return parseMinutesObject(parsed, params.projectName, nowIso);
+}
+
+function parseMinutesObject(
+  parsed: Record<string, unknown>,
+  projectName: string | undefined,
+  nowIso: string
+): GeneratedMeetingMinutes {
   const rawActions = Array.isArray(parsed.actionItems) ? parsed.actionItems : [];
   const actionItems: MeetingActionItem[] = rawActions
     .map((item, idx): MeetingActionItem | null => {
@@ -507,8 +515,8 @@ export async function generateMeetingMinutes(
     title:
       typeof parsed.title === 'string' && parsed.title.trim()
         ? parsed.title.trim()
-        : params.projectName
-          ? `${params.projectName} — Meeting Minutes`
+        : projectName
+          ? `${projectName} — Meeting Minutes`
           : 'Meeting Minutes',
     executiveSummary:
       typeof parsed.executiveSummary === 'string' ? parsed.executiveSummary.trim() : '',
@@ -516,6 +524,190 @@ export async function generateMeetingMinutes(
     actionItems,
     nextSteps: normalizeStringArray(parsed.nextSteps),
     generatedAt: nowIso,
+  };
+}
+
+const MAX_INLINE_AUDIO_BYTES = 14 * 1024 * 1024; // ~14 MB raw (~18.6 MB base64, ~90 min at 20 kbps)
+
+export interface TranscribeAndSummarizeParams {
+  blob: Blob;
+  clientName?: string;
+  projectName?: string;
+  projectDeadline?: string;
+}
+
+export async function transcribeAndGenerateMeetingMinutes(
+  params: TranscribeAndSummarizeParams
+): Promise<{ transcript: string; minutes: GeneratedMeetingMinutes | null }> {
+  const apiKey = getStoredGeminiApiKey();
+  if (!apiKey) {
+    throw new GeminiEmailError(
+      'Add your Google AI Studio API Key in Settings & Backup to transcribe and summarize meetings.',
+      'MISSING_API_KEY'
+    );
+  }
+
+  if (!params.blob || params.blob.size === 0) {
+    return { transcript: '', minutes: null };
+  }
+
+  if (params.blob.size > MAX_INLINE_AUDIO_BYTES) {
+    throw new GeminiEmailError(
+      'Recording exceeds the single-request size limit (~14 MB). Try stopping earlier for very long meetings.',
+      'API_ERROR'
+    );
+  }
+
+  const rawMime = (params.blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const contextLines = [
+    params.clientName ? `Client: ${params.clientName}` : '',
+    params.projectName ? `Project: ${params.projectName}` : '',
+    params.projectDeadline ? `Project Deadline: ${params.projectDeadline}` : '',
+  ].filter(Boolean);
+
+  const systemInstruction = [
+    'You are a sharp, detail-oriented Engineering & Project Management assistant.',
+    'Given a complete meeting audio recording, transcribe the spoken dialogue accurately AND produce structured Meeting Minutes in a single JSON response.',
+    'Be factual and grounded strictly in what was spoken—never invent decisions, dates, or tasks.',
+    'If the audio contains only silence, ambient noise, or no intelligible speech, return {"noSpeech": true, "transcript": ""}.',
+    'Otherwise return ONLY a valid JSON object matching this exact schema (no markdown explanation outside the JSON):',
+    '{',
+    '  "noSpeech": false,',
+    '  "transcript": "Speaker 1: ...\\nSpeaker 2: ...",',
+    '  "title": "Short 3-7 word meeting title",',
+    '  "executiveSummary": "2-4 clear sentences summarizing the meeting outcome.",',
+    '  "keyDecisions": ["Concise decision 1", "Concise decision 2"],',
+    '  "actionItems": [',
+    '    {',
+    '      "title": "Clear actionable task title suitable for a project To-Do list",',
+    '      "owner": "Person or speaker name if mentioned, otherwise empty string",',
+    '      "dueDate": "YYYY-MM-DD only if an exact date was explicitly mentioned, otherwise empty string",',
+    '      "priority": "low | medium | high"',
+    '    }',
+    '  ],',
+    '  "nextSteps": ["Clear next step 1", "Clear next step 2"]',
+    '}',
+  ].join('\n');
+
+  const promptText = [
+    contextLines.length > 0 ? `Project Context:\n${contextLines.join('\n')}` : '',
+    'Listen to the attached meeting recording, transcribe it with speaker labels (Speaker 1:, Speaker 2:, etc.), and return the complete structured JSON now.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  let base64Audio: string | null = await blobToBase64(params.blob);
+  const preferredAudioModel = getPreferredWorkingModel('audio');
+  const candidateModels = buildCandidateModels([
+    preferredAudioModel || '',
+    getStoredGeminiTranscribeModel(),
+    getStoredGeminiModel(),
+    FALLBACK_AUDIO_MODEL,
+  ]);
+
+  let rawText = '';
+  let lastApiError: GeminiEmailError | null = null;
+
+  try {
+    for (let i = 0; i < candidateModels.length; i++) {
+      const model = candidateModels[i];
+      try {
+        rawText = await callInteractionsApi(
+          {
+            model,
+            system_instruction: systemInstruction,
+            store: false,
+            input: [
+              {
+                type: 'audio',
+                data: base64Audio,
+                mime_type: rawMime,
+              },
+              {
+                type: 'text',
+                text: promptText,
+              },
+            ],
+          },
+          apiKey
+        );
+        setPreferredWorkingModel('audio', model);
+        lastApiError = null;
+        break;
+      } catch (err) {
+        if (err instanceof GeminiEmailError && err.code === 'API_ERROR') {
+          lastApiError = err;
+          if (i < candidateModels.length - 1) {
+            continue;
+          }
+        }
+        throw err;
+      }
+    }
+  } finally {
+    // Strictly release temporary in-memory audio payload
+    base64Audio = null;
+  }
+
+  if (lastApiError) {
+    throw lastApiError;
+  }
+
+  const cleaned = rawText
+    .replace(/^```(?:json|[a-z]*)\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (
+    !cleaned ||
+    cleaned === '[NO_SPEECH]' ||
+    /^\[?(no speech|silence|inaudible|background noise)\]?\.?$/i.test(cleaned)
+  ) {
+    return { transcript: '', minutes: null };
+  }
+
+  const jsonMatch =
+    cleaned.match(/```json\s*([\s\S]*?)\s*```/i) ||
+    cleaned.match(/(\{[\s\S]*\})/);
+
+  let parsed: Record<string, unknown> | null = null;
+  if (jsonMatch?.[1]) {
+    try {
+      parsed = JSON.parse(jsonMatch[1]) as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+
+  if (!parsed) {
+    return {
+      transcript: cleaned,
+      minutes: {
+        title: params.projectName ? `${params.projectName} — Meeting Minutes` : 'Meeting Minutes',
+        executiveSummary: cleaned.slice(0, 600),
+        keyDecisions: [],
+        actionItems: [],
+        nextSteps: [],
+        generatedAt: nowIso,
+      },
+    };
+  }
+
+  const transcript = typeof parsed.transcript === 'string' ? parsed.transcript.trim() : '';
+  if (
+    parsed.noSpeech === true ||
+    (!transcript &&
+      (!parsed.executiveSummary || String(parsed.executiveSummary).trim() === '') &&
+      (!Array.isArray(parsed.keyDecisions) || parsed.keyDecisions.length === 0))
+  ) {
+    return { transcript: '', minutes: null };
+  }
+
+  return {
+    transcript,
+    minutes: parseMinutesObject(parsed, params.projectName, nowIso),
   };
 }
 

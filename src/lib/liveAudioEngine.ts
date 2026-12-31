@@ -17,9 +17,10 @@ export interface LiveAudioDiagnostics {
 
 export interface LiveAudioCaptureOptions {
   sliceDurationMs?: number; // Defaults to 30_000 ms (30 seconds)
+  recordUntilStopped?: boolean; // Buffers full meeting locally and returns 1 compact blob on stop
   includeSystemAudio?: boolean;
   includeMicrophone?: boolean;
-  onAudioChunk: (blob: Blob, durationSec: number) => void;
+  onAudioChunk?: (blob: Blob, durationSec: number) => void;
   shouldEmitAudioLevel?: () => boolean;
   onAudioLevel?: (level: number) => void; // 0..1 normalized live meter
   onSourceEnded?: (reason: string) => void;
@@ -32,13 +33,38 @@ export interface LiveAudioCaptureSession {
   flushNow: () => boolean;
   getDiagnostics: () => LiveAudioDiagnostics;
   stopAndFlush: () => void;
+  stopAndGetBlob: () => Promise<Blob | null>;
 }
 
 const TARGET_SAMPLE_RATE = 16_000;
+const FALLBACK_FULL_MEETING_SAMPLE_RATE = 8_000;
+const FULL_MEETING_AUDIO_BITRATE = 20_000; // ~9 MB per full hour (fits 1 single Gemini request)
 const MIN_RMS_SPEECH_THRESHOLD = 0.0018;
 const MIN_PEAK_SPEECH_THRESHOLD = 0.0085;
 const MIN_FINAL_PEAK_THRESHOLD = 0.0035;
 const MIN_FINAL_CHUNK_SECONDS = 0.75;
+
+function pickPreferredRecorderMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/ogg;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+  ];
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    } catch {
+      // Ignore unsupported mime probe error
+    }
+  }
+  return '';
+}
 
 function downsampleAndNormalizeFloat32(
   chunks: Float32Array[],
@@ -197,6 +223,7 @@ export async function startLiveAudioCapture(
   }
 
   const sliceDurationMs = options.sliceDurationMs ?? 30_000;
+  const recordUntilStopped = Boolean(options.recordUntilStopped);
   const wantSystem = options.includeSystemAudio !== false;
   const wantMic = options.includeMicrophone !== false;
   const warnings: string[] = [];
@@ -337,8 +364,60 @@ export async function startLiveAudioCapture(
   processor.connect(silentSink);
   silentSink.connect(audioCtx.destination);
 
+  // When recordUntilStopped is enabled, compress the entire meeting in memory via MediaRecorder
+  // so a 1-hour call stays ~9 MB instead of ~115 MB raw WAV and can be sent once at the end.
+  let mediaRecorder: MediaRecorder | null = null;
+  let recorderDest: MediaStreamAudioDestinationNode | null = null;
+  let recordedChunks: Blob[] = [];
+  let recordedMimeType = '';
+  let recorderStopPromise: Promise<void> | null = null;
+  let resolveRecorderStop: (() => void) | null = null;
+
+  if (recordUntilStopped && typeof MediaRecorder !== 'undefined') {
+    try {
+      recorderDest = audioCtx.createMediaStreamDestination();
+      mixerGain.connect(recorderDest);
+      recordedMimeType = pickPreferredRecorderMimeType();
+      const recorderOptions: MediaRecorderOptions = {
+        audioBitsPerSecond: FULL_MEETING_AUDIO_BITRATE,
+      };
+      if (recordedMimeType) {
+        recorderOptions.mimeType = recordedMimeType;
+      }
+      mediaRecorder = new MediaRecorder(recorderDest.stream, recorderOptions);
+      recordedMimeType = mediaRecorder.mimeType || recordedMimeType || 'audio/webm';
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordedChunks.push(event.data);
+        }
+      };
+      recorderStopPromise = new Promise<void>((resolve) => {
+        resolveRecorderStop = resolve;
+      });
+      mediaRecorder.onstop = () => {
+        resolveRecorderStop?.();
+        resolveRecorderStop = null;
+      };
+      mediaRecorder.start(5000);
+    } catch {
+      // Fall back to in-memory downsampled mono PCM if MediaRecorder cannot start
+      try {
+        recorderDest?.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      recorderDest = null;
+      mediaRecorder = null;
+      recordedChunks = [];
+      recorderStopPromise = null;
+      resolveRecorderStop = null;
+    }
+  }
+
   let pcmChunks: Float32Array[] = [];
   let accumulatedSamples = 0;
+  let sessionSumSq = 0;
+  let sessionSampleCount = 0;
   let stopped = false;
   let lastLevelEmitMs = 0;
   let totalCallbacks = 0;
@@ -356,6 +435,7 @@ export async function startLiveAudioCapture(
   }, 1500);
 
   const flushMemoryBuffer = (isFinal: boolean): boolean => {
+    if (recordUntilStopped) return false;
     if (accumulatedSamples === 0 || pcmChunks.length === 0) return false;
 
     // Take ownership of current buffer and immediately release references
@@ -387,7 +467,7 @@ export async function startLiveAudioCapture(
     );
     const tempWavBlob = encodeMonoWavBlob(pcm16, TARGET_SAMPLE_RATE);
     slicesDispatched += 1;
-    options.onAudioChunk(tempWavBlob, durationSec);
+    options.onAudioChunk?.(tempWavBlob, durationSec);
     return true;
   };
 
@@ -395,11 +475,21 @@ export async function startLiveAudioCapture(
     if (stopped) return;
     totalCallbacks += 1;
     const channelData = event.inputBuffer.getChannelData(0);
-    // Copy frame into fresh buffer (AudioBuffer internals are reused by Web Audio)
-    const copy = new Float32Array(channelData.length);
-    copy.set(channelData);
-    pcmChunks.push(copy);
-    accumulatedSamples += copy.length;
+
+    // Track overall peak/RMS across sampled frames so silent calls spend 0 API calls
+    let frameSumSq = 0;
+    let framePeak = 0;
+    let sampledCount = 0;
+    for (let i = 0; i < channelData.length; i += 8) {
+      const s = channelData[i];
+      const abs = s < 0 ? -s : s;
+      if (abs > framePeak) framePeak = abs;
+      frameSumSq += s * s;
+      sampledCount += 1;
+    }
+    if (framePeak > maxPeakSeen) maxPeakSeen = framePeak;
+    sessionSumSq += frameSumSq;
+    sessionSampleCount += sampledCount;
 
     if (
       options.onAudioLevel &&
@@ -408,21 +498,23 @@ export async function startLiveAudioCapture(
       const now = performance.now();
       if (now - lastLevelEmitMs >= 150) {
         lastLevelEmitMs = now;
-        let sumSq = 0;
-        let framePeak = 0;
-        for (let i = 0; i < copy.length; i += 8) {
-          const s = copy[i];
-          const abs = s < 0 ? -s : s;
-          if (abs > framePeak) framePeak = abs;
-          sumSq += s * s;
-        }
-        if (framePeak > maxPeakSeen) maxPeakSeen = framePeak;
-        const rms = Math.sqrt(sumSq / Math.max(1, Math.ceil(copy.length / 8)));
+        const rms = Math.sqrt(frameSumSq / Math.max(1, sampledCount));
         options.onAudioLevel(Math.min(1, Math.max(rms * 8.5, framePeak * 2.2)));
       }
     }
 
-    if (accumulatedSamples >= targetSliceSamples) {
+    // In compressed full-meeting mode, skip duplicating raw Float32 PCM in memory
+    if (recordUntilStopped && mediaRecorder) {
+      return;
+    }
+
+    // Copy frame into fresh buffer (AudioBuffer internals are reused by Web Audio)
+    const copy = new Float32Array(channelData.length);
+    copy.set(channelData);
+    pcmChunks.push(copy);
+    accumulatedSamples += copy.length;
+
+    if (!recordUntilStopped && accumulatedSamples >= targetSliceSamples) {
       flushMemoryBuffer(false);
     }
   };
@@ -455,46 +547,135 @@ export async function startLiveAudioCapture(
     maxPeakSeen,
   });
 
+  const teardownResources = () => {
+    pcmChunks = [];
+    accumulatedSamples = 0;
+    processor.onaudioprocess = null;
+
+    try {
+      processor.disconnect();
+      silentSink.disconnect();
+      recorderDest?.disconnect();
+      mixerGain.disconnect();
+      connectedNodes.forEach((node) => node.disconnect());
+    } catch {
+      // Ignore already-disconnected nodes
+    }
+
+    systemStream?.getAudioTracks().forEach((t) => {
+      t.removeEventListener('ended', handleTrackEnded);
+      t.stop();
+    });
+    retainedDisplayVideoTracks.forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // Ignore track stop errors
+      }
+    });
+    micStream?.getAudioTracks().forEach((t) => {
+      t.removeEventListener('ended', handleTrackEnded);
+      t.stop();
+    });
+
+    void audioCtx.close().catch(() => {});
+    options.onAudioLevel?.(0);
+  };
+
   const stopAndFlush = () => {
     if (stopped) return;
     stopped = true;
     window.clearInterval(resumeWatchdog);
 
     try {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        try {
+          mediaRecorder.stop();
+        } catch {
+          // Ignore stop race
+        }
+      }
       flushMemoryBuffer(true);
     } finally {
-      pcmChunks = [];
-      accumulatedSamples = 0;
-      processor.onaudioprocess = null;
-
-      try {
-        processor.disconnect();
-        silentSink.disconnect();
-        mixerGain.disconnect();
-        connectedNodes.forEach((node) => node.disconnect());
-      } catch {
-        // Ignore already-disconnected nodes
-      }
-
-      systemStream?.getAudioTracks().forEach((t) => {
-        t.removeEventListener('ended', handleTrackEnded);
-        t.stop();
-      });
-      retainedDisplayVideoTracks.forEach((t) => {
-        try {
-          t.stop();
-        } catch {
-          // Ignore track stop errors
-        }
-      });
-      micStream?.getAudioTracks().forEach((t) => {
-        t.removeEventListener('ended', handleTrackEnded);
-        t.stop();
-      });
-
-      void audioCtx.close().catch(() => {});
-      options.onAudioLevel?.(0);
+      recordedChunks = [];
+      mediaRecorder = null;
+      teardownResources();
     }
+  };
+
+  const stopAndGetBlob = async (): Promise<Blob | null> => {
+    if (stopped) return null;
+    stopped = true;
+    window.clearInterval(resumeWatchdog);
+
+    const overallRms = Math.sqrt(sessionSumSq / Math.max(1, sessionSampleCount));
+    const hasSpeechSignal =
+      overallRms >= MIN_RMS_SPEECH_THRESHOLD || maxPeakSeen >= MIN_FINAL_PEAK_THRESHOLD;
+
+    let finalBlob: Blob | null = null;
+
+    try {
+      if (mediaRecorder) {
+        if (mediaRecorder.state !== 'inactive') {
+          try {
+            mediaRecorder.requestData();
+          } catch {
+            // Ignore if recorder doesn't support requestData right before stop
+          }
+          try {
+            mediaRecorder.stop();
+          } catch {
+            resolveRecorderStop?.();
+            resolveRecorderStop = null;
+          }
+          if (recorderStopPromise) {
+            await Promise.race([
+              recorderStopPromise,
+              new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+            ]);
+          }
+        }
+        if (hasSpeechSignal && recordedChunks.length > 0) {
+          const assembled = new Blob(recordedChunks, {
+            type: recordedMimeType || 'audio/webm',
+          });
+          if (assembled.size > 0) {
+            finalBlob = assembled;
+            slicesDispatched += 1;
+          }
+        } else if (!hasSpeechSignal) {
+          slicesSkippedSilent += 1;
+        }
+      } else if (accumulatedSamples > 0 && pcmChunks.length > 0) {
+        const durationSec = accumulatedSamples / audioCtx.sampleRate;
+        const { rms, peak } = analyzeChunkSignal(pcmChunks, accumulatedSamples);
+        if (peak > maxPeakSeen) maxPeakSeen = peak;
+        if (
+          durationSec >= MIN_FINAL_CHUNK_SECONDS &&
+          (rms >= MIN_RMS_SPEECH_THRESHOLD || peak >= MIN_FINAL_PEAK_THRESHOLD)
+        ) {
+          const pcm16 = downsampleAndNormalizeFloat32(
+            pcmChunks,
+            accumulatedSamples,
+            audioCtx.sampleRate,
+            FALLBACK_FULL_MEETING_SAMPLE_RATE,
+            peak
+          );
+          finalBlob = encodeMonoWavBlob(pcm16, FALLBACK_FULL_MEETING_SAMPLE_RATE);
+          slicesDispatched += 1;
+        } else {
+          slicesSkippedSilent += 1;
+        }
+      }
+    } finally {
+      recordedChunks = [];
+      mediaRecorder = null;
+      recorderStopPromise = null;
+      resolveRecorderStop = null;
+      teardownResources();
+    }
+
+    return finalBlob;
   };
 
   return {
@@ -504,5 +685,6 @@ export async function startLiveAudioCapture(
     flushNow,
     getDiagnostics,
     stopAndFlush,
+    stopAndGetBlob,
   };
 }
