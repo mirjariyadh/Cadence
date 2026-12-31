@@ -216,6 +216,8 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
   const missingKeyNotifiedSignatureRef = useRef<string | null>(null);
   const pendingConfirmRef = useRef<{ signature: string; count: number } | null>(null);
   const missedCallScansRef = useRef<number>(0);
+  const missedCallSinceMsRef = useRef<number>(0);
+  const linkedMeetingDuringRecordingRef = useRef<boolean>(false);
   const lastChunkErrorRef = useRef<MeetingErrorBanner | null>(null);
   const lastDiagnosticsRef = useRef<LiveAudioDiagnostics | null>(null);
 
@@ -440,15 +442,18 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
         setIsListening(true);
         isListeningRef.current = true;
         missedCallScansRef.current = 0;
+        missedCallSinceMsRef.current = 0;
 
         if (autoDetected) {
+          linkedMeetingDuringRecordingRef.current = true;
           setAutoStartedMeeting(autoDetected);
           autoStartedMeetingRef.current = autoDetected;
-          const autoNotice = `Auto-started for ${autoDetected.platformLabel} (${autoDetected.meetingTitle}). Audio is buffered locally and sent once when stopped.`;
+          const autoNotice = `Auto-started for ${autoDetected.platformLabel} (${autoDetected.meetingTitle}). Audio is buffered locally and sent once when the call ends.`;
           setInfoNotice(
             session.warnings.length > 0 ? `${autoNotice} ${session.warnings[0]}` : autoNotice
           );
         } else {
+          linkedMeetingDuringRecordingRef.current = Boolean(detectedMeetingRef.current);
           setAutoStartedMeeting(null);
           autoStartedMeetingRef.current = null;
           if (session.warnings.length > 0) {
@@ -495,6 +500,9 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
 
         setIsListening(false);
         isListeningRef.current = false;
+        linkedMeetingDuringRecordingRef.current = false;
+        missedCallScansRef.current = 0;
+        missedCallSinceMsRef.current = 0;
         setSharedAudioLevel(0);
         setAutoStartedMeeting(null);
         autoStartedMeetingRef.current = null;
@@ -637,16 +645,25 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       dismissedCallSignatureRef.current = null;
       missingKeyNotifiedSignatureRef.current = null;
       missedCallScansRef.current = 0;
+      missedCallSinceMsRef.current = 0;
       return;
     }
 
     if (!window.cadenceDesktop?.onDisplayContext) return;
+
+    const AUTO_STOP_MIN_SCANS = 3;
+    const AUTO_STOP_GRACE_MS = 12_000;
 
     const unsub = window.cadenceDesktop.onDisplayContext((ctx) => {
       const detected = detectActiveMeetingCall(ctx);
 
       if (detected) {
         missedCallScansRef.current = 0;
+        missedCallSinceMsRef.current = 0;
+
+        if (isListeningRef.current) {
+          linkedMeetingDuringRecordingRef.current = true;
+        }
 
         if (
           !detectedMeetingRef.current ||
@@ -696,8 +713,30 @@ export function MeetingRecorderProvider({ children }: { children: ReactNode }) {
       } else {
         pendingConfirmRef.current = null;
         missedCallScansRef.current += 1;
+        if (missedCallSinceMsRef.current === 0) {
+          missedCallSinceMsRef.current = Date.now();
+        }
+        const absentForMs = Date.now() - missedCallSinceMsRef.current;
 
-        // Keep active meetings running uninterrupted — never auto-stop mid-call on tab/window switches or missed scans.
+        // Auto-stop recording & generate minutes once a detected meeting has genuinely ended
+        // (absent across >= 3 consecutive window scans and >= 12s grace period to avoid mid-call blips).
+        if (
+          isListeningRef.current &&
+          !stoppingRef.current &&
+          (autoStartedMeetingRef.current !== null || linkedMeetingDuringRecordingRef.current) &&
+          missedCallScansRef.current >= AUTO_STOP_MIN_SCANS &&
+          absentForMs >= AUTO_STOP_GRACE_MS
+        ) {
+          if (detectedMeetingRef.current !== null) {
+            setDetectedMeeting(null);
+            detectedMeetingRef.current = null;
+          }
+          dismissedCallSignatureRef.current = null;
+          missingKeyNotifiedSignatureRef.current = null;
+          void stopAndGenerateMinutesRef.current?.({ autoEnded: true });
+          return;
+        }
+
         if (!isListeningRef.current && !stoppingRef.current && missedCallScansRef.current >= 5) {
           if (detectedMeetingRef.current !== null) {
             setDetectedMeeting(null);

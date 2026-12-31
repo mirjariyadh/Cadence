@@ -322,7 +322,7 @@ export function MeetingMinutesView({
             role="switch"
             aria-checked={autoMeetingMinutesEnabled}
             onClick={() => void toggleAutoMeetingMinutes()}
-            title="Automatically turn on live Meeting Minutes when a Microsoft Teams, Zoom, or Google Meet call starts. Recording stays ON until you stop it."
+            title="Automatically starts recording when a Microsoft Teams, Zoom, or Google Meet call begins and auto-stops to generate minutes when the call ends."
             className={`inline-flex items-center gap-2 h-9 px-3 text-[12.5px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
               autoMeetingMinutesEnabled
                 ? 'border-emerald-500/40 dark:border-cadence-success/45 bg-emerald-500/10 dark:bg-cadence-success/10 text-emerald-700 dark:text-cadence-success hover:bg-emerald-500/15'
@@ -363,7 +363,7 @@ export function MeetingMinutesView({
             </div>
             {isListening && autoStartedMeeting && (
               <span className="text-[11.5px] font-mono text-sky-700/90 dark:text-cadence-cyan/90 whitespace-nowrap shrink-0">
-                Stays ON until stopped
+                Auto-stops when call ends
               </span>
             )}
           </div>
