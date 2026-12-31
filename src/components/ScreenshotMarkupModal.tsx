@@ -5,6 +5,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
   Check,
@@ -16,6 +17,7 @@ import {
   MousePointer2,
   Pencil,
   Redo2,
+  RefreshCw,
   Square,
   Trash2,
   Type,
@@ -80,6 +82,14 @@ interface ScreenshotMarkupModalProps {
   initialDataUrl: string;
   title?: string;
   isEditingExisting?: boolean;
+  saveLabel?: string;
+  saving?: boolean;
+  errorMsg?: string | null;
+  onRetake?: () => void;
+  caption?: string;
+  onCaptionChange?: (value: string) => void;
+  captionPlaceholder?: string;
+  captionMaxLength?: number;
   onSave: (result: ScreenshotMarkupSaveResult) => void;
   onCancel: () => void;
 }
@@ -498,6 +508,14 @@ export function ScreenshotMarkupModal({
   initialDataUrl,
   title = 'Screenshot Markup',
   isEditingExisting = false,
+  saveLabel,
+  saving = false,
+  errorMsg = null,
+  onRetake,
+  caption,
+  onCaptionChange,
+  captionPlaceholder = 'Add optional caption...',
+  captionMaxLength,
   onSave,
   onCancel,
 }: ScreenshotMarkupModalProps) {
@@ -733,6 +751,13 @@ export function ScreenshotMarkupModal({
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+
       if (pendingText) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -741,6 +766,7 @@ export function ScreenshotMarkupModal({
         return;
       }
       if (e.key === 'Escape') {
+        if (saving) return;
         e.preventDefault();
         if (cropRect) {
           setCropRect(null);
@@ -749,7 +775,10 @@ export function ScreenshotMarkupModal({
         } else {
           onCancel();
         }
-      } else if (
+        return;
+      }
+      if (isTyping) return;
+      if (
         (e.key === 'Delete' || e.key === 'Backspace') &&
         tool === 'select' &&
         selectedIndex !== null
@@ -769,7 +798,7 @@ export function ScreenshotMarkupModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingText, cropRect, selectedIndex, tool, onCancel, handleUndo, handleRedo, handleDeleteSelected]);
+  }, [pendingText, saving, cropRect, selectedIndex, tool, onCancel, handleUndo, handleRedo, handleDeleteSelected]);
 
   const getCanvasPoint = (e: ReactMouseEvent<HTMLCanvasElement>): Point | null => {
     const canvas = canvasRef.current;
@@ -1093,19 +1122,24 @@ export function ScreenshotMarkupModal({
     Math.abs(cropRect.end.x - cropRect.start.x) >= 16 &&
     Math.abs(cropRect.end.y - cropRect.start.y) >= 16;
 
-  return (
+  const resolvedSaveLabel = saveLabel || (isEditingExisting ? 'Update Markup' : 'Use Screenshot');
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 bg-[#0B0F14]/92 backdrop-blur-[2px] flex flex-col p-3 sm:p-5"
+      className="fixed inset-0 z-[85] bg-[#0B0F14]/92 backdrop-blur-[2px] flex flex-col p-3 sm:p-5"
     >
       <div className="flex-1 min-h-0 flex flex-col rounded-[4px] border border-[#293746] bg-[#111821] overflow-hidden shadow-2xl">
         {/* Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#293746] bg-[#151E28]">
           {/* Left: Title + Tools */}
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-[#42D5F5] pr-2 border-r border-[#293746]">
+            <span
+              title={title}
+              className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-[#42D5F5] pr-2 border-r border-[#293746] truncate max-w-[260px]"
+            >
               {title}
             </span>
 
@@ -1246,6 +1280,18 @@ export function ScreenshotMarkupModal({
                 </button>
               </>
             )}
+            {onRetake && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={onRetake}
+                title="Retake screen capture"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[11.5px] font-medium text-[#F0F5FA] hover:border-[#42D5F5]/60 hover:text-[#42D5F5] disabled:opacity-45 transition-colors whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retake</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleCopyMarkedImage()}
@@ -1261,22 +1307,30 @@ export function ScreenshotMarkupModal({
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={onCancel}
-              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[11.5px] font-medium text-[#9BB0C6] hover:text-[#F0F5FA] transition-colors"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[11.5px] font-medium text-[#9BB0C6] hover:text-[#F0F5FA] disabled:opacity-45 transition-colors"
             >
               <X className="w-3.5 h-3.5" />
               <span>Cancel</span>
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[4px] bg-[#42D5F5] hover:bg-[#5DE0FA] text-[#0B0F14] text-[12px] font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-[4px] bg-[#42D5F5] hover:bg-[#5DE0FA] text-[#0B0F14] text-[12px] font-semibold disabled:opacity-50 transition-colors"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>{isEditingExisting ? 'Update Markup' : 'Use Screenshot'}</span>
+              <span>{resolvedSaveLabel}</span>
             </button>
           </div>
         </div>
+
+        {errorMsg && (
+          <div className="px-3 py-1.5 border-b border-rose-500/35 bg-rose-950/55 text-[12px] text-rose-200">
+            {errorMsg}
+          </div>
+        )}
 
         {/* Interactive Canvas Stage */}
         <div className="flex-1 min-h-0 flex items-center justify-center bg-[#0B0F14] p-3 sm:p-4 overflow-auto">
@@ -1288,7 +1342,9 @@ export function ScreenshotMarkupModal({
               onMouseMove={handleMouseMove}
               onMouseUp={handleMouseUp}
               onMouseLeave={handleMouseUp}
-              className={`block max-w-full max-h-[calc(100vh-170px)] w-auto h-auto rounded-[2px] border border-[#293746] shadow-lg ${
+              className={`block max-w-full ${
+                onCaptionChange ? 'max-h-[calc(100vh-222px)]' : 'max-h-[calc(100vh-170px)]'
+              } w-auto h-auto rounded-[2px] border border-[#293746] shadow-lg ${
                 tool === 'text'
                   ? 'cursor-text'
                   : tool === 'select'
@@ -1358,6 +1414,34 @@ export function ScreenshotMarkupModal({
           </div>
         </div>
 
+        {/* Optional Caption Strip */}
+        {onCaptionChange && (
+          <div className="flex items-center gap-2.5 px-3 py-2 border-t border-[#293746] bg-[#111821]">
+            <label
+              htmlFor="markup-caption-input"
+              className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#9BB0C6] shrink-0"
+            >
+              Caption
+            </label>
+            <input
+              id="markup-caption-input"
+              type="text"
+              value={caption ?? ''}
+              maxLength={captionMaxLength}
+              disabled={saving}
+              onChange={(e) => onCaptionChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !saving) {
+                  e.preventDefault();
+                  handleSave();
+                }
+              }}
+              placeholder={captionPlaceholder}
+              className="flex-1 min-w-0 h-8 px-2.5 rounded-[4px] border border-[#293746] bg-[#0B0F14] text-[12.5px] text-[#F0F5FA] placeholder:text-[#6E8298] focus:outline-none focus:border-[#42D5F5]"
+            />
+          </div>
+        )}
+
         {/* Footer Info Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-t border-[#293746] bg-[#151E28] font-mono tabular-nums text-[10.5px] text-[#9BB0C6]">
           <span>
@@ -1379,6 +1463,7 @@ export function ScreenshotMarkupModal({
           </span>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

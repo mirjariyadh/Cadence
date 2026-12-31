@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Crop, Loader2, RefreshCw, X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
   captureBrowserScreenFrame,
@@ -11,6 +11,7 @@ import {
   startDesktopRegionSnip,
 } from '../lib/captureService';
 import { FIELD_LIMITS, type CaptureSlot, type Task, type TaskSubItem } from '../types/models';
+import { ScreenshotMarkupModal } from './ScreenshotMarkupModal';
 
 interface ScreenCaptureModalProps {
   open: boolean;
@@ -44,8 +45,8 @@ export function ScreenCaptureModal({
   const { settings, updateTaskCapture, updateSubTaskCapture } = useWorkspace();
   const desktopSnipSupported = isDesktopRegionSnipSupported();
 
-  // Stage: 'snipping' (native Electron overlay or browser fullscreen snip), 'confirm' (Caption & Confirm popup), 'error'
-  const [stage, setStage] = useState<'snipping' | 'confirm' | 'error'>('snipping');
+  // Stage: 'snipping' (native Electron overlay or browser fullscreen snip), 'markup' (ScreenshotMarkupModal), 'error'
+  const [stage, setStage] = useState<'snipping' | 'markup' | 'error'>('snipping');
   const [croppedCapture, setCroppedCapture] = useState<CroppedCaptureResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [caption, setCaption] = useState('');
@@ -64,7 +65,6 @@ export function ScreenCaptureModal({
   const activeRunIdRef = useRef(0);
   const snipInFlightRef = useRef(false);
   const launchedKeyRef = useRef<string | null>(null);
-  const captionInputRef = useRef<HTMLInputElement | null>(null);
   const onCloseRef = useRef(onClose);
   const taskRef = useRef(task);
   const subTaskRef = useRef(subTask);
@@ -107,7 +107,7 @@ export function ScreenCaptureModal({
           width: res.width || 0,
           height: res.height || 0,
         });
-        setStage('confirm');
+        setStage('markup');
       } catch (err) {
         if (activeRunIdRef.current !== runId) return;
         setErrorMsg(err instanceof Error ? err.message : 'Screen region capture failed.');
@@ -162,19 +162,9 @@ export function ScreenCaptureModal({
     void launchDirectRegionSnip();
   }, [open, taskId, subTaskId, slot, launchDirectRegionSnip]);
 
-  // Auto-focus Caption input when Caption & Confirm popup opens
+  // Escape cancels browser snip overlay or error modal (ScreenshotMarkupModal handles Escape in markup stage)
   useEffect(() => {
-    if (stage === 'confirm') {
-      const timer = window.setTimeout(() => {
-        captionInputRef.current?.focus();
-      }, 40);
-      return () => window.clearTimeout(timer);
-    }
-  }, [stage]);
-
-  // Escape cancels browser snip overlay or closes Caption & Confirm / error modal
-  useEffect(() => {
-    if (!open) return;
+    if (!open || stage === 'markup') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !saving) {
         e.preventDefault();
@@ -183,7 +173,7 @@ export function ScreenCaptureModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, saving]);
+  }, [open, saving, stage]);
 
   const hideBrowserSelectionVisuals = () => {
     if (browserSelBoxRef.current) browserSelBoxRef.current.style.display = 'none';
@@ -304,15 +294,16 @@ export function ScreenCaptureModal({
       });
       setBrowserSnapshot(null);
       setCroppedCapture(processed);
-      setStage('confirm');
+      setStage('markup');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to crop selected region.');
       setStage('error');
     }
   };
 
-  const handleSaveCapture = async () => {
-    if (!task || !croppedCapture) return;
+  const handleSaveCapture = async (overrideDataUrl?: string) => {
+    const dataUrlToSave = overrideDataUrl ?? croppedCapture?.dataUrl;
+    if (!task || !dataUrlToSave) return;
     setSaving(true);
     setErrorMsg(null);
     try {
@@ -320,7 +311,7 @@ export function ScreenCaptureModal({
       const saved = await saveTaskCaptureImage({
         taskId: subTask ? `${task.id}_${subTask.id}` : task.id,
         slot,
-        dataUrl: croppedCapture.dataUrl,
+        dataUrl: dataUrlToSave,
         backupDir,
       });
 
@@ -476,154 +467,32 @@ export function ScreenCaptureModal({
     );
   }
 
-  // Compact Caption & Confirm Popup after mouseup crop
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/75 p-3 sm:p-5"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !saving) onClose();
+  // Direct to Screenshot Markup window immediately after capture
+  if (!croppedCapture) return null;
+
+  const taskLabel = subTask ? `${task.title} › ${subTask.title}` : task.title;
+  return (
+    <ScreenshotMarkupModal
+      initialDataUrl={croppedCapture.dataUrl}
+      title={`${isBefore ? 'Before' : 'After'} Capture · ${taskLabel}`}
+      saveLabel={saving ? 'Saving...' : 'Save Capture'}
+      saving={saving}
+      errorMsg={errorMsg}
+      onRetake={() => void launchDirectRegionSnip()}
+      caption={caption}
+      onCaptionChange={setCaption}
+      captionMaxLength={FIELD_LIMITS.CAPTURE_CAPTION_MAX}
+      captionPlaceholder={
+        isBefore
+          ? 'Optional caption — e.g., Clash #1123 at Level 8 duct & structural beam'
+          : 'Optional caption — e.g., Clash #1123 resolved at Level 8'
+      }
+      onSave={(result) => {
+        void handleSaveCapture(`data:${result.mimeType};base64,${result.data}`);
       }}
-    >
-      <div
-        className="w-full max-w-xl rounded-xl border border-slate-700/90 bg-[#0F131C] text-slate-100 shadow-2xl shadow-black/80 flex flex-col max-h-[90vh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Compact Header */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.08] bg-[#121722] shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${
-                isBefore
-                  ? 'bg-amber-500/12 border-amber-500/30 text-amber-300'
-                  : 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
-              }`}
-            >
-              <Crop className="w-3.5 h-3.5" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-[14px] font-semibold text-slate-100 whitespace-nowrap">
-                  {isBefore ? 'Confirm Before Capture' : 'Confirm After Capture'}
-                </h2>
-                {croppedCapture && croppedCapture.width > 0 && croppedCapture.height > 0 && (
-                  <>
-                    <span className="text-slate-600" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="text-[12px] font-mono tabular-nums text-sky-400">
-                      {croppedCapture.width} × {croppedCapture.height} px
-                    </span>
-                  </>
-                )}
-              </div>
-              <p className="text-[12px] text-slate-400 truncate">
-                {subTask ? `${task.title} › ${subTask.title}` : task.title}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-            aria-label="Cancel capture"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Cropped Preview + Caption Input */}
-        <div className="p-4 space-y-3.5 overflow-y-auto">
-          {errorMsg && (
-            <div className="rounded-lg border border-red-500/40 bg-red-950/45 px-3.5 py-2 text-[12.5px] text-red-200">
-              {errorMsg}
-            </div>
-          )}
-
-          {croppedCapture && (
-            <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 flex items-center justify-center overflow-hidden">
-              <img
-                src={croppedCapture.dataUrl}
-                alt={`Cropped ${isBefore ? 'Before' : 'After'} preview`}
-                referrerPolicy="no-referrer"
-                className="max-w-full max-h-[46vh] w-auto h-auto object-contain rounded-sm"
-              />
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="snip-caption-input"
-              className="block text-[12.5px] font-medium text-slate-300"
-            >
-              Caption <span className="text-slate-500 font-normal">(Optional)</span>
-            </label>
-            <input
-              ref={captionInputRef}
-              id="snip-caption-input"
-              type="text"
-              maxLength={FIELD_LIMITS.CAPTURE_CAPTION_MAX}
-              value={caption}
-              onChange={(e) => setCaption(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !saving) {
-                  e.preventDefault();
-                  void handleSaveCapture();
-                }
-              }}
-              placeholder={
-                isBefore
-                  ? 'e.g., Clash #1123 at Level 8 duct & structural beam'
-                  : 'e.g., Clash #1123 resolved at Level 8'
-              }
-              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-700 bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
-            />
-          </div>
-        </div>
-
-        {/* Compact Footer Actions */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-white/[0.08] bg-[#121722] shrink-0">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void launchDirectRegionSnip()}
-            className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-[13px] font-medium text-slate-200 disabled:opacity-45 transition-colors whitespace-nowrap"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retake</span>
-          </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={onClose}
-              className="h-9 px-3.5 rounded-lg border border-slate-700 bg-transparent hover:bg-slate-800 text-[13px] font-medium text-slate-300 transition-colors whitespace-nowrap"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={saving || !croppedCapture}
-              onClick={() => void handleSaveCapture()}
-              className={`h-9 px-4 inline-flex items-center gap-2 rounded-lg text-[13px] font-semibold text-white transition-colors whitespace-nowrap disabled:opacity-45 ${
-                isBefore
-                  ? 'bg-amber-600 hover:bg-amber-500'
-                  : 'bg-emerald-600 hover:bg-emerald-500'
-              }`}
-            >
-              {saving ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Check className="w-3.5 h-3.5" />
-              )}
-              <span>{saving ? 'Saving...' : 'Save Capture'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body
+      onCancel={() => {
+        if (!saving) onClose();
+      }}
+    />
   );
 }
