@@ -23,7 +23,6 @@ import {
   analyzeAndLearnUserStyle,
   analyzeEmailReplyInsights,
   applyEmailImprovements,
-  AUTO_LEARN_EVERY_N_COPIES,
   convertEmailReplyLanguage,
   EMAIL_INTENT_OPTIONS,
   EMAIL_OUTPUT_LANGUAGE_OPTIONS,
@@ -251,7 +250,6 @@ export function EmailReplyView({
   const outputRef = useRef<HTMLTextAreaElement | null>(null);
   const lastGeneratedBaselineRef = useRef<string>('');
   const lastRecordedCopyTextRef = useRef<string>('');
-  const backgroundLearnInFlightRef = useRef<boolean>(false);
   const lastHandledCheckInNonceRef = useRef<number>(0);
   const lastHandledTaskUpdateNonceRef = useRef<number>(0);
   const lastHandledReadyReplyNonceRef = useRef<number>(0);
@@ -435,31 +433,7 @@ export function EmailReplyView({
         lastGeneratedBaselineRef.current = reply;
         lastRecordedCopyTextRef.current = '';
 
-        // Populate right-side Insights panel in parallel without blocking the draft
-        const reqId = ++insightsRequestIdRef.current;
-        setInsightsLoading(true);
-        setInsightsError(null);
-        void analyzeEmailReplyInsights({
-          clientMessage: req.incomingMessage,
-          customInstruction: '',
-          generatedReply: reply,
-          intent: effectiveIntent,
-          clientName: resolvedClientName,
-          projectName: matchedProject?.name || req.matchedProjectName || undefined,
-        })
-          .then((result) => {
-            if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
-            setInsights(result);
-          })
-          .catch(() => {
-            if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
-            setInsightsError('Could not load insights right now. Click Refresh to retry.');
-          })
-          .finally(() => {
-            if (!isMountedRef.current || insightsRequestIdRef.current !== reqId) return;
-            setInsightsLoading(false);
-          });
-
+        // Save API quota: run Insights only when the user clicks Analyze / Refresh.
         if (matchedProject) {
           touchActivity(matchedProject.id);
         }
@@ -822,13 +796,7 @@ export function EmailReplyView({
       lastGeneratedBaselineRef.current = reply;
       lastRecordedCopyTextRef.current = '';
 
-      // Refresh right-side Key Points / Action Needed / Improvements / Suggestions in background
-      void runInsightsAnalysis({
-        message: clientMessage,
-        instruction: customInstruction,
-        reply,
-      });
-
+      // Save API quota: run Insights on demand via the Analyze / Refresh button.
       if (!isRewritePolish && activeContextProject) {
         touchProjectActivity(activeContextProject.id);
       }
@@ -962,21 +930,6 @@ export function EmailReplyView({
     }
   };
 
-  const triggerSilentBackgroundLearning = (profileSnapshot: UserStyleProfile) => {
-    if (backgroundLearnInFlightRef.current || !getStoredGeminiApiKey()) return;
-    backgroundLearnInFlightRef.current = true;
-    void analyzeAndLearnUserStyle(profileSnapshot)
-      .then((updated) => {
-        setStyleProfile(updated);
-      })
-      .catch(() => {
-        // Silent background call: never interrupt the user on transient errors
-      })
-      .finally(() => {
-        backgroundLearnInFlightRef.current = false;
-      });
-  };
-
   const handleCopy = async () => {
     const finalizedText = generatedReply.trim();
     if (!finalizedText) return;
@@ -1018,20 +971,16 @@ export function EmailReplyView({
       }
     }
 
-    // 2. Save to self-learning writing style profile and silently analyze every 3rd copy
+    // 2. Save to local writing style examples without silent background API calls
     const normalizedBaseline = lastGeneratedBaselineRef.current.replace(/\s+/g, ' ').trim();
     const wasEdited = Boolean(normalizedBaseline) && normalizedFinal !== normalizedBaseline;
 
-    const { profile: updatedProfile, shouldAutoLearn } = recordFinalizedReplyForStyle({
+    const { profile: updatedProfile } = recordFinalizedReplyForStyle({
       text: finalizedText,
       chatMode,
       wasEdited,
     });
     setStyleProfile(updatedProfile);
-
-    if (shouldAutoLearn) {
-      triggerSilentBackgroundLearning(updatedProfile);
-    }
   };
 
   const handlePasteIntoField = async (setter: (value: string) => void) => {
@@ -1125,8 +1074,6 @@ export function EmailReplyView({
     setConfirmResetStyle(false);
   };
 
-  const copiesUntilNextLearn =
-    AUTO_LEARN_EVERY_N_COPIES - (styleProfile.totalCopiedCount % AUTO_LEARN_EVERY_N_COPIES);
   const canAnalyzeInsights = Boolean(
     clientMessage.trim() || customInstruction.trim() || generatedReply.trim()
   );
@@ -1949,11 +1896,7 @@ export function EmailReplyView({
                   Learned Writing Style
                 </h2>
                 <p className="mt-0.5 text-[12.5px] text-slate-500 dark:text-cadence-muted">
-                  Automatically learns from your edited &amp; copied replies every {AUTO_LEARN_EVERY_N_COPIES} copies
-                  {styleProfile.totalCopiedCount > 0
-                    ? ` · ${copiesUntilNextLearn} ${copiesUntilNextLearn === 1 ? 'copy' : 'copies'} until next update`
-                    : ''}
-                  .
+                  Saves your edited &amp; copied replies locally. Click Learn Style below when you want to update rules (saves API quota).
                 </p>
               </div>
               <button

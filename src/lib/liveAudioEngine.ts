@@ -35,9 +35,9 @@ export interface LiveAudioCaptureSession {
 }
 
 const TARGET_SAMPLE_RATE = 16_000;
-const MIN_RMS_SPEECH_THRESHOLD = 0.00045;
-const MIN_PEAK_SPEECH_THRESHOLD = 0.0028;
-const MIN_FINAL_PEAK_THRESHOLD = 0.0012;
+const MIN_RMS_SPEECH_THRESHOLD = 0.0018;
+const MIN_PEAK_SPEECH_THRESHOLD = 0.0085;
+const MIN_FINAL_PEAK_THRESHOLD = 0.0035;
 const MIN_FINAL_CHUNK_SECONDS = 0.75;
 
 function downsampleAndNormalizeFloat32(

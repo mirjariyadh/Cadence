@@ -1,4 +1,14 @@
 import {
+  DEFAULT_GEMINI_CACHE_TTL_MS,
+  getCachedGeminiResponse,
+  getGeminiRateLimitCooldownMessage,
+  getPreferredWorkingModel,
+  hashApiCacheKey,
+  recordGeminiRateLimitCooldown,
+  setCachedGeminiResponse,
+  setPreferredWorkingModel,
+} from './geminiApiGuard';
+import {
   DEFAULT_GEMINI_TRANSCRIBE_MODEL,
   GeminiEmailError,
   getStoredGeminiApiKey,
@@ -102,81 +112,72 @@ async function callInteractionsApi(
   requestBody: Record<string, unknown>,
   apiKey: string
 ): Promise<string> {
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-  const payloadText = JSON.stringify(requestBody);
-  let lastError: GeminiEmailError | null = null;
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let response: Response;
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: payloadText,
-      });
-    } catch {
-      throw new GeminiEmailError(
-        'Could not reach Google Gemini API. Check your internet connection and try again.',
-        'NETWORK'
-      );
-    }
-
-    let data: GeminiInteractionResponse | null = null;
-    try {
-      data = (await response.json()) as GeminiInteractionResponse;
-    } catch {
-      data = null;
-    }
-
-    if (response.ok) {
-      return extractInteractionText(data);
-    }
-
-    const upstreamMessage = data?.error?.message || '';
-    const upstreamStatus = data?.error?.status || '';
-    const lowerMessage = upstreamMessage.toLowerCase();
-
-    const isKeyError =
-      response.status === 401 ||
-      response.status === 403 ||
-      upstreamStatus === 'PERMISSION_DENIED' ||
-      upstreamStatus === 'UNAUTHENTICATED' ||
-      upstreamStatus === 'API_KEY_INVALID' ||
-      lowerMessage.includes('api key') ||
-      lowerMessage.includes('api_key');
-
-    if (isKeyError) {
-      throw new GeminiEmailError(
-        'Your Google AI Studio API Key was rejected. Please double-check it in Settings & Backup.',
-        'INVALID_KEY'
-      );
-    }
-
-    if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
-      throw new GeminiEmailError(
-        'Gemini API quota or rate limit reached. Wait a moment and try again.',
-        'RATE_LIMIT'
-      );
-    }
-
-    if (response.status >= 500 && attempt === 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, 900));
-      continue;
-    }
-
-    lastError = new GeminiEmailError(
-      upstreamMessage || `Gemini API request failed (HTTP ${response.status}).`,
-      'API_ERROR'
-    );
-    break;
+  const cooldownMsg = getGeminiRateLimitCooldownMessage();
+  if (cooldownMsg) {
+    throw new GeminiEmailError(cooldownMsg, 'RATE_LIMIT');
   }
 
-  throw (
-    lastError ||
-    new GeminiEmailError('Gemini API request failed. Please try again.', 'API_ERROR')
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const payloadText = JSON.stringify(requestBody);
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: payloadText,
+    });
+  } catch {
+    throw new GeminiEmailError(
+      'Could not reach Google Gemini API. Check your internet connection and try again.',
+      'NETWORK'
+    );
+  }
+
+  let data: GeminiInteractionResponse | null = null;
+  try {
+    data = (await response.json()) as GeminiInteractionResponse;
+  } catch {
+    data = null;
+  }
+
+  if (response.ok) {
+    return extractInteractionText(data);
+  }
+
+  const upstreamMessage = data?.error?.message || '';
+  const upstreamStatus = data?.error?.status || '';
+  const lowerMessage = upstreamMessage.toLowerCase();
+
+  const isKeyError =
+    response.status === 401 ||
+    response.status === 403 ||
+    upstreamStatus === 'PERMISSION_DENIED' ||
+    upstreamStatus === 'UNAUTHENTICATED' ||
+    upstreamStatus === 'API_KEY_INVALID' ||
+    lowerMessage.includes('api key') ||
+    lowerMessage.includes('api_key');
+
+  if (isKeyError) {
+    throw new GeminiEmailError(
+      'Your Google AI Studio API Key was rejected. Please double-check it in Settings & Backup.',
+      'INVALID_KEY'
+    );
+  }
+
+  if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
+    throw new GeminiEmailError(
+      recordGeminiRateLimitCooldown(upstreamMessage),
+      'RATE_LIMIT'
+    );
+  }
+
+  throw new GeminiEmailError(
+    upstreamMessage || `Gemini API request failed (HTTP ${response.status}).`,
+    'API_ERROR'
   );
 }
 
@@ -242,7 +243,9 @@ export async function transcribeAudioChunk(params: TranscribeChunkParams): Promi
   }
 
   const promptText = promptLines.join('\n');
+  const preferredAudioModel = getPreferredWorkingModel('audio');
   const candidateModels = buildCandidateModels([
+    preferredAudioModel || '',
     getStoredGeminiTranscribeModel(),
     getStoredGeminiModel(),
     FALLBACK_AUDIO_MODEL,
@@ -272,6 +275,7 @@ export async function transcribeAudioChunk(params: TranscribeChunkParams): Promi
 
       try {
         rawText = await callInteractionsApi(body, apiKey);
+        setPreferredWorkingModel('audio', model);
         lastApiError = null;
         break;
       } catch (err) {
@@ -389,31 +393,43 @@ export async function generateMeetingMinutes(
     .filter(Boolean)
     .join('\n\n');
 
-  const candidateModels = buildCandidateModels([activeModel, FALLBACK_AUDIO_MODEL]);
-  let rawText = '';
+  const minutesCacheKey = `mm:${hashApiCacheKey([activeModel, userPrompt].join('\x1e'))}`;
+  const cachedRawText = getCachedGeminiResponse<string>(minutesCacheKey);
+
+  const preferredTextModel = getPreferredWorkingModel('text');
+  const candidateModels = buildCandidateModels([
+    preferredTextModel || '',
+    activeModel,
+    FALLBACK_AUDIO_MODEL,
+  ]);
+  let rawText = cachedRawText || '';
   let lastApiError: GeminiEmailError | null = null;
 
-  for (let i = 0; i < candidateModels.length; i++) {
-    try {
-      rawText = await callInteractionsApi(
-        {
-          model: candidateModels[i],
-          system_instruction: systemInstruction,
-          input: userPrompt,
-          store: false,
-        },
-        apiKey
-      );
-      lastApiError = null;
-      break;
-    } catch (err) {
-      if (err instanceof GeminiEmailError && err.code === 'API_ERROR') {
-        lastApiError = err;
-        if (i < candidateModels.length - 1) {
-          continue;
+  if (!rawText) {
+    for (let i = 0; i < candidateModels.length; i++) {
+      const model = candidateModels[i];
+      try {
+        rawText = await callInteractionsApi(
+          {
+            model,
+            system_instruction: systemInstruction,
+            input: userPrompt,
+            store: false,
+          },
+          apiKey
+        );
+        setPreferredWorkingModel('text', model);
+        lastApiError = null;
+        break;
+      } catch (err) {
+        if (err instanceof GeminiEmailError && err.code === 'API_ERROR') {
+          lastApiError = err;
+          if (i < candidateModels.length - 1) {
+            continue;
+          }
         }
+        throw err;
       }
-      throw err;
     }
   }
 
@@ -426,6 +442,10 @@ export async function generateMeetingMinutes(
       'Gemini returned an empty response while generating minutes. Please try again.',
       'API_ERROR'
     );
+  }
+
+  if (!cachedRawText) {
+    setCachedGeminiResponse(minutesCacheKey, rawText, DEFAULT_GEMINI_CACHE_TTL_MS);
   }
 
   const jsonMatch =

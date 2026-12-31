@@ -1,3 +1,17 @@
+import {
+  clearGeminiRateLimitCooldown,
+  DEFAULT_GEMINI_CACHE_TTL_MS,
+  DEFAULT_MODEL_LIST_CACHE_TTL_MS,
+  getCachedGeminiResponse,
+  getGeminiRateLimitCooldownMessage,
+  hashApiCacheKey,
+  isModelInteractionsOnly,
+  markModelInteractionsOnly,
+  recordGeminiRateLimitCooldown,
+  runWithInFlightDedup,
+  setCachedGeminiResponse,
+} from './geminiApiGuard';
+
 export const GEMINI_API_KEY_STORAGE_KEY = 'cadence_gemini_api_key_v1';
 export const GEMINI_MODEL_STORAGE_KEY = 'cadence_gemini_model_v1';
 export const GEMINI_TRANSCRIBE_MODEL_STORAGE_KEY = 'cadence_gemini_transcribe_model_v1';
@@ -670,12 +684,9 @@ export function recordFinalizedReplyForStyle(params: {
     totalCopiedCount: nextCopiedCount,
   });
 
-  const shouldAutoLearn =
-    nextCopiedCount > 0 &&
-    nextCopiedCount % AUTO_LEARN_EVERY_N_COPIES === 0 &&
-    updated.recentExamples.length > 0;
-
-  return { profile: updated, shouldAutoLearn };
+  // Keep recording examples locally without silently burning RPD every N copies.
+  // Users can trigger "Learn Style" manually whenever they want to refresh rules.
+  return { profile: updated, shouldAutoLearn: false };
 }
 
 export function sanitizeClientReplyHistory(
@@ -840,7 +851,8 @@ const EXCLUDED_TRANSCRIBE_KEYWORDS = [
 ];
 
 async function fetchRawGeminiModels(
-  overrideApiKey?: string
+  overrideApiKey?: string,
+  options?: { forceRefresh?: boolean }
 ): Promise<Array<{ name?: string; displayName?: string; supportedGenerationMethods?: string[] }>> {
   const apiKey = (overrideApiKey ?? getStoredGeminiApiKey()).trim();
   if (!apiKey) {
@@ -850,62 +862,93 @@ async function fetchRawGeminiModels(
     );
   }
 
-  let response: Response;
-  try {
-    response = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
-      {
-        method: 'GET',
-        headers: {
-          'x-goog-api-key': apiKey,
-        },
-      }
-    );
-  } catch {
-    throw new GeminiEmailError(
-      'Could not reach Google Gemini API. Check your internet connection and try again.',
-      'NETWORK'
-    );
+  const keyHash = hashApiCacheKey(apiKey);
+  const cacheKey = `models:${keyHash}`;
+  const forceRefresh = Boolean(options?.forceRefresh);
+
+  if (!forceRefresh) {
+    const cached = getCachedGeminiResponse<
+      Array<{ name?: string; displayName?: string; supportedGenerationMethods?: string[] }>
+    >(cacheKey);
+    if (cached && Array.isArray(cached)) {
+      return cached;
+    }
+  } else {
+    clearGeminiRateLimitCooldown();
   }
 
-  let data: GeminiListModelsResponse | null = null;
-  try {
-    data = (await response.json()) as GeminiListModelsResponse;
-  } catch {
-    data = null;
+  const cooldownMsg = getGeminiRateLimitCooldownMessage();
+  if (cooldownMsg) {
+    throw new GeminiEmailError(cooldownMsg, 'RATE_LIMIT');
   }
 
-  if (!response.ok) {
-    const upstreamMessage = data?.error?.message || '';
-    const upstreamStatus = data?.error?.status || '';
-    const lowerMessage = upstreamMessage.toLowerCase();
-    if (
-      response.status === 401 ||
-      response.status === 403 ||
-      upstreamStatus === 'PERMISSION_DENIED' ||
-      upstreamStatus === 'UNAUTHENTICATED' ||
-      upstreamStatus === 'API_KEY_INVALID' ||
-      lowerMessage.includes('api key') ||
-      lowerMessage.includes('api_key')
-    ) {
+  return runWithInFlightDedup(cacheKey, async () => {
+    let response: Response;
+    try {
+      response = await fetch(
+        'https://generativelanguage.googleapis.com/v1beta/models?pageSize=100',
+        {
+          method: 'GET',
+          headers: {
+            'x-goog-api-key': apiKey,
+          },
+        }
+      );
+    } catch {
       throw new GeminiEmailError(
-        'Your Google AI Studio API Key was rejected. Please double-check it.',
-        'INVALID_KEY'
+        'Could not reach Google Gemini API. Check your internet connection and try again.',
+        'NETWORK'
       );
     }
-    throw new GeminiEmailError(
-      upstreamMessage || `Could not load models (HTTP ${response.status}).`,
-      'API_ERROR'
-    );
-  }
 
-  return Array.isArray(data?.models) ? data.models : [];
+    let data: GeminiListModelsResponse | null = null;
+    try {
+      data = (await response.json()) as GeminiListModelsResponse;
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      const upstreamMessage = data?.error?.message || '';
+      const upstreamStatus = data?.error?.status || '';
+      const lowerMessage = upstreamMessage.toLowerCase();
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        upstreamStatus === 'PERMISSION_DENIED' ||
+        upstreamStatus === 'UNAUTHENTICATED' ||
+        upstreamStatus === 'API_KEY_INVALID' ||
+        lowerMessage.includes('api key') ||
+        lowerMessage.includes('api_key')
+      ) {
+        throw new GeminiEmailError(
+          'Your Google AI Studio API Key was rejected. Please double-check it.',
+          'INVALID_KEY'
+        );
+      }
+      if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
+        throw new GeminiEmailError(
+          recordGeminiRateLimitCooldown(upstreamMessage),
+          'RATE_LIMIT'
+        );
+      }
+      throw new GeminiEmailError(
+        upstreamMessage || `Could not load models (HTTP ${response.status}).`,
+        'API_ERROR'
+      );
+    }
+
+    const list = Array.isArray(data?.models) ? data.models : [];
+    setCachedGeminiResponse(cacheKey, list, DEFAULT_MODEL_LIST_CACHE_TTL_MS);
+    return list;
+  });
 }
 
 export async function fetchAvailableGeminiModels(
-  overrideApiKey?: string
+  overrideApiKey?: string,
+  options?: { forceRefresh?: boolean }
 ): Promise<GeminiModelInfo[]> {
-  const rawModels = await fetchRawGeminiModels(overrideApiKey);
+  const rawModels = await fetchRawGeminiModels(overrideApiKey, options);
   const seen = new Set<string>();
   const filtered: GeminiModelInfo[] = [];
 
@@ -940,9 +983,10 @@ export async function fetchAvailableGeminiModels(
 }
 
 export async function fetchAvailableGeminiTranscribeModels(
-  overrideApiKey?: string
+  overrideApiKey?: string,
+  options?: { forceRefresh?: boolean }
 ): Promise<GeminiModelInfo[]> {
-  const rawModels = await fetchRawGeminiModels(overrideApiKey);
+  const rawModels = await fetchRawGeminiModels(overrideApiKey, options);
   const seen = new Set<string>();
   const filtered: GeminiModelInfo[] = [];
 
@@ -1124,6 +1168,8 @@ async function callGeminiInteraction(params: {
   input: string;
   images?: GeminiInlineImage[];
   model?: string;
+  bypassCache?: boolean;
+  cacheTtlMs?: number;
   responseFormat?: {
     type: 'text';
     mime_type: 'application/json';
@@ -1139,36 +1185,58 @@ async function callGeminiInteraction(params: {
   }
 
   const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-
   const validImages = (params.images || []).filter(
     (img) => img && typeof img.data === 'string' && img.data.length > 0 && img.mimeType
   );
-  const interactionInput =
-    validImages.length > 0
-      ? [
-          ...validImages.map((img) => ({
-            type: 'image',
-            mime_type: img.mimeType,
-            data: img.data,
-          })),
-          { type: 'text', text: params.input },
-        ]
-      : params.input;
+  const imageSignature = validImages
+    .map((img) => `${img.mimeType}:${hashApiCacheKey(img.data)}`)
+    .join('|');
+  const cacheKey = `ix:${hashApiCacheKey(
+    [
+      activeModel,
+      params.systemInstruction,
+      params.input,
+      imageSignature,
+      params.responseFormat ? JSON.stringify(params.responseFormat) : '',
+    ].join('\x1e')
+  )}`;
 
-  const requestBody: Record<string, unknown> = {
-    model: activeModel,
-    system_instruction: params.systemInstruction,
-    input: interactionInput,
-    store: false,
-  };
-  if (params.responseFormat) {
-    requestBody.response_format = params.responseFormat;
+  if (!params.bypassCache) {
+    const cached = getCachedGeminiResponse<string>(cacheKey);
+    if (typeof cached === 'string' && cached.trim()) {
+      return cached;
+    }
   }
 
-  let lastError: GeminiEmailError | null = null;
+  const cooldownMsg = getGeminiRateLimitCooldownMessage();
+  if (cooldownMsg) {
+    throw new GeminiEmailError(cooldownMsg, 'RATE_LIMIT');
+  }
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const execute = async (): Promise<string> => {
+    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+    const interactionInput =
+      validImages.length > 0
+        ? [
+            ...validImages.map((img) => ({
+              type: 'image',
+              mime_type: img.mimeType,
+              data: img.data,
+            })),
+            { type: 'text', text: params.input },
+          ]
+        : params.input;
+
+    const requestBody: Record<string, unknown> = {
+      model: activeModel,
+      system_instruction: params.systemInstruction,
+      input: interactionInput,
+      store: false,
+    };
+    if (params.responseFormat) {
+      requestBody.response_format = params.responseFormat;
+    }
+
     let response: Response;
     try {
       response = await fetch(endpoint, {
@@ -1201,6 +1269,7 @@ async function callGeminiInteraction(params: {
           'API_ERROR'
         );
       }
+      setCachedGeminiResponse(cacheKey, text, params.cacheTtlMs ?? DEFAULT_GEMINI_CACHE_TTL_MS);
       return text;
     }
 
@@ -1226,27 +1295,21 @@ async function callGeminiInteraction(params: {
 
     if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
       throw new GeminiEmailError(
-        'Gemini API quota or rate limit reached. Wait a moment and try again.',
+        recordGeminiRateLimitCooldown(upstreamMessage),
         'RATE_LIMIT'
       );
     }
 
-    if (response.status >= 500 && attempt === 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, 900));
-      continue;
-    }
-
-    lastError = new GeminiEmailError(
+    throw new GeminiEmailError(
       upstreamMessage || `Gemini API request failed (HTTP ${response.status}).`,
       'API_ERROR'
     );
-    break;
-  }
+  };
 
-  throw (
-    lastError ||
-    new GeminiEmailError('Unable to generate email reply right now. Please try again.', 'API_ERROR')
-  );
+  if (params.bypassCache) {
+    return execute();
+  }
+  return runWithInFlightDedup(cacheKey, execute);
 }
 
 function buildLearnedStyleBlock(styleProfile?: UserStyleProfile): string {
@@ -1492,6 +1555,7 @@ export async function generateEmailReply(params: GenerateEmailReplyParams): Prom
       outputLanguage,
       clientRecentReplies,
     }),
+    bypassCache: Boolean(params.variationHint),
   });
 }
 
@@ -1904,6 +1968,8 @@ export async function callGeminiStructuredJson(params: {
   responseSchema: Record<string, unknown>;
   model?: string;
   maxOutputTokens?: number;
+  bypassCache?: boolean;
+  cacheTtlMs?: number;
 }): Promise<string> {
   const apiKey = getStoredGeminiApiKey();
   if (!apiKey) {
@@ -1914,41 +1980,75 @@ export async function callGeminiStructuredJson(params: {
   }
 
   const activeModel = cleanGeminiModelName(params.model || '') || getStoredGeminiModel();
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
-
   const validImages = (params.images || []).filter(
     (img) => img && typeof img.data === 'string' && img.data.length > 0 && img.mimeType
   );
-  const contentParts: Array<Record<string, unknown>> = [
-    ...validImages.map((img) => ({
-      inlineData: {
-        mimeType: img.mimeType,
-        data: img.data,
+  const imageSignature = validImages
+    .map((img) => `${img.mimeType}:${hashApiCacheKey(img.data)}`)
+    .join('|');
+  const cacheKey = `sj:${hashApiCacheKey(
+    [
+      activeModel,
+      params.systemInstruction,
+      params.input,
+      imageSignature,
+      JSON.stringify(params.responseSchema),
+    ].join('\x1e')
+  )}`;
+
+  if (!params.bypassCache) {
+    const cached = getCachedGeminiResponse<string>(cacheKey);
+    if (typeof cached === 'string' && cached.trim()) {
+      return cached;
+    }
+  }
+
+  const cooldownMsg = getGeminiRateLimitCooldownMessage();
+  if (cooldownMsg) {
+    throw new GeminiEmailError(cooldownMsg, 'RATE_LIMIT');
+  }
+
+  // Skip generateContent entirely if this model previously failed schema support
+  if (isModelInteractionsOnly(activeModel)) {
+    return callGeminiInteraction({
+      systemInstruction: params.systemInstruction,
+      input: params.input,
+      images: validImages,
+      model: activeModel,
+      bypassCache: params.bypassCache,
+      cacheTtlMs: params.cacheTtlMs,
+    });
+  }
+
+  const execute = async (): Promise<string> => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent`;
+    const contentParts: Array<Record<string, unknown>> = [
+      ...validImages.map((img) => ({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.data,
+        },
+      })),
+      { text: params.input },
+    ];
+
+    const requestBody = {
+      systemInstruction: {
+        parts: [{ text: params.systemInstruction }],
       },
-    })),
-    { text: params.input },
-  ];
-
-  const requestBody = {
-    systemInstruction: {
-      parts: [{ text: params.systemInstruction }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: contentParts,
+      contents: [
+        {
+          role: 'user',
+          parts: contentParts,
+        },
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        responseSchema: params.responseSchema,
+        maxOutputTokens: params.maxOutputTokens ?? 1024,
       },
-    ],
-    generationConfig: {
-      responseMimeType: 'application/json',
-      responseSchema: params.responseSchema,
-      maxOutputTokens: params.maxOutputTokens ?? 1024,
-    },
-  };
+    };
 
-  let lastError: GeminiEmailError | null = null;
-
-  for (let attempt = 0; attempt < 2; attempt++) {
     let response: Response;
     try {
       response = await fetch(endpoint, {
@@ -1975,7 +2075,10 @@ export async function callGeminiStructuredJson(params: {
 
     if (response.ok) {
       const text = extractGenerateContentText(data);
-      if (text) return text;
+      if (text) {
+        setCachedGeminiResponse(cacheKey, text, params.cacheTtlMs ?? DEFAULT_GEMINI_CACHE_TTL_MS);
+        return text;
+      }
       throw new GeminiEmailError(
         'Gemini returned an empty summary. Please try again.',
         'API_ERROR'
@@ -2004,37 +2107,34 @@ export async function callGeminiStructuredJson(params: {
 
     if (response.status === 429 || upstreamStatus === 'RESOURCE_EXHAUSTED') {
       throw new GeminiEmailError(
-        'Gemini API quota or rate limit reached. Wait a moment and try again.',
+        recordGeminiRateLimitCooldown(upstreamMessage),
         'RATE_LIMIT'
       );
     }
 
-    // Fallback to Interactions API if a selected model does not support generateContent or schema
+    // Remember models that don't support generateContent JSON schema so future calls use 1 request
     if (response.status === 400 || response.status === 404) {
+      markModelInteractionsOnly(activeModel);
       return callGeminiInteraction({
         systemInstruction: params.systemInstruction,
         input: params.input,
         images: validImages,
         model: activeModel,
+        bypassCache: params.bypassCache,
+        cacheTtlMs: params.cacheTtlMs,
       });
     }
 
-    if (response.status >= 500 && attempt === 0) {
-      await new Promise((resolve) => window.setTimeout(resolve, 900));
-      continue;
-    }
-
-    lastError = new GeminiEmailError(
+    throw new GeminiEmailError(
       upstreamMessage || `Gemini API request failed (HTTP ${response.status}).`,
       'API_ERROR'
     );
-    break;
-  }
+  };
 
-  throw (
-    lastError ||
-    new GeminiEmailError('Unable to summarize this message right now. Please try again.', 'API_ERROR')
-  );
+  if (params.bypassCache) {
+    return execute();
+  }
+  return runWithInFlightDedup(cacheKey, execute);
 }
 
 export interface StructuredInboxSummary {

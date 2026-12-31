@@ -1,4 +1,8 @@
 import {
+  getGeminiRateLimitCooldownMessage,
+  recordGeminiRateLimitCooldown,
+} from './geminiApiGuard';
+import {
   getStoredGeminiApiKey,
   getStoredGeminiModel,
   markAppPreferencesUpdated,
@@ -828,27 +832,94 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-const BANK_PARSER_SYSTEM_INSTRUCTION = `You are a strict financial transaction email parser for Bangladeshi personal bank alerts.
-Extract structured JSON ONLY for real BDT bank transactions from:
+function extractJsonArray(raw: string): Array<Record<string, unknown>> | null {
+  const cleaned = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start !== -1 && end > start) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object' && !Array.isArray(item))
+        );
+      }
+    } catch {
+      // Fall through to single-object fallback
+    }
+  }
+  const single = extractJsonObject(raw);
+  return single ? [single] : null;
+}
+
+const BANK_BATCH_SIZE = 15;
+const NON_BANK_SENDER_RE =
+  /\b(payoneer|wise\.com|transferwise|elevate\s*pay|upwork|fiverr|paypal|stripe)\b/i;
+const BANK_NOISE_SUBJECT_RE =
+  /\b(otp|one[- ]time\s+password|verification\s+code|security\s+code|login\s+alert|sign[- ]in\s+alert|password\s+reset|reset\s+password|newsletter|promotion|promo|special\s+offer|discount|cashback\s+offer|survey|webinar)\b/i;
+const BANK_TX_KEYWORD_RE =
+  /\b(debit(?:ed)?|credit(?:ed)?|withdraw(?:n|al)?|deposit(?:ed)?|transfer(?:red)?|npsb|beftn|eft|bkash|nagad|rocket|atm|pos|purchase|payment|paid|charged|sent|received|trxid|txn|bdt|tk\.?|taka|amount|৳)\b/i;
+const MONEY_NUMBER_RE = /\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})/;
+
+function getBankEmailParts(email: CadenceScannedGmailBankAlert) {
+  const legacy = email as unknown as {
+    sender?: string;
+    dateText?: string;
+    bodyText?: string;
+    snippet?: string;
+  };
+  const safeFrom = String(email.from || legacy.sender || '').trim();
+  const safeSubject = String(email.subject || '').trim();
+  const safeDate = String(email.date || legacy.dateText || '').trim();
+  const safeBankHint = String(email.bankHint || '').trim();
+  const safeBody = String(email.text || legacy.bodyText || legacy.snippet || safeSubject || '');
+  return { safeFrom, safeSubject, safeDate, safeBankHint, safeBody };
+}
+
+function isLikelyRealBankTransactionEmail(email: CadenceScannedGmailBankAlert): boolean {
+  const { safeFrom, safeSubject, safeBody } = getBankEmailParts(email);
+  const combined = `${safeFrom}\n${safeSubject}\n${safeBody}`;
+
+  if (NON_BANK_SENDER_RE.test(safeFrom)) return false;
+  if (BANK_NOISE_SUBJECT_RE.test(safeSubject) && !/\b(debit(?:ed)?|credit(?:ed)?|withdraw(?:n|al)?|deposit(?:ed)?|bdt|tk\.?|taka|৳)\b/i.test(safeSubject)) {
+    return false;
+  }
+  if (!BANK_TX_KEYWORD_RE.test(combined)) return false;
+  if (!MONEY_NUMBER_RE.test(`${safeSubject}\n${safeBody}`)) return false;
+
+  return true;
+}
+
+const BANK_BATCH_PARSER_SYSTEM_INSTRUCTION = `You are a strict financial transaction email parser for Bangladeshi personal bank alerts.
+You will receive a numbered batch of emails. For EACH email index, extract structured JSON ONLY if it is a real completed BDT bank transaction from:
 - "Prime Bank"
 - "UCB" (United Commercial Bank)
 - "DBBL" (Dutch-Bangla Bank)
 
-CRITICAL EXCLUSIONS:
-- If the email is from Payoneer, Wise, TransferWise, Elevate Pay, Upwork, Fiverr, PayPal, Stripe, or any non-bank platform, return {"ignore": true}.
-- If the email is an OTP, login alert, marketing promo, statement reminder, password reset, or NOT an actual completed transaction with a monetary amount, return {"ignore": true}.
+CRITICAL EXCLUSIONS (set "ignore": true):
+- Payoneer, Wise, TransferWise, Elevate Pay, Upwork, Fiverr, PayPal, Stripe, or any non-bank platform.
+- OTP, login alert, marketing promo, statement reminder, password reset, or NOT an actual completed transaction with a monetary amount.
 
-When it IS a real Prime Bank, UCB, or DBBL transaction, return ONLY raw valid JSON (no markdown fences, no commentary) with this exact schema:
-{
-  "ignore": false,
-  "transactionId": "exact bank transaction/reference/TXN/TrxID/Auth code if present, else empty string",
-  "date": "YYYY-MM-DD",
-  "bank": "Prime Bank" | "UCB" | "DBBL",
-  "type": "Credit" | "Debit" | "Transfer",
-  "amount": 12500.50,
-  "description": "concise clean merchant/counterparty/purpose description (max 90 chars)",
-  "category": "Living" | "Bills" | "Food" | "Transport" | "Shopping" | "Equipment" | "Health" | "Family" | "Savings" | "Income" | "Transfer" | "Other"
-}
+Return ONLY a raw valid JSON array (no markdown fences, no commentary), with one object per input email index matching this schema:
+[
+  {
+    "index": 0,
+    "ignore": false,
+    "transactionId": "exact bank transaction/reference/TXN/TrxID/Auth code if present, else empty string",
+    "date": "YYYY-MM-DD",
+    "bank": "Prime Bank" | "UCB" | "DBBL",
+    "type": "Credit" | "Debit" | "Transfer",
+    "amount": 12500.50,
+    "description": "concise clean merchant/counterparty/purpose description (max 90 chars)",
+    "category": "Living" | "Bills" | "Food" | "Transport" | "Shopping" | "Equipment" | "Health" | "Family" | "Savings" | "Income" | "Transfer" | "Other"
+  }
+]
+
+If an email should be ignored, output {"index": <number>, "ignore": true}.
 
 Type rules (IMPORTANT):
 - If money entered / was credited / deposited into the bank account -> "Credit".
@@ -874,75 +945,10 @@ interface ParsedBankEmailTx {
   category: string;
 }
 
-async function callGeminiBankParser(
-  email: CadenceScannedGmailBankAlert,
-  apiKey: string
-): Promise<ParsedBankEmailTx | null> {
-  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-  const legacy = email as unknown as {
-    sender?: string;
-    dateText?: string;
-    bodyText?: string;
-    snippet?: string;
-  };
-  const safeFrom = String(email.from || legacy.sender || '').trim();
-  const safeSubject = String(email.subject || '').trim();
-  const safeDate = String(email.date || legacy.dateText || '').trim();
-  const safeBankHint = String(email.bankHint || '').trim();
-  const safeBody = String(email.text || legacy.bodyText || legacy.snippet || safeSubject || '');
-
-  const prompt = [
-    `From: ${safeFrom}`,
-    `Subject: ${safeSubject}`,
-    `Date Header: ${safeDate}`,
-    `Detected Bank Hint: ${safeBankHint}`,
-    '',
-    'Email Body:',
-    safeBody.slice(0, 4000),
-  ].join('\n');
-
-  const selectedModel = getStoredGeminiModel();
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      model: selectedModel,
-      system_instruction: BANK_PARSER_SYSTEM_INSTRUCTION,
-      input: prompt,
-      store: false,
-    }),
-  });
-
-  let data: GeminiInteractionResponse | null = null;
-  try {
-    data = (await response.json()) as GeminiInteractionResponse;
-  } catch {
-    data = null;
-  }
-
-  if (!response.ok) {
-    const msg = data?.error?.message || '';
-    const isKeyErr =
-      response.status === 401 ||
-      response.status === 403 ||
-      msg.toLowerCase().includes('api key');
-    if (isKeyErr) {
-      throw new Error(
-        'Your Google AI Studio API Key was rejected while parsing bank emails. Check it in Settings.'
-      );
-    }
-    throw new Error(
-      msg || `Gemini API (${selectedModel}) returned HTTP ${response.status} while parsing bank emails.`
-    );
-  }
-
-  const rawOutput = extractInteractionText(data);
-
-  const parsed = extractJsonObject(rawOutput);
+function normalizeParsedBankRecord(
+  parsed: Record<string, unknown>,
+  email: CadenceScannedGmailBankAlert
+): ParsedBankEmailTx | null {
   if (!parsed || parsed.ignore === true) {
     return null;
   }
@@ -984,6 +990,101 @@ async function callGeminiBankParser(
   };
 }
 
+async function callGeminiBankBatchParser(
+  emails: CadenceScannedGmailBankAlert[],
+  apiKey: string
+): Promise<Array<ParsedBankEmailTx | null>> {
+  if (emails.length === 0) return [];
+
+  const cooldownMsg = getGeminiRateLimitCooldownMessage();
+  if (cooldownMsg) {
+    throw new Error(cooldownMsg);
+  }
+
+  const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const promptBlocks = emails.map((email, index) => {
+    const { safeFrom, safeSubject, safeDate, safeBankHint, safeBody } = getBankEmailParts(email);
+    return [
+      `=== EMAIL INDEX: ${index} ===`,
+      `From: ${safeFrom}`,
+      `Subject: ${safeSubject}`,
+      `Date Header: ${safeDate}`,
+      `Detected Bank Hint: ${safeBankHint}`,
+      `Body: ${safeBody.replace(/\s+/g, ' ').trim().slice(0, 1600)}`,
+    ].join('\n');
+  });
+
+  const prompt = [
+    `Parse these ${emails.length} bank alert emails and return a JSON array with exactly ${emails.length} items (index 0 to ${emails.length - 1}):`,
+    '',
+    promptBlocks.join('\n\n'),
+  ].join('\n');
+
+  const selectedModel = getStoredGeminiModel();
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      model: selectedModel,
+      system_instruction: BANK_BATCH_PARSER_SYSTEM_INSTRUCTION,
+      input: prompt,
+      store: false,
+    }),
+  });
+
+  let data: GeminiInteractionResponse | null = null;
+  try {
+    data = (await response.json()) as GeminiInteractionResponse;
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    const msg = data?.error?.message || '';
+    const status = data?.error?.status || '';
+    const isKeyErr =
+      response.status === 401 ||
+      response.status === 403 ||
+      msg.toLowerCase().includes('api key');
+    if (isKeyErr) {
+      throw new Error(
+        'Your Google AI Studio API Key was rejected while parsing bank emails. Check it in Settings.'
+      );
+    }
+    if (response.status === 429 || status === 'RESOURCE_EXHAUSTED') {
+      throw new Error(recordGeminiRateLimitCooldown(msg));
+    }
+    throw new Error(
+      msg || `Gemini API (${selectedModel}) returned HTTP ${response.status} while parsing bank emails.`
+    );
+  }
+
+  const rawOutput = extractInteractionText(data);
+  const parsedList = extractJsonArray(rawOutput);
+  const results: Array<ParsedBankEmailTx | null> = emails.map(() => null);
+  if (!parsedList) {
+    return results;
+  }
+
+  parsedList.forEach((item, fallbackIdx) => {
+    const rawIdx = typeof item.index === 'number' ? item.index : Number(item.index);
+    const idx =
+      Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < emails.length
+        ? rawIdx
+        : fallbackIdx < emails.length
+          ? fallbackIdx
+          : -1;
+    if (idx === -1) return;
+    results[idx] = normalizeParsedBankRecord(item, emails[idx]);
+  });
+
+  return results;
+}
+
 function sleepBankDelay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
@@ -1011,6 +1112,11 @@ export async function runGmailBankEmailSync(
       );
     }
 
+    const cooldownMsg = getGeminiRateLimitCooldownMessage();
+    if (cooldownMsg) {
+      throw new Error(cooldownMsg);
+    }
+
     onProgress?.('Scanning Gmail in Inbox Browser Hub (Prime Bank, UCB, DBBL)...');
 
     const processedIds = getStoredProcessedImapIds();
@@ -1034,7 +1140,6 @@ export async function runGmailBankEmailSync(
 
     const allAlerts = scanRes.bankAlerts || [];
     const emails = allAlerts.filter((item) => !processedSet.has(item.id));
-    const newlyCheckedIds = emails.map((item) => item.id);
 
     const existingTransactions = getStoredBdtTransactions();
     const existingTxIdSet = new Set<string>(
@@ -1042,49 +1147,70 @@ export async function runGmailBankEmailSync(
     );
 
     const addedTransactions: BdtTransaction[] = [];
+    const newlyCheckedIds: string[] = [];
     let skippedDuplicates = 0;
     let ignoredCount = 0;
 
-    for (let i = 0; i < emails.length; i += 1) {
-      const email = emails[i];
-      if (i > 0) {
-        onProgress?.(`Rate-limit pacing (4.5s) before bank email ${i + 1} of ${emails.length}...`);
-        await sleepBankDelay(4500);
-      }
-      onProgress?.(`Analyzing bank email ${i + 1} of ${emails.length} (${email.bankHint})...`);
-
-      const parsed = await callGeminiBankParser(email, apiKey);
-      if (!parsed) {
+    // Pre-filter locally so OTPs, promos, and non-bank alerts spend 0 Gemini API calls
+    const candidateEmails: CadenceScannedGmailBankAlert[] = [];
+    for (const email of emails) {
+      if (isLikelyRealBankTransactionEmail(email)) {
+        candidateEmails.push(email);
+      } else {
         ignoredCount += 1;
-        continue;
+        newlyCheckedIds.push(email.id);
       }
+    }
 
-      // Strict case-insensitive Transaction ID deduplication
-      const normTxId = normalizeTransactionId(parsed.transactionId);
-      if (normTxId && existingTxIdSet.has(normTxId)) {
-        skippedDuplicates += 1;
-        continue;
+    const totalBatches = Math.ceil(candidateEmails.length / BANK_BATCH_SIZE);
+    for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
+      const start = batchIdx * BANK_BATCH_SIZE;
+      const batch = candidateEmails.slice(start, start + BANK_BATCH_SIZE);
+      if (batchIdx > 0) {
+        onProgress?.(`Rate-limit pacing before batch ${batchIdx + 1} of ${totalBatches}...`);
+        await sleepBankDelay(2500);
       }
+      onProgress?.(
+        `Analyzing ${batch.length} bank alert${batch.length === 1 ? '' : 's'} in batch ${batchIdx + 1} of ${totalBatches}...`
+      );
 
-      if (normTxId) {
-        existingTxIdSet.add(normTxId);
+      const parsedBatch = await callGeminiBankBatchParser(batch, apiKey);
+      for (let i = 0; i < batch.length; i += 1) {
+        const email = batch[i];
+        newlyCheckedIds.push(email.id);
+        const parsed = parsedBatch[i];
+        if (!parsed) {
+          ignoredCount += 1;
+          continue;
+        }
+
+        // Strict case-insensitive Transaction ID deduplication
+        const normTxId = normalizeTransactionId(parsed.transactionId);
+        if (normTxId && existingTxIdSet.has(normTxId)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+
+        if (normTxId) {
+          existingTxIdSet.add(normTxId);
+        }
+
+        const nowIso = new Date().toISOString();
+        addedTransactions.push({
+          id: createFinanceId('bdt'),
+          transactionId: parsed.transactionId,
+          date: parsed.date,
+          bank: parsed.bank,
+          type: parsed.type,
+          amount: parsed.amount,
+          description: parsed.description,
+          category: parsed.category,
+          source: 'imap',
+          imapMessageId: email.id,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
       }
-
-      const nowIso = new Date().toISOString();
-      addedTransactions.push({
-        id: createFinanceId('bdt'),
-        transactionId: parsed.transactionId,
-        date: parsed.date,
-        bank: parsed.bank,
-        type: parsed.type,
-        amount: parsed.amount,
-        description: parsed.description,
-        category: parsed.category,
-        source: 'imap',
-        imapMessageId: email.id,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
     }
 
     // Persist newly checked alert IDs so old bank alerts are not re-processed

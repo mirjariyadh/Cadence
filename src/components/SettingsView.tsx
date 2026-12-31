@@ -1312,7 +1312,9 @@ export function SettingsView({
     }
     setTestingKey(true);
     try {
-      const models = await fetchAvailableGeminiModels(draft.geminiApiKey.trim());
+      const models = await fetchAvailableGeminiModels(draft.geminiApiKey.trim(), {
+        forceRefresh: true,
+      });
       setAvailableModels(models);
       setKeyTestNotice({
         type: 'ok',

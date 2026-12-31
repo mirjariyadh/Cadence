@@ -29,7 +29,7 @@ import { detectActiveMeetingCall, type DetectedMeetingCall } from '../lib/meetin
 import type { Project, SavedMeetingMinutesRecord } from '../types/models';
 import { useWorkspace } from './WorkspaceContext';
 
-export const MEETING_SLICE_SECONDS = 30;
+export const MEETING_SLICE_SECONDS = 90;
 
 function buildEmptyTranscriptMessage(diag: LiveAudioDiagnostics | null): string {
   if (diag) {
