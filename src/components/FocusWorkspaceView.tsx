@@ -103,6 +103,7 @@ import { PaginationBar } from './PaginationBar';
 import { PRIORITY_META, PriorityFlagButton } from './PriorityFlag';
 import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 import { TaskRowCaptureThumbs } from './TaskCaptureControls';
+import { TaskNoteIndicator } from './TaskNoteIndicator';
 import {
   EXPAND_SUBTASKS_EVENT,
   type ExpandSubTasksEventDetail,
@@ -1426,7 +1427,7 @@ export function FocusWorkspaceView({
                   ? 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                   : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
               }
-              className={`relative group/sub flex items-center gap-2.5 pl-2.5 pr-2 py-1.5 rounded-[4px] border transition-colors cursor-default ${
+              className={`relative group/sub flex items-center gap-2.5 pl-2.5 pr-2 py-1 rounded-[4px] border transition-colors cursor-default ${
                 isDraggingSub ? 'opacity-40' : sub.archived ? 'opacity-65' : ''
               } ${
                 isSubSelected
@@ -1476,33 +1477,24 @@ export function FocusWorkspaceView({
                 {subNumberLabel}
               </span>
 
-              {/* Sub-task Fixed 2-Line Height (1 Title + 1 Note slot) */}
-              <div className="flex-1 min-w-0 h-[35px] flex flex-col justify-center">
-                <div className="flex items-center gap-1.5 min-w-0 h-[18px]">
-                  <p
-                    className={`text-[13px] leading-[18px] truncate ${
-                      isSubRunning
-                        ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
-                        : isSubDone
-                          ? 'text-slate-600 dark:text-[#CBD5E1] font-medium'
-                          : 'text-slate-700 dark:text-[#E2EAF3] font-medium'
-                    }`}
-                  >
-                    {sub.title}
-                  </p>
-                  {sub.archived && (
-                    <span className="text-[9px] font-mono uppercase px-1 rounded-[2px] border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 shrink-0">
-                      ARCH
-                    </span>
-                  )}
-                </div>
-                {sub.notes?.trim() && (
-                  <p
-                    title={sub.notes.trim()}
-                    className="h-[15px] leading-[15px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate mt-0.5"
-                  >
-                    {sub.notes.trim().replace(/\s+/g, ' ')}
-                  </p>
+              {/* Sub-task Compact Single-Line Title + Note Indicator */}
+              <div className="flex-1 min-w-0 flex items-center gap-1.5 h-[24px]">
+                <p
+                  className={`text-[13px] leading-[18px] truncate ${
+                    isSubRunning
+                      ? 'text-sky-700 dark:text-[#42D5F5] font-medium'
+                      : isSubDone
+                        ? 'text-slate-600 dark:text-[#CBD5E1] font-medium'
+                        : 'text-slate-700 dark:text-[#E2EAF3] font-medium'
+                  }`}
+                >
+                  {sub.title}
+                </p>
+                {sub.notes?.trim() && <TaskNoteIndicator note={sub.notes} compact />}
+                {sub.archived && (
+                  <span className="text-[9px] font-mono uppercase px-1 rounded-[2px] border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 shrink-0">
+                    ARCH
+                  </span>
                 )}
               </div>
 
@@ -4858,7 +4850,7 @@ export function FocusWorkspaceView({
                               ? 'Click to select · Ctrl/Shift-click for multi-select · Double-click or chevron to toggle sub-tasks'
                               : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                           }
-                          className={`relative group flex flex-col px-3 py-2 rounded-[4px] border transition-colors ${
+                          className={`relative group flex flex-col px-3 py-1.5 rounded-[4px] border transition-colors ${
                             isTaskSelected
                               ? 'bg-sky-50/95 dark:bg-[#42D5F5]/[0.14] ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80'
                               : 'bg-[#F6F8FB] dark:bg-[#151E28]'
@@ -4887,7 +4879,7 @@ export function FocusWorkspaceView({
                             />
                           )}
 
-                          <div className="flex items-center gap-3 h-[38px]">
+                          <div className="flex items-center gap-3 h-[28px]">
                             {/* Left-Side Priority Flag */}
                             {(() => {
                               const pMeta = PRIORITY_META[task.priority] ?? PRIORITY_META.medium;
@@ -4965,34 +4957,25 @@ export function FocusWorkspaceView({
                               </span>
                             )}
 
-                            {/* Fixed 2-Line Height: 1 Title Line + 1 Note Line (always reserved) */}
-                            <div className="flex-1 min-w-0 text-left h-[38px] flex flex-col justify-center">
-                              <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
-                                <p
-                                  className={`text-[13.5px] leading-[20px] truncate transition-colors ${
-                                    isRunningThis
-                                      ? 'text-sky-700 dark:text-[#42D5F5] font-semibold'
-                                      : 'text-slate-800 dark:text-[#F0F5FA] font-medium'
-                                  }`}
+                            {/* Compact Single-Line Title + Note Indicator */}
+                            <div className="flex-1 min-w-0 text-left h-[28px] flex items-center gap-1.5">
+                              <p
+                                className={`text-[13.5px] leading-[20px] truncate transition-colors ${
+                                  isRunningThis
+                                    ? 'text-sky-700 dark:text-[#42D5F5] font-semibold'
+                                    : 'text-slate-800 dark:text-[#F0F5FA] font-medium'
+                                }`}
+                              >
+                                {task.title}
+                              </p>
+                              {task.notes?.trim() && <TaskNoteIndicator note={task.notes} />}
+                              {subCount > 0 && (
+                                <span
+                                  title={`${subCount} sub-task${subCount === 1 ? '' : 's'}`}
+                                  className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
                                 >
-                                  {task.title}
-                                </p>
-                                {subCount > 0 && (
-                                  <span
-                                    title={`${subCount} sub-task${subCount === 1 ? '' : 's'}`}
-                                    className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
-                                  >
-                                    ({subCount})
-                                  </span>
-                                )}
-                              </div>
-                              {task.notes?.trim() && (
-                                <p
-                                  title={task.notes.trim()}
-                                  className="h-[16px] leading-[16px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate mt-0.5"
-                                >
-                                  {task.notes.trim().replace(/\s+/g, ' ')}
-                                </p>
+                                  ({subCount})
+                                </span>
                               )}
                             </div>
 
@@ -5821,13 +5804,13 @@ export function FocusWorkspaceView({
                                           ? 'Click to select · Ctrl/Shift-click for multi-select · Double-click or chevron to toggle sub-tasks'
                                           : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                                       }
-                                      className={`group flex flex-col py-2 px-3 rounded-[4px] border transition-colors cursor-default ${
+                                      className={`group flex flex-col py-1.5 px-3 rounded-[4px] border transition-colors cursor-default ${
                                         selectedRowKeys.has(`task:${task.id}`)
                                           ? 'bg-sky-50/95 dark:bg-[#42D5F5]/[0.14] ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80'
                                           : 'bg-emerald-50/55 dark:bg-[#34D399]/[0.07] border-emerald-200/80 dark:border-[#34D399]/25 hover:border-emerald-300 dark:hover:border-[#34D399]/45'
                                       }`}
                                     >
-                                      <div className="flex items-center gap-3 h-[38px]">
+                                      <div className="flex items-center gap-3 h-[28px]">
                                       {/* Left-Side Priority Flag */}
                                       {(() => {
                                         const pMeta =
@@ -5892,27 +5875,18 @@ export function FocusWorkspaceView({
                                           <span className="truncate">{completedNumberLabel}</span>
                                         </span>
                                       )}
-                                      <div className="flex-1 min-w-0 h-[38px] flex flex-col justify-center">
-                                        <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
-                                          <p className="text-[13.5px] leading-[20px] text-slate-600 dark:text-[#9BB0C6] truncate">
-                                            {task.title}
-                                          </p>
-                                          {completedSubCount > 0 && (
-                                            <span
-                                              title={`${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`}
-                                              className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
-                                            >
-                                              ({completedSubCount})
-                                            </span>
-                                          )}
-                                        </div>
-                                        {task.notes?.trim() && (
-                                          <p
-                                            title={task.notes.trim()}
-                                            className="mt-0.5 h-[16px] leading-[16px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate"
+                                      <div className="flex-1 min-w-0 h-[28px] flex items-center gap-1.5">
+                                        <p className="text-[13.5px] leading-[20px] text-slate-600 dark:text-[#9BB0C6] truncate">
+                                          {task.title}
+                                        </p>
+                                        {task.notes?.trim() && <TaskNoteIndicator note={task.notes} />}
+                                        {completedSubCount > 0 && (
+                                          <span
+                                            title={`${completedSubCount} sub-task${completedSubCount === 1 ? '' : 's'}`}
+                                            className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
                                           >
-                                            {task.notes.trim().replace(/\s+/g, ' ')}
-                                          </p>
+                                            ({completedSubCount})
+                                          </span>
                                         )}
                                       </div>
                                       <div className="flex items-center gap-2 shrink-0">
@@ -6102,13 +6076,13 @@ export function FocusWorkspaceView({
                                         ? 'Click to select · Ctrl/Shift-click for multi-select · Double-click or chevron to toggle sub-tasks'
                                         : 'Click to select · Ctrl/Shift-click for multi-select · Right-click for options'
                                     }
-                                    className={`flex flex-col py-2 px-3 rounded-[4px] border transition-colors cursor-default ${
+                                    className={`flex flex-col py-1.5 px-3 rounded-[4px] border transition-colors cursor-default ${
                                       selectedRowKeys.has(`task:${task.id}`)
                                         ? 'bg-sky-50/95 dark:bg-[#42D5F5]/[0.14] ring-1 ring-sky-500/85 dark:ring-[#42D5F5]/85 border-sky-400 dark:border-[#42D5F5]/80'
                                         : 'bg-white dark:bg-[#151E28] border-slate-200/80 dark:border-[#293746] hover:border-slate-300 dark:hover:border-[#42D5F5]/40'
                                     }`}
                                   >
-                                    <div className="flex items-center gap-3 h-[38px]">
+                                    <div className="flex items-center gap-3 h-[28px]">
                                       {/* Left-Side Priority Flag */}
                                       {(() => {
                                         const pMeta =
@@ -6159,27 +6133,18 @@ export function FocusWorkspaceView({
                                           <span className="truncate">{archivedNumberLabel}</span>
                                         </span>
                                       )}
-                                      <div className="flex-1 min-w-0 h-[38px] flex flex-col justify-center">
-                                        <div className="flex items-center gap-1.5 min-w-0 h-[20px]">
-                                          <p className="text-[13.5px] leading-[20px] text-slate-500 dark:text-[#9BB0C6] truncate">
-                                            {task.title}
-                                          </p>
-                                          {archivedSubCount > 0 && (
-                                            <span
-                                              title={`${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`}
-                                              className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
-                                            >
-                                              ({archivedSubCount})
-                                            </span>
-                                          )}
-                                        </div>
-                                        {task.notes?.trim() && (
-                                          <p
-                                            title={task.notes.trim()}
-                                            className="mt-0.5 h-[16px] leading-[16px] text-[11.5px] text-slate-400 dark:text-[#64748B] truncate"
+                                      <div className="flex-1 min-w-0 h-[28px] flex items-center gap-1.5">
+                                        <p className="text-[13.5px] leading-[20px] text-slate-500 dark:text-[#9BB0C6] truncate">
+                                          {task.title}
+                                        </p>
+                                        {task.notes?.trim() && <TaskNoteIndicator note={task.notes} />}
+                                        {archivedSubCount > 0 && (
+                                          <span
+                                            title={`${archivedSubCount} sub-task${archivedSubCount === 1 ? '' : 's'}`}
+                                            className="text-[10.5px] font-mono tabular-nums text-slate-400 dark:text-[#64748B] shrink-0"
                                           >
-                                            {task.notes.trim().replace(/\s+/g, ' ')}
-                                          </p>
+                                            ({archivedSubCount})
+                                          </span>
                                         )}
                                       </div>
                                       <div className="flex items-center gap-2 shrink-0">

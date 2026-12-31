@@ -530,7 +530,7 @@ export function ScreenshotMarkupModal({
   });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const textInputRef = useRef<HTMLInputElement | null>(null);
+  const textInputRef = useRef<HTMLTextAreaElement | null>(null);
   const isDrawingRef = useRef(false);
 
   const currentSnapshot = history[historyIndex];
@@ -1300,32 +1300,60 @@ export function ScreenshotMarkupModal({
             />
 
             {pendingText && (
-              <input
-                ref={textInputRef}
-                type="text"
-                value={pendingText.value}
-                onChange={(e) =>
-                  setPendingText((prev) => (prev ? { ...prev, value: e.target.value } : null))
-                }
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    commitPendingText();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    setPendingText(null);
-                  }
-                }}
-                onBlur={commitPendingText}
-                placeholder="Type note & Enter..."
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
                 style={{
                   left: `${pendingText.displayX}px`,
                   top: `${pendingText.displayY}px`,
-                  color,
                   borderColor: color,
                 }}
-                className="absolute z-10 min-w-[160px] h-8 px-2.5 rounded-[4px] border bg-[#0B0F14]/92 text-[13px] font-semibold placeholder:text-[#6E8298] focus:outline-none shadow-xl"
-              />
+                className="absolute z-10 flex flex-col gap-1 p-1.5 rounded-[4px] border bg-[#0B0F14]/95 shadow-xl"
+              >
+                <textarea
+                  ref={textInputRef}
+                  rows={Math.max(2, Math.min(8, pendingText.value.split(/\r?\n/).length))}
+                  value={pendingText.value}
+                  onChange={(e) =>
+                    setPendingText((prev) => (prev ? { ...prev, value: e.target.value } : null))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      commitPendingText();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setPendingText(null);
+                    }
+                  }}
+                  onBlur={commitPendingText}
+                  placeholder="Type note... (Enter = new line)"
+                  style={{ color }}
+                  className="min-w-[210px] min-h-[46px] max-h-48 px-1.5 py-1 bg-transparent text-[13px] leading-[1.35] font-semibold placeholder:text-[#6E8298] resize focus:outline-none"
+                />
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[10px] font-mono text-[#6E8298]">
+                    Ctrl+Enter to save
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setPendingText(null)}
+                      className="h-6 px-1.5 rounded-[3px] text-[#9BB0C6] hover:text-[#F0F5FA] text-[11px] font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={commitPendingText}
+                      className="h-6 px-2 rounded-[3px] bg-[#42D5F5]/20 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[11px] font-semibold"
+                    >
+                      OK
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
         </div>

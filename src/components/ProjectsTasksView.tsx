@@ -72,6 +72,7 @@ import {
 import { PaginationBar } from './PaginationBar';
 import { PriorityFlagButton, PriorityFlagLabel } from './PriorityFlag';
 import { TaskCaptureControls } from './TaskCaptureControls';
+import { TaskNoteIndicator } from './TaskNoteIndicator';
 import type { TaskQuadMenuRequest } from './TaskQuadMenu';
 import { UnifiedFilterBar, type ExtraFilterTab } from './UnifiedFilterBar';
 
@@ -2022,7 +2023,7 @@ export function ProjectsTasksView({
                     ? 'Right-click for options · Drag up or down to reorder'
                     : 'Right-click for options'
                 }
-                className={`group relative px-4 sm:px-6 py-3.5 sm:py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all ${
+                className={`group relative px-4 sm:px-6 py-2 sm:py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5 transition-all ${
                   allowDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
                 } ${isDraggingTask ? 'opacity-40' : ''} ${
                   isRunning
@@ -2079,7 +2080,7 @@ export function ProjectsTasksView({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p
-                        className={`text-sm font-medium leading-[1.55] break-words ${
+                        className={`text-sm font-medium leading-[1.4] break-words ${
                           task.status === 'done'
                             ? 'text-slate-600 dark:text-cadence-muted'
                             : 'text-slate-900 dark:text-cadence-text'
@@ -2087,6 +2088,7 @@ export function ProjectsTasksView({
                       >
                         {task.title}
                       </p>
+                      {task.notes?.trim() && <TaskNoteIndicator note={task.notes} />}
                       <span
                         className={`inline-flex items-center px-2 py-0.5 text-[11px] font-mono font-medium rounded-md border whitespace-nowrap ${STATUS_BADGE_CLASSES[task.status]}`}
                       >
@@ -2116,14 +2118,6 @@ export function ProjectsTasksView({
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums text-emerald-700 dark:text-cadence-success">
                             Done {formatShortDate(task.completedAt.slice(0, 10))}
-                          </span>
-                        </>
-                      )}
-                      {task.notes && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-full sm:max-w-[260px] text-slate-500 dark:text-cadence-muted">
-                            {task.notes}
                           </span>
                         </>
                       )}

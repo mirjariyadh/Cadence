@@ -158,10 +158,24 @@ function resolveMarkupFontSize(size: MarkupSizeId, baseDim: number, scale = 1): 
 function measureMarkupTextBox(
   text: string,
   fontSize: number
-): { textWidth: number; padX: number; padY: number; boxW: number; boxH: number; radius: number } {
+): {
+  lines: string[];
+  lineHeight: number;
+  textWidth: number;
+  padX: number;
+  padY: number;
+  boxW: number;
+  boxH: number;
+  radius: number;
+} {
+  const lines = (text || ' ').split(/\r?\n/);
+  const lineHeight = fontSize * 1.24;
   const padX = Math.round(fontSize * 0.42);
   const padY = Math.round(fontSize * 0.24);
-  let textWidth = Math.max(fontSize * 1.2, text.length * fontSize * 0.6);
+  let textWidth = Math.max(
+    fontSize * 1.2,
+    ...lines.map((line) => line.length * fontSize * 0.6)
+  );
   if (typeof document !== 'undefined') {
     if (!markupMeasureCtx) {
       const c = document.createElement('canvas');
@@ -169,13 +183,16 @@ function measureMarkupTextBox(
     }
     if (markupMeasureCtx) {
       markupMeasureCtx.font = `600 ${fontSize}px ${MARKUP_FONT_FAMILY}`;
-      textWidth = Math.max(fontSize * 0.8, markupMeasureCtx.measureText(text).width);
+      textWidth = Math.max(
+        fontSize * 0.8,
+        ...lines.map((line) => markupMeasureCtx!.measureText(line || ' ').width)
+      );
     }
   }
   const boxW = textWidth + padX * 2;
-  const boxH = fontSize * 1.2 + padY * 2;
+  const boxH = lines.length * lineHeight + padY * 2 - fontSize * 0.08;
   const radius = Math.max(4, Math.round(fontSize * 0.2));
-  return { textWidth, padX, padY, boxW, boxH, radius };
+  return { lines, lineHeight, textWidth, padX, padY, boxW, boxH, radius };
 }
 
 function getMarkupBounds(item: MarkupItem, baseDim: number): MarkupBounds {
@@ -453,7 +470,10 @@ function renderMarkupItemToCanvas(
     const fontSize = resolveMarkupFontSize(item.size, baseDim, item.scale ?? 1);
     ctx.font = `600 ${fontSize}px ${MARKUP_FONT_FAMILY}`;
     ctx.textBaseline = 'top';
-    const { padX, padY, boxW, boxH, radius } = measureMarkupTextBox(item.text, fontSize);
+    const { lines, lineHeight, padX, padY, boxW, boxH, radius } = measureMarkupTextBox(
+      item.text,
+      fontSize
+    );
 
     ctx.fillStyle = 'rgba(11, 15, 20, 0.84)';
     ctx.strokeStyle = item.color;
@@ -464,7 +484,9 @@ function renderMarkupItemToCanvas(
     ctx.stroke();
 
     ctx.fillStyle = item.color;
-    ctx.fillText(item.text, item.x + padX, item.y + padY + fontSize * 0.08);
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, item.x + padX, item.y + padY + fontSize * 0.08 + idx * lineHeight);
+    });
     ctx.restore();
   }
 }
@@ -548,7 +570,7 @@ function CaptureLightbox({
     origItemsSnapshot: MarkupItem[];
     historyPushed: boolean;
   } | null>(null);
-  const textInputRef = useRef<HTMLInputElement | null>(null);
+  const textInputRef = useRef<HTMLTextAreaElement | null>(null);
   const dragStateRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -1494,7 +1516,10 @@ function CaptureLightbox({
 
     if (item.kind === 'text' && item.text.trim()) {
       const fontSize = resolveMarkupFontSize(item.size, baseDim, item.scale ?? 1);
-      const { padX, padY, boxW, boxH, radius } = measureMarkupTextBox(item.text, fontSize);
+      const { lines, lineHeight, padX, padY, boxW, boxH, radius } = measureMarkupTextBox(
+        item.text,
+        fontSize
+      );
       return (
         <g key={item.id} {...commonGroupProps}>
           <rect
@@ -1514,8 +1539,17 @@ function CaptureLightbox({
             fontSize={fontSize}
             fontWeight={600}
             fontFamily={MARKUP_FONT_FAMILY}
+            style={{ whiteSpace: 'pre' }}
           >
-            {item.text}
+            {lines.map((line, idx) => (
+              <tspan
+                key={idx}
+                x={item.x + padX}
+                dy={idx === 0 ? 0 : lineHeight}
+              >
+                {line || ' '}
+              </tspan>
+            ))}
           </text>
         </g>
       );
@@ -2031,13 +2065,13 @@ function CaptureLightbox({
                           e.preventDefault();
                           commitPendingText();
                         }}
-                        className="flex items-center gap-1 p-1 rounded-[4px] bg-[#0B0F14]/95 border border-[#42D5F5] shadow-lg"
+                        className="flex flex-col gap-1 p-1.5 rounded-[4px] bg-[#0B0F14]/95 border border-[#42D5F5] shadow-lg"
                       >
-                        <input
+                        <textarea
                           ref={textInputRef}
-                          type="text"
+                          rows={Math.max(2, Math.min(8, pendingText.value.split(/\r?\n/).length))}
                           value={pendingText.value}
-                          maxLength={120}
+                          maxLength={1000}
                           onChange={(e) =>
                             setPendingText((prev) =>
                               prev ? { ...prev, value: e.target.value } : prev
@@ -2048,19 +2082,37 @@ function CaptureLightbox({
                               e.preventDefault();
                               e.stopPropagation();
                               setPendingText(null);
+                            } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              commitPendingText();
                             }
                           }}
-                          placeholder="Note text..."
+                          placeholder="Note text... (Enter = new line)"
                           style={{ color: pendingText.color ?? markupColor }}
-                          className="w-44 h-6 px-1.5 bg-transparent text-[12.5px] font-semibold placeholder:text-slate-500 focus:outline-none"
+                          className="w-56 min-h-[44px] max-h-48 px-1.5 py-1 bg-transparent text-[12.5px] leading-[1.35] font-semibold placeholder:text-slate-500 resize focus:outline-none"
                         />
-                        <button
-                          type="submit"
-                          title="Place note (Enter)"
-                          className="h-6 px-1.5 rounded-[3px] bg-[#42D5F5]/20 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[11px] font-semibold"
-                        >
-                          OK
-                        </button>
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-[10px] font-mono text-slate-400">
+                            Ctrl+Enter to save
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setPendingText(null)}
+                              className="h-6 px-1.5 rounded-[3px] text-slate-400 hover:text-slate-200 text-[11px] font-medium"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              title="Place note (Ctrl+Enter)"
+                              className="h-6 px-2 rounded-[3px] bg-[#42D5F5]/20 text-[#42D5F5] hover:bg-[#42D5F5] hover:text-[#0B0F14] text-[11px] font-semibold"
+                            >
+                              OK
+                            </button>
+                          </div>
+                        </div>
                       </form>
                     </div>
                   )}
